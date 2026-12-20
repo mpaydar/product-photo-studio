@@ -20,15 +20,18 @@ export function TouchUpPage() {
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
 
-  // Prefer nobg or bg_removed version for the source image
+  // Use latest available version: inpainted > nobg > bg_removed > original
   function getSourceVersion(versions: string[]): string | undefined {
+    if (versions.includes("inpainted")) return "inpainted";
     if (versions.includes("nobg")) return "nobg";
     if (versions.includes("bg_removed")) return "bg_removed";
     return undefined;
   }
 
-  const sourceVersion = activeImage ? getSourceVersion(activeImage.versions) : undefined;
-  const imageSrc = activeImage ? getImageUrl(activeImage.image_id, sourceVersion) : null;
+  const sourceVersion = activeImage ? getSourceVersion(activeImage.versions ?? []) : undefined;
+  // Add cache-busting timestamp so the canvas reloads after inpainting
+  const [cacheKey, setCacheKey] = useState(0);
+  const imageSrc = activeImage ? getImageUrl(activeImage.image_id, sourceVersion) + `&_t=${cacheKey}` : null;
 
   async function handleErase() {
     const mask = maskCanvasRef.current;
@@ -44,6 +47,7 @@ export function TouchUpPage() {
       const result = await inpaint(activeImage.image_id, base64, sourceVersion);
       if (result.versions) {
         updateImageVersions(activeImage.image_id, result.versions);
+        setCacheKey((k) => k + 1); // force canvas to reload with new image
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Inpainting failed.");
