@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
-import { composeImages, getImageUrl } from "../lib/api";
+import { composeImages, uploadFiles, getImageUrl } from "../lib/api";
 
 interface Layer {
   id: string;
@@ -21,32 +21,25 @@ const CANVAS_PRESETS: CanvasPreset[] = [
   { label: "1080×1080", w: 1080, h: 1080 },
 ];
 
-/** Returns the latest version string for an image (last in the versions array), or undefined */
-function getLatestVersion(versions: string[]): string | undefined {
-  return versions.length > 0 ? versions[versions.length - 1] : undefined;
-}
-
 function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
 export function ComposePage() {
-  const { images, processing, setProcessing, setStep, updateImageVersions } = useAppStore();
+  const { images, addImages, processing, setProcessing, setStep, updateImageVersions } =
+    useAppStore();
 
   const [layers, setLayers] = useState<Layer[]>([]);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [canvasSize, setCanvasSize] = useState({ w: 1600, h: 1600 });
-  const [customW, setCustomW] = useState("1600");
-  const [customH, setCustomH] = useState("1600");
-  const [showCustom, setShowCustom] = useState(false);
   const [showAddDropdown, setShowAddDropdown] = useState(false);
   const [composedUrl, setComposedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Dragging state stored in refs to avoid re-renders
+  // Drag/resize refs
   const dragging = useRef<{
     layerId: string;
     startMouseX: number;
@@ -55,7 +48,6 @@ export function ComposePage() {
     layerY: number;
   } | null>(null);
 
-  // Resizing state
   const resizing = useRef<{
     layerId: string;
     startMouseX: number;
@@ -64,18 +56,17 @@ export function ComposePage() {
     startH: number;
     startX: number;
     startY: number;
-    corner: "tl" | "tr" | "bl" | "br";
+    corner: string;
     aspectRatio: number;
   } | null>(null);
 
-  // Compute display scale: fit canvas into the container
   const [displayScale, setDisplayScale] = useState(0.5);
 
   useEffect(() => {
     function computeScale() {
       if (!canvasContainerRef.current) return;
-      const containerW = canvasContainerRef.current.clientWidth - 32; // padding
-      const containerH = canvasContainerRef.current.clientHeight - 80; // header room
+      const containerW = canvasContainerRef.current.clientWidth - 32;
+      const containerH = canvasContainerRef.current.clientHeight - 80;
       const scaleW = containerW / canvasSize.w;
       const scaleH = containerH / canvasSize.h;
       setDisplayScale(Math.min(scaleW, scaleH, 1));
@@ -85,29 +76,15 @@ export function ComposePage() {
     return () => window.removeEventListener("resize", computeScale);
   }, [canvasSize]);
 
-  // Recompute scale when canvas size changes
-  useEffect(() => {
-    if (!canvasContainerRef.current) return;
-    const containerW = canvasContainerRef.current.clientWidth - 32;
-    const containerH = canvasContainerRef.current.clientHeight - 80;
-    const scaleW = containerW / canvasSize.w;
-    const scaleH = containerH / canvasSize.h;
-    setDisplayScale(Math.min(scaleW, scaleH, 1));
-  }, [canvasSize]);
-
   const selectedLayer = layers.find((l) => l.id === selectedLayerId) ?? null;
 
-  // Only images that have been bg-removed can be added to compose
-  const bgRemovedImages = images.filter(
-    (img) => (img.versions ?? []).includes("nobg")
-  );
+  // Images with bg removed
+  const bgRemovedImages = images.filter((img) => (img.versions ?? []).includes("nobg"));
 
-  // ---- Add image to canvas ----
-  function addImageLayer(imageId: string) {
+  // ---- Add existing bg-removed image ----
+  function addExistingImage(imageId: string) {
     const img = images.find((i) => i.image_id === imageId);
     if (!img) return;
-    // Always use nobg version for compositing (transparent bg)
-    const version = "nobg";
     const size = Math.round(canvasSize.w * 0.5);
     const offset = layers.length * 60;
     setLayers((prev) => [
@@ -115,7 +92,7 @@ export function ComposePage() {
       {
         id: generateId(),
         imageId,
-        version,
+        version: "nobg",
         x: Math.round((canvasSize.w - size) / 2) + offset,
         y: Math.round((canvasSize.h - size) / 2) + offset,
         width: size,
@@ -124,6 +101,39 @@ export function ComposePage() {
       },
     ]);
     setShowAddDropdown(false);
+  }
+
+  // ---- Upload new image from computer and add as layer ----
+  async function handleFileUpload(files: FileList | File[]) {
+    setError(null);
+    setProcessing(true);
+    try {
+      const uploaded = await uploadFiles(Array.from(files));
+      addImages(uploaded);
+      // Add each uploaded image as a layer (using original — no bg removal needed for overlays like screenshots)
+      for (const img of uploaded) {
+        const size = Math.round(canvasSize.w * 0.4);
+        const offset = layers.length * 60;
+        setLayers((prev) => [
+          ...prev,
+          {
+            id: generateId(),
+            imageId: img.image_id,
+            version: undefined, // use original (screenshots, specs, etc don't need bg removal)
+            x: Math.round((canvasSize.w - size) / 2) + offset,
+            y: Math.round((canvasSize.h - size) / 2) + offset,
+            width: size,
+            height: size,
+            filename: img.filename,
+          },
+        ]);
+      }
+    } catch {
+      setError("Upload failed.");
+    } finally {
+      setProcessing(false);
+      setShowAddDropdown(false);
+    }
   }
 
   // ---- Layer z-order ----
@@ -152,7 +162,7 @@ export function ComposePage() {
     if (selectedLayerId === layerId) setSelectedLayerId(null);
   }
 
-  // ---- Mouse event handlers for drag/resize ----
+  // ---- Drag handler ----
   const handleLayerMouseDown = useCallback(
     (e: React.MouseEvent, layerId: string) => {
       e.preventDefault();
@@ -171,8 +181,9 @@ export function ComposePage() {
     [layers],
   );
 
+  // ---- Resize handler ----
   const handleResizeMouseDown = useCallback(
-    (e: React.MouseEvent, layerId: string, corner: "tl" | "tr" | "bl" | "br") => {
+    (e: React.MouseEvent, layerId: string, corner: string) => {
       e.preventDefault();
       e.stopPropagation();
       const layer = layers.find((l) => l.id === layerId);
@@ -186,81 +197,74 @@ export function ComposePage() {
         startX: layer.x,
         startY: layer.y,
         corner,
-        aspectRatio: layer.width / layer.height,
+        aspectRatio: layer.width / layer.height || 1,
       };
     },
     [layers],
   );
 
-  const handleMouseMove = useCallback(
-    (e: React.MouseEvent) => {
+  // ---- Global mouse move/up for drag & resize ----
+  useEffect(() => {
+    function handleMouseMove(e: MouseEvent) {
       if (dragging.current) {
         const { layerId, startMouseX, startMouseY, layerX, layerY } = dragging.current;
         const dx = (e.clientX - startMouseX) / displayScale;
         const dy = (e.clientY - startMouseY) / displayScale;
         setLayers((prev) =>
           prev.map((l) =>
-            l.id === layerId
-              ? {
-                  ...l,
-                  x: Math.round(Math.max(0, Math.min(canvasSize.w - l.width, layerX + dx))),
-                  y: Math.round(Math.max(0, Math.min(canvasSize.h - l.height, layerY + dy))),
-                }
-              : l,
+            l.id === layerId ? { ...l, x: Math.round(layerX + dx), y: Math.round(layerY + dy) } : l,
           ),
         );
       } else if (resizing.current) {
-        const { layerId, startMouseX, startMouseY, startW, startH, startX, startY, corner, aspectRatio } =
-          resizing.current;
-        const rawDx = (e.clientX - startMouseX) / displayScale;
-        const rawDy = (e.clientY - startMouseY) / displayScale;
+        const r = resizing.current;
+        const dx = (e.clientX - r.startMouseX) / displayScale;
+        const dy = (e.clientY - r.startMouseY) / displayScale;
 
-        // Use the larger delta, maintaining aspect ratio
-        let newW = startW;
-        let newH = startH;
-        let newX = startX;
-        let newY = startY;
+        let newW = r.startW;
+        let newH = r.startH;
+        let newX = r.startX;
+        let newY = r.startY;
 
-        if (corner === "br") {
-          newW = Math.max(50, startW + rawDx);
-          newH = Math.round(newW / aspectRatio);
-        } else if (corner === "bl") {
-          newW = Math.max(50, startW - rawDx);
-          newH = Math.round(newW / aspectRatio);
-          newX = startX + startW - newW;
-        } else if (corner === "tr") {
-          newW = Math.max(50, startW + rawDx);
-          newH = Math.round(newW / aspectRatio);
-          newY = startY + startH - newH;
-        } else if (corner === "tl") {
-          newW = Math.max(50, startW - rawDx);
-          newH = Math.round(newW / aspectRatio);
-          newX = startX + startW - newW;
-          newY = startY + startH - newH;
+        if (r.corner === "br") {
+          newW = Math.max(40, r.startW + dx);
+          newH = Math.round(newW / r.aspectRatio);
+        } else if (r.corner === "bl") {
+          newW = Math.max(40, r.startW - dx);
+          newH = Math.round(newW / r.aspectRatio);
+          newX = r.startX + r.startW - newW;
+        } else if (r.corner === "tr") {
+          newW = Math.max(40, r.startW + dx);
+          newH = Math.round(newW / r.aspectRatio);
+          newY = r.startY + r.startH - newH;
+        } else if (r.corner === "tl") {
+          newW = Math.max(40, r.startW - dx);
+          newH = Math.round(newW / r.aspectRatio);
+          newX = r.startX + r.startW - newW;
+          newY = r.startY + r.startH - newH;
         }
 
         setLayers((prev) =>
           prev.map((l) =>
-            l.id === layerId
-              ? {
-                  ...l,
-                  x: Math.round(Math.max(0, newX)),
-                  y: Math.round(Math.max(0, newY)),
-                  width: Math.round(newW),
-                  height: Math.round(newH),
-                }
+            l.id === r.layerId
+              ? { ...l, x: Math.round(newX), y: Math.round(newY), width: Math.round(newW), height: Math.round(newH) }
               : l,
           ),
         );
       }
-    },
-    [displayScale, canvasSize],
-  );
+    }
 
-  const handleMouseUp = useCallback(() => {
-    dragging.current = null;
-    resizing.current = null;
-  }, []);
+    function handleMouseUp() {
+      dragging.current = null;
+      resizing.current = null;
+    }
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [displayScale]);
 
   // ---- Compose ----
   async function handleCompose() {
@@ -278,40 +282,19 @@ export function ComposePage() {
       }));
       const result = await composeImages(apiLayers, canvasSize.w, canvasSize.h, [255, 255, 255]);
       if (result.image_id) {
-        // Add composed image to store
-        const newEntry = {
-          image_id: result.image_id,
-          filename: `composed_${Date.now()}.png`,
-          url: getImageUrl(result.image_id),
-          versions: result.versions ?? [],
-        };
-        useAppStore.getState().addImages([newEntry]);
-        setComposedUrl(getImageUrl(result.image_id, getLatestVersion(result.versions ?? [])));
-      } else if (result.url) {
-        setComposedUrl(result.url);
+        updateImageVersions(result.image_id, result.versions ?? []);
+        setComposedUrl(getImageUrl(result.image_id, "composed") + `&_t=${Date.now()}`);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Compose failed.");
+    } catch {
+      setError("Compose failed.");
     } finally {
       setProcessing(false);
     }
   }
 
-  // ---- Canvas size helpers ----
-  function applyCustomSize() {
-    const w = parseInt(customW, 10);
-    const h = parseInt(customH, 10);
-    if (w > 0 && h > 0) {
-      setCanvasSize({ w, h });
-    }
-  }
-
-  // ---- Update selected layer position/size from inputs ----
-  function updateSelectedLayer(field: keyof Pick<Layer, "x" | "y" | "width" | "height">, value: number) {
+  function updateSelectedLayer(field: "x" | "y" | "width" | "height", value: number) {
     if (!selectedLayerId) return;
-    setLayers((prev) =>
-      prev.map((l) => (l.id === selectedLayerId ? { ...l, [field]: Math.round(value) } : l)),
-    );
+    setLayers((prev) => prev.map((l) => (l.id === selectedLayerId ? { ...l, [field]: Math.round(value) } : l)));
   }
 
   const scaledW = Math.round(canvasSize.w * displayScale);
@@ -319,25 +302,32 @@ export function ComposePage() {
 
   return (
     <div className="flex gap-6 h-full min-h-0 px-4 py-6">
+      {/* Hidden file input for uploading new images */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) handleFileUpload(e.target.files);
+          e.target.value = "";
+        }}
+      />
+
       {/* Left: canvas area */}
-      <div
-        ref={canvasContainerRef}
-        className="flex-1 min-w-0 flex flex-col gap-3"
-      >
+      <div ref={canvasContainerRef} className="flex-1 min-w-0 flex flex-col gap-3">
         <div className="flex items-center gap-3 shrink-0 flex-wrap">
           <h1 className="text-xl font-semibold text-zinc-100">Compose</h1>
-          {/* Canvas size presets */}
+          <span className="text-xs text-zinc-500">(optional — skip if not needed)</span>
           <div className="flex gap-1.5 ml-auto">
             {CANVAS_PRESETS.map((p) => (
               <button
                 key={p.label}
                 type="button"
-                onClick={() => {
-                  setCanvasSize({ w: p.w, h: p.h });
-                  setShowCustom(false);
-                }}
+                onClick={() => setCanvasSize({ w: p.w, h: p.h })}
                 className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                  canvasSize.w === p.w && canvasSize.h === p.h && !showCustom
+                  canvasSize.w === p.w && canvasSize.h === p.h
                     ? "bg-blue-600 text-white"
                     : "bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
                 }`}
@@ -345,60 +335,16 @@ export function ComposePage() {
                 {p.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => setShowCustom((v) => !v)}
-              className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-colors ${
-                showCustom ? "bg-blue-600 text-white" : "bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
-              }`}
-            >
-              Custom
-            </button>
           </div>
         </div>
-
-        {/* Custom size inputs */}
-        {showCustom && (
-          <div className="flex items-center gap-2 shrink-0">
-            <input
-              type="number"
-              value={customW}
-              onChange={(e) => setCustomW(e.target.value)}
-              className="w-20 bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs rounded px-2 py-1"
-              placeholder="Width"
-            />
-            <span className="text-zinc-500 text-xs">×</span>
-            <input
-              type="number"
-              value={customH}
-              onChange={(e) => setCustomH(e.target.value)}
-              className="w-20 bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs rounded px-2 py-1"
-              placeholder="Height"
-            />
-            <button
-              type="button"
-              onClick={applyCustomSize}
-              className="text-xs bg-zinc-700 hover:bg-zinc-600 text-zinc-200 px-3 py-1 rounded-lg"
-            >
-              Apply
-            </button>
-          </div>
-        )}
 
         {/* Canvas */}
         <div className="flex-1 min-h-0 flex items-center justify-center">
           <div
-            style={{ width: scaledW, height: scaledH, minWidth: scaledW, minHeight: scaledH }}
-            className="relative border border-zinc-600 rounded shadow-lg overflow-hidden select-none"
-            ref={canvasRef}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
+            style={{ width: scaledW, height: scaledH }}
+            className="relative border border-zinc-600 rounded shadow-lg overflow-hidden select-none bg-white"
             onClick={() => setSelectedLayerId(null)}
           >
-            {/* Clean white background */}
-            <div className="absolute inset-0 bg-white" />
-
             {/* Layers */}
             {layers.map((layer) => {
               const isSelected = layer.id === selectedLayerId;
@@ -412,9 +358,8 @@ export function ComposePage() {
                     top: Math.round(layer.y * displayScale),
                     width: Math.round(layer.width * displayScale),
                     height: Math.round(layer.height * displayScale),
-                    cursor: dragging.current?.layerId === layer.id ? "grabbing" : "grab",
-                    boxSizing: "border-box",
-                    border: isSelected ? "2px solid #3b82f6" : "2px solid transparent",
+                    cursor: "move",
+                    border: isSelected ? "2px solid #3b82f6" : "1px dashed transparent",
                     zIndex: isSelected ? 10 : 1,
                   }}
                   onMouseDown={(e) => handleLayerMouseDown(e, layer.id)}
@@ -426,61 +371,74 @@ export function ComposePage() {
                     draggable={false}
                   />
 
-                  {/* Resize handles (corners) */}
+                  {/* Resize handles */}
                   {isSelected &&
                     (["tl", "tr", "bl", "br"] as const).map((corner) => (
                       <div
                         key={corner}
+                        onMouseDown={(e) => handleResizeMouseDown(e, layer.id, corner)}
                         style={{
                           position: "absolute",
-                          width: 10,
-                          height: 10,
+                          width: 12,
+                          height: 12,
                           background: "white",
-                          border: "1.5px solid #52525b",
+                          border: "2px solid #3b82f6",
                           borderRadius: 2,
                           zIndex: 20,
-                          cursor:
-                            corner === "tl" || corner === "br"
-                              ? "nwse-resize"
-                              : "nesw-resize",
-                          ...(corner === "tl" && { top: -5, left: -5 }),
-                          ...(corner === "tr" && { top: -5, right: -5 }),
-                          ...(corner === "bl" && { bottom: -5, left: -5 }),
-                          ...(corner === "br" && { bottom: -5, right: -5 }),
+                          cursor: corner === "tl" || corner === "br" ? "nwse-resize" : "nesw-resize",
+                          ...(corner === "tl" && { top: -6, left: -6 }),
+                          ...(corner === "tr" && { top: -6, right: -6 }),
+                          ...(corner === "bl" && { bottom: -6, left: -6 }),
+                          ...(corner === "br" && { bottom: -6, right: -6 }),
                         }}
-                        onMouseDown={(e) => handleResizeMouseDown(e, layer.id, corner)}
                       />
                     ))}
                 </div>
               );
             })}
+
+            {/* Empty state */}
+            {layers.length === 0 && (
+              <div className="absolute inset-0 flex items-center justify-center text-zinc-400 text-sm">
+                Add images to start composing
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Compose result preview */}
+        {/* Compose result */}
         {composedUrl && (
-          <div className="shrink-0 mt-2 flex flex-col gap-2">
-            <p className="text-xs text-zinc-400 font-medium">Composed Result:</p>
-            <div className="rounded-xl overflow-hidden border border-zinc-700 bg-zinc-900 flex items-center justify-center max-h-32">
-              <img src={composedUrl} alt="Composed result" className="max-h-32 object-contain" />
-            </div>
+          <div className="shrink-0 flex items-center gap-3 bg-zinc-900 border border-zinc-700 rounded-xl p-3">
+            <img src={composedUrl} alt="Composed" className="h-16 object-contain rounded" />
+            <span className="text-xs text-green-400">Composed successfully!</span>
           </div>
         )}
       </div>
 
       {/* Right: layer panel */}
-      <div className="w-72 shrink-0 flex flex-col gap-5">
-        {/* Layer list */}
-        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 flex flex-col gap-3 flex-1 min-h-0">
-          <div className="flex items-center justify-between shrink-0">
-            <h2 className="text-sm font-semibold text-zinc-200">Layers</h2>
+      <div className="w-72 shrink-0 flex flex-col gap-4">
+        {/* Add image section */}
+        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 flex flex-col gap-3">
+          <h2 className="text-sm font-semibold text-zinc-200">Layers</h2>
+
+          <div className="flex gap-2">
+            {/* Upload from computer */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex-1 text-xs bg-blue-600 hover:bg-blue-500 text-white px-3 py-2 rounded-lg font-medium"
+            >
+              Upload New
+            </button>
+            {/* Pick from existing */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowAddDropdown((v) => !v)}
-                className="text-xs bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-lg font-medium transition-colors"
+                disabled={bgRemovedImages.length === 0}
+                className="text-xs bg-zinc-700 hover:bg-zinc-600 disabled:opacity-40 text-zinc-200 px-3 py-2 rounded-lg font-medium"
               >
-                + Add Image
+                From Library
               </button>
               {showAddDropdown && bgRemovedImages.length > 0 && (
                 <div className="absolute right-0 top-full mt-1 z-30 bg-zinc-800 border border-zinc-600 rounded-xl shadow-xl overflow-hidden min-w-48 max-h-56 overflow-y-auto">
@@ -488,95 +446,64 @@ export function ComposePage() {
                     <button
                       key={img.image_id}
                       type="button"
-                      onClick={() => addImageLayer(img.image_id)}
-                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-zinc-700 text-left transition-colors"
+                      onClick={() => addExistingImage(img.image_id)}
+                      className="w-full flex items-center gap-2 px-3 py-2 hover:bg-zinc-700 text-left"
                     >
                       <img
                         src={getImageUrl(img.image_id, "nobg")}
                         alt={img.filename}
                         className="w-8 h-8 object-contain rounded bg-white"
                       />
-                      <span className="text-xs text-zinc-200 truncate max-w-32">{img.filename}</span>
+                      <span className="text-xs text-zinc-200 truncate">{img.filename}</span>
                     </button>
                   ))}
-                </div>
-              )}
-              {showAddDropdown && bgRemovedImages.length === 0 && (
-                <div className="absolute right-0 top-full mt-1 z-30 bg-zinc-800 border border-zinc-600 rounded-xl shadow-xl px-4 py-3 text-xs text-zinc-400 min-w-48">
-                  No bg-removed images yet. Go to Remove BG first.
                 </div>
               )}
             </div>
           </div>
 
+          {/* Layer list */}
           {layers.length === 0 ? (
-            <div className="text-xs text-zinc-500 text-center py-6">
-              No layers yet. Add an image to get started.
-            </div>
+            <p className="text-xs text-zinc-500 text-center py-4">
+              No layers yet. Upload images or pick from your library.
+            </p>
           ) : (
-            <div className="flex flex-col gap-1 overflow-y-auto flex-1 min-h-0">
-              {/* Show in reverse order: last item = top/front layer */}
-              {[...layers].reverse().map((layer, reversedIdx) => {
+            <div className="flex flex-col gap-1 max-h-48 overflow-y-auto">
+              {[...layers].reverse().map((layer) => {
                 const isSelected = layer.id === selectedLayerId;
-                const originalIdx = layers.length - 1 - reversedIdx;
+                const originalIdx = layers.findIndex((l) => l.id === layer.id);
                 return (
                   <div
                     key={layer.id}
                     onClick={() => setSelectedLayerId(layer.id)}
                     className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-blue-900/40 border border-blue-500/50"
-                        : "hover:bg-zinc-800 border border-transparent"
+                      isSelected ? "bg-blue-900/40 border border-blue-500/50" : "hover:bg-zinc-800 border border-transparent"
                     }`}
                   >
                     <img
                       src={getImageUrl(layer.imageId, layer.version)}
                       alt={layer.filename}
-                      className="w-9 h-9 object-cover rounded shrink-0"
+                      className="w-8 h-8 object-contain rounded bg-white shrink-0"
                     />
-                    <span className="text-xs text-zinc-200 truncate flex-1 min-w-0">{layer.filename}</span>
+                    <span className="text-xs text-zinc-200 truncate flex-1">{layer.filename}</span>
                     <div className="flex items-center gap-0.5 shrink-0">
-                      {/* Up (toward front) */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          moveLayerUp(layer.id);
-                        }}
-                        disabled={originalIdx === layers.length - 1}
-                        title="Move forward"
-                        className="p-0.5 rounded hover:bg-zinc-700 text-zinc-400 disabled:opacity-30 transition-colors"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); moveLayerUp(layer.id); }}
+                        disabled={originalIdx === layers.length - 1} title="Forward"
+                        className="p-0.5 rounded hover:bg-zinc-700 text-zinc-400 disabled:opacity-30">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
                         </svg>
                       </button>
-                      {/* Down (toward back) */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          moveLayerDown(layer.id);
-                        }}
-                        disabled={originalIdx === 0}
-                        title="Move backward"
-                        className="p-0.5 rounded hover:bg-zinc-700 text-zinc-400 disabled:opacity-30 transition-colors"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); moveLayerDown(layer.id); }}
+                        disabled={originalIdx === 0} title="Backward"
+                        className="p-0.5 rounded hover:bg-zinc-700 text-zinc-400 disabled:opacity-30">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                         </svg>
                       </button>
-                      {/* Delete */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteLayer(layer.id);
-                        }}
-                        title="Remove layer"
-                        className="p-0.5 rounded hover:bg-red-900/40 text-zinc-500 hover:text-red-400 transition-colors"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); deleteLayer(layer.id); }}
+                        title="Remove" className="p-0.5 rounded hover:bg-red-900/40 text-zinc-500 hover:text-red-400">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                         </svg>
                       </button>
@@ -591,16 +518,14 @@ export function ComposePage() {
         {/* Selected layer position/size */}
         {selectedLayer && (
           <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 flex flex-col gap-3 shrink-0">
-            <h2 className="text-sm font-semibold text-zinc-200">Position &amp; Size</h2>
+            <h2 className="text-sm font-semibold text-zinc-200">Position & Size</h2>
             <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { label: "X", field: "x" as const },
-                  { label: "Y", field: "y" as const },
-                  { label: "W", field: "width" as const },
-                  { label: "H", field: "height" as const },
-                ] as const
-              ).map(({ label, field }) => (
+              {([
+                { label: "X", field: "x" as const },
+                { label: "Y", field: "y" as const },
+                { label: "W", field: "width" as const },
+                { label: "H", field: "height" as const },
+              ]).map(({ label, field }) => (
                 <div key={field}>
                   <label className="block text-xs text-zinc-500 mb-0.5">{label}</label>
                   <input
@@ -617,9 +542,7 @@ export function ComposePage() {
 
         {/* Error */}
         {error && (
-          <p className="text-xs text-red-400 bg-red-900/20 border border-red-800 rounded-lg px-3 py-2 shrink-0">
-            {error}
-          </p>
+          <p className="text-xs text-red-400 bg-red-900/20 border border-red-800 rounded-lg px-3 py-2">{error}</p>
         )}
 
         {/* Compose button */}
@@ -627,51 +550,28 @@ export function ComposePage() {
           type="button"
           onClick={handleCompose}
           disabled={processing || layers.length === 0}
-          className="w-full bg-blue-600 hover:bg-blue-500 active:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-2.5 rounded-lg transition-colors flex items-center justify-center gap-2 shrink-0"
+          className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-medium px-4 py-2.5 rounded-lg flex items-center justify-center gap-2"
         >
-          {processing ? (
-            <>
-              <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              Composing…
-            </>
-          ) : (
-            <>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M4 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"
-                />
-              </svg>
-              Compose
-            </>
-          )}
+          {processing ? "Composing..." : "Compose"}
         </button>
 
         {/* Navigation */}
         <div className="flex gap-2 mt-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setStep(2)}
-            className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-medium px-4 py-2.5 rounded-lg transition-colors flex items-center justify-center gap-1"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <button type="button" onClick={() => setStep(2)}
+            className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-medium px-4 py-2.5 rounded-lg flex items-center justify-center gap-1">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
             Back
           </button>
-          <button
-            type="button"
-            onClick={() => setStep(4)}
-            disabled={processing}
-            className="flex-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-2.5 rounded-lg transition-colors flex items-center justify-center gap-1"
-          >
+          <button type="button" onClick={() => setStep(3)}
+            className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-200 text-sm font-medium px-4 py-2.5 rounded-lg">
+            Skip
+          </button>
+          <button type="button" onClick={() => setStep(4)}
+            className="flex-1 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-2.5 rounded-lg flex items-center justify-center gap-1">
             Next
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
             </svg>
           </button>
