@@ -1,0 +1,25 @@
+export interface ImageEntry {
+  image_id: string;
+  filename: string;
+  url: string;
+  versions: string[];
+}
+
+export type Step = 0 | 1 | 2 | 3;
+export const STEP_LABELS = ["Upload", "Remove BG", "Touch Up", "Export"] as const;
+
+export interface BgSettings {
+  model: string;
+  bgcolor: number[] | null; // [R, G, B, A] or null for transparent
+}
+
+export interface InpaintSettings {
+  brushSize: number;
+}
+
+export interface ExportSettings {
+  format: "png" | "jpg" | "webp";
+  quality: number;
+  width: number;
+  height: number;
+}
