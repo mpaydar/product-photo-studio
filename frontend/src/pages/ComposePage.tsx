@@ -97,21 +97,27 @@ export function ComposePage() {
 
   const selectedLayer = layers.find((l) => l.id === selectedLayerId) ?? null;
 
+  // Only images that have been bg-removed can be added to compose
+  const bgRemovedImages = images.filter(
+    (img) => (img.versions ?? []).includes("nobg")
+  );
+
   // ---- Add image to canvas ----
   function addImageLayer(imageId: string) {
     const img = images.find((i) => i.image_id === imageId);
     if (!img) return;
-    const version = getLatestVersion(img.versions);
-    const size = Math.round(canvasSize.w * 0.4);
-    const offset = layers.length * 40;
+    // Always use nobg version for compositing (transparent bg)
+    const version = "nobg";
+    const size = Math.round(canvasSize.w * 0.5);
+    const offset = layers.length * 60;
     setLayers((prev) => [
       ...prev,
       {
         id: generateId(),
         imageId,
         version,
-        x: offset,
-        y: offset,
+        x: Math.round((canvasSize.w - size) / 2) + offset,
+        y: Math.round((canvasSize.h - size) / 2) + offset,
         width: size,
         height: size,
         filename: img.filename,
@@ -390,15 +396,8 @@ export function ComposePage() {
             onMouseLeave={handleMouseUp}
             onClick={() => setSelectedLayerId(null)}
           >
-            {/* White background with grid pattern */}
-            <div
-              className="absolute inset-0 bg-white"
-              style={{
-                backgroundImage:
-                  "linear-gradient(rgba(200,200,200,0.3) 1px, transparent 1px), linear-gradient(90deg, rgba(200,200,200,0.3) 1px, transparent 1px)",
-                backgroundSize: "20px 20px",
-              }}
-            />
+            {/* Clean white background */}
+            <div className="absolute inset-0 bg-white" />
 
             {/* Layers */}
             {layers.map((layer) => {
@@ -423,7 +422,7 @@ export function ComposePage() {
                   <img
                     src={src}
                     alt={layer.filename}
-                    style={{ width: "100%", height: "100%", objectFit: "fill", display: "block", pointerEvents: "none" }}
+                    style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", pointerEvents: "none" }}
                     draggable={false}
                   />
 
@@ -483,9 +482,9 @@ export function ComposePage() {
               >
                 + Add Image
               </button>
-              {showAddDropdown && images.length > 0 && (
+              {showAddDropdown && bgRemovedImages.length > 0 && (
                 <div className="absolute right-0 top-full mt-1 z-30 bg-zinc-800 border border-zinc-600 rounded-xl shadow-xl overflow-hidden min-w-48 max-h-56 overflow-y-auto">
-                  {images.map((img) => (
+                  {bgRemovedImages.map((img) => (
                     <button
                       key={img.image_id}
                       type="button"
@@ -493,18 +492,18 @@ export function ComposePage() {
                       className="w-full flex items-center gap-2 px-3 py-2 hover:bg-zinc-700 text-left transition-colors"
                     >
                       <img
-                        src={getImageUrl(img.image_id, getLatestVersion(img.versions))}
+                        src={getImageUrl(img.image_id, "nobg")}
                         alt={img.filename}
-                        className="w-8 h-8 object-cover rounded"
+                        className="w-8 h-8 object-contain rounded bg-white"
                       />
                       <span className="text-xs text-zinc-200 truncate max-w-32">{img.filename}</span>
                     </button>
                   ))}
                 </div>
               )}
-              {showAddDropdown && images.length === 0 && (
-                <div className="absolute right-0 top-full mt-1 z-30 bg-zinc-800 border border-zinc-600 rounded-xl shadow-xl px-4 py-3 text-xs text-zinc-400 min-w-40">
-                  No images uploaded yet
+              {showAddDropdown && bgRemovedImages.length === 0 && (
+                <div className="absolute right-0 top-full mt-1 z-30 bg-zinc-800 border border-zinc-600 rounded-xl shadow-xl px-4 py-3 text-xs text-zinc-400 min-w-48">
+                  No bg-removed images yet. Go to Remove BG first.
                 </div>
               )}
             </div>
