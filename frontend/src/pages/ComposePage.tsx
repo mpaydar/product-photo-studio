@@ -11,6 +11,7 @@ interface Layer {
   width: number;
   height: number;
   filename: string;
+  zDepth: number; // 3D z-axis depth: 0 = neutral, positive = toward user, negative = away
 }
 
 type CanvasPreset = { label: string; w: number; h: number };
@@ -98,6 +99,7 @@ export function ComposePage() {
         width: size,
         height: size,
         filename: img.filename,
+        zDepth: 0,
       },
     ]);
     setShowAddDropdown(false);
@@ -266,20 +268,43 @@ export function ComposePage() {
     };
   }, [displayScale]);
 
+  // ---- 3D Zoom on scroll (selected layer) ----
+  function handleCanvasWheel(e: React.WheelEvent) {
+    if (!selectedLayerId) return;
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -15 : 15; // scroll down = away, scroll up = toward
+    setLayers((prev) =>
+      prev.map((l) =>
+        l.id === selectedLayerId
+          ? { ...l, zDepth: Math.max(-200, Math.min(300, l.zDepth + delta)) }
+          : l,
+      ),
+    );
+  }
+
   // ---- Compose ----
   async function handleCompose() {
     if (layers.length === 0) return;
     setError(null);
     setProcessing(true);
     try {
-      const apiLayers = layers.map((l) => ({
-        image_id: l.imageId,
-        version: l.version,
-        x: l.x,
-        y: l.y,
-        width: l.width,
-        height: l.height,
-      }));
+      // Apply zDepth as a scale factor: positive depth = larger (closer), negative = smaller (farther)
+      const apiLayers = layers.map((l) => {
+        const depthScale = 1 + l.zDepth / 500; // subtle: +100 depth = 1.2x, -100 = 0.8x
+        const scaledW = Math.round(l.width * depthScale);
+        const scaledH = Math.round(l.height * depthScale);
+        // Center the scaled layer around its original center
+        const cx = l.x + l.width / 2;
+        const cy = l.y + l.height / 2;
+        return {
+          image_id: l.imageId,
+          version: l.version,
+          x: Math.round(cx - scaledW / 2),
+          y: Math.round(cy - scaledH / 2),
+          width: scaledW,
+          height: scaledH,
+        };
+      });
       const result = await composeImages(apiLayers, canvasSize.w, canvasSize.h, [255, 255, 255]);
       if (result.image_id) {
         updateImageVersions(result.image_id, result.versions ?? []);
@@ -292,7 +317,7 @@ export function ComposePage() {
     }
   }
 
-  function updateSelectedLayer(field: "x" | "y" | "width" | "height", value: number) {
+  function updateSelectedLayer(field: "x" | "y" | "width" | "height" | "zDepth", value: number) {
     if (!selectedLayerId) return;
     setLayers((prev) => prev.map((l) => (l.id === selectedLayerId ? { ...l, [field]: Math.round(value) } : l)));
   }
@@ -342,8 +367,10 @@ export function ComposePage() {
         <div className="flex-1 min-h-0 flex items-center justify-center">
           <div
             style={{ width: scaledW, height: scaledH }}
-            className="relative border border-zinc-600 rounded shadow-lg overflow-hidden select-none bg-white"
+            className="relative border border-zinc-600 rounded shadow-lg select-none bg-white"
+            style={{ perspective: "1200px", overflow: "visible" }}
             onClick={() => setSelectedLayerId(null)}
+            onWheel={handleCanvasWheel}
           >
             {/* Layers */}
             {layers.map((layer) => {
@@ -360,7 +387,13 @@ export function ComposePage() {
                     height: Math.round(layer.height * displayScale),
                     cursor: "move",
                     border: isSelected ? "2px solid #3b82f6" : "1px dashed transparent",
-                    zIndex: isSelected ? 10 : 1,
+                    zIndex: isSelected ? 10 : 1 + Math.round(layer.zDepth),
+                    transform: `translateZ(${layer.zDepth}px)`,
+                    transformStyle: "preserve-3d",
+                    transition: "transform 0.15s ease-out, box-shadow 0.15s ease-out",
+                    boxShadow: layer.zDepth > 0
+                      ? `0 ${4 + layer.zDepth * 0.1}px ${8 + layer.zDepth * 0.3}px rgba(0,0,0,${0.1 + layer.zDepth * 0.001})`
+                      : "none",
                   }}
                   onMouseDown={(e) => handleLayerMouseDown(e, layer.id)}
                 >
@@ -525,6 +558,7 @@ export function ComposePage() {
                 { label: "Y", field: "y" as const },
                 { label: "W", field: "width" as const },
                 { label: "H", field: "height" as const },
+                { label: "Depth", field: "zDepth" as const },
               ]).map(({ label, field }) => (
                 <div key={field}>
                   <label className="block text-xs text-zinc-500 mb-0.5">{label}</label>
