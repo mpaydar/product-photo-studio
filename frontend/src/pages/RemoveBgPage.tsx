@@ -21,7 +21,7 @@ export function RemoveBgPage() {
   const [error, setError] = useState<string | null>(null);
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
-  const hasBgRemoved = activeImage?.versions.includes("bg_removed") ?? false;
+  const hasBgRemoved = activeImage?.versions.includes("nobg") ?? false;
 
   // Fetch available models on mount
   useEffect(() => {
@@ -114,7 +114,7 @@ export function RemoveBgPage() {
             hasBgRemoved ? (
               <BeforeAfterSlider
                 beforeSrc={getImageUrl(activeImage.image_id)}
-                afterSrc={getImageUrl(activeImage.image_id, "bg_removed")}
+                afterSrc={getImageUrl(activeImage.image_id, "nobg")}
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center">

@@ -2,8 +2,10 @@ import io
 from pathlib import Path
 from typing import Optional, Tuple
 
-from PIL import Image
+from PIL import Image, ImageFile
 from rembg import remove, new_session
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 AVAILABLE_MODELS = [
     "bria-rmbg",

@@ -13,7 +13,8 @@ export function ImageSidebar() {
       </h3>
       {images.map((img) => {
         const isActive = img.image_id === activeImageId;
-        const latestVersion = img.versions.length > 0 ? img.versions[img.versions.length - 1] : undefined;
+        const versions = img.versions ?? [];
+        const latestVersion = versions.length > 0 ? versions[versions.length - 1] : undefined;
         return (
           <button
             key={img.image_id}

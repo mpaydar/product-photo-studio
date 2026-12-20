@@ -17,6 +17,7 @@ async def upload_images(files: List[UploadFile] = File(...)):
             "image_id": image_id,
             "filename": f.filename,
             "url": f"/api/images/{image_id}",
+            "versions": [],
         })
     return {"images": results}
 
