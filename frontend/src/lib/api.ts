@@ -91,3 +91,28 @@ export async function fetchBgModels(): Promise<{ models: string[]; default: stri
   const res = await fetch(`${BASE}/api/models/bg`);
   return res.json();
 }
+
+export async function enhanceForMarketplace(
+  imageId: string,
+  platform?: string,
+  outputSize?: number,
+  paddingPct?: number,
+  bgcolor?: number[],
+  shadow?: boolean,
+  version?: string,
+) {
+  const res = await fetch(`${BASE}/api/enhance`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      image_id: imageId,
+      platform,
+      output_size: outputSize,
+      padding_pct: paddingPct,
+      bgcolor,
+      shadow,
+      version,
+    }),
+  });
+  return res.json();
+}

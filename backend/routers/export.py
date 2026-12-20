@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional, List
 
-from backend.services.image_utils import crop_and_resize, export_image, export_zip
+from backend.services.image_utils import crop_and_resize, export_image, export_zip, marketplace_enhance
 from backend.services.image_store import store
 
 router = APIRouter(prefix="/api", tags=["export"])
@@ -32,6 +32,67 @@ class ExportBatchRequest(BaseModel):
     version: Optional[str] = None
     format: str = "png"
     quality: int = 95
+
+
+class EnhanceRequest(BaseModel):
+    image_id: str
+    version: Optional[str] = None
+    output_size: int = 1600
+    padding_pct: float = 0.10
+    bgcolor: List[int] = [255, 255, 255]
+    shadow: bool = True
+    platform: Optional[str] = None  # "ebay", "facebook", "square"
+
+
+PLATFORM_PRESETS = {
+    "ebay": {"output_size": 1600, "padding_pct": 0.10, "shadow": True},
+    "facebook": {"output_size": 1200, "padding_pct": 0.08, "shadow": True},
+    "square": {"output_size": 1080, "padding_pct": 0.12, "shadow": True},
+    "amazon": {"output_size": 2000, "padding_pct": 0.05, "shadow": False},
+}
+
+
+@router.post("/enhance")
+async def enhance(req: EnhanceRequest):
+    # Pick version: prefer nobg > inpainted > original
+    version = req.version
+    if version is None:
+        meta = store.get_meta(req.image_id)
+        if meta is None:
+            raise HTTPException(404, "Image not found")
+        for v in ["nobg", "inpainted"]:
+            if v in meta["versions"]:
+                version = v
+                break
+
+    path = store.get_path(req.image_id, version=version)
+    if path is None:
+        raise HTTPException(404, "Image not found")
+
+    # Apply platform preset if specified
+    output_size = req.output_size
+    padding_pct = req.padding_pct
+    shadow = req.shadow
+    if req.platform and req.platform in PLATFORM_PRESETS:
+        preset = PLATFORM_PRESETS[req.platform]
+        output_size = preset["output_size"]
+        padding_pct = preset["padding_pct"]
+        shadow = preset["shadow"]
+
+    result_bytes = marketplace_enhance(
+        path,
+        output_size=output_size,
+        padding_pct=padding_pct,
+        bgcolor=tuple(req.bgcolor[:3]),
+        shadow=shadow,
+    )
+    store.save_version(req.image_id, "enhanced", result_bytes, ext=".png")
+
+    return {
+        "image_id": req.image_id,
+        "result_url": f"/api/images/{req.image_id}?version=enhanced",
+        "versions": list(store.get_meta(req.image_id)["versions"].keys()),
+    }
 
 
 @router.post("/crop")

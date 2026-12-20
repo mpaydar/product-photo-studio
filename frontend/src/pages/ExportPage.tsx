@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAppStore } from "../stores/appStore";
-import { cropImage, exportImage, exportBatch, getImageUrl } from "../lib/api";
+import { cropImage, exportImage, exportBatch, enhanceForMarketplace, getImageUrl } from "../lib/api";
 import { BeforeAfterSlider } from "../components/BeforeAfterSlider";
 import { CropOverlay } from "../components/CropOverlay";
 
@@ -204,6 +204,47 @@ export function ExportPage() {
             </div>
           </div>
         )}
+
+        {/* Marketplace Enhance */}
+        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-5 flex flex-col gap-4">
+          <h2 className="text-sm font-semibold text-zinc-200">Marketplace Ready</h2>
+          <p className="text-xs text-zinc-500 -mt-2">
+            Auto-center, add padding & drop shadow for a professional look
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {([
+              { key: "ebay", label: "eBay", sub: "1600×1600" },
+              { key: "facebook", label: "FB Market", sub: "1200×1200" },
+              { key: "amazon", label: "Amazon", sub: "2000×2000" },
+              { key: "square", label: "Instagram", sub: "1080×1080" },
+            ] as const).map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                disabled={processing || !activeImage}
+                onClick={async () => {
+                  if (!activeImage) return;
+                  setProcessing(true);
+                  setError(null);
+                  try {
+                    const res = await enhanceForMarketplace(activeImage.image_id, p.key);
+                    if (res.versions) {
+                      updateImageVersions(activeImage.image_id, res.versions);
+                    }
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Enhance failed.");
+                  } finally {
+                    setProcessing(false);
+                  }
+                }}
+                className="px-2 py-2.5 rounded-lg text-xs font-medium transition-colors text-left leading-tight bg-zinc-800 hover:bg-blue-600 hover:text-white text-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <span className="block">{p.label}</span>
+                <span className="text-zinc-500 group-hover:text-blue-200">{p.sub}</span>
+              </button>
+            ))}
+          </div>
+        </div>
 
         {/* Export settings */}
         <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-5 flex flex-col gap-5">
