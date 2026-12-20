@@ -1,9 +1,6 @@
 import { useAppStore } from "./stores/appStore";
 import { Layout } from "./components/Layout";
-
-function UploadPlaceholder() {
-  return <div className="text-zinc-400 text-center mt-20">Upload page (Task 6)</div>;
-}
+import { UploadPage } from "./pages/UploadPage";
 
 function RemoveBgPlaceholder() {
   return <div className="text-zinc-400 text-center mt-20">Remove BG page (Task 7)</div>;
@@ -17,7 +14,7 @@ function ExportPlaceholder() {
   return <div className="text-zinc-400 text-center mt-20">Export page (Task 9)</div>;
 }
 
-const PAGES = [UploadPlaceholder, RemoveBgPlaceholder, TouchUpPlaceholder, ExportPlaceholder];
+const PAGES = [UploadPage, RemoveBgPlaceholder, TouchUpPlaceholder, ExportPlaceholder];
 
 export default function App() {
   const { currentStep } = useAppStore();
