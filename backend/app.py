@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
-from backend.routers import images, background
+from backend.routers import images, background, inpaint
 
 app = FastAPI(title="Product Photo Studio")
 
@@ -16,6 +16,7 @@ app.add_middleware(
 
 app.include_router(images.router)
 app.include_router(background.router)
+app.include_router(inpaint.router)
 
 # Serve built frontend if it exists
 frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
