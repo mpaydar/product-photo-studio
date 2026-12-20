@@ -28,10 +28,18 @@ def get_model_manager() -> ModelManager:
     return _model_manager
 
 
+def _load_image_np(image_path: Path) -> np.ndarray:
+    """Load image as RGB numpy array, using OpenCV for progressive JPEG support."""
+    bgr = cv2.imread(str(image_path))
+    if bgr is not None and bgr.mean() > 0:
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    img = Image.open(image_path).convert("RGB")
+    return np.array(img)
+
+
 def inpaint_image(image_path: Path, mask_b64: str) -> bytes:
     # Load image as RGB numpy array
-    img = Image.open(image_path).convert("RGB")
-    img_np = np.array(img)
+    img_np = _load_image_np(image_path)
 
     # Decode mask from base64 PNG
     mask_data = base64.b64decode(mask_b64)
