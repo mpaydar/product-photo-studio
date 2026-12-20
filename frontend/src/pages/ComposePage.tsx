@@ -268,19 +268,35 @@ export function ComposePage() {
     };
   }, [displayScale]);
 
-  // ---- 3D Zoom on scroll (selected layer) ----
-  function handleCanvasWheel(e: React.WheelEvent) {
-    if (!selectedLayerId) return;
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -15 : 15; // scroll down = away, scroll up = toward
-    setLayers((prev) =>
-      prev.map((l) =>
-        l.id === selectedLayerId
-          ? { ...l, zDepth: Math.max(-200, Math.min(300, l.zDepth + delta)) }
-          : l,
-      ),
-    );
-  }
+  // ---- 3D Zoom on scroll/pinch (selected layer) ----
+  const canvasElRef = useRef<HTMLDivElement>(null);
+  const selectedLayerIdRef = useRef(selectedLayerId);
+  selectedLayerIdRef.current = selectedLayerId;
+
+  useEffect(() => {
+    const el = canvasElRef.current;
+    if (!el) return;
+
+    function onWheel(e: WheelEvent) {
+      const selId = selectedLayerIdRef.current;
+      if (!selId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Trackpad pinch sends ctrlKey + deltaY; regular scroll sends deltaY
+      const delta = e.deltaY > 0 ? -15 : 15;
+      setLayers((prev) =>
+        prev.map((l) =>
+          l.id === selId
+            ? { ...l, zDepth: Math.max(-200, Math.min(300, l.zDepth + delta)) }
+            : l,
+        ),
+      );
+    }
+
+    // Must use { passive: false } to allow preventDefault on wheel/trackpad
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   // ---- Compose ----
   async function handleCompose() {
@@ -364,13 +380,13 @@ export function ComposePage() {
         </div>
 
         {/* Canvas */}
-        <div className="flex-1 min-h-0 flex items-center justify-center">
+        <div className="flex-1 min-h-0 flex items-center justify-center bg-zinc-800/50 rounded-xl border border-zinc-700 p-4">
           <div
             style={{ width: scaledW, height: scaledH }}
-            className="relative border border-zinc-600 rounded shadow-lg select-none bg-white"
+            ref={canvasElRef}
+            className="relative border border-zinc-300 rounded-lg shadow-lg select-none bg-white"
             style={{ perspective: "1200px", overflow: "visible" }}
             onClick={() => setSelectedLayerId(null)}
-            onWheel={handleCanvasWheel}
           >
             {/* Layers */}
             {layers.map((layer) => {
