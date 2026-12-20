@@ -9,7 +9,7 @@ export function StepIndicator() {
       {STEP_LABELS.map((label, i) => {
         const isActive = currentStep === i;
         const isCompleted = currentStep > i;
-        const isClickable = i <= currentStep || (i === 1 && images.length > 0);
+        const isClickable = i <= currentStep || images.length > 0;
 
         return (
           <div key={label} className="flex items-center">
