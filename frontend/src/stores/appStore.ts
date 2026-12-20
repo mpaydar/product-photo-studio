@@ -26,7 +26,7 @@ export const useAppStore = create<AppState>((set) => ({
   images: [],
   activeImageId: null,
   currentStep: 0,
-  bgSettings: { model: "bria-rmbg", bgcolor: null },
+  bgSettings: { model: "birefnet-general", bgcolor: null },
   inpaintSettings: { brushSize: 30 },
   exportSettings: { format: "png", quality: 95, width: 1600, height: 1600 },
   processing: false,

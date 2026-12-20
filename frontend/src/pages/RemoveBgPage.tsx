@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAppStore } from "../stores/appStore";
 import { fetchBgModels, removeBg, removeBgBatch, getImageUrl } from "../lib/api";
-import { BeforeAfterSlider } from "../components/BeforeAfterSlider";
 import { BackgroundPicker } from "../components/BackgroundPicker";
 
 export function RemoveBgPage() {
@@ -19,6 +18,7 @@ export function RemoveBgPage() {
 
   const [models, setModels] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [showOriginal, setShowOriginal] = useState(false);
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
   const hasBgRemoved = activeImage?.versions.includes("nobg") ?? false;
@@ -109,26 +109,34 @@ export function RemoveBgPage() {
         )}
 
         {/* Main preview */}
-        <div className="flex-1 min-h-0 bg-zinc-900 border border-zinc-700 rounded-xl overflow-hidden">
+        <div className="relative flex-1 min-h-0 bg-zinc-900 border border-zinc-700 rounded-xl overflow-hidden">
           {activeImage ? (
-            hasBgRemoved ? (
-              <BeforeAfterSlider
-                beforeSrc={getImageUrl(activeImage.image_id)}
-                afterSrc={getImageUrl(activeImage.image_id, "nobg")}
+            <div className="w-full h-full flex items-center justify-center">
+              <img
+                src={
+                  hasBgRemoved && !showOriginal
+                    ? getImageUrl(activeImage.image_id, "nobg")
+                    : getImageUrl(activeImage.image_id)
+                }
+                alt={activeImage.filename}
+                className="max-w-full max-h-full object-contain"
               />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <img
-                  src={getImageUrl(activeImage.image_id)}
-                  alt={activeImage.filename}
-                  className="max-w-full max-h-full object-contain"
-                />
-              </div>
-            )
+            </div>
           ) : (
             <div className="w-full h-full flex items-center justify-center text-zinc-500 text-sm">
               No image selected
             </div>
+          )}
+          {hasBgRemoved && (
+            <button
+              type="button"
+              onMouseDown={() => setShowOriginal(true)}
+              onMouseUp={() => setShowOriginal(false)}
+              onMouseLeave={() => setShowOriginal(false)}
+              className="absolute top-3 right-3 bg-black/60 text-white text-xs px-3 py-1.5 rounded-lg select-none"
+            >
+              {showOriginal ? "Original" : "Hold to compare"}
+            </button>
           )}
         </div>
 

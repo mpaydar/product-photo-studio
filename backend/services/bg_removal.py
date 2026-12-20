@@ -10,8 +10,8 @@ from rembg import remove, new_session
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 AVAILABLE_MODELS = [
-    "bria-rmbg",
     "birefnet-general",
+    "bria-rmbg",
     "birefnet-portrait",
     "birefnet-general-lite",
     "u2net",
@@ -42,17 +42,42 @@ def _load_image(image_path: Path) -> Image.Image:
 
 def remove_background(
     image_path: Path,
-    model: str = "bria-rmbg",
+    model: str = "birefnet-general",
     bgcolor: Optional[Tuple[int, int, int, int]] = None,
 ) -> bytes:
     img = _load_image(image_path)
+    original_size = img.size
+
+    # Resize for model processing if too large
+    MAX_MODEL_SIZE = 2048
+    ratio = min(MAX_MODEL_SIZE / max(img.size), 1.0)
+    if ratio < 1.0:
+        processing_size = (int(img.width * ratio), int(img.height * ratio))
+        img_small = img.resize(processing_size, Image.LANCZOS)
+    else:
+        img_small = img
+
     session = get_session(model)
-    result = remove(
-        img,
-        session=session,
-        bgcolor=bgcolor,
-        post_process_mask=True,
-    )
+    # Get mask at processing resolution
+    mask = remove(img_small, session=session, only_mask=True, post_process_mask=True, decontaminate=True)
+
+    # Resize mask back to original size
+    if ratio < 1.0:
+        mask = mask.resize(original_size, Image.LANCZOS)
+
+    # Apply mask to original full-res image
+    img_rgba = img.convert("RGBA")
+    img_rgba.putalpha(mask)
+
+    # Apply bgcolor if specified
+    if bgcolor:
+        bg = Image.new("RGBA", img.size, bgcolor)
+        bg.paste(img_rgba, mask=img_rgba)
+        result = bg.convert("RGB")
+    else:
+        result = img_rgba
+
     buf = io.BytesIO()
-    result.save(buf, format="PNG")
+    fmt = "PNG"
+    result.save(buf, format=fmt)
     return buf.getvalue()
