@@ -43,11 +43,11 @@ export async function removeBgBatch(imageIds: string[], model: string, bgcolor: 
   return res.json();
 }
 
-export async function inpaint(imageId: string, maskBase64: string, version?: string) {
+export async function inpaint(imageId: string, maskBase64: string, version?: string, mode: string = "auto") {
   const res = await fetch(`${BASE}/api/inpaint`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: imageId, mask: maskBase64, version }),
+    body: JSON.stringify({ image_id: imageId, mask: maskBase64, version, mode }),
   });
   return res.json();
 }
