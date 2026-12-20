@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 interface InpaintCanvasProps {
   imageSrc: string;
   brushSize: number;
-  maskCanvasRef: React.RefObject<HTMLCanvasElement>;
+  maskCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   onExportMask?: () => void;
 }
 
@@ -53,8 +53,6 @@ export function InpaintCanvas({ imageSrc, brushSize, maskCanvasRef }: InpaintCan
     // Draw red overlay where mask is white
     const maskCtx = mask.getContext("2d");
     if (!maskCtx) return;
-    const maskData = maskCtx.getImageData(0, 0, mask.width, mask.height);
-
     // Create an overlay canvas matching display size
     const offscreen = document.createElement("canvas");
     offscreen.width = display.width;
