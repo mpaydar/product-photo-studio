@@ -92,6 +92,27 @@ export async function fetchBgModels(): Promise<{ models: string[]; default: stri
   return res.json();
 }
 
+export async function composeImages(
+  layers: { image_id: string; version?: string; x: number; y: number; width: number; height: number }[],
+  canvasWidth: number,
+  canvasHeight: number,
+  bgcolor?: number[],
+  targetImageId?: string,
+) {
+  const res = await fetch(`${BASE}/api/compose`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      layers,
+      canvas_width: canvasWidth,
+      canvas_height: canvasHeight,
+      bgcolor: bgcolor ?? [255, 255, 255],
+      target_image_id: targetImageId,
+    }),
+  });
+  return res.json();
+}
+
 export async function enhanceForMarketplace(
   imageId: string,
   platform?: string,

@@ -5,8 +5,8 @@ export interface ImageEntry {
   versions: string[];
 }
 
-export type Step = 0 | 1 | 2 | 3;
-export const STEP_LABELS = ["Upload", "Remove BG", "Touch Up", "Export"] as const;
+export type Step = 0 | 1 | 2 | 3 | 4;
+export const STEP_LABELS = ["Upload", "Remove BG", "Touch Up", "Compose", "Export"] as const;
 
 export interface BgSettings {
   model: string;
