@@ -1,16 +1,58 @@
 @import "tailwindcss";
 
+/*
+ * The whole look of the new app is set here. These are neutral placeholders until a style is chosen.
+ * Components only use these names, never colors of their own.
+ */
+@theme {
+  --color-paper: #f6f6f3;
+  --color-panel: #ffffff;
+  --color-ink: #1c1d1b;
+  --color-muted: #63655f;
+  --color-line: #dedfd9;
+  --color-accent: #0b6b4e;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #e2f0ea;
+  --color-warn: #9a3412;
+  --color-warn-soft: #fdeee4;
+  --radius-control: 0.75rem;
+  --radius-sheet: 1.25rem;
+}
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-100 font-sans m-0;
+  @apply bg-paper text-ink font-sans m-0;
 }
 
-/* In the base layer so border-colour utilities can override it */
+/* In the base layer so utilities can override these */
 @layer base {
   * {
+    @apply border-line;
+  }
+  /* The earlier five-step app, until batches replace it */
+  .classic {
+    @apply bg-zinc-950 text-zinc-100;
+    color-scheme: dark;
+  }
+  .classic * {
     @apply border-zinc-700;
   }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@utility checkerboard {
+  background: repeating-conic-gradient(#d9dad5 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px;
+}
+
+@utility safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@utility safe-top {
+  padding-top: env(safe-area-inset-top);
 }

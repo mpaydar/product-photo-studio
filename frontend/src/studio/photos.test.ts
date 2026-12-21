@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError } from "../lib/http";
+
+const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listImages: vi.fn(), deleteImage: vi.fn() }));
+vi.mock("../lib/api", () => api);
+
+const file = (name = "mug.jpg") => new File(["x"], name, { type: "image/jpeg" });
+const image = (id: string, nobg?: number) => ({ image_id: id, versions: [], version_revisions: nobg ? { nobg } : {} });
+const offline = () => new ApiError("Can't reach the server.", 0);
+
+let storage: Map<string, string>;
+/** A fresh copy, as after reloading the page. */
+async function openApp() {
+  vi.resetModules();
+  // Reloading modules would make a second ApiError class that the app doesn't recognize
+  vi.doMock("../lib/http", () => ({ ApiError }));
+  const module = await import("./photos");
+  const store = module.usePhotos;
+  return { store, module, photo: (i = 0) => store.getState().photos[i] };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  storage = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => storage.set(k, v),
+    removeItem: (k: string) => storage.delete(k),
+  });
+  Object.values(api).forEach((mock) => mock.mockReset());
+  let id = 0;
+  api.uploadFiles.mockImplementation(async () => ({ images: [image(`id${++id}`)] }));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("shows a photo at once, uploads it and removes its background", async () => {
+  api.removeBg.mockResolvedValue(image("id1", 1));
+  const { store, photo } = await openApp();
+  store.getState().add([file()]);
+  expect(photo()).toMatchObject({ name: "mug.jpg", status: "uploading" });
+  await vi.runAllTimersAsync();
+  expect(photo()).toMatchObject({ imageId: "id1", status: "ready", cutoutRevision: 1 });
+});
+
+it("removes one background at a time", async () => {
+  let running = 0;
+  let most = 0;
+  api.removeBg.mockImplementation(async (id: string) => {
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 1000));
+    running--;
+    return image(id, 1);
+  });
+  const { store } = await openApp();
+  store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
+  await vi.runAllTimersAsync();
+  expect(store.getState().photos.map((p) => p.status)).toEqual(["ready", "ready", "ready"]);
+  expect(most).toBe(1);
+});
+
+it("picks up the result when the phone dropped the request", async () => {
+  api.removeBg.mockRejectedValue(offline());
+  api.listImages.mockRejectedValueOnce(offline()).mockResolvedValueOnce([image("id1")]).mockResolvedValue([image("id1", 1)]);
+  const { store, photo } = await openApp();
+  store.getState().add([file()]);
+  await vi.runAllTimersAsync();
+  expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+  expect(api.removeBg).toHaveBeenCalledTimes(1);
+});
+
+it("says so when the server restarted, and uploads the photo again on Try again", async () => {
+  api.removeBg.mockRejectedValueOnce(offline()).mockResolvedValue(image("id2", 1));
+  api.listImages.mockResolvedValue([]);
+  const { store, module, photo } = await openApp();
+  const [key] = store.getState().add([file()]);
+  const { newEditState, edit } = await import("../editor/editState");
+  const edited = edit(newEditState(), { adjust: { brightness: 0.5, contrast: 0 } });
+  module.saveEdit(key, edited);
+  await vi.runAllTimersAsync();
+  expect(photo()).toMatchObject({ status: "failed", imageId: undefined });
+  expect(photo().error).toContain("server restarted");
+  store.getState().retry(key);
+  await vi.runAllTimersAsync();
+  expect(photo()).toMatchObject({ status: "ready", imageId: "id2" });
+  expect(module.loadEdit(key)).toEqual(edited);
+});
+
+it("stops waiting after half a minute when the server stays away", async () => {
+  api.removeBg.mockRejectedValue(offline());
+  api.listImages.mockRejectedValue(offline());
+  const { store, photo } = await openApp();
+  store.getState().add([file()]);
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(photo()).toMatchObject({ status: "failed", imageId: "id1" });
+  expect(photo().error).toContain("stopped responding");
+});
+
+it("waits for a removal that was running before a reload instead of starting another", async () => {
+  api.removeBg.mockReturnValue(new Promise(() => {}));
+  const first = await openApp();
+  first.store.getState().add([file()]);
+  await vi.advanceTimersByTimeAsync(5000);
+  api.removeBg.mockClear();
+  api.listImages.mockResolvedValueOnce([image("id1")]).mockResolvedValue([image("id1", 1)]);
+  const second = await openApp();
+  await second.store.getState().load();
+  await vi.runAllTimersAsync();
+  expect(second.photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+  expect(api.removeBg).not.toHaveBeenCalled();
+});
+
+it("tells you when saved photos are gone after a reload", async () => {
+  api.removeBg.mockResolvedValue(image("id1", 1));
+  const first = await openApp();
+  first.store.getState().add([file()]);
+  await vi.runAllTimersAsync();
+  api.listImages.mockResolvedValue([]);
+  const second = await openApp();
+  await second.store.getState().load();
+  expect(second.store.getState().photos).toEqual([]);
+  expect(second.store.getState().problem).toBe("The server no longer has 1 of your photos. Please add it again.");
+});
+
+it("explains an unusable file and drops it from the list", async () => {
+  api.uploadFiles.mockResolvedValue({ images: [], problem: "Couldn't add 1 of 1 files." });
+  const { store } = await openApp();
+  store.getState().add([file("a.heic")]);
+  await vi.runAllTimersAsync();
+  expect(store.getState()).toMatchObject({ photos: [], problem: "Couldn't add 1 of 1 files." });
+});

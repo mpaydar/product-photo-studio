@@ -1,0 +1,257 @@
+import { useRef, useState } from "react";
+import { DEFAULT_SHADOW, edit, editText, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
+import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
+import { uploadFiles } from "../lib/api";
+import type { BrushSettings } from "./Stage";
+import type { ToolName } from "./tools";
+import { Button, Chip, ColorPicker, Slider, Swatch, Switch } from "./ui";
+
+export interface PanelProps {
+  state: EditState;
+  photo: Size;
+  brush: BrushSettings;
+  onBrush: (brush: BrushSettings) => void;
+  /** Width divided by height in pixels. */
+  cropShape?: number;
+  onCropShape: (shape: number | undefined) => void;
+  selectedText?: string;
+  onSelectText: (id: string | undefined) => void;
+  /** Changes with the same group are undone together until onEnd. */
+  onEdit: (state: EditState, group?: string) => void;
+  onEnd: () => void;
+}
+
+const COLORS = [
+  ["White", "#ffffff"],
+  ["Light gray", "#f1f1ef"],
+  ["Black", "#111111"],
+  ["Sand", "#eadfce"],
+  ["Sky", "#cfe3f1"],
+  ["Mint", "#d3ebdd"],
+  ["Rose", "#f3d6d6"],
+  ["Yellow", "#fbe28b"],
+] as const;
+
+const GRADIENTS = [
+  ["Studio gray", "#ffffff", "#d5d7d8"],
+  ["Warm", "#fff4e3", "#f2b98f"],
+  ["Cool", "#eef7ff", "#8fb8de"],
+  ["Dusk", "#5b5f97", "#1f2041"],
+] as const;
+
+export function ToolPanel({ tool, ...props }: PanelProps & { tool: ToolName }) {
+  switch (tool) {
+    case "background":
+      return <BackgroundPanel {...props} />;
+    case "touchup":
+      return <TouchUpPanel {...props} />;
+    case "crop":
+      return <CropPanel {...props} />;
+    case "light":
+      return <LightPanel {...props} />;
+    case "text":
+      return <TextPanel {...props} />;
+    case "size":
+      return <SizePanel {...props} />;
+  }
+}
+
+function BackgroundPanel({ state, onEdit, onEnd }: PanelProps) {
+  const { background, source } = state;
+  const input = useRef<HTMLInputElement>(null);
+  const [upload, setUpload] = useState<{ busy: boolean; problem?: string }>({ busy: false });
+  // The upload can take a while; the edits made meanwhile must stay
+  const latest = useRef({ state, onEdit });
+  latest.current = { state, onEdit };
+
+  const pickImage = async (file: File | undefined) => {
+    if (!file) return;
+    setUpload({ busy: true });
+    try {
+      const { images, problem } = await uploadFiles([file]);
+      if (images[0]) latest.current.onEdit(edit(latest.current.state, { background: { kind: "image", imageId: images[0].image_id } }));
+      setUpload({ busy: false, problem });
+    } catch (err) {
+      setUpload({ busy: false, problem: err instanceof Error ? err.message : "The picture couldn't be added." });
+    }
+  };
+  const isColor = (color: string) => background.kind === "color" && background.color === color;
+  const custom = background.kind === "color" && !COLORS.some(([, c]) => c === background.color);
+
+  return (
+    <div className="space-y-3">
+      <Switch label="Remove background" checked={source.removeBackground} disabled={source.cutoutRevision === null} onChange={(on) => onEdit(edit(state, { source: { ...source, removeBackground: on } }))} />
+      {source.removeBackground && (
+        <>
+          <div className="flex gap-3 overflow-x-auto lg:flex-wrap p-1 -m-1">
+            <Swatch label="Transparent" active={background.kind === "transparent"} onClick={() => onEdit(edit(state, { background: { kind: "transparent" } }))} />
+            {COLORS.map(([label, color]) => (
+              <Swatch key={color} label={label} background={color} active={isColor(color)} onClick={() => onEdit(edit(state, { background: { kind: "color", color } }))} />
+            ))}
+            <ColorPicker label="Choose another color" value={background.kind === "color" ? background.color : "#ffffff"} active={custom} onChange={(color) => onEdit(edit(state, { background: { kind: "color", color } }), "background-color")} onEnd={onEnd} />
+            {GRADIENTS.map(([label, from, to]) => (
+              <Swatch key={label} label={label} background={`linear-gradient(180deg, ${from}, ${to})`} active={background.kind === "gradient" && background.from === from} onClick={() => onEdit(edit(state, { background: { kind: "gradient", from, to, angle: 180 } }))} />
+            ))}
+          </div>
+          <Button icon="photos" className="w-full" disabled={upload.busy} onClick={() => input.current?.click()}>
+            {upload.busy ? "Adding your picture…" : "Use your own picture"}
+          </Button>
+          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => {
+            void pickImage(e.target.files?.[0]);
+            e.target.value = "";
+          }} />
+          {upload.problem && <p role="alert" className="text-sm text-warn">{upload.problem}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TouchUpPanel({ state, brush, onBrush }: PanelProps) {
+  if (!state.source.removeBackground) {
+    return <p className="text-muted">Erasing works on a photo with its background removed.</p>;
+  }
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <Chip active={brush.mode === "erase"} onClick={() => onBrush({ ...brush, mode: "erase" })}>Erase</Chip>
+        <Chip active={brush.mode === "restore"} onClick={() => onBrush({ ...brush, mode: "restore" })}>Bring back</Chip>
+      </div>
+      <Slider label="Brush size" min={8} max={108} value={brush.size} format={(v) => `${Math.round(v)}`} onChange={(size) => onBrush({ ...brush, size })} />
+      <p className="text-sm text-muted">
+        {brush.mode === "erase" ? "Paint over what should go." : "Paint where part of your item is missing."} Zoom in for a finer brush.
+      </p>
+    </div>
+  );
+}
+
+function CropPanel({ state, photo, cropShape, onCropShape, onEdit }: PanelProps) {
+  const shapes: [string, number | undefined][] = [["Free", undefined], ["Square", 1], ["4:5", 4 / 5], ["4:3", 4 / 3], ["16:9", 16 / 9]];
+  const choose = (shape: number | undefined) => {
+    onCropShape(shape);
+    if (!shape) return;
+    const turned = turnedSize(photo, state.orient);
+    onEdit(edit(state, { crop: cropToRatio(state.crop, (shape * turned.height) / turned.width) }));
+  };
+  const change = (next: EditState) => {
+    onCropShape(undefined); // A turned box no longer has the chosen shape
+    onEdit(next);
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        {shapes.map(([label, shape]) => (
+          <Chip key={label} active={cropShape === shape} onClick={() => choose(shape)}>{label}</Chip>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        <Button icon="turn" className="px-2! text-sm!" onClick={() => change(turnRight(state))}>Turn</Button>
+        <Button icon="mirror" className="px-2! text-sm!" onClick={() => change(mirror(state))}>Mirror</Button>
+        <Button className="px-2! text-sm!" onClick={() => change(edit(state, { crop: { x: 0, y: 0, width: 1, height: 1 } }))}>Whole photo</Button>
+      </div>
+    </div>
+  );
+}
+
+function LightPanel({ state, onEdit, onEnd }: PanelProps) {
+  const { adjust, shadow } = state;
+  return (
+    <div className="space-y-2">
+      <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
+      <Slider label="Contrast" min={-1} max={1} value={adjust.contrast} onChange={(contrast) => onEdit(edit(state, { adjust: { ...adjust, contrast } }), "contrast")} onEnd={onEnd} />
+      <Switch label="Shadow" checked={shadow !== null} disabled={!state.source.removeBackground} onChange={(on) => onEdit(edit(state, { shadow: on ? DEFAULT_SHADOW : null }))} />
+      {shadow && state.source.removeBackground && (
+        <>
+          <Slider label="Shadow strength" min={0} max={1} value={shadow.opacity} onChange={(opacity) => onEdit(edit(state, { shadow: { ...shadow, opacity } }), "shadow-opacity")} onEnd={onEnd} />
+          <Slider label="Shadow softness" min={0} max={0.1} value={shadow.blur} format={(v) => String(Math.round(v * 1000))} onChange={(blur) => onEdit(edit(state, { shadow: { ...shadow, blur } }), "shadow-blur")} onEnd={onEnd} />
+          <Slider label="Shadow distance" min={0} max={0.1} value={shadow.offsetY} format={(v) => String(Math.round(v * 1000))} onChange={(offsetY) => onEdit(edit(state, { shadow: { ...shadow, offsetY } }), "shadow-offset")} onEnd={onEnd} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function TextPanel({ state, selectedText, onSelectText, onEdit, onEnd }: PanelProps) {
+  const text = state.texts.find((t) => t.id === selectedText);
+  const add = () => {
+    const added = newText("Your text");
+    onEdit(edit(state, { texts: [...state.texts, added] }));
+    onSelectText(added.id);
+  };
+  if (!text) {
+    return (
+      <div className="space-y-3">
+        <Button kind="primary" icon="plus" className="w-full" disabled={state.texts.length >= MAX_TEXTS} onClick={add}>Add text</Button>
+        {state.texts.length > 0 && (
+          <ul className="space-y-2">
+            {state.texts.map((t) => (
+              <li key={t.id}>
+                <Button className="w-full justify-start!" onClick={() => onSelectText(t.id)}><span className="truncate">{t.text || "Empty text"}</span></Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+  const change = (changes: Parameters<typeof editText>[2], group?: string) => onEdit(editText(state, text.id, changes), group);
+  return (
+    <div className="space-y-3">
+      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
+      <div className="flex gap-3 overflow-x-auto lg:flex-wrap p-1 -m-1">
+        {["#111111", "#ffffff", "#c81e1e", "#0b6b4e", "#1d4ed8"].map((color) => (
+          <Swatch key={color} label={`Text color ${color}`} background={color} active={text.color === color} onClick={() => change({ color })} />
+        ))}
+        <ColorPicker label="Choose another text color" value={text.color} active={!["#111111", "#ffffff", "#c81e1e", "#0b6b4e", "#1d4ed8"].includes(text.color)} onChange={(color) => change({ color }, "text-color")} onEnd={onEnd} />
+      </div>
+      <Slider label="Text size" min={0.02} max={0.3} value={text.size} format={(v) => String(Math.round(v * 1000))} onChange={(size) => change({ size }, "text-size")} onEnd={onEnd} />
+      <div className="flex flex-wrap gap-2">
+        {(["left", "center", "right"] as const).map((align) => (
+          <Chip key={align} active={text.align === align} className="capitalize" onClick={() => change({ align })}>{align}</Chip>
+        ))}
+        <Chip active={text.bold} onClick={() => change({ bold: !text.bold })}>Bold</Chip>
+        <Button icon="trash" className="text-sm!" onClick={() => {
+          onEdit(edit(state, { texts: state.texts.filter((t) => t.id !== text.id) }));
+          onSelectText(undefined);
+        }}>Delete</Button>
+      </div>
+    </div>
+  );
+}
+
+const SIZES: [string, string, EditState["output"]][] = [
+  ["Original", "Same shape as the photo", null],
+  ["eBay", "1600 × 1600", { width: 1600, height: 1600 }],
+  ["Facebook", "1200 × 1200", { width: 1200, height: 1200 }],
+  ["Amazon", "2000 × 2000", { width: 2000, height: 2000 }],
+  ["Instagram post", "1080 × 1350", { width: 1080, height: 1350 }],
+  ["Story", "1080 × 1920", { width: 1080, height: 1920 }],
+];
+
+function SizePanel({ state, onEdit, onEnd }: PanelProps) {
+  const cutout = state.source.removeBackground;
+  const choose = (output: EditState["output"]) =>
+    onEdit(edit(state, {
+      output,
+      // A new shape needs a new position: the product centered with a little space, or the whole photo
+      subject: cutout && output ? { mode: "fit", padding: 0.05 } : { mode: "manual", x: 0.5, y: 0.5, scale: 1 },
+    }));
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        {SIZES.map(([label, detail, output]) => (
+          <Chip key={label} className="text-left py-2" active={JSON.stringify(output) === JSON.stringify(state.output)} onClick={() => choose(output)}>
+            <span className="block">{label}</span>
+            <span className="block text-xs text-muted font-normal">{detail}</span>
+          </Chip>
+        ))}
+      </div>
+      {cutout && (
+        <>
+          <Slider label="Space around the item" min={0} max={0.4} value={state.subject.mode === "fit" ? state.subject.padding : 0.05} format={(v) => (state.subject.mode === "fit" ? `${Math.round(v * 100)}%` : "Moved by hand")} onChange={(padding) => onEdit(edit(state, { subject: { mode: "fit", padding } }), "padding")} onEnd={onEnd} />
+          <Button className="w-full" disabled={state.subject.mode === "fit"} onClick={() => onEdit(edit(state, { subject: { mode: "fit", padding: 0.05 } }))}>Center the item</Button>
+        </>
+      )}
+    </div>
+  );
+}
