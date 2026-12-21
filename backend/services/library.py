@@ -35,7 +35,7 @@ FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS photos (
     position INTEGER NOT NULL, taken_at TEXT, width INTEGER NOT NULL, height INTEGER NOT NULL,
     ext TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, last_number INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL,
+    revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL, started REAL,
     stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
@@ -101,6 +101,9 @@ ALTER TABLE photos ADD COLUMN item_id TEXT;
     2: """
 ALTER TABLE photos ADD COLUMN needs_review TEXT;
 ALTER TABLE photos ADD COLUMN doubt REAL;
+""",
+    3: """
+ALTER TABLE photos ADD COLUMN started REAL;
 """,
 }
 
@@ -509,30 +512,34 @@ class Library:
     def recover(self) -> None:
         """After a restart, put interrupted work back in the queue."""
         with self._tx() as db:
-            for photo in self._all("SELECT p.*, b.kind FROM photos p JOIN batches b ON b.id = p.batch_id"
+            for photo in self._all("SELECT p.*, b.kind, b.mode FROM photos p JOIN batches b ON b.id = p.batch_id"
                                    " WHERE p.state = 'working'"):
-                if photo["kind"] == "single":  # the request that would have used the result is gone
+                if photo["kind"] == "single" and photo["mode"] != "active":  # not queued: the request that would have used the result is gone
                     self._set_state(photo, "failed", "interrupted")
                 else:
                     self._retry_or_fail(photo, "processing_failed")
             db.execute("UPDATE exports SET status = 'waiting', done = 0 WHERE status = 'working'")
 
     def claim(self) -> Optional[Job]:
-        """Take the next photo, giving batches turns so a small one never waits for a big one."""
+        """Take the next photo: single ones first, then batches in turns, so a small one never waits for a big one."""
         with self._tx() as db:
             batch = self._one(
                 "SELECT * FROM batches b WHERE mode = 'active' AND EXISTS"
                 " (SELECT 1 FROM photos WHERE batch_id = b.id AND state = 'waiting')"
-                " ORDER BY last_claim, created LIMIT 1")
+                " ORDER BY kind = 'single' DESC, last_claim, created LIMIT 1")
             if batch is None:
                 return None
             photo = self._one("SELECT * FROM photos WHERE batch_id = ? AND state = 'waiting'"
                               " ORDER BY attempts, position LIMIT 1", batch["id"])
             assert photo is not None
             db.execute("UPDATE batches SET last_claim = ? WHERE id = ?", (time.time(), batch["id"]))
-            db.execute("UPDATE photos SET state = 'working', attempts = attempts + 1, revision = ? WHERE id = ?",
-                       (self._bump(batch["id"]), photo["id"]))
+            db.execute("UPDATE photos SET state = 'working', attempts = attempts + 1, started = ?, revision = ?"
+                       " WHERE id = ?", (time.time(), self._bump(batch["id"]), photo["id"]))
             return Job(photo["id"], batch["id"], batch["model"], self._path(batch["id"], self._file_name(photo, "original")))
+
+    def has_waiting(self) -> bool:
+        return self._one("SELECT 1 FROM photos p JOIN batches b ON b.id = p.batch_id"
+                         " WHERE p.state = 'waiting' AND b.mode = 'active' LIMIT 1") is not None
 
     def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
         file = _new_file_name(job.photo_id)
@@ -551,7 +558,10 @@ class Library:
                     " revision = ? WHERE id = ?",
                     (number, seconds, time.time(), self._bump(job.batch_id), job.photo_id))
                 self._set_review(db, job.photo_id, review)
+                dropped = self._superseded(job.photo_id, "nobg")
+                self._drop(db, dropped)
             saved = True
+            self._delete_revision_files(job.batch_id, dropped)
         finally:
             if not saved:
                 self._discard(job.batch_id, *files)
@@ -676,13 +686,13 @@ class Library:
                 " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?)", (batch_id, owner, kind, now, now))
             return self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
 
-    def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",)) -> sqlite3.Row:
+    def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",), used: bool = True) -> sqlite3.Row:
         row = self._one(
-            "SELECT p.*, b.kind, b.last_activity FROM photos p JOIN batches b ON b.id = p.batch_id"
+            "SELECT p.*, b.kind, b.mode, b.last_claim, b.last_activity FROM photos p JOIN batches b ON b.id = p.batch_id"
             " WHERE p.id = ? AND b.owner = ?", image_id, owner)
         if row is None or row["kind"] not in kinds:
             raise not_found("Image")
-        if row["last_activity"] < time.time() - 60:  # using an image keeps it
+        if used and row["last_activity"] < time.time() - 60:  # using an image keeps it
             with self._tx() as db:
                 db.execute("UPDATE batches SET last_activity = ? WHERE id = ?", (time.time(), row["batch_id"]))
         return row
@@ -727,11 +737,14 @@ class Library:
         except BaseException:
             self._discard(batch_id, *files)
             raise
-        for row in dropped + superseded:
+        self._delete_revision_files(batch_id, dropped + superseded)
+        return number
+
+    def _delete_revision_files(self, batch_id: str, rows: list[sqlite3.Row]) -> None:
+        for row in rows:
             path = self._path(batch_id, row["file"])
             for old in (path, preview_path(path), path.with_name(_thumb_name(path.name))):
                 old.unlink(missing_ok=True)
-        return number
 
     def _superseded(self, image_id: str, name: str) -> list[sqlite3.Row]:
         """Revisions to drop after saving a new one."""
@@ -780,13 +793,12 @@ class Library:
             raise ApiError(409, "batch_full", "This batch has reached its storage limit.")
         return rows
 
-    def image_info(self, owner: str, image_id: str) -> dict:
-        """The state of a photo in API responses, with versions oldest first."""
-        image = self._image(owner, image_id)
+    def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
+        """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
+        image = self._image(owner, image_id, used=used)
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? GROUP BY name ORDER BY n", image_id)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
-                "width": image["width"], "height": image["height"], "processing": image["state"] == "working",
-                "waiting_reason": "low_memory" if image_id in self.short_of_memory else None,
+                "width": image["width"], "height": image["height"], **self._progress(image),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image)}
 
@@ -794,14 +806,57 @@ class Library:
         """Record background removal, so a client that lost its connection can see how it went."""
         with self._tx():
             image = self._image(owner, image_id)
-            if active and image["state"] == "working":  # a client that lost its connection may ask again
+            if active and _in_progress(image):  # a client that lost its connection may ask again
                 raise ApiError(409, "already_processing", "This photo is already being processed.")
             self._set_state(image, "working" if active else "failed" if error else "done", error)
+
+    # A queued single photo is a batch in mode "active", which the batch worker picks up
+
+    def queue_cutout(self, owner: str, image_id: str, model: str) -> bool:
+        """Returns False if the photo already has a cutout and the last try did not fail."""
+        with self._tx() as db:
+            image = self._image(owner, image_id)
+            if _in_progress(image):
+                return True
+            if image["state"] == "done" and self._one(
+                    "SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", image_id):
+                return False
+            db.execute("UPDATE batches SET mode = 'active', model = ?, last_claim = ? WHERE id = ?",
+                       (model, time.time(), image["batch_id"]))
+            db.execute("UPDATE photos SET attempts = 0, started = NULL WHERE id = ?", (image_id,))
+            self._set_state(image, "waiting", None)
+            return True
+
+    def withdraw_cutout(self, owner: str, image_id: str) -> None:
+        """Take a waiting photo out of the queue. One that is being processed is finished."""
+        with self._tx() as db:
+            image = self._image(owner, image_id)
+            if image["state"] == "waiting":
+                db.execute("UPDATE batches SET mode = 'manual' WHERE id = ?", (image["batch_id"],))
+                self._bump(image["batch_id"])
+
+    def _progress(self, image: sqlite3.Row) -> dict:
+        running, queued = image["state"] == "working", _in_progress(image) and image["state"] == "waiting"
+        reason, ahead = None, 0
+        if queued:
+            reason = self.waiting_reason or "queue"
+            ahead = self._one(
+                "SELECT COUNT(*) n FROM photos p JOIN batches b ON b.id = p.batch_id WHERE p.state = 'working'"
+                " OR (p.state = 'waiting' AND b.kind = 'single' AND b.mode = 'active'"
+                " AND (b.last_claim, b.created) < (SELECT last_claim, created FROM batches WHERE id = ?))",
+                image["batch_id"])["n"]
+        elif image["id"] in self.short_of_memory:
+            reason = "low_memory"
+        return {"processing": running or queued, "waiting_reason": reason, "ahead": ahead,
+                "started_at": _iso(image["started"]) if running and image["started"] else None}
 
     def latest_version(self, owner: str, image_id: str, among: Optional[tuple[str, ...]] = None) -> Optional[str]:
         """Most recently saved version, optionally limited to some names. None means the original."""
         names = [v for v in self.image_info(owner, image_id)["versions"] if among is None or v in among]
         return names[-1] if names else None
+
+    def image_name(self, owner: str, image_id: str) -> str:
+        return self._image(owner, image_id)["name"]
 
     def list_images(self, owner: str) -> list[tuple[str, str]]:
         """Pairs of image id and file name, oldest first."""
@@ -929,8 +984,9 @@ class Library:
             with self._tx() as db:
                 db.execute("DELETE FROM exports WHERE id = ?", (row["id"],))
         for row in self._all(
-                "SELECT id FROM batches WHERE kind = 'single' AND last_activity < ? OR kind = 'background'"
-                " AND last_activity < ?", now - SINGLE_RETENTION, now - UNFINISHED_RETENTION):
+                "SELECT id FROM batches b WHERE kind = 'background' AND last_activity < ? OR kind = 'single'"
+                " AND last_activity < ? AND NOT EXISTS (SELECT 1 FROM photos WHERE batch_id = b.id"
+                " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active'))", now - UNFINISHED_RETENTION, now - SINGLE_RETENTION):
             self._delete_batch(row["id"])
         for row in self._all("SELECT id, owner, last_activity FROM batches WHERE kind = 'batch' AND last_activity < ?",
                              now - FINISHED_RETENTION):
@@ -982,6 +1038,10 @@ def amazon_warnings(photo_id: str, state: dict) -> list[dict]:
     if state.get("texts"):
         warnings.append({"photo_id": photo_id, "code": "text_not_allowed"})
     return warnings
+
+
+def _in_progress(image: sqlite3.Row) -> bool:
+    return image["state"] == "working" or (image["state"] == "waiting" and image["mode"] == "active")
 
 
 def _error_json(code: Optional[str]) -> Optional[dict]:

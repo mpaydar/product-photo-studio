@@ -1,15 +1,22 @@
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, Form, Response, UploadFile
+from pydantic import BaseModel
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
+from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
 from backend.services import worker
 from backend.services.batch_work import prepare_upload
+from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import Library
 
 router = APIRouter(prefix="/api", tags=["images"])
+
+
+class Cutout(BaseModel):
+    model: BgModel = DEFAULT_MODEL
 
 
 async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single") -> tuple[str, int, int]:
@@ -27,18 +34,22 @@ async def _store(library: Library, owner: str, file: UploadFile, kind: str = "si
     return await worker.images.run(work)
 
 
-def _entry(library: Library, owner: str, image_id: str, filename: Optional[str]) -> dict:
+def _entry(library: Library, owner: str, image_id: str, filename: Optional[str], used: bool = True) -> dict:
     return {
         "image_id": image_id,
         "filename": filename,
         "url": f"/api/images/{image_id}",
-        **library.image_info(owner, image_id),
+        **library.image_info(owner, image_id, used),
     }
 
 
 @router.post("/upload")
-async def upload_images(owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()]):
-    """Unusable files are listed in "errors". The request fails only if no file is usable."""
+async def upload_images(owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()],
+                        remove_bg: Annotated[bool, Form()] = False):
+    """Unusable files are listed in "errors". The request fails only if no file is usable.
+
+    remove_bg also queues each photo for background removal, as POST .../cutout does.
+    """
     results: list[dict] = []
     errors: list[dict] = []
     failure = None
@@ -49,6 +60,8 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
             failure = failure or exc
             errors.append({"filename": f.filename, "code": exc.code, "message": exc.detail})
             continue
+        if remove_bg:
+            library.queue_cutout(owner, image_id, DEFAULT_MODEL)
         results.append(_entry(library, owner, image_id, f.filename))
     if failure and not results:
         raise failure
@@ -70,6 +83,25 @@ async def get_image(image_id: str, owner: Owner, library: Lib, version: Optional
     # A numbered revision never changes. A version keeps its URL when it is edited.
     cache = "private, no-cache" if version and revision is None else "private, max-age=3600"
     return await send_image(path, size == "preview", cache)
+
+
+@router.get("/images/{image_id}/status")
+async def get_status(image_id: str, owner: Owner, library: Lib):
+    return _entry(library, owner, image_id, library.image_name(owner, image_id))
+
+
+@router.post("/images/{image_id}/cutout")
+async def queue_cutout(image_id: str, owner: Owner, library: Lib, response: Response, req: Optional[Cutout] = None):
+    """Remove the background without waiting for it: 202 while queued or running, 200 if it was done before."""
+    queued = library.queue_cutout(owner, image_id, (req or Cutout()).model)
+    response.status_code = 202 if queued else 200
+    return await get_status(image_id, owner, library)
+
+
+@router.delete("/images/{image_id}/cutout")
+async def withdraw_cutout(image_id: str, owner: Owner, library: Lib):
+    library.withdraw_cutout(owner, image_id)
+    return await get_status(image_id, owner, library)
 
 
 @router.get("/images/{image_id}/edit")
@@ -96,4 +128,4 @@ async def delete_image(image_id: str, owner: Owner, library: Lib):
 
 @router.get("/images")
 async def list_images(owner: Owner, library: Lib):
-    return {"images": [_entry(library, owner, image_id, name) for image_id, name in library.list_images(owner)]}
+    return {"images": [_entry(library, owner, image_id, name, used=False) for image_id, name in library.list_images(owner)]}

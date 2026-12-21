@@ -14,6 +14,8 @@ from backend.services import batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
 from backend.services.library import get_library
 
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("backend").setLevel(logging.INFO)  # other libraries only report problems
 logger = logging.getLogger(__name__)
 
 CLEANUP_INTERVAL = 600  # seconds

@@ -59,12 +59,21 @@ class ModelProcess:
         process = self._process
         return process.pid if process and process.poll() is None else None
 
-    def has_memory(self) -> bool:
+    def _memory(self) -> Optional[tuple[int, int]]:
+        """MB available, and MB the model process already holds. None if unknown (not Linux)."""
         available = _read_mb("/proc/meminfo", "MemAvailable")
-        if available is None:  # not Linux
-            return True
-        held = _read_mb(f"/proc/{self.pid}/status", "VmRSS") if self.pid else None
-        return available + (held or 0) >= MIN_MEMORY_MB
+        if available is None:
+            return None
+        return available, (_read_mb(f"/proc/{self.pid}/status", "VmRSS") if self.pid else None) or 0
+
+    def has_memory(self) -> bool:
+        memory = self._memory()
+        return memory is None or sum(memory) >= MIN_MEMORY_MB
+
+    def log_memory(self, event: str) -> None:
+        available, held = self._memory() or (-1, -1)
+        logger.info("%s: %d MB available, %d MB held by the model process, %d MB needed",
+                    event, available, held, MIN_MEMORY_MB)
 
     def wait_for_memory(self) -> None:
         """Give other programs a moment to finish. Ends early at shutdown."""
@@ -78,11 +87,13 @@ class ModelProcess:
             if self._idle:
                 self._idle.cancel()
             if not self.has_memory():
+                self.log_memory("Model run refused")
                 self._schedule_stop()
                 raise LowMemory
             if self.pid is None:
                 self._discard()
                 self._process = subprocess.Popen(self._command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.log_memory("Model run started")
             process = self._process
             assert process and process.stdin and process.stdout
             timed_out = threading.Event()

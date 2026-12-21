@@ -90,7 +90,10 @@ def _taken_at(data: bytes) -> Optional[str]:
 def process_next_photo(library: Library) -> bool:
     """Process one waiting photo. Returns False if there was nothing to do, or not enough memory."""
     if not fake_models.enabled() and not model_process.models.has_memory():
-        library.waiting_reason = "low_memory"
+        waiting = library.has_waiting()
+        if waiting and library.waiting_reason is None:  # once, not at every check
+            model_process.models.log_memory("Photos wait for memory")
+        library.waiting_reason = "low_memory" if waiting else None
         return False
     library.waiting_reason = None
     job = library.claim()
