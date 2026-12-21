@@ -122,11 +122,37 @@ async function collageFileMatches(): Promise<string[]> {
   return probe(canvas, c.probes);
 }
 
+/** One collage to look at, so that a wrong-looking result is seen, not only measured. */
+function showSampleCollage() {
+  const product = paint({ width: 400, height: 300, rects: [[60, 40, 280, 180, [70, 80, 95, 255]], [80, 60, 240, 140, [120, 170, 230, 255]], [170, 220, 60, 50, [70, 80, 95, 255]], [110, 268, 180, 12, [70, 80, 95, 255]]] });
+  const screen = paint({ width: 300, height: 200, rects: [[0, 0, 300, 200, [236, 238, 242, 255]], [0, 0, 300, 24, [200, 204, 212, 255]], [20, 50, 160, 10, [40, 40, 50, 255]], [20, 80, 220, 10, [40, 40, 50, 255]], [20, 110, 120, 10, [40, 40, 50, 255]], [20, 140, 200, 10, [40, 40, 50, 255]]] });
+  const picture = readPictureState({
+    version: 1, kind: "layout", output: { width: 900, height: 1200 }, background: { kind: "color", color: "#f4f6f8" },
+    shadow: { opacity: 0.35, blur: 0.02, offsetX: 0, offsetY: 0.015 }, labels: { style: "highlight" },
+    layers: [
+      { id: "front", photo: { imageId: "front" }, kind: "photo", frame: { x: 0.04, y: 0.03, width: 0.92, height: 0.5 }, clip: true,
+        edit: { version: 1, source: { removeBackground: true, cutoutRevision: 1 }, subject: { mode: "fit", padding: 0.06 } },
+        label: { text: "Works", lines: ["Works"], corner: "bottom-left", box: { x: 0.07, y: 0.45, width: 0.2, height: 0.05 }, size: 0.03 } },
+      { id: "about", photo: { imageId: "about" }, kind: "screenshot", frame: { x: 0.04, y: 0.55, width: 0.92, height: 0.42 }, clip: true,
+        edit: { version: 2, subject: { mode: "fit", padding: 0.02 }, covers: [{ x: 0.06, y: 0.68, width: 0.42, height: 0.08, color: "#14161a" }] },
+        label: { text: "Name covered", lines: ["Name covered"], corner: "top-right", box: { x: 0.6, y: 0.58, width: 0.33, height: 0.05 }, size: 0.03 } },
+    ],
+    texts: [],
+  });
+  const canvas = document.createElement("canvas");
+  new CollageRenderer().render(canvas, picture, { layers: { front: { photo: product }, about: { photo: screen } } }, { maxSide: 450 });
+  const figure = document.createElement("figure");
+  figure.innerHTML = "<figcaption>Sample collage to look at: an upright Layout with a cut-out product and its shadow, a screenshot with one line covered, and two red labels inside the picture.</figcaption>";
+  figure.prepend(canvas);
+  document.body.append(figure);
+}
+
 async function run() {
   await loadFonts();
   const results: [string, string[]][] = renderCases.cases.map((c) => [c.name, check(c)]);
   for (const c of pictureCases.cases) results.push([`collage: ${c.name}`, checkCollage(c)]);
   results.push(["collage: the saved file has the covers", await collageFileMatches()]);
+  showSampleCollage();
   results.push(["preview matches the exported file", await previewMatchesExport()]);
   const failed = results.filter(([, problems]) => problems.length > 0).length;
   document.querySelector("#results")!.textContent = [

@@ -42,7 +42,22 @@ describe("saving and loading", () => {
   });
 
   it("refuses a state from a newer version instead of losing edits", () => {
-    expect(() => readEditState({ ...full, version: 2 })).toThrow("newer version");
+    expect(() => readEditState({ ...full, version: 3 })).toThrow("newer version");
+  });
+
+  it("keeps covers as version 2, and version 1 without them, so older servers never get an unknown field", () => {
+    expect(readEditState({ version: 1 })).not.toHaveProperty("covers");
+    const covered = readEditState({ version: 1, covers: [{ x: 0.9, y: 0.1, width: 0.5, height: 0.2, color: "#ffffff" }] });
+    expect(covered.version).toBe(2);
+    // Cut at the photo's edge
+    expect(covered.covers).toEqual([{ x: 0.9, y: 0.1, width: 0.1, height: 0.2, color: "#ffffff" }]);
+    // Once version 2, always version 2, so the server can refuse a save that would lose covers
+    expect(readEditState({ ...covered, covers: [] })).toMatchObject({ version: 2, covers: [] });
+  });
+
+  it("drops empty covers and unknown inks", () => {
+    const state = readEditState({ version: 2, covers: [{ x: 0.1, y: 0.1, width: 0, height: 0.2 }, { x: 0, y: 0, width: 0.1, height: 0.1, color: "red" }] });
+    expect(state.covers).toEqual([{ x: 0, y: 0, width: 0.1, height: 0.1, color: "#14161a" }]);
   });
 });
 
