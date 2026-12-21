@@ -31,8 +31,9 @@ class Apply(BaseModel):
 
 
 @router.post("/images/{image_id}/select/prepare", status_code=202)
-async def prepare(image_id: str, owner: Owner, taps: Store):
-    return taps.prepare(owner, image_id)
+async def prepare(image_id: str, owner: Owner, taps: Store, ahead: bool = False):
+    """ahead=true when the editor opens: prepared once the cutout is done and nothing else waits."""
+    return taps.prepare(owner, image_id, ahead=ahead)
 
 
 @router.get("/images/{image_id}/select")
@@ -53,8 +54,8 @@ async def apply(image_id: str, req: Apply, owner: Owner, taps: Store):
 
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select/prepare", status_code=202)
-async def prepare_in_batch(batch_id: str, photo_id: str, owner: Owner, taps: Store):
-    return taps.prepare(owner, photo_id, batch_id)
+async def prepare_in_batch(batch_id: str, photo_id: str, owner: Owner, taps: Store, ahead: bool = False):
+    return taps.prepare(owner, photo_id, batch_id, ahead=ahead)
 
 
 @router.get("/batches/{batch_id}/photos/{photo_id}/select")

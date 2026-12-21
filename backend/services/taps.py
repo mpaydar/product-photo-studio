@@ -7,6 +7,7 @@ Rules for which area to suggest come from the accuracy work (docs/tap-to-choose-
 import base64
 import io
 import logging
+import os
 import secrets
 import threading
 import time
@@ -21,7 +22,7 @@ import numpy as np
 from PIL import Image
 
 from backend.errors import ApiError
-from backend.services import fake_models, model_process
+from backend.services import fake_models, model_process, tap_edges
 from backend.services.edit_state import Stroke
 from backend.services.image_io import load_image
 from backend.services.library import Library
@@ -41,6 +42,7 @@ MAX_TAKEN = 0.10  # removing never takes more than this share of the kept item
 COVER_CONTACT = 0.01  # the covered note: share of the item's outline the area touches...
 COVER_INSIDE = 0.05  # ...and share of the area inside the item's outer shape
 NEAR_DUPLICATE = 0.95
+EDGES = os.environ.get("STUDIO_TAP_EDGES", "1") != "0"  # the accuracy work's combine step; 0 for plain edges
 SPECK = 0.001  # islands and holes smaller than this share of the photo are the model's noise
 
 
@@ -148,6 +150,7 @@ class Taps:
         self._prepared: OrderedDict[str, Preparation] = OrderedDict()
         self._selections: OrderedDict[str, Selection] = OrderedDict()
         self._preparing = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tap-prepare")
+        self._ahead: Optional[tuple[str, str, Optional[str]]] = None  # the photo open in the editor
 
     # --- preparing
 
@@ -155,9 +158,13 @@ class Taps:
         photo = self.lib._editable(owner, photo_id, batch_id)
         return self.lib._path(photo["batch_id"], self.lib._file_name(photo, "original"))
 
-    def prepare(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+    def prepare(self, owner: str, photo_id: str, batch_id: Optional[str] = None, ahead: bool = False) -> dict:
+        """ahead: the photo is open in the editor, so prepare it once the computer has nothing else to do."""
         original = self._original(owner, photo_id, batch_id)
         with self._lock:
+            if ahead and photo_id not in self._prepared:
+                self._ahead = (owner, photo_id, batch_id)  # only one: the photo open now
+                return {"status": "waiting", "error": None, "checks": None}
             prep = self._prepared.get(photo_id)
             if prep is None or prep.status == "failed":
                 prep = self._prepared[photo_id] = Preparation()
@@ -170,7 +177,28 @@ class Taps:
     def status(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
         self._original(owner, photo_id, batch_id)  # the owner check
         prep = self._prepared.get(photo_id)
-        return self._status(prep) if prep else {"status": "not_prepared", "error": None, "checks": None}
+        if prep:
+            return self._status(prep)
+        waiting = self._ahead is not None and self._ahead[1] == photo_id
+        return {"status": "waiting" if waiting else "not_prepared", "error": None, "checks": None}
+
+    def prepare_ahead(self) -> bool:
+        """Called when no photo waits for a cutout. Starts the photo open in the editor once its cutout is
+        done and memory allows. Never several: each costs about 1.5 GB and 15 s."""
+        ahead = self._ahead
+        if ahead is None or model_process.models.busy or self.lib.has_waiting():
+            return False
+        owner, photo_id, batch_id = ahead
+        if not self.lib._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", photo_id):
+            return False  # its cutout isn't done yet
+        if not fake_models.enabled() and not model_process.models.has_memory("tap"):
+            return False
+        self._ahead = None
+        try:
+            self.prepare(owner, photo_id, batch_id)
+        except ApiError:  # deleted in the meantime
+            return False
+        return True
 
     @staticmethod
     def _status(prep: Preparation) -> dict:
@@ -304,11 +332,20 @@ class Taps:
         if selection.action == "remove":  # a little wider, so no rim of it stays
             reach = max(2, round(0.002 * min(w, h)))
             mask = cv2.dilate(mask, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))
-        soft = cv2.GaussianBlur(mask.astype(np.float32) * 255, (3, 3), 0)
+        if EDGES:  # the cutout's own edge where it has one, else the coarse outline snapped to the photo
+            def gray_of(box: tuple[int, int, int, int]) -> np.ndarray:
+                return np.asarray(source.crop(box).convert("L"), np.float32) / 255
+
+            cut = None if selection.action == "remove" else pixels[..., 3]
+            soft = tap_edges.area_alpha(mask > 0, cut, gray_of, tap_edges.slack_for((w, h))).astype(np.float32)
+        else:
+            soft = cv2.GaussianBlur(mask.astype(np.float32) * 255, (3, 3), 0)
         if selection.action == "keep":
             new_alpha = np.maximum(alpha, soft)
         elif selection.action == "remove":
             new_alpha = alpha * (1 - soft / 255)
+        elif EDGES:
+            new_alpha = soft
         else:  # only: the area alone, keeping the cutout's own fine edges where they overlap
             band = max(2, round(0.004 * min(w, h)))  # only along the area's own edge
             edge = mask - cv2.erode(mask, np.ones((2 * band + 1, 2 * band + 1), np.uint8))

@@ -223,3 +223,21 @@ def test_specks_go_but_a_small_tapped_thing_stays():
     mask[180:183, 20:23] = True  # a small thing someone tapped
     tidied = tidy(mask, [(21, 181)])
     assert tidied[50, 50] and not tidied[151, 151] and tidied[181, 21]
+
+
+def test_prepare_ahead_only_the_open_photo_once_nothing_waits(client, upload, library, monkeypatch):
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    first, second, other = (upload(png(product_photo())) for _ in range(3))
+    url = f"/api/images/{second}"
+    assert client.post(f"/api/images/{first}/select/prepare?ahead=true").json()["status"] == "waiting"
+    assert client.post(f"{url}/select/prepare?ahead=true").json()["status"] == "waiting"  # replaces the first
+    assert client.get(f"/api/images/{first}/select").json()["status"] == "not_prepared"
+    for image in (second, other):
+        client.post(f"/api/images/{image}/cutout")
+    assert batch_work.process_next_photo(library)  # a cutout
+    assert client.get(f"{url}/select").json()["status"] == "waiting", "never while another cutout waits"
+    assert batch_work.process_next_photo(library)
+    assert batch_work.process_next_photo(library) is False  # nothing waits: now it starts
+    taps_module.get_taps()._prepared[second].done.wait(5)
+    assert client.get(f"{url}/select").json()["status"] == "ready"
+    assert first not in taps_module.get_taps()._prepared and other not in taps_module.get_taps()._prepared

@@ -103,6 +103,9 @@ def process_next_photo(library: Library) -> bool:
         return False
     job = library.claim()
     if job is None:
+        from backend.services.taps import get_taps
+
+        get_taps().prepare_ahead()  # the photo open in the editor, now that nothing waits
         return False
     started = time.monotonic()
     try:

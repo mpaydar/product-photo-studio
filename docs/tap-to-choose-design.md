@@ -109,9 +109,15 @@ naming model first.
   most a few tenths of a second, or 16 s for preparing.
 - **During a batch the gate is almost always taken.** The batch worker should let a waiting tap go
   first between two photos, or taps would never get a turn until the batch ends.
-- **Decided: prepare single photos ahead.** Right after its cutout, a single photo is prepared for
-  taps if nothing is waiting and memory allows. It stops as soon as a new photo arrives, by ending
-  the small process. Never for batches. A setting, because it costs about 12 s per photo.
+- **Prepare ahead (built):** `POST .../select/prepare?ahead=true` when the editor opens. Only that photo,
+  and only one at a time: a newer one replaces it. It starts once the photo's cutout is done, no other
+  photo waits for a cutout, and memory allows. Never for every photo in a library or batch, as each costs
+  about 1.5 GB and 15 s. Until then its status is `waiting`. A cutout arriving meanwhile waits for it, up to
+  about 17 s.
+- **Edges (built, from the accuracy work's combine step):** near the tapped area's outline, the cutout's
+  own edge is used where it has one; elsewhere the coarse outline is snapped to the photo's edges with a
+  guided filter. Only in a box around the area. `STUDIO_TAP_EDGES=0` turns it off. The second, finer pass
+  on a crop (about 13 s more per selection) is not built.
 - **Speed.** `select` returns only small masks, so it should fit the 1 to 2 s the design needs if the
   model does. `apply` reads and writes the full cutout, about 2 to 3 s at 20 MP here. The app can
   show the change from the mask meanwhile. Over 4 s per tap, the UX design prefers drawing a loop.
