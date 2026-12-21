@@ -5,7 +5,7 @@ Each layer is an ordinary saved edit drawn into a frame. Anything this server do
 import json
 from typing import Annotated, Any, Literal, Optional, Union
 
-from annotated_types import Ge, Le, Len
+from annotated_types import Ge, Gt, Le, Len
 from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from backend.errors import ApiError
@@ -51,6 +51,7 @@ class Layer(_Part):
     edit: EditState = EditState()
     copiedFrom: Annotated[int, Ge(0)] = 0
     label: Optional[Label] = None
+    rotate: Annotated[Number, Gt(-180), Le(180)] = 0  # degrees clockwise about the frame's centre; groups only
 
     @model_validator(mode="after")
     def _checks(self) -> "Layer":
@@ -93,6 +94,8 @@ class PictureState(_Part):
         ids = [layer.id for layer in self.layers]
         if len(set(ids)) != len(ids):
             raise ValueError("layer ids must be unique")
+        if self.kind == "layout" and any(layer.rotate for layer in self.layers):
+            raise ValueError("only a group's items can be turned")
         if self.design is not None and len(json.dumps(self.design)) > 4096:
             raise ValueError("design is at most 4 KB")
         return self

@@ -11,7 +11,9 @@ from backend.services.render import Sources, render_picture
 from .test_render import paint
 
 SHARED = Path(__file__).parents[2] / "frontend" / "src" / "collage"
-CASES = json.loads((SHARED / "pictureCases.json").read_text())["cases"]
+SHARED_FILE = json.loads((SHARED / "pictureCases.json").read_text())
+CASES = SHARED_FILE["cases"]
+REFUSED = SHARED_FILE.get("refused", [])
 
 
 def draw(case, tmp_path):
@@ -77,3 +79,10 @@ def test_emoji_in_a_label_is_refused(tmp_path):
     with pytest.raises(ApiError) as exc:
         draw(case, tmp_path)
     assert exc.value.code == "unsupported_text"
+
+
+@pytest.mark.parametrize("case", REFUSED, ids=[c["name"] for c in REFUSED])
+def test_shared_refusals(case):
+    with pytest.raises(ApiError) as caught:
+        read_picture_state(case["picture"])
+    assert caught.value.code == case["code"]
