@@ -12,7 +12,9 @@ export function ImageSidebar() {
   async function handleUpload(files: File[]) {
     setError(null);
     try {
-      addImages(await uploadFiles(files));
+      const { images: uploaded, problem } = await uploadFiles(files);
+      addImages(uploaded);
+      if (problem) setError(problem);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     }

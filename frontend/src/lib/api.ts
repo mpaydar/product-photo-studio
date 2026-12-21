@@ -3,12 +3,44 @@ import type { ImageEntry } from "./types";
 
 const BASE = "";
 
-export async function uploadFiles(files: FileList | File[]): Promise<ImageEntry[]> {
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+function uploadProblem(file: File): string | undefined {
+  if (/hei[cf]$/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) {
+    // iPhones can send a converted photo that keeps its old name, so a JPEG type wins
+    if (file.type !== "image/jpeg") return "HEIC photo. Export it as JPG, then add it again.";
+  } else if (file.type && !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    return "Not a JPG, PNG or WebP photo.";
+  }
+  return file.size > MAX_FILE_BYTES ? "Larger than 25 MB." : undefined;
+}
+
+export interface UploadResult {
+  images: ImageEntry[];
+  /** Says which files couldn't be added, and why. */
+  problem?: string;
+}
+
+/** Uploads what it can. Unusable files don't stop the others. */
+export async function uploadFiles(files: File[]): Promise<UploadResult> {
+  const refused: { filename: string; message: string }[] = [];
   const form = new FormData();
-  for (const f of files) form.append("files", f);
-  const res = await request(`${BASE}/api/upload`, { method: "POST", body: form });
-  const data = await res.json();
-  return data.images;
+  for (const file of files) {
+    const message = uploadProblem(file);
+    if (message) refused.push({ filename: file.name, message });
+    else form.append("files", file);
+  }
+  let images: ImageEntry[] = [];
+  if (refused.length < files.length) {
+    const res = await request(`${BASE}/api/upload`, { method: "POST", body: form });
+    const data = await res.json();
+    images = data.images;
+    refused.push(...(data.errors ?? []));
+  }
+  if (refused.length === 0) return { images };
+  const shown = refused.slice(0, 3).map((r) => `${r.filename}: ${r.message}`);
+  if (refused.length > 3) shown.push(`And ${refused.length - 3} more.`);
+  return { images, problem: `Couldn't add ${refused.length} of ${files.length} files. ${shown.join(" ")}` };
 }
 
 export async function listImages(): Promise<ImageEntry[]> {

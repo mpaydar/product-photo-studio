@@ -105,7 +105,8 @@ export function ComposePage() {
     setError(null);
     setProcessing(true);
     try {
-      const uploaded = await uploadFiles(Array.from(files));
+      const { images: uploaded, problem } = await uploadFiles(Array.from(files));
+      if (problem) setError(problem);
       addImages(uploaded);
       // Add each uploaded image as a layer (using original — no bg removal needed for overlays like screenshots)
       const loaded = await Promise.allSettled(
