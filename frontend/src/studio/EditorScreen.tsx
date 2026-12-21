@@ -64,7 +64,8 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
     if (!cutout || !cutoutRevision || touching) return;
     // Not an edit of its own, so undo never brings the background back by surprise
     setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision === cutoutRevision ? s : withCutout(s, cutoutRevision))));
-  }, [cutout, cutoutRevision, touching]);
+    // Also after edits from another device were opened, which may not know this cutout
+  }, [cutout, cutoutRevision, touching, state.source.cutoutRevision]);
 
   const backdropId = state.background.kind === "image" ? state.background.imageId : undefined;
   useEffect(() => {
@@ -260,6 +261,7 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
     text = elapsed < 10_000 ? announce : `${announce} ${clock(elapsed)}`;
     if (photo.note) hint = photo.note;
     else if (elapsed >= 180_000) hint = "Taking longer than usual. You can leave this photo and come back.";
+    else if (photo.safe && elapsed >= 10_000 && window.matchMedia("(pointer: coarse)").matches) hint = "You can lock your phone. We'll keep going.";
     else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
   } else if (recent && finished.key === key) text = "Done. Check the edges.";
 

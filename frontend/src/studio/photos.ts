@@ -3,6 +3,7 @@ import { deleteImage, listImages, removeBg, uploadFiles } from "../lib/api";
 import { ApiError } from "../lib/http";
 import { forgetEdit, restartEdit } from "./edits";
 import type { ServerPhoto } from "./server";
+import { onWake, pause, waitUntil } from "./wake";
 
 export interface StudioPhoto {
   /** Stays the same from the moment the photo is picked, before the server has given it an id. */
@@ -24,6 +25,8 @@ export interface StudioPhoto {
   height?: number;
   /** Why it is taking longer, such as a lost connection. */
   note?: string;
+  /** The server confirmed that it is working, so this page isn't needed until it is done. */
+  safe?: boolean;
   /** The person chose to keep the background, so a cutout that still arrives is only held. */
   stopped?: boolean;
   heldCutout?: number;
@@ -40,6 +43,7 @@ const REMOVAL_LIMIT_MS = 5 * 60_000;
 const WORKING_LIMIT_MS = 15 * 60_000;
 const BUSY_RETRY_MS = 60_000;
 const POLL_MS = 3000;
+const WATCH_MS = 5000;
 /** Failed checks in a row before saying that the server has stopped. */
 const MAX_FAILED_POLLS = 10;
 const MAX_ATTEMPTS = 3;
@@ -60,13 +64,12 @@ function read(key: string): unknown {
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
 
 /** The server lost the photo, for example because it restarted. */
 class PhotoGoneError extends Error {}
 
-type OnNote = (note: string | undefined) => void;
+type OnNote = (note: string | undefined, safe?: boolean) => void;
 
 /**
  * Phones drop requests when the screen locks, but the server carries on. This waits for its result.
@@ -75,7 +78,8 @@ type OnNote = (note: string | undefined) => void;
 async function waitForCutout(imageId: string, until: number, onNote: OnNote): Promise<number | undefined> {
   let failedPolls = 0;
   let working = false;
-  while (Date.now() < (working ? until + WORKING_LIMIT_MS - REMOVAL_LIMIT_MS : until)) {
+  // Checks at least once: a phone may have slept past the limit while the server finished
+  do {
     let images: ServerPhoto[] | undefined;
     try {
       images = await listImages();
@@ -91,37 +95,77 @@ async function waitForCutout(imageId: string, until: number, onNote: OnNote): Pr
       if (!image) throw new PhotoGoneError();
       if (image.version_revisions?.nobg) return image.version_revisions.nobg;
       working = image.processing === true;
-      onNote(image.waiting_reason === "low_memory" ? "Waiting for free memory on the computer." : undefined);
+      onNote(memoryNote(image), isSafe(image));
       if (image.processing === false) {
         const { error } = image;
         if (error?.code === "low_memory" || error?.code === "overloaded") {
           if (Date.now() + BUSY_RETRY_MS >= until) throw new Error(error.message);
           onNote(error.message);
-          await sleep(BUSY_RETRY_MS);
+          await waitUntil(Date.now() + BUSY_RETRY_MS);
         } else if (error && error.code !== "interrupted") {
           throw new Error(error.message);
         }
         return undefined;
       }
     }
-    await sleep(POLL_MS);
-  }
+    await pause(POLL_MS);
+  } while (Date.now() < (working ? until + WORKING_LIMIT_MS - REMOVAL_LIMIT_MS : until));
   throw new Error("This took too long. Your edits are kept.");
 }
 
-/** Asking again while the server works would do everything twice. */
-async function isProcessing(imageId: string): Promise<boolean> {
+const memoryNote = (image: ServerPhoto) =>
+  image.waiting_reason === "low_memory" ? "Waiting for free memory on the computer." : undefined;
+const isSafe = (image: ServerPhoto) => image.processing === true && !image.waiting_reason;
+
+async function findOnServer(imageId: string): Promise<ServerPhoto | undefined> {
   try {
-    const images: ServerPhoto[] = await listImages();
-    return images.some((i) => i.image_id === imageId && i.processing === true);
+    return (await listImages()).find((i) => i.image_id === imageId);
   } catch {
-    return false; // The request itself will show what is wrong
+    return undefined; // The next request will show what is wrong
   }
+}
+
+/**
+ * Asks for the cutout and watches the photo's state meanwhile. A phone can lose the answer without ever
+ * hearing about it, and only the state tells whether the server is waiting for memory.
+ * Returns undefined when the server stopped working without an answer.
+ */
+async function askForCutout(imageId: string, onNote: OnNote): Promise<number | undefined> {
+  let answered = false;
+  const request = removeBg(imageId, null, null)
+    .then((result: ServerPhoto) => result.version_revisions?.nobg ?? 1)
+    .finally(() => {
+      answered = true;
+    });
+  const watch = async (): Promise<number | undefined> => {
+    let started = false;
+    const limit = Date.now() + WORKING_LIMIT_MS;
+    while (Date.now() < limit) {
+      await pause(WATCH_MS);
+      if (answered) return request;
+      const image = await findOnServer(imageId);
+      if (answered) return request;
+      if (!image) continue;
+      if (image.processing) {
+        started = true;
+        onNote(memoryNote(image), isSafe(image));
+      } else if (started || image.version_revisions?.nobg) {
+        // Finished, but the answer may still be on its way
+        await pause(POLL_MS);
+        return answered ? request : image.version_revisions?.nobg;
+      }
+    }
+    return undefined;
+  };
+  return Promise.race([request, watch()]);
 }
 
 async function makeCutout(imageId: string, startedAt: number, alreadyRunning: boolean, onNote: OnNote): Promise<number> {
   const until = startedAt + REMOVAL_LIMIT_MS;
-  let waiting = alreadyRunning || (await isProcessing(imageId));
+  const known = await findOnServer(imageId);
+  // Asking again while the server works, or after it finished, would do everything twice
+  if (known?.version_revisions?.nobg) return known.version_revisions.nobg;
+  let waiting = alreadyRunning || known?.processing === true;
   // The server can be interrupted more than once, but a photo that keeps stopping it must not go on forever
   for (let attempt = 0; attempt < MAX_ATTEMPTS; ) {
     if (waiting) {
@@ -129,14 +173,15 @@ async function makeCutout(imageId: string, startedAt: number, alreadyRunning: bo
       if (revision) return revision;
     }
     try {
-      const result: ServerPhoto = await removeBg(imageId, null, null);
-      return result.version_revisions?.nobg ?? 1;
+      const revision = await askForCutout(imageId, onNote);
+      if (revision) return revision;
+      waiting = true;
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       if (err.status === 503 && Date.now() < until) {
         // Busy, or short of memory: the server says which
         onNote(err.message);
-        await sleep(err.retryAfterMs ?? 10_000);
+        await waitUntil(Date.now() + (err.retryAfterMs ?? 10_000));
         onNote(undefined);
         waiting = false;
       } else if (err.status === 0 || err.status === 502 || err.status === 504) {
@@ -209,8 +254,9 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const startedAt = running ? photo.startedAt! : Date.now();
       patch(key, { status: "removing", startedAt, error: undefined });
       try {
-        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running, (note) => {
-          if (find(key)?.note !== note) patch(key, { note });
+        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running, (note, safe = false) => {
+          const now = find(key);
+          if (now && (now.note !== note || (now.safe ?? false) !== safe)) patch(key, { note, safe });
         });
         if (find(key)?.stopped) {
           patch(key, { heldCutout: cutoutRevision, startedAt: undefined });
@@ -234,7 +280,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         }
       } finally {
         working.delete(key);
-        if (find(key)?.note) patch(key, { note: undefined });
+        if (find(key)?.note || find(key)?.safe) patch(key, { note: undefined, safe: undefined });
       }
     });
   };
@@ -258,6 +304,16 @@ export const usePhotos = create<PhotosState>((set, get) => {
       patch(key, { status: "failed", error: messageOf(err) });
     }
   };
+
+  /** A photo that failed while the phone was away may have been finished by the server since. */
+  const recheckFailed = async () => {
+    for (const { key, imageId, status } of get().photos) {
+      if (status !== "failed" || !imageId) continue;
+      const image = await findOnServer(imageId);
+      if ((image?.version_revisions?.nobg || image?.processing) && find(key)?.status === "failed") queueRemoval(key);
+    }
+  };
+  onWake(() => void recheckFailed());
 
   let loading: Promise<void> | undefined;
   return {

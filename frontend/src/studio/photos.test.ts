@@ -266,4 +266,56 @@ describe("a server that reports its progress", () => {
     expect(photo()).toMatchObject({ status: "failed", error: "Not enough memory." });
     expect(api.removeBg).toHaveBeenCalledTimes(2);
   });
+
+  it("finds the cutout even when the phone never hears about the lost request", async () => {
+    api.removeBg.mockReturnValue(new Promise(() => {}));
+    api.listImages.mockResolvedValueOnce([image("id1")]).mockResolvedValueOnce([working]).mockResolvedValue([{ ...image("id1", 1), processing: false }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(photo()).toMatchObject({ status: "removing", safe: true });
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1, safe: undefined });
+    expect(api.removeBg).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't promise anything while the photo only waits for memory", async () => {
+    api.removeBg.mockReturnValue(new Promise(() => {}));
+    api.listImages.mockResolvedValueOnce([image("id1")]).mockResolvedValue([{ ...working, waiting_reason: "low_memory" }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(photo()).toMatchObject({ safe: false, note: "Waiting for free memory on the computer." });
+  });
+
+  it("checks once more after the phone slept past the time limit", async () => {
+    let drop = () => {};
+    api.removeBg.mockImplementation(() => new Promise((_, reject) => {
+      drop = () => reject(offline());
+    }));
+    api.listImages.mockResolvedValueOnce([image("id1")]).mockResolvedValue([{ ...image("id1", 1), processing: false }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    vi.setSystemTime(Date.now() + 20 * 60_000); // Timers stand still while the phone sleeps
+    drop();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+  });
+
+  it("recovers a failed photo when the person comes back", async () => {
+    const page = new EventTarget();
+    vi.stubGlobal("document", Object.assign(page, { visibilityState: "visible" }));
+    api.removeBg.mockRejectedValue(offline());
+    api.listImages.mockRejectedValue(offline());
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(photo().status).toBe("failed");
+    api.listImages.mockResolvedValue([{ ...image("id1", 1), processing: false }]);
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+    expect(api.removeBg).toHaveBeenCalledTimes(1);
+  });
 });
