@@ -1,9 +1,9 @@
 import interBold from "./fonts/Inter-Bold.ttf?url";
 import interRegular from "./fonts/Inter-Regular.ttf?url";
-import type { EditState, Rect, TextLayer } from "./editState";
+import { edit, type EditState, type Rect, type Stroke, type TextLayer } from "./editState";
 import {
   adjustTable, coverRect, croppedSize, FONT_ASCENT, FONT_DESCENT, gradientLine, LINE_HEIGHT, outputSize, placeSubject,
-  turnedSize, visibleBox, wrapText, type Size,
+  textRect, turnedSize, visibleBox, wrapText, type Size,
 } from "./geometry";
 
 export interface Picture extends Size {
@@ -13,6 +13,8 @@ export interface Picture extends Size {
 export interface Pictures {
   /** The revision chosen by state.source: the cutout, or the photo with its background. */
   photo: Picture;
+  /** The photo with its background, used by restore strokes. */
+  original?: Picture;
   /** Needed when the background is an image. */
   background?: Picture;
 }
@@ -49,20 +51,75 @@ function newCanvas({ width, height }: Size) {
   return { canvas, ctx };
 }
 
-/** The photo turned and cropped, drawn at the given size. */
-function drawCropped(state: EditState, photo: Picture, size: Size) {
-  const { canvas, ctx } = newCanvas(size);
-  const { crop, orient } = state;
+/** Lets later drawing use the photo's own pixels, with 0, 0 at its center. */
+function usePhotoSpace(ctx: CanvasRenderingContext2D, { crop, orient }: EditState, photo: Size) {
   const turned = turnedSize(photo, orient);
   // Read from the last step to the first: turn around the center, mirror, then crop and scale
-  ctx.scale(canvas.width / (turned.width * crop.width), canvas.height / (turned.height * crop.height));
+  ctx.scale(ctx.canvas.width / (turned.width * crop.width), ctx.canvas.height / (turned.height * crop.height));
   ctx.translate(-turned.width * crop.x, -turned.height * crop.y);
   ctx.translate(turned.width / 2, turned.height / 2);
   if (orient.flip) ctx.scale(-1, 1);
   ctx.rotate((orient.rotate * Math.PI) / 180);
-  ctx.drawImage(photo.image, -photo.width / 2, -photo.height / 2, photo.width, photo.height);
+}
+
+const drawPhoto = (ctx: CanvasRenderingContext2D, image: CanvasImageSource, { width, height }: Size) =>
+  ctx.drawImage(image, -width / 2, -height / 2, width, height);
+
+function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, { width, height }: Size) {
+  const { points } = stroke;
+  ctx.lineWidth = stroke.size * Math.min(width, height);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo((points[0] - 0.5) * width, (points[1] - 0.5) * height);
+  // A line back to the start also draws a dot for a single tap
+  if (points.length === 2) ctx.lineTo((points[0] - 0.5) * width, (points[1] - 0.5) * height);
+  for (let i = 2; i < points.length; i += 2) ctx.lineTo((points[i] - 0.5) * width, (points[i + 1] - 0.5) * height);
+  ctx.stroke();
+}
+
+/** The photo turned, cropped and brushed, drawn at the given size. */
+function drawCropped(state: EditState, { photo, original }: Pictures, size: Size) {
+  const { canvas, ctx } = newCanvas(size);
+  usePhotoSpace(ctx, state, photo);
+  drawPhoto(ctx, photo.image, photo);
+  const strokes = state.source.removeBackground ? state.brush : [];
+  for (let i = 0; i < strokes.length; ) {
+    const { mode } = strokes[i];
+    let end = i;
+    while (end < strokes.length && strokes[end].mode === mode) end++;
+    const run = strokes.slice(i, end);
+    i = end;
+    if (mode === "erase") {
+      ctx.globalCompositeOperation = "destination-out";
+      for (const stroke of run) paintStroke(ctx, stroke, photo);
+    } else if (original) {
+      const patch = newCanvas(canvas);
+      usePhotoSpace(patch.ctx, state, photo);
+      for (const stroke of run) paintStroke(patch.ctx, stroke, photo);
+      patch.ctx.globalCompositeOperation = "source-in";
+      drawPhoto(patch.ctx, original.image, photo);
+      ctx.save();
+      ctx.resetTransform();
+      ctx.globalCompositeOperation = "source-over";
+      ctx.drawImage(patch.canvas, 0, 0);
+      ctx.restore();
+    }
+  }
+  ctx.globalCompositeOperation = "source-over";
   ctx.resetTransform();
   return { canvas, ctx };
+}
+
+/** What a cached picture was made from. */
+type Inputs = readonly unknown[];
+const sameInputs = (a: Inputs | undefined, b: Inputs) => a !== undefined && a.every((v, i) => v === b[i]);
+
+export interface RenderOptions {
+  /** Longest side in pixels, for a preview smaller than the output. */
+  maxSide?: number;
+  /** Shows the photo with its background faintly, to see what a restore stroke would bring back. */
+  ghost?: boolean;
 }
 
 /**
@@ -70,11 +127,17 @@ function drawCropped(state: EditState, photo: Picture, size: Size) {
  * match. Keep one renderer per photo on screen: it remembers slow steps between frames.
  */
 export class Renderer {
-  private box?: { key: string; photo: CanvasImageSource; value: Rect | undefined };
-  private subject?: { key: string; photo: CanvasImageSource; canvas: HTMLCanvasElement };
+  private box?: { inputs: Inputs; value: Rect | undefined };
+  private subject?: { inputs: Inputs; canvas: HTMLCanvasElement };
 
-  /** Draws at the output's own size, or smaller when `maxSide` is given for a preview. */
-  render(target: HTMLCanvasElement, state: EditState, pictures: Pictures, maxSide = Infinity): void {
+  /** Where the cropped photo is on an output of this size. */
+  place(state: EditState, pictures: Pictures, out: Size): Rect {
+    return placeSubject(state, croppedSize(state, pictures.photo), out, this.productBox(state, pictures));
+  }
+
+  /** Draws at the output's own size unless `maxSide` is smaller. */
+  render(target: HTMLCanvasElement, state: EditState, pictures: Pictures, options: RenderOptions = {}): void {
+    const { maxSide = Infinity, ghost = false } = options;
     const full = outputSize(state, pictures.photo);
     const scale = Math.min(1, maxSide / Math.max(full.width, full.height));
     const out = {
@@ -87,14 +150,21 @@ export class Renderer {
     if (!ctx) throw new Error("This picture is too large for this device.");
     ctx.imageSmoothingQuality = "high";
     drawBackground(ctx, state, out, pictures.background);
-    this.drawSubject(ctx, state, out, pictures.photo);
+    this.drawSubject(ctx, state, out, pictures, ghost);
     for (const text of state.texts) drawText(ctx, text, out);
   }
 
-  private drawSubject(ctx: CanvasRenderingContext2D, state: EditState, out: Size, photo: Picture) {
-    const cropped = croppedSize(state, photo);
-    const place = placeSubject(state, cropped, out, this.productBox(state, photo));
-    const canvas = this.preparedSubject(state, photo, cropped, place);
+  private drawSubject(ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean) {
+    const place = this.place(state, pictures, out);
+    if (ghost && pictures.original) {
+      const original = { ...state, brush: [] };
+      const faint = drawCropped(original, { photo: { ...pictures.photo, image: pictures.original.image } }, place);
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.drawImage(faint.canvas, place.x, place.y, place.width, place.height);
+      ctx.restore();
+    }
+    const canvas = this.preparedSubject(state, pictures, place);
     const { shadow } = state;
     ctx.save();
     if (shadow) {
@@ -108,30 +178,35 @@ export class Renderer {
     ctx.restore();
   }
 
-  private productBox(state: EditState, photo: Picture): Rect | undefined {
+  private productBox(state: EditState, pictures: Pictures): Rect | undefined {
     if (state.subject.mode !== "fit" || !state.source.removeBackground) return undefined;
-    const key = JSON.stringify([state.crop, state.orient]);
-    if (this.box?.key !== key || this.box.photo !== photo.image) {
-      const size = croppedSize(state, photo);
+    const inputs = [JSON.stringify([state.crop, state.orient]), state.brush, pictures.photo.image, pictures.original?.image];
+    if (!this.box || !sameInputs(this.box.inputs, inputs)) {
+      const size = croppedSize(state, pictures.photo);
       const scale = Math.min(1, BOX_SCAN_SIDE / Math.max(size.width, size.height));
-      const { canvas, ctx } = drawCropped(state, photo, { width: size.width * scale, height: size.height * scale });
+      const { canvas, ctx } = drawCropped(state, pictures, { width: size.width * scale, height: size.height * scale });
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      this.box = { key, photo: photo.image, value: visibleBox(data, canvas) };
+      this.box = { inputs, value: visibleBox(data, canvas) };
     }
     return this.box.value;
   }
 
   /** The turned, cropped and adjusted photo, no larger than it will be shown. */
-  private preparedSubject(state: EditState, photo: Picture, cropped: Size, place: Rect): HTMLCanvasElement {
+  private preparedSubject(state: EditState, pictures: Pictures, place: Rect): HTMLCanvasElement {
+    const cropped = croppedSize(state, pictures.photo);
     const scale = Math.min(
       1,
       place.width / cropped.width,
       Math.sqrt(MAX_CANVAS_PIXELS / (cropped.width * cropped.height)),
     );
     const size = { width: Math.round(cropped.width * scale), height: Math.round(cropped.height * scale) };
-    const key = JSON.stringify([state.crop, state.orient, state.adjust, size]);
-    if (this.subject?.key !== key || this.subject.photo !== photo.image) {
-      const { canvas, ctx } = drawCropped(state, photo, size);
+    const { crop, orient, adjust, source } = state;
+    const inputs = [
+      JSON.stringify([crop, orient, adjust, size, source.removeBackground]), state.brush, pictures.photo.image,
+      pictures.original?.image,
+    ];
+    if (!this.subject || !sameInputs(this.subject.inputs, inputs)) {
+      const { canvas, ctx } = drawCropped(state, pictures, size);
       if (state.adjust.brightness !== 0 || state.adjust.contrast !== 0) {
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const table = adjustTable(state.adjust);
@@ -143,7 +218,7 @@ export class Renderer {
         }
         ctx.putImageData(pixels, 0, 0);
       }
-      this.subject = { key, photo: photo.image, canvas };
+      this.subject = { inputs, canvas };
     }
     return this.subject.canvas;
   }
@@ -193,30 +268,48 @@ function drawText(ctx: CanvasRenderingContext2D, text: TextLayer, out: Size) {
   text.lines.forEach((line, i) => ctx.fillText(line, x, top + i * lineHeight + baseline));
 }
 
-/** Chooses the line breaks for a text. Call it whenever the words, size, width or output change. */
+let measuring: CanvasRenderingContext2D | undefined;
+/** Measures at a fixed size, so the preview and the full-size file break in the same places. */
+function measurer(text: TextLayer) {
+  measuring ??= newCanvas({ width: 1, height: 1 }).ctx;
+  const ctx = measuring;
+  ctx.font = fontFor(text, 100);
+  return (line: string) => ctx.measureText(line).width / 100;
+}
+
+/** Chooses the line breaks for a text. */
 export function breakLines(text: TextLayer, out: Size): string[] {
-  const { ctx } = newCanvas({ width: 1, height: 1 });
-  // Measured at a fixed size, so the preview and the full-size file break in the same places
-  const size = 100;
-  ctx.font = fontFor(text, size);
-  const maxWidth = (text.maxWidth * out.width * size) / (text.size * out.height);
-  return wrapText(text.text, maxWidth, (line) => ctx.measureText(line).width);
+  return wrapText(text.text, (text.maxWidth * out.width) / (text.size * out.height), measurer(text));
+}
+
+/** Breaks all lines again. Needed after any change to a text or to the output's shape, once fonts are loaded. */
+export function layOutTexts(state: EditState, photo: Size): EditState {
+  if (state.texts.length === 0) return state;
+  const out = outputSize(state, photo);
+  return edit(state, { texts: state.texts.map((text) => ({ ...text, lines: breakLines(text, out) })) });
+}
+
+/** The space a text takes up, for touching and dragging it. */
+export function textBounds(text: TextLayer, out: Size): Rect {
+  const measure = measurer(text);
+  return textRect(text, Math.max(...text.lines.map(measure)) * text.size * out.height, out);
 }
 
 export type FileFormat = "png" | "jpg" | "webp";
 const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
 
-/** False when the server has to make the file. */
-export function canExportHere(state: EditState, photo: Size): boolean {
+/** The largest side a file made on this device can have. Infinity unless the output is too big for its canvas. */
+export function exportSideLimit(state: EditState, photo: Size): number {
   const { width, height } = outputSize(state, photo);
-  return width * height <= MAX_CANVAS_PIXELS;
+  const pixels = width * height;
+  return pixels <= MAX_CANVAS_PIXELS ? Infinity : Math.floor(Math.max(width, height) * Math.sqrt(MAX_CANVAS_PIXELS / pixels));
 }
 
-/** The finished file at full size. JPG has no transparency, so it gets a white background. */
+/** The finished file, at full size unless this device can't make one that large. JPG has no transparency, so it gets a white background. */
 export async function exportFile(state: EditState, pictures: Pictures, format: FileFormat, quality = 0.92): Promise<Blob> {
   if (state.texts.length > 0) await loadFonts();
   const canvas = document.createElement("canvas");
-  new Renderer().render(canvas, state, pictures);
+  new Renderer().render(canvas, state, pictures, { maxSide: exportSideLimit(state, pictures.photo) });
   if (format === "jpg") {
     const ctx = canvas.getContext("2d")!;
     ctx.globalCompositeOperation = "destination-over";

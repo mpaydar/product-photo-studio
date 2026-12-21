@@ -19,6 +19,8 @@ export interface EditState {
   orient: { rotate: 0 | 90 | 180 | 270; flip: boolean };
   /** Kept part of the turned photo, as fractions of its width and height. */
   crop: Rect;
+  /** Brush strokes on the cutout, in the order they were painted. Ignored while the original is shown. */
+  brush: Stroke[];
   /** What goes behind the cutout. */
   background: Background;
   subject: Placement;
@@ -30,6 +32,15 @@ export interface EditState {
   texts: TextLayer[];
   /** Pixels. null means the size of the cropped photo, scaled down if a side is over MAX_OUTPUT_SIDE. */
   output: { width: number; height: number } | null;
+}
+
+export interface Stroke {
+  /** Erase makes the cutout transparent. Restore brings back the photo with its background. */
+  mode: "erase" | "restore";
+  /** Brush width as a fraction of the photo's shorter side. Ends and corners are round. */
+  size: number;
+  /** x, y, x, y… as fractions of the photo before turning, so turning and cropping don't move them. */
+  points: number[];
 }
 
 export interface Rect {
@@ -82,6 +93,8 @@ export interface TextLayer {
 }
 
 export const MAX_OUTPUT_SIDE = 5000;
+export const MAX_STROKES = 500;
+export const MAX_STROKE_POINTS = 2000;
 export const MAX_TEXTS = 20;
 export const MAX_TEXT_LENGTH = 500;
 const MIN_CROP = 0.01;
@@ -93,6 +106,7 @@ export const newEditState = (cutoutRevision: number | null = null): EditState =>
   source: { removeBackground: cutoutRevision !== null, originalRevision: null, cutoutRevision },
   orient: { rotate: 0, flip: false },
   crop: { x: 0, y: 0, width: 1, height: 1 },
+  brush: [],
   background: { kind: "transparent" },
   subject: { mode: "manual", x: 0.5, y: 0.5, scale: 1 },
   adjust: { brightness: 0, contrast: 0 },
@@ -119,8 +133,13 @@ export const newText = (text: string): TextLayer => ({
  * so history doesn't record an empty step.
  */
 export function edit(state: EditState, changes: Partial<Omit<EditState, "version">>): EditState {
-  const next = readEditState({ ...state, ...changes });
-  return JSON.stringify(next) === JSON.stringify(state) ? state : next;
+  // Strokes can be long, so they are only checked when they change. A slider may call this 60 times a second.
+  if (changes.brush && changes.brush !== state.brush) {
+    const next = readEditState({ ...state, ...changes });
+    return JSON.stringify(next) === JSON.stringify(state) ? state : next;
+  }
+  const next = readEditState({ ...state, ...changes, brush: [] });
+  return JSON.stringify(next) === JSON.stringify({ ...state, brush: [] }) ? state : { ...next, brush: state.brush };
 }
 
 export function editText(state: EditState, id: string, changes: Partial<Omit<TextLayer, "id">>): EditState {
@@ -168,6 +187,7 @@ export function readEditState(value: unknown): EditState {
       flip: orient.flip === true,
     },
     crop: readCrop(v.crop),
+    brush: Array.isArray(v.brush) ? v.brush.flatMap(readStroke).slice(0, MAX_STROKES) : [],
     background: readBackground(v.background),
     subject: readPlacement(v.subject),
     adjust: {
@@ -213,6 +233,16 @@ function readCrop(value: unknown): Rect {
   const width = number(v.width, 1, MIN_CROP, 1);
   const height = number(v.height, 1, MIN_CROP, 1);
   return { x: number(v.x, 0, 0, 1 - width), y: number(v.y, 0, 0, 1 - height), width, height };
+}
+
+function readStroke(value: unknown): Stroke[] {
+  const v = asObject(value);
+  if ((v.mode !== "erase" && v.mode !== "restore") || !Array.isArray(v.points)) return [];
+  const points = v.points.slice(0, MAX_STROKE_POINTS * 2);
+  if (points.length < 2 || points.length % 2 !== 0 || !points.every((n) => Number.isFinite(n))) return [];
+  // Four decimals are finer than a pixel of a phone photo and keep saved states small
+  const point = (n: number) => Math.round(number(n, 0, -1, 2) * 1e4) / 1e4;
+  return [{ mode: v.mode, size: number(v.size, 0.05, 0.001, 1), points: points.map(point) }];
 }
 
 function readBackground(value: unknown): Background {

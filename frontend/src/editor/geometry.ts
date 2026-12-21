@@ -1,5 +1,5 @@
 /** The numbers behind drawing an edit state. The server follows the same rules. */
-import { MAX_OUTPUT_SIDE, type EditState, type Rect } from "./editState";
+import { edit, MAX_OUTPUT_SIDE, type EditState, type Rect, type TextLayer } from "./editState";
 
 export interface Size {
   width: number;
@@ -136,4 +136,113 @@ export function wrapText(text: string, maxWidth: number, measure: (line: string)
     }
     return [...lines, line];
   });
+}
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** The same place written as a manual position, so that dragging can start from a fitted product. */
+export function asManual(place: Rect, cropped: Size, out: Size): EditState["subject"] {
+  const fitted = Math.min(out.width / cropped.width, out.height / cropped.height);
+  return {
+    mode: "manual",
+    x: (place.x + place.width / 2) / out.width,
+    y: (place.y + place.height / 2) / out.height,
+    scale: place.width / cropped.width / fitted,
+  };
+}
+
+/** From a point on the output to a point on the photo before turning, as fractions of the photo. */
+export function outputToPhoto(point: Point, place: Rect, { crop, orient }: Pick<EditState, "crop" | "orient">): Point {
+  let x = crop.x + ((point.x - place.x) / place.width) * crop.width;
+  const y = crop.y + ((point.y - place.y) / place.height) * crop.height;
+  if (orient.flip) x = 1 - x;
+  switch (orient.rotate) {
+    case 0:
+      return { x, y };
+    case 90:
+      return { x: y, y: 1 - x };
+    case 180:
+      return { x: 1 - x, y: 1 - y };
+    case 270:
+      return { x: 1 - y, y: x };
+  }
+}
+
+/** Turns the photo as seen on screen a quarter clockwise, and its crop with it. */
+export function turnRight(state: EditState): EditState {
+  const { orient, crop } = state;
+  // Mirroring comes after turning, so a mirrored photo has to turn the other way underneath
+  const rotate = ((orient.rotate + (orient.flip ? 270 : 90)) % 360) as EditState["orient"]["rotate"];
+  return edit(state, {
+    orient: { ...orient, rotate },
+    crop: { x: 1 - crop.y - crop.height, y: crop.x, width: crop.height, height: crop.width },
+  });
+}
+
+/** Mirrors the photo as seen on screen, and its crop with it. */
+export function mirror(state: EditState): EditState {
+  const { orient, crop } = state;
+  return edit(state, { orient: { ...orient, flip: !orient.flip }, crop: { ...crop, x: 1 - crop.x - crop.width } });
+}
+
+/** Which sides of the crop a handle moves: -1 left or top, 1 right or bottom, 0 neither. */
+export interface Handle {
+  x: -1 | 0 | 1;
+  y: -1 | 0 | 1;
+}
+const MIN_CROP_SIDE = 0.05;
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+/**
+ * Drags a crop handle by dx, dy; the opposite side stays put. `ratio` is width divided by height in
+ * fractions of the photo, and works for corner handles.
+ */
+export function resizeCrop(crop: Rect, handle: Handle, dx: number, dy: number, ratio?: number): Rect {
+  const roomX = handle.x < 0 ? crop.x + crop.width : 1 - crop.x;
+  const roomY = handle.y < 0 ? crop.y + crop.height : 1 - crop.y;
+  let width = handle.x === 0 ? crop.width : clamp(crop.width + dx * handle.x, MIN_CROP_SIDE, roomX);
+  let height = handle.y === 0 ? crop.height : clamp(crop.height + dy * handle.y, MIN_CROP_SIDE, roomY);
+  if (ratio && handle.x !== 0 && handle.y !== 0) {
+    width = Math.min(Math.max(width, height * ratio), roomX, roomY * ratio);
+    height = width / ratio;
+  }
+  return {
+    x: handle.x < 0 ? crop.x + crop.width - width : crop.x,
+    y: handle.y < 0 ? crop.y + crop.height - height : crop.y,
+    width,
+    height,
+  };
+}
+
+export const moveCrop = (crop: Rect, dx: number, dy: number): Rect => ({
+  ...crop,
+  x: clamp(crop.x + dx, 0, 1 - crop.width),
+  y: clamp(crop.y + dy, 0, 1 - crop.height),
+});
+
+/** The largest crop with this shape around the same center. `ratio` is as in resizeCrop. */
+export function cropToRatio(crop: Rect, ratio: number): Rect {
+  const width = Math.min(1, ratio);
+  const height = width / ratio;
+  return {
+    x: clamp(crop.x + crop.width / 2 - width / 2, 0, 1 - width),
+    y: clamp(crop.y + crop.height / 2 - height / 2, 0, 1 - height),
+    width,
+    height,
+  };
+}
+
+/** Pulls a value to the middle when it is close, so centering by finger is easy. */
+export const snapToMiddle = (value: number, reach = 0.015) => (Math.abs(value - 0.5) < reach ? 0.5 : value);
+
+/** Space a text takes up, in output pixels. `widest` is the width of its longest line. */
+export function textRect(text: TextLayer, widest: number, out: Size): Rect {
+  const height = text.size * out.height * LINE_HEIGHT * text.lines.length;
+  const block = text.maxWidth * out.width;
+  const left = text.x * out.width - block / 2;
+  const x = { left, center: left + (block - widest) / 2, right: left + block - widest }[text.align];
+  return { x, y: text.y * out.height - height / 2, width: widest, height };
 }

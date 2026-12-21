@@ -7,6 +7,7 @@ const full: EditState = {
   source: { removeBackground: true, originalRevision: 2, cutoutRevision: 3 },
   orient: { rotate: 90, flip: true },
   crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 },
+  brush: [{ mode: "erase", size: 0.05, points: [0.1, 0.2, 0.3, 0.4] }],
   background: { kind: "gradient", from: "#ffffff", to: "#336699", angle: 45 },
   subject: { mode: "manual", x: 0.4, y: 0.6, scale: 0.8 },
   adjust: { brightness: 0.2, contrast: -0.1 },
@@ -108,5 +109,17 @@ describe("copyLook", () => {
 
   it("leaves a manual position behind", () => {
     expect(copyLook(full, other).subject).toEqual(other.subject);
+  });
+});
+
+describe("brush strokes", () => {
+  it("keeps strokes through other edits and drops unusable ones", () => {
+    expect(edit(full, { shadow: null }).brush).toBe(full.brush);
+    const brush = [{ mode: "erase", size: 1, points: [0.123456, 0] }, { mode: "erase", points: [1] }, { mode: "x", points: [0, 0] }];
+    expect(readEditState({ brush }).brush).toEqual([{ mode: "erase", size: 1, points: [0.1235, 0] }]);
+  });
+
+  it("aren't copied to other photos", () => {
+    expect(copyLook(full, newEditState()).brush).toEqual([]);
   });
 });

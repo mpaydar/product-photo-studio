@@ -1,6 +1,6 @@
 /** Runs the shared render cases in a real browser. Open /render-check.html on the dev server. */
 import { edit, newEditState, newText, readEditState } from "./editState";
-import { breakLines, exportFile, loadFonts, Renderer, type Picture } from "./render";
+import { exportFile, layOutTexts, loadFonts, Renderer, type Picture } from "./render";
 import renderCases from "./renderCases.json";
 
 interface TestImage {
@@ -26,8 +26,9 @@ function paint({ width, height, rects }: TestImage): Picture {
 
 function check(c: (typeof renderCases.cases)[number]): string[] {
   const canvas = document.createElement("canvas");
+  const original = "original" in c && c.original ? paint(c.original as TestImage) : undefined;
   const background = "background" in c && c.background ? paint(c.background as TestImage) : undefined;
-  new Renderer().render(canvas, readEditState(c.state), { photo: paint(c.photo), background });
+  new Renderer().render(canvas, readEditState(c.state), { photo: paint(c.photo), original, background });
   const problems: string[] = [];
   if (canvas.width !== c.size[0] || canvas.height !== c.size[1]) problems.push(`size ${canvas.width}x${canvas.height}`);
   const { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
@@ -63,9 +64,9 @@ async function previewMatchesExport(): Promise<string[]> {
     output: { width: 1600, height: 1600 },
     texts: [newText("Big winter sale on everything in the shop")],
   });
-  state = edit(state, { texts: state.texts.map((t) => ({ ...t, lines: breakLines(t, state.output!) })) });
+  state = layOutTexts(state, photo);
   const preview = document.createElement("canvas");
-  new Renderer().render(preview, state, { photo }, 400);
+  new Renderer().render(preview, state, { photo }, { maxSide: 400 });
   const file = await createImageBitmap(await exportFile(state, { photo }, "png"));
   const small = document.createElement("canvas");
   small.width = small.height = 400;

@@ -23,6 +23,14 @@ export function change<T>(h: History<T>, next: T, group?: string): History<T> {
 /** Ends a gesture, so the next change is its own step. */
 export const endGroup = <T>(h: History<T>): History<T> => (h.group === undefined ? h : { ...h, group: undefined });
 
+/** Changes every step, for something that isn't an edit, such as a finished background removal. */
+export const mapHistory = <T>(h: History<T>, update: (value: T) => T): History<T> => ({
+  ...h,
+  past: h.past.map(update),
+  present: update(h.present),
+  future: h.future.map(update),
+});
+
 export function undo<T>(h: History<T>): History<T> {
   if (h.past.length === 0) return h;
   return { past: h.past.slice(0, -1), present: h.past.at(-1)!, future: [h.present, ...h.future] };
