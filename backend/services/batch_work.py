@@ -12,12 +12,13 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageOps
 
+from backend.errors import ApiError
 from backend.services import fake_models, model_process, worker
 from backend.services.bg_removal import remove_background
 from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.image_io import check_upload, flatten, load_image
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
-from backend.services.library import Library, get_library, safe_name
+from backend.services.library import MESSAGES, Library, get_library, safe_name
 from backend.services.render import Sources, encode, render
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,9 @@ def process_next_photo(library: Library) -> bool:
         return False
     except model_process.ModelFailed as exc:
         library.fail(job, exc.code)
+    except ApiError as exc:  # such as a wrong model file: say so at once, don't retry
+        logger.error("Photo %s failed: %s", job.photo_id, exc.code)
+        library.fail(job, exc.code if exc.code in MESSAGES else "processing_failed")
     except Exception:
         logger.exception("Processing photo %s failed", job.photo_id)
         library.fail(job, "processing_failed")
