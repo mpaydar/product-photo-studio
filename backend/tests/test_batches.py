@@ -71,7 +71,9 @@ def test_upload_process_and_download(client, batch, add, library):
     assert photo["version_revisions"] == {"nobg": 1}
     cutout = Image.open(io.BytesIO(client.get(photo["cutout_url"]).content))
     assert cutout.size == (200, 200) and cutout.getpixel((5, 5)) == (0, 0, 0, 0)
-    thumb = Image.open(io.BytesIO(client.get(photo["cutout_thumb_url"]).content))
+    res = client.get(photo["cutout_thumb_url"])
+    assert res.headers["content-type"] == "image/webp"
+    thumb = Image.open(io.BytesIO(res.content))
     assert thumb.format == "WEBP" and thumb.mode == "RGBA"
 
     res = client.post(f"/api/batches/{batch}/exports", json={"marketplaces": ["ebay"]})
@@ -319,7 +321,7 @@ def test_removing_a_photo_deletes_zips_that_may_contain_it(client, batch, add, l
 
 def test_owner_is_checked_everywhere(client, batch, add, library):
     from backend.app import app
-    from backend.routers.batches import current_owner
+    from backend.routers.common import current_owner
 
     photo = add(batch).json()["id"]
     run_all(library)

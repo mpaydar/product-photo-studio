@@ -11,7 +11,7 @@ from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
 from backend.routers import images, background, batches, inpaint, export, compose
 from backend.services import batch_work, worker
-from backend.services.image_store import store
+from backend.services.image_store import cleanup_legacy_files
 from backend.services.library import get_library
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ CLEANUP_INTERVAL = 600  # seconds
 
 async def _cleanup_loop():
     while True:
-        for cleanup in (store.cleanup_expired, get_library().cleanup_expired):
+        for cleanup in (cleanup_legacy_files, get_library().cleanup_expired):
             try:
                 cleanup()
             except Exception:  # try again next round, or deletion would stop for good

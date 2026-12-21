@@ -1,70 +1,92 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from typing import Annotated, List, Literal, Optional
+
+from fastapi import APIRouter, File, UploadFile
 from fastapi.responses import FileResponse
-from typing import List
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
+from backend.routers.common import Lib, Owner
 from backend.services import worker
-from backend.services.image_io import check_upload
-from backend.services.image_store import store
+from backend.services.batch_work import make_preview, prepare_upload
+from backend.services.library import Library, not_found, preview_path
 
 router = APIRouter(prefix="/api", tags=["images"])
 
 
+async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single") -> tuple[str, int, int]:
+    """Check and save one upload. Returns its id, width and height."""
+    data = await file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ApiError(413, "file_too_large", f"The file is larger than {MAX_FILE_BYTES >> 20} MB.")
+
+    def work() -> tuple[str, int, int]:
+        prepared = prepare_upload(data)
+        name = (file.filename or "image")[:255]
+        image_id = library.add_image(owner, name, len(data), prepared, kind)
+        return image_id, prepared.width, prepared.height
+
+    return await worker.images.run(work)
+
+
+def _entry(library: Library, owner: str, image_id: str, filename: Optional[str]) -> dict:
+    return {
+        "image_id": image_id,
+        "filename": filename,
+        "url": f"/api/images/{image_id}",
+        **library.image_info(owner, image_id),
+    }
+
+
 @router.post("/upload")
-async def upload_images(files: List[UploadFile] = File(...)):
+async def upload_images(owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()]):
     """Unusable files are listed in "errors". The request fails only if no file is usable."""
     results: list[dict] = []
     errors: list[dict] = []
     failure = None
     for f in files:
         try:
-            data = await f.read(MAX_FILE_BYTES + 1)
-            if len(data) > MAX_FILE_BYTES:
-                raise ApiError(413, "file_too_large", f"The file is larger than {MAX_FILE_BYTES >> 20} MB.")
-            ext = await worker.images.run(check_upload, data)
+            image_id, width, height = await _store(library, owner, f)
         except ApiError as exc:
             failure = failure or exc
             errors.append({"filename": f.filename, "code": exc.code, "message": exc.detail})
             continue
-        image_id = store.save(data, f.filename or "image", ext)
-        results.append({
-            "image_id": image_id,
-            "filename": f.filename,
-            "url": f"/api/images/{image_id}",
-            **store.version_info(image_id),
-        })
+        results.append({**_entry(library, owner, image_id, f.filename), "width": width, "height": height})
     if failure and not results:
         raise failure
     return {"images": results, "errors": errors}
 
 
+@router.post("/backgrounds", status_code=201)
+async def upload_background(owner: Owner, library: Lib, file: Annotated[UploadFile, File()]):
+    """A picture to place behind products. It is not part of the photo list."""
+    image_id, width, height = await _store(library, owner, file, "background")
+    return {"image_id": image_id, "url": f"/api/images/{image_id}", "width": width, "height": height}
+
+
 @router.get("/images/{image_id}")
-async def get_image(image_id: str, version: str | None = None):
-    path = store.get_path(image_id, version)
-    if path is None or not path.exists():
-        raise HTTPException(404, "Image not found")
-    # A version keeps its URL when it is edited, so browsers must check for a newer one
-    headers = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"}
-    return FileResponse(path, headers=headers)
+async def get_image(image_id: str, owner: Owner, library: Lib, version: Optional[str] = None,
+                    revision: Optional[int] = None, size: Literal["full", "preview"] = "full"):
+    """size=preview is a WebP of at most 1600 px a side, for editing on a phone."""
+    path = library.image_path(owner, image_id, version, revision)
+    if size == "preview":
+        preview = preview_path(path)
+        if not preview.exists():
+            try:
+                await worker.images.run(make_preview, path, preview)
+            except FileNotFoundError:  # deleted in the meantime
+                raise not_found("Image") from None
+        path = preview
+    # A numbered revision never changes. A version keeps its URL when it is edited.
+    cache = "private, no-cache" if version and revision is None else "private, max-age=3600"
+    return FileResponse(path, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/images/{image_id}")
-async def delete_image(image_id: str):
-    if not store.delete(image_id):
-        raise HTTPException(404, "Image not found")
+async def delete_image(image_id: str, owner: Owner, library: Lib):
+    library.delete_image(owner, image_id)
     return {"status": "deleted"}
 
 
 @router.get("/images")
-async def list_images():
-    images = []
-    for image_id in store.get_ids():
-        meta = store.get_meta(image_id)
-        images.append({
-            "image_id": image_id,
-            "filename": meta["original_name"],
-            "url": f"/api/images/{image_id}",
-            **store.version_info(image_id),
-        })
-    return {"images": images}
+async def list_images(owner: Owner, library: Lib):
+    return {"images": [_entry(library, owner, image_id, name) for image_id, name in library.list_images(owner)]}

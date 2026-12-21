@@ -1,4 +1,6 @@
-"""Batches of photos, stored in SQLite with the images as files next to it.
+"""Photos and batches, stored in SQLite with the images as files next to it.
+
+A single photo is a private batch of one (kind "single"), which the batch worker leaves alone.
 
 This is the only module that reads or writes batch data. Every method called for a user takes
 the owner and checks it. Files go through _path/_put only, so they could move to object storage.
@@ -28,6 +30,13 @@ DAY = 24 * 3600
 FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
+SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
+SCHEMA_VERSION = 1
+
+# Edits of the product itself are all kept, up to a limit, so the editor can undo.
+# Of framed results (cropped, enhanced, composed) only the latest is kept.
+PIXEL_EDITS = ("nobg", "inpainted")
+MAX_PIXEL_REVISIONS = 20
 RETRYABLE = {"processing_failed"}
 MESSAGES = {
     "processing_failed": "Processing this photo failed.",
@@ -36,7 +45,7 @@ MESSAGES = {
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS batches (
-    id TEXT PRIMARY KEY, owner TEXT NOT NULL, mode TEXT NOT NULL DEFAULT 'active', model TEXT NOT NULL,
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'batch', mode TEXT NOT NULL DEFAULT 'active', model TEXT NOT NULL,
     marketplaces TEXT NOT NULL, look TEXT, revision INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL, last_activity REAL NOT NULL, last_claim REAL NOT NULL DEFAULT 0
 );
@@ -46,10 +55,15 @@ CREATE TABLE IF NOT EXISTS photos (
     client_key TEXT NOT NULL, upload_bytes INTEGER NOT NULL, name TEXT NOT NULL, relative_path TEXT,
     position INTEGER NOT NULL, taken_at TEXT, width INTEGER NOT NULL, height INTEGER NOT NULL,
     ext TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
-    review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, revision INTEGER NOT NULL,
+    review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, last_number INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL,
     stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
+CREATE TABLE IF NOT EXISTS revisions (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, name TEXT NOT NULL,
+    file TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
+);
 CREATE TABLE IF NOT EXISTS removed_photos (
     photo_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, revision INTEGER NOT NULL
 );
@@ -84,7 +98,11 @@ class Library:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA foreign_keys = ON")
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA_VERSION and self._db.execute("SELECT 1 FROM sqlite_master").fetchone():
+            raise RuntimeError(f"{root / 'library.db'} was made by another version of this app")
         self._db.executescript(_SCHEMA)
+        self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def close(self) -> None:
         self._db.close()
@@ -120,7 +138,7 @@ class Library:
             return self._db.execute(sql, args).fetchall()
 
     def _batch(self, owner: str, batch_id: str) -> sqlite3.Row:
-        row = self._one("SELECT * FROM batches WHERE id = ? AND owner = ?", batch_id, owner)
+        row = self._one("SELECT * FROM batches WHERE id = ? AND owner = ? AND kind = 'batch'", batch_id, owner)
         if row is None:
             raise not_found("Batch")
         return row
@@ -149,6 +167,16 @@ class Library:
         temp.write_bytes(data)
         os.replace(temp, path)
 
+    def _discard(self, batch_id: str, *names: str) -> None:
+        """Remove files that did not get a record, and the folder if its batch is gone."""
+        for name in names:
+            self._path(batch_id, name).unlink(missing_ok=True)
+        if self._one("SELECT 1 FROM batches WHERE id = ?", batch_id) is None:
+            try:
+                self._path(batch_id, "").rmdir()
+            except OSError:
+                pass
+
     def _delete_photo_files(self, batch_id: str, photo_id: str) -> None:
         for path in (self.root / batch_id).glob(f"{photo_id}*"):
             path.unlink(missing_ok=True)
@@ -166,7 +194,7 @@ class Library:
         return batch_id
 
     def list_batches(self, owner: str) -> list[dict]:
-        rows = self._all("SELECT id FROM batches WHERE owner = ? ORDER BY created DESC", owner)
+        rows = self._all("SELECT id FROM batches WHERE owner = ? AND kind = 'batch' ORDER BY created DESC", owner)
         return [self.batch(owner, r["id"]) for r in rows]
 
     def batch(self, owner: str, batch_id: str) -> dict:
@@ -231,8 +259,11 @@ class Library:
                            (revision, batch_id))
 
     def delete_batch(self, owner: str, batch_id: str) -> None:
+        self._batch(owner, batch_id)
+        self._delete_batch(batch_id)
+
+    def _delete_batch(self, batch_id: str) -> None:
         with self._tx() as db:
-            self._batch(owner, batch_id)
             db.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
         self._delete_folder(self.root / batch_id)
 
@@ -266,8 +297,7 @@ class Library:
             raise ApiError(409, "batch_full", f"A batch can hold {MAX_PHOTOS} photos.")
         if photos["b"] + exports["b"] + incoming > MAX_BATCH_BYTES:
             raise ApiError(409, "batch_full", "This batch has reached its storage limit.")
-        if shutil.disk_usage(self.root).free - incoming < MIN_FREE_BYTES:
-            raise ApiError(507, "storage_full", "The server is out of storage space.")
+        self._check_disk(incoming)
 
     def add_photo(self, owner: str, batch_id: str, client_key: str, upload_bytes: int, name: str,
                   relative_path: Optional[str], prepared: Any) -> tuple[dict, bool]:
@@ -276,19 +306,29 @@ class Library:
             existing = self.existing_photo(owner, batch_id, client_key, upload_bytes)
             if existing:
                 return existing, False
-            size = len(prepared.data) + len(prepared.thumb)
-            self.check_room(owner, batch_id, size)
-            photo_id, revision = secrets.token_urlsafe(16), self._bump(batch_id)
-            position = self._one("SELECT COALESCE(MAX(position), -1) + 1 p FROM photos WHERE batch_id = ?", batch_id)
-            self._put(batch_id, f"{photo_id}{prepared.ext}", prepared.data)
-            self._put(batch_id, f"{photo_id}-thumb.webp", prepared.thumb)
+            self.check_room(owner, batch_id, len(prepared.data) + len(prepared.thumb))
+            photo_id = self._insert_photo(db, batch_id, client_key, upload_bytes, name, relative_path, prepared)
+            return _photo_json(self._photo(owner, batch_id, photo_id)), True
+
+    def _insert_photo(self, db: sqlite3.Connection, batch_id: str, client_key: str, upload_bytes: int, name: str,
+                      relative_path: Optional[str], prepared: Any) -> str:
+        photo_id, revision = secrets.token_urlsafe(16), self._bump(batch_id)
+        size = len(prepared.data) + len(prepared.thumb)
+        position = self._one("SELECT COALESCE(MAX(position), -1) + 1 p FROM photos WHERE batch_id = ?", batch_id)
+        files = {f"{photo_id}{prepared.ext}": prepared.data, f"{photo_id}-thumb.webp": prepared.thumb}
+        try:
+            for file, data in files.items():
+                self._put(batch_id, file, data)
             db.execute(
                 "INSERT INTO photos (id, batch_id, client_key, upload_bytes, name, relative_path, position, taken_at,"
                 " width, height, ext, revision, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (photo_id, batch_id, client_key, upload_bytes, name, relative_path, position["p"], prepared.taken_at,
                  prepared.width, prepared.height, prepared.ext, revision, size),
             )
-            return _photo_json(self._photo(owner, batch_id, photo_id)), True
+        except BaseException:
+            self._discard(batch_id, *files)
+            raise
+        return photo_id
 
     def remove_photo(self, owner: str, batch_id: str, photo_id: str) -> None:
         with self._tx() as db:
@@ -325,7 +365,7 @@ class Library:
         photo = self._photo(owner, batch_id, photo_id)
         if kind.startswith("cutout") and photo["cutout"] is None:
             raise not_found("Cutout")
-        path = self._path(batch_id, _file_name(photo, kind))
+        path = self._path(batch_id, self._file_name(photo, kind))
         if not path.exists():
             raise not_found("File")
         return path
@@ -354,20 +394,35 @@ class Library:
             db.execute("UPDATE batches SET last_claim = ? WHERE id = ?", (time.time(), batch["id"]))
             db.execute("UPDATE photos SET state = 'working', attempts = attempts + 1, revision = ? WHERE id = ?",
                        (self._bump(batch["id"]), photo["id"]))
-            return Job(photo["id"], batch["id"], batch["model"], self._path(batch["id"], _file_name(photo, "original")))
+            return Job(photo["id"], batch["id"], batch["model"], self._path(batch["id"], self._file_name(photo, "original")))
 
     def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float) -> None:
-        with self._tx() as db:
-            photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
-            if photo is None:
-                return  # removed while it was being processed
-            number = (photo["cutout"] or 0) + 1
-            self._put(job.batch_id, f"{job.photo_id}-cutout-{number}.png", cutout)
-            self._put(job.batch_id, f"{job.photo_id}-cutout-{number}-thumb.webp", thumb)
-            db.execute(
-                "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
-                " stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
-                (number, seconds, time.time(), len(cutout) + len(thumb), self._bump(job.batch_id), job.photo_id))
+        file = _new_file_name(job.photo_id)
+        files = {file: cutout, _thumb_name(file): thumb}
+        saved = False
+        try:
+            for name, data in files.items():
+                self._put(job.batch_id, name, data)
+            with self._tx() as db:
+                photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
+                if photo is None:
+                    return  # removed while it was being processed
+                number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb))
+                db.execute(
+                    "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
+                    " revision = ? WHERE id = ?",
+                    (number, seconds, time.time(), self._bump(job.batch_id), job.photo_id))
+            saved = True
+        finally:
+            if not saved:
+                self._discard(job.batch_id, *files)
+
+    def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int) -> int:
+        number = db.execute(
+            "UPDATE photos SET last_number = last_number + 1, stored_bytes = stored_bytes + ? WHERE id = ?"
+            " RETURNING last_number", (size, photo_id)).fetchone()[0]
+        db.execute("INSERT INTO revisions VALUES (?, ?, ?, ?, ?)", (photo_id, number, name, file, size))
+        return number
 
     def fail(self, job: Job, error: str) -> None:
         with self._tx():
@@ -384,6 +439,110 @@ class Library:
         self._db.execute("UPDATE photos SET state = ?, error = ?, revision = ? WHERE id = ?",
                          (state, stored_error, self._bump(photo["batch_id"]), photo["id"]))
 
+    def _file_name(self, photo: sqlite3.Row, kind: str) -> str:
+        if kind == "original":
+            return photo["id"] + photo["ext"]
+        if kind == "thumb":
+            return f"{photo['id']}-thumb.webp"
+        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", photo["id"], photo["cutout"])
+        if row is None:
+            raise not_found("Cutout")
+        return row["file"] if kind == "cutout" else _thumb_name(row["file"])
+
+    # --- single images, used by the editor
+
+    def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single") -> str:
+        """kind is "single" for a photo, or "background" for a picture placed behind products."""
+        self._check_disk()
+        batch_id, now = secrets.token_urlsafe(16), time.time()
+        with self._tx() as db:
+            db.execute(
+                "INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
+                " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?)", (batch_id, owner, kind, now, now))
+            return self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
+
+    def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",)) -> sqlite3.Row:
+        row = self._one(
+            "SELECT p.*, b.kind, b.last_activity FROM photos p JOIN batches b ON b.id = p.batch_id"
+            " WHERE p.id = ? AND b.owner = ?", image_id, owner)
+        if row is None or row["kind"] not in kinds:
+            raise not_found("Image")
+        if row["last_activity"] < time.time() - 60:  # using an image keeps it
+            with self._tx() as db:
+                db.execute("UPDATE batches SET last_activity = ? WHERE id = ?", (time.time(), row["batch_id"]))
+        return row
+
+    def image_path(self, owner: str, image_id: str, version: Optional[str] = None,
+                   revision: Optional[int] = None) -> Path:
+        """The original, the latest revision of a version, or one exact revision."""
+        image = self._image(owner, image_id, ("single", "background"))
+        if revision is not None:
+            row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", image_id, revision)
+            if row is None and 0 < revision <= image["last_number"]:
+                raise ApiError(404, "revision_expired", "This earlier edit is no longer available.")
+        elif version:
+            row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC LIMIT 1",
+                            image_id, version)
+        else:
+            return self._path(image["batch_id"], self._file_name(image, "original"))
+        if row is None:
+            raise not_found("Version")
+        return self._path(image["batch_id"], row["file"])
+
+    def save_revision(self, owner: str, image_id: str, name: str, data: bytes) -> int:
+        image = self._image(owner, image_id)
+        batch_id, file = image["batch_id"], _new_file_name(image_id)
+        try:
+            self._check_disk()
+            self._put(batch_id, file, data)
+            with self._tx() as db:
+                self._image(owner, image_id)  # it may have been deleted in the meantime
+                number = self._add_revision(db, image_id, name, file, len(data))
+                self._bump(batch_id)
+                dropped = self._superseded(image_id, name)
+                for row in dropped:
+                    db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (image_id, row["number"]))
+                    db.execute("UPDATE photos SET stored_bytes = stored_bytes - ? WHERE id = ?", (row["bytes"], image_id))
+        except BaseException:
+            self._discard(batch_id, file)
+            raise
+        for row in dropped:
+            path = self._path(batch_id, row["file"])
+            path.unlink(missing_ok=True)
+            preview_path(path).unlink(missing_ok=True)
+        return number
+
+    def _superseded(self, image_id: str, name: str) -> list[sqlite3.Row]:
+        """Revisions to drop after saving a new one. The first cutout is always kept."""
+        if name not in PIXEL_EDITS:
+            return self._all("SELECT * FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC",
+                             image_id, name)[1:]
+        edits = self._all("SELECT * FROM revisions WHERE photo_id = ? AND name IN (?, ?) ORDER BY number",
+                          image_id, *PIXEL_EDITS)
+        first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
+        extra = max(len(edits) - MAX_PIXEL_REVISIONS, 0)
+        return [r for r in edits if r["number"] != first_cutout][:extra]
+
+    def image_info(self, owner: str, image_id: str) -> dict:
+        """The version fields included in API responses, oldest edit first."""
+        self._image(owner, image_id)
+        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? GROUP BY name ORDER BY n", image_id)
+        return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows}}
+
+    def latest_version(self, owner: str, image_id: str, among: Optional[tuple[str, ...]] = None) -> Optional[str]:
+        """Most recently saved version, optionally limited to some names. None means the original."""
+        names = [v for v in self.image_info(owner, image_id)["versions"] if among is None or v in among]
+        return names[-1] if names else None
+
+    def list_images(self, owner: str) -> list[tuple[str, str]]:
+        """Pairs of image id and file name, oldest first."""
+        rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
+                         " WHERE b.owner = ? AND b.kind = 'single' ORDER BY b.created", owner)
+        return [(r["id"], r["name"]) for r in rows]
+
+    def delete_image(self, owner: str, image_id: str) -> None:
+        self._delete_batch(self._image(owner, image_id, ("single", "background"))["batch_id"])
+
     # --- exports
 
     def create_export(self, owner: str, batch_id: str, settings: dict) -> dict:
@@ -393,13 +552,13 @@ class Library:
             files, skipped = [], []
             for p in self._all("SELECT * FROM photos WHERE batch_id = ? ORDER BY position", batch_id):
                 if p["state"] == "done":
-                    files.append({"photo_id": p["id"], "name": p["name"], "file": _file_name(p, "cutout")})
+                    files.append({"photo_id": p["id"], "name": p["name"], "file": self._file_name(p, "cutout")})
                 else:
                     reason = "failed" if p["state"] == "failed" else "not_processed"
                     skipped.append({"photo_id": p["id"], "reason": reason})
             if not files:
                 raise ApiError(409, "nothing_to_export", "No photos are ready yet.")
-            self._batch_has_disk()
+            self._check_disk()
             export_id = secrets.token_urlsafe(16)
             plan = {**settings, "look": batch["look"], "files": files}
             db.execute("INSERT INTO exports (id, batch_id, plan, skipped, total, created) VALUES (?, ?, ?, ?, ?, ?)",
@@ -407,8 +566,8 @@ class Library:
             self._bump(batch_id)
         return self.export(owner, batch_id, export_id)
 
-    def _batch_has_disk(self) -> None:
-        if shutil.disk_usage(self.root).free < MIN_FREE_BYTES:
+    def _check_disk(self, incoming: int = 0) -> None:
+        if shutil.disk_usage(self.root).free - incoming < MIN_FREE_BYTES:
             raise ApiError(507, "storage_full", "The server is out of storage space.")
 
     def _export(self, owner: str, batch_id: str, export_id: str) -> sqlite3.Row:
@@ -478,7 +637,11 @@ class Library:
             self._path(row["batch_id"], f"export-{row['id']}.zip").unlink(missing_ok=True)
             with self._tx() as db:
                 db.execute("DELETE FROM exports WHERE id = ?", (row["id"],))
-        for row in self._all("SELECT id, owner, last_activity FROM batches WHERE last_activity < ?",
+        for row in self._all(
+                "SELECT id FROM batches WHERE kind = 'single' AND last_activity < ? OR kind = 'background'"
+                " AND last_activity < ?", now - SINGLE_RETENTION, now - UNFINISHED_RETENTION):
+            self._delete_batch(row["id"])
+        for row in self._all("SELECT id, owner, last_activity FROM batches WHERE kind = 'batch' AND last_activity < ?",
                              now - FINISHED_RETENTION):
             finished = self.batch(row["owner"], row["id"])["status"] in ("done", "cancelled")
             if finished or row["last_activity"] < now - UNFINISHED_RETENTION:
@@ -500,12 +663,18 @@ def _iso(timestamp: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
 
 
-def _file_name(photo: sqlite3.Row, kind: str) -> str:
-    base, cutout = photo["id"], f"{photo['id']}-cutout-{photo['cutout']}"
-    return {
-        "original": f"{base}{photo['ext']}", "thumb": f"{base}-thumb.webp",
-        "cutout": f"{cutout}.png", "cutout-thumb": f"{cutout}-thumb.webp",
-    }[kind]
+def preview_path(path: Path) -> Path:
+    """Where the smaller copy of an image is kept. It is made when first asked for."""
+    return path.with_name(path.stem + "-preview.webp")
+
+
+def _new_file_name(photo_id: str) -> str:
+    """Never reused, so a file does not change once it is written."""
+    return f"{photo_id}-{secrets.token_hex(4)}.png"
+
+
+def _thumb_name(file: str) -> str:
+    return file.removesuffix(".png") + "-thumb.webp"
 
 
 def _photo_json(p: sqlite3.Row) -> dict:

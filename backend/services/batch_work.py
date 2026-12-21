@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 WORKING_PIXELS = 25_000_000  # larger photos are scaled down on arrival
 THUMB_SIDE = 320
+PREVIEW_SIDE = 1600
 IDLE_SECONDS = 0.5
 
 
@@ -59,6 +60,15 @@ def _thumb(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="WEBP", quality=80)
     return buf.getvalue()
+
+
+def make_preview(source: Path, target: Path) -> None:
+    """A copy small enough for phones to edit. Full size is only needed for export."""
+    img = load_image(source)
+    img.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE), Image.LANCZOS)
+    temp = target.with_name(target.name + ".tmp")
+    img.save(temp, format="WEBP", quality=90)
+    os.replace(temp, target)
 
 
 def _taken_at(data: bytes) -> Optional[str]:

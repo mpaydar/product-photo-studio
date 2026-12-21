@@ -2,31 +2,23 @@ import os
 from typing import Annotated, Literal, Optional
 
 from annotated_types import Len
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, File, Form, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
+from backend.routers.common import Lib, Owner
 from backend.services import worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
-from backend.services.library import Library, get_library, not_found
+from backend.services.library import not_found
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
 
 Marketplace = Literal["ebay", "facebook", "amazon", "square"]
 Marketplaces = Annotated[list[Marketplace], Len(1, 4)]
-
-
-def current_owner() -> str:
-    """Everyone is the same local user until there are accounts."""
-    return "local"
-
-
-Owner = Annotated[str, Depends(current_owner)]
-Lib = Annotated[Library, Depends(get_library)]
 
 
 class Look(BaseModel):
@@ -119,9 +111,12 @@ async def add_photo(
     is_new = False
     if photo is None:
         library.check_room(owner, batch_id, len(data))
-        prepared = await worker.images.run(prepare_upload, data)
         name = (file.filename or "photo")[:255]
-        photo, is_new = library.add_photo(owner, batch_id, client_key, len(data), name, relative_path, prepared)
+
+        def work():
+            return library.add_photo(owner, batch_id, client_key, len(data), name, relative_path, prepare_upload(data))
+
+        photo, is_new = await worker.images.run(work)
     if not is_new:
         response.status_code = 200
     return photo

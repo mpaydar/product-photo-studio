@@ -1,12 +1,14 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
 from typing import Literal, Optional
 
+from backend.errors import ApiError
 from backend.limits import Colour, ImageIds, Offset, Side
+from backend.routers.common import Lib, Owner, save_edit
 from backend.services import worker
 from backend.services.image_utils import PLATFORM_PRESETS, crop_and_resize, export_image, export_zip, marketplace_enhance
-from backend.services.image_store import store
+from backend.services.library import PIXEL_EDITS, not_found
 
 router = APIRouter(prefix="/api", tags=["export"])
 
@@ -14,6 +16,7 @@ router = APIRouter(prefix="/api", tags=["export"])
 class CropRequest(BaseModel):
     image_id: str
     version: Optional[str] = None
+    revision: Optional[int] = None  # an exact earlier edit; wins over version
     x: Offset
     y: Offset
     width: int = Field(ge=1, le=50_000)
@@ -43,6 +46,7 @@ class OutputSize(BaseModel):
 class ExportRequest(OutputSize):
     image_id: str
     version: Optional[str] = None
+    revision: Optional[int] = None  # an exact earlier edit; wins over version
     format: Literal["png", "jpg", "webp"] = "png"
     quality: int = Field(95, ge=1, le=100)
 
@@ -57,6 +61,7 @@ class ExportBatchRequest(OutputSize):
 class EnhanceRequest(BaseModel):
     image_id: str
     version: Optional[str] = None
+    revision: Optional[int] = None  # an exact earlier edit; wins over version
     output_size: Side = 1600
     padding_pct: float = Field(0.10, ge=0, le=0.45)
     bgcolor: Colour = [255, 255, 255]
@@ -65,93 +70,56 @@ class EnhanceRequest(BaseModel):
 
 
 @router.post("/enhance")
-async def enhance(req: EnhanceRequest):
+async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
     # Default to the latest product edit, never an already framed image
-    version = req.version or store.latest_version(req.image_id, among=("nobg", "inpainted"))
-
-    path = store.get_path(req.image_id, version=version)
-    if path is None:
-        raise HTTPException(404, "Image not found")
+    version = req.version or library.latest_version(owner, req.image_id, among=PIXEL_EDITS)
+    path = library.image_path(owner, req.image_id, version, req.revision)
 
     # Apply platform preset if specified
-    output_size = req.output_size
-    padding_pct = req.padding_pct
-    shadow = req.shadow
+    output_size, padding_pct, shadow = req.output_size, req.padding_pct, req.shadow
     if req.platform and req.platform in PLATFORM_PRESETS:
         preset = PLATFORM_PRESETS[req.platform]
-        output_size = preset["output_size"]
-        padding_pct = preset["padding_pct"]
-        shadow = preset["shadow"]
+        output_size, padding_pct, shadow = preset["output_size"], preset["padding_pct"], preset["shadow"]
 
-    result_bytes = await worker.images.run(
-        marketplace_enhance,
-        path,
-        output_size=output_size,
-        padding_pct=padding_pct,
-        bgcolor=tuple(req.bgcolor[:3]),
-        shadow=shadow,
-    )
-    store.save_version(req.image_id, "enhanced", result_bytes, ext=".png")
-
-    return {
-        "image_id": req.image_id,
-        "result_url": f"/api/images/{req.image_id}?version=enhanced",
-        **store.version_info(req.image_id),
-    }
+    return await save_edit(worker.images, library, owner, req.image_id, "enhanced", marketplace_enhance, path,
+                           output_size=output_size, padding_pct=padding_pct,
+                           bgcolor=tuple(req.bgcolor[:3]), shadow=shadow)
 
 
 @router.post("/crop")
-async def crop(req: CropRequest):
-    path = store.get_path(req.image_id, version=req.version)
-    if path is None:
-        raise HTTPException(404, "Image not found")
-
-    result_bytes = await worker.images.run(
-        crop_and_resize, path, req.x, req.y, req.width, req.height,
-        req.output_width, req.output_height,
-    )
-    store.save_version(req.image_id, "cropped", result_bytes, ext=".png")
-
-    return {
-        "image_id": req.image_id,
-        "result_url": f"/api/images/{req.image_id}?version=cropped",
-        **store.version_info(req.image_id),
-    }
+async def crop(req: CropRequest, owner: Owner, library: Lib):
+    path = library.image_path(owner, req.image_id, req.version, req.revision)
+    return await save_edit(worker.images, library, owner, req.image_id, "cropped", crop_and_resize, path,
+                           req.x, req.y, req.width, req.height, req.output_width, req.output_height)
 
 
 @router.post("/export")
-async def export_single(req: ExportRequest):
-    version = req.version or store.latest_version(req.image_id)
-
-    path = store.get_path(req.image_id, version=version)
-    if path is None:
-        raise HTTPException(404, "Image not found")
+async def export_single(req: ExportRequest, owner: Owner, library: Lib):
+    version = req.version or library.latest_version(owner, req.image_id)
+    path = library.image_path(owner, req.image_id, version, req.revision)
 
     data, media_type = await worker.images.run(export_image, path, req.format, req.quality, req.size)
     ext = {"jpg": ".jpg", "webp": ".webp"}.get(req.format, ".png")
-    filename = f"product_{req.image_id}{ext}"
-
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="product_{req.image_id}{ext}"'},
     )
 
 
 @router.post("/export/batch")
-async def export_batch(req: ExportBatchRequest):
+async def export_batch(req: ExportBatchRequest, owner: Owner, library: Lib):
     paths = []
     for image_id in req.image_ids:
-        version = req.version or store.latest_version(image_id)
-        path = store.get_path(image_id, version=version)
-        if path:
-            paths.append(path)
-
+        try:
+            version = req.version or library.latest_version(owner, image_id)
+            paths.append(library.image_path(owner, image_id, version))
+        except ApiError:
+            continue
     if not paths:
-        raise HTTPException(404, "No images found")
+        raise not_found("Images")
 
     zip_bytes = await worker.images.run(export_zip, paths, req.format, req.quality, req.size)
-
     return Response(
         content=zip_bytes,
         media_type="application/zip",

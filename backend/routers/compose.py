@@ -1,13 +1,13 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Annotated, List, Optional
 
 from annotated_types import Len
 
 from backend.limits import Colour, Offset, Side
+from backend.routers.common import Lib, Owner, save_edit
 from backend.services import worker
 from backend.services.composer import compose_images
-from backend.services.image_store import store
 
 router = APIRouter(prefix="/api", tags=["compose"])
 
@@ -15,6 +15,7 @@ router = APIRouter(prefix="/api", tags=["compose"])
 class LayerConfig(BaseModel):
     image_id: str
     version: Optional[str] = None  # e.g. "nobg"; omitted means the original
+    revision: Optional[int] = None  # an exact earlier edit; wins over version
     x: Offset = 0
     y: Offset = 0
     width: Side = 400
@@ -31,37 +32,14 @@ class ComposeRequest(BaseModel):
 
 
 @router.post("/compose")
-async def compose(req: ComposeRequest):
-    # Resolve layer paths
-    resolved_layers = []
-    for layer in req.layers:
-        path = store.get_path(layer.image_id, version=layer.version)
-        if path is None:
-            raise HTTPException(404, f"Image {layer.image_id} not found")
-        resolved_layers.append({
-            "path": path,
-            "x": layer.x,
-            "y": layer.y,
-            "width": layer.width,
-            "height": layer.height,
-        })
-
+async def compose(req: ComposeRequest, owner: Owner, library: Lib):
+    layers = [
+        {"path": library.image_path(owner, layer.image_id, layer.version, layer.revision),
+         "x": layer.x, "y": layer.y, "width": layer.width, "height": layer.height}
+        for layer in req.layers
+    ]
     target_id = req.target_image_id or req.layers[0].image_id
-    if store.get_meta(target_id) is None:
-        raise HTTPException(404, "Target image not found")
-
-    result_bytes = await worker.images.run(
-        compose_images,
-        resolved_layers,
-        canvas_width=req.canvas_width,
-        canvas_height=req.canvas_height,
-        bgcolor=tuple(req.bgcolor[:3]),
-    )
-
-    store.save_version(target_id, "composed", result_bytes, ext=".png")
-
-    return {
-        "image_id": target_id,
-        "result_url": f"/api/images/{target_id}?version=composed",
-        **store.version_info(target_id),
-    }
+    library.image_info(owner, target_id)  # 404 before doing the work
+    return await save_edit(worker.images, library, owner, target_id, "composed", compose_images, layers,
+                           canvas_width=req.canvas_width, canvas_height=req.canvas_height,
+                           bgcolor=tuple(req.bgcolor[:3]))

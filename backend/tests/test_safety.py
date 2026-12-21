@@ -28,10 +28,10 @@ def assert_error(res, status, code):
 # --- uploads
 
 
-def test_html_named_as_an_image_or_page_is_rejected(client, tmp_path):
+def test_html_named_as_an_image_or_page_is_rejected(client, library):
     for name in ("page.html", "photo.png"):
         assert_error(send(client, b"<html><script>alert(1)</script></html>", name), 415, "unsupported_type")
-    assert list(tmp_path.iterdir()) == []
+    assert [p for p in library.root.iterdir() if p.is_dir()] == []
 
 
 def test_type_comes_from_content_not_name(client):
@@ -140,35 +140,34 @@ def test_missing_ai_repair_is_a_clear_error(client, upload, monkeypatch):
 # --- cleanup
 
 
-def test_unused_images_expire_but_used_ones_stay(client, upload, tmp_path):
-    from backend.services.image_store import RETENTION_SECONDS, store
+def test_unused_images_expire_but_used_ones_stay(client, upload, library):
+    from backend.services.library import SINGLE_RETENTION
 
-    old, used = upload(png(product_photo())), upload(png(product_photo()))
-    for image_id in (old, used):
-        store._meta[image_id]["last_used"] -= RETENTION_SECONDS + 1
+    upload(png(product_photo()))
+    used = upload(png(product_photo()))
+    library._db.execute("UPDATE batches SET last_activity = last_activity - ?", (SINGLE_RETENTION + 1,))
     assert client.get(f"/api/images/{used}").status_code == 200
-    store.cleanup_expired()
-    assert store.get_ids() == [used]
-    assert [p.name[:12] for p in tmp_path.iterdir()] == [used]
+    library.cleanup_expired()
+    assert [i["image_id"] for i in client.get("/api/images").json()["images"]] == [used]
+    assert len([p for p in library.root.iterdir() if p.is_dir()]) == 1
 
 
 def test_startup_removes_only_old_files_this_app_created(client, tmp_path):
-    from backend.services.image_store import RETENTION_SECONDS
+    from backend.services.image_store import LEGACY_RETENTION
 
     names = {"0123456789ab.png": True, "0123456789ab_nobg.png": True, "ba9876543210.jpg": False, "holiday.jpg": True}
     for name, is_old in names.items():
         (tmp_path / name).write_bytes(b"x")
         if is_old:
-            past = time.time() - RETENTION_SECONDS - 60
+            past = time.time() - LEGACY_RETENTION - 60
             os.utime(tmp_path / name, (past, past))
     with client:  # runs startup
         client.get("/api/health")
     assert {p.name for p in tmp_path.iterdir()} == {"ba9876543210.jpg", "holiday.jpg"}
 
 
-def test_cleanup_keeps_running_after_a_failure(client, monkeypatch):
+def test_cleanup_keeps_running_after_a_failure(client, monkeypatch, library):
     from backend import app as app_module
-    from backend.services.image_store import store
 
     calls, ran_again = [], threading.Event()
 
@@ -179,7 +178,7 @@ def test_cleanup_keeps_running_after_a_failure(client, monkeypatch):
         ran_again.set()
 
     monkeypatch.setattr(app_module, "CLEANUP_INTERVAL", 0.01)
-    monkeypatch.setattr(store, "cleanup_expired", flaky)
+    monkeypatch.setattr(library, "cleanup_expired", flaky)
     with client:
         assert ran_again.wait(5)
 
@@ -188,9 +187,9 @@ def test_cleanup_keeps_running_after_a_failure(client, monkeypatch):
 def test_one_stuck_file_does_not_block_the_others(client, tmp_path, monkeypatch, error):
     from pathlib import Path
 
-    from backend.services.image_store import RETENTION_SECONDS, store
+    from backend.services.image_store import LEGACY_RETENTION, cleanup_legacy_files
 
-    past = time.time() - RETENTION_SECONDS - 60
+    past = time.time() - LEGACY_RETENTION - 60
     for name in ("aaaaaaaaaaaa.png", "bbbbbbbbbbbb.png", "cccccccccccc.png"):
         (tmp_path / name).write_bytes(b"x")
         os.utime(tmp_path / name, (past, past))
@@ -202,7 +201,7 @@ def test_one_stuck_file_does_not_block_the_others(client, tmp_path, monkeypatch,
         return real_unlink(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "unlink", unlink)
-    store.cleanup_expired()
+    cleanup_legacy_files()
     monkeypatch.undo()
     assert [p.name for p in tmp_path.iterdir()] == ["bbbbbbbbbbbb.png"]
 
@@ -247,7 +246,7 @@ def test_one_failed_photo_does_not_fail_the_batch(client, upload, monkeypatch):
     good, bad = upload(png(product_photo())), upload(png(product_photo()))
 
     def flaky(path, **kwargs):
-        if bad in path.name:
+        if bad in str(path):
             raise RuntimeError("model failed")
         return png(Image.new("RGB", (5, 5)))
 
@@ -258,16 +257,15 @@ def test_one_failed_photo_does_not_fail_the_batch(client, upload, monkeypatch):
     assert first["error"] == "processing failed" and second["versions"] == ["nobg"]
 
 
-def test_image_deleted_during_processing_is_404(client, upload, monkeypatch, tmp_path):
+def test_image_deleted_during_processing_is_404(client, upload, monkeypatch, library):
     from backend.routers import background
-    from backend.services.image_store import store
 
     image_id = upload(png(product_photo()))
 
     def delete_first(path, **kwargs):
-        store.delete(image_id)
+        library.delete_image("local", image_id)
         return b"late result"
 
     monkeypatch.setattr(background, "remove_background", delete_first)
     assert_error(client.post("/api/remove-bg", json={"image_id": image_id}), 404, "not_found")
-    assert list(tmp_path.iterdir()) == []
+    assert [p for p in library.root.iterdir() if p.is_dir()] == []

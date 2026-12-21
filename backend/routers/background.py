@@ -1,13 +1,14 @@
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import AfterValidator, BaseModel
 from typing import Annotated, Optional
 
+from backend.errors import ApiError
 from backend.limits import Colour, ImageIds
+from backend.routers.common import Lib, Owner, save_edit
 from backend.services import worker
 from backend.services.bg_removal import remove_background, AVAILABLE_MODELS, DEFAULT_MODEL
-from backend.services.image_store import store
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["background"])
@@ -40,43 +41,25 @@ async def list_bg_models():
 
 
 @router.post("/remove-bg")
-async def remove_bg(req: RemoveBgRequest):
-    path = store.get_path(req.image_id)
-    if path is None:
-        raise HTTPException(404, "Image not found")
-
-    bgcolor_tuple = tuple(req.bgcolor) if req.bgcolor else None
-    result_bytes = await worker.models.run(remove_background, path, model=req.model, bgcolor=bgcolor_tuple)
-    store.save_version(req.image_id, "nobg", result_bytes, ext=".png")
-
-    return {
-        "image_id": req.image_id,
-        "result_url": f"/api/images/{req.image_id}?version=nobg",
-        **store.version_info(req.image_id),
-    }
+async def remove_bg(req: RemoveBgRequest, owner: Owner, library: Lib):
+    path = library.image_path(owner, req.image_id)
+    bgcolor = tuple(req.bgcolor) if req.bgcolor else None
+    return await save_edit(worker.models, library, owner, req.image_id, "nobg",
+                           remove_background, path, model=req.model, bgcolor=bgcolor)
 
 
 @router.post("/remove-bg/batch")
-async def remove_bg_batch(req: RemoveBgBatchRequest):
+async def remove_bg_batch(req: RemoveBgBatchRequest, owner: Owner, library: Lib):
     results = []
-    bgcolor_tuple = tuple(req.bgcolor) if req.bgcolor else None
+    bgcolor = tuple(req.bgcolor) if req.bgcolor else None
     for image_id in req.image_ids:
-        path = store.get_path(image_id)
-        if path is None:
-            results.append({"image_id": image_id, "error": "not found"})
-            continue
         try:
-            result_bytes = await worker.models.run(
-                remove_background, path, model=req.model, bgcolor=bgcolor_tuple, always_queue=True
-            )
-            store.save_version(image_id, "nobg", result_bytes, ext=".png")
+            path = library.image_path(owner, image_id)
+            results.append(await save_edit(worker.models, library, owner, image_id, "nobg", remove_background, path,
+                                           model=req.model, bgcolor=bgcolor, always_queue=True))
+        except ApiError as exc:
+            results.append({"image_id": image_id, "error": "not found" if exc.status_code == 404 else exc.detail})
         except Exception:  # one bad photo must not lose the rest
             logger.exception("Background removal failed for %s", image_id)
             results.append({"image_id": image_id, "error": "processing failed"})
-            continue
-        results.append({
-            "image_id": image_id,
-            "result_url": f"/api/images/{image_id}?version=nobg",
-            **store.version_info(image_id),
-        })
     return {"results": results}

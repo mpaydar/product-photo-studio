@@ -69,7 +69,6 @@ def client(tmp_path, monkeypatch, library):
     from backend.services import image_store
 
     monkeypatch.setattr(image_store, "UPLOAD_DIR", tmp_path)
-    monkeypatch.setattr(image_store.store, "_meta", {})
     return TestClient(app)
 
 
