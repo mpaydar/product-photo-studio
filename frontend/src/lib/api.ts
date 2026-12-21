@@ -35,13 +35,13 @@ export async function deleteImage(imageId: string): Promise<void> {
   }
 }
 
-export async function removeBg(imageId: string, model: string, bgcolor: number[] | null) {
-  const res = await postJson(`${BASE}/api/remove-bg`, { image_id: imageId, model, bgcolor });
+export async function removeBg(imageId: string, model: string | null, bgcolor: number[] | null) {
+  const res = await postJson(`${BASE}/api/remove-bg`, { image_id: imageId, model: model ?? undefined, bgcolor });
   return res.json();
 }
 
-export async function removeBgBatch(imageIds: string[], model: string, bgcolor: number[] | null) {
-  const res = await postJson(`${BASE}/api/remove-bg/batch`, { image_ids: imageIds, model, bgcolor });
+export async function removeBgBatch(imageIds: string[], model: string | null, bgcolor: number[] | null) {
+  const res = await postJson(`${BASE}/api/remove-bg/batch`, { image_ids: imageIds, model: model ?? undefined, bgcolor });
   return res.json();
 }
 

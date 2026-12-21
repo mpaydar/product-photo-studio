@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { fetchBgModels } from "../lib/api";
+import { pickModel } from "../lib/models";
 import type { ImageEntry, Step, BgSettings, InpaintSettings, ExportSettings } from "../lib/types";
 
 interface AppState {
@@ -6,10 +8,13 @@ interface AppState {
   activeImageId: string | null;
   currentStep: Step;
   bgSettings: BgSettings;
+  bgModels: string[];
+  bgModelsStatus: "loading" | "ready" | "error";
   inpaintSettings: InpaintSettings;
   exportSettings: ExportSettings;
   processing: boolean;
 
+  loadBgModels: () => Promise<void>;
   setImages: (images: ImageEntry[]) => void;
   addImages: (images: ImageEntry[]) => void;
   removeImage: (id: string) => void;
@@ -26,11 +31,26 @@ export const useAppStore = create<AppState>((set) => ({
   images: [],
   activeImageId: null,
   currentStep: 0,
-  bgSettings: { model: "birefnet-general", bgcolor: null },
+  bgSettings: { model: null, bgcolor: null },
+  bgModels: [],
+  bgModelsStatus: "loading",
   inpaintSettings: { brushSize: 30 },
   exportSettings: { format: "png", quality: 95, width: 1600, height: 1600 },
   processing: false,
 
+  loadBgModels: async () => {
+    set({ bgModelsStatus: "loading" });
+    try {
+      const { models, default: serverDefault } = await fetchBgModels();
+      set((s) => ({
+        bgModels: models,
+        bgModelsStatus: "ready",
+        bgSettings: { ...s.bgSettings, model: pickModel(s.bgSettings.model, models, serverDefault) },
+      }));
+    } catch {
+      set({ bgModelsStatus: "error" });
+    }
+  },
   setImages: (images) => set({ images }),
   addImages: (newImages) =>
     set((s) => ({

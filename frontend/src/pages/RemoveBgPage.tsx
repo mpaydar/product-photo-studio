@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAppStore } from "../stores/appStore";
-import { fetchBgModels, removeBg, removeBgBatch, getImageUrl } from "../lib/api";
+import { removeBg, removeBgBatch, getImageUrl } from "../lib/api";
 import { BackgroundPicker } from "../components/BackgroundPicker";
 
 export function RemoveBgPage() {
@@ -10,32 +10,20 @@ export function RemoveBgPage() {
     setActiveImage,
     bgSettings,
     setBgSettings,
+    bgModels,
+    bgModelsStatus,
+    loadBgModels,
     processing,
     setProcessing,
     updateImageVersions,
     setStep,
   } = useAppStore();
 
-  const [models, setModels] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
   const hasBgRemoved = activeImage?.versions.includes("nobg") ?? false;
-
-  // Fetch available models on mount
-  useEffect(() => {
-    fetchBgModels()
-      .then(({ models: m, default: def }) => {
-        setModels(m);
-        if (!bgSettings.model && def) {
-          setBgSettings({ model: def });
-        }
-      })
-      .catch(() => {
-        // Fall back gracefully — keep whatever model is in store
-      });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleRemoveBg() {
     if (!activeImage) return;
@@ -160,21 +148,29 @@ export function RemoveBgPage() {
             </label>
             <select
               id="bg-model"
-              value={bgSettings.model}
+              value={bgSettings.model ?? ""}
               onChange={(e) => setBgSettings({ model: e.target.value })}
-              disabled={processing}
+              disabled={processing || bgModels.length === 0}
               className="w-full bg-zinc-800 border border-zinc-700 text-zinc-100 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
             >
-              {models.length > 0 ? (
-                models.map((m) => (
+              {bgModels.length > 0 ? (
+                bgModels.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
                 ))
               ) : (
-                <option value={bgSettings.model}>{bgSettings.model || "Loading…"}</option>
+                <option value="">{bgModelsStatus === "loading" ? "Loading…" : "Server default"}</option>
               )}
             </select>
+            {bgModelsStatus === "error" && (
+              <p className="text-xs text-zinc-400 mt-1">
+                Couldn't load the model list.{" "}
+                <button type="button" onClick={() => void loadBgModels()} className="text-blue-400 hover:underline">
+                  Retry
+                </button>
+              </p>
+            )}
           </div>
 
           {/* Background color picker */}
