@@ -2,7 +2,9 @@
 import mimetypes
 from typing import Annotated, Any, Callable, Optional
 
+from annotated_types import Ge
 from fastapi import Depends
+from pydantic import BaseModel
 
 from backend.services import worker
 from backend.services.library import Library, get_library
@@ -14,6 +16,11 @@ mimetypes.add_type("image/webp", ".webp")  # not known to Python before 3.13
 def current_owner() -> str:
     """Everyone is the same local user until there are accounts."""
     return "local"
+
+
+class SaveEdit(BaseModel):
+    state: Optional[dict[str, Any]]  # null removes the edit
+    base_revision: Annotated[int, Ge(0)]
 
 
 Owner = Annotated[str, Depends(current_owner)]

@@ -37,11 +37,16 @@ SCHEMA_VERSION = 1
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
 MAX_PIXEL_REVISIONS = 20
-RETRYABLE = {"processing_failed", "processing_timeout"}  # by the user
+EDIT_VERSIONS = {1}
+MAX_EDIT_BYTES = 2 * 1024**2
+RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded"}  # by the user
 AUTO_RETRY = {"processing_failed"}
 MESSAGES = {
     "processing_failed": "Processing this photo failed.",
     "processing_timeout": "Processing this photo took too long.",
+    "interrupted": "The server restarted while this photo was being processed. Try again.",
+    "low_memory": "There was not enough free memory to process this photo.",
+    "overloaded": "The server was busy. Try again shortly.",
     "source_unreadable": "The stored photo could not be read. Upload it again.",
 }
 
@@ -66,6 +71,9 @@ CREATE TABLE IF NOT EXISTS revisions (
     photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, name TEXT NOT NULL,
     file TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
 );
+CREATE TABLE IF NOT EXISTS edits (
+    photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, revision INTEGER NOT NULL, state TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS removed_photos (
     photo_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, revision INTEGER NOT NULL
 );
@@ -75,6 +83,9 @@ CREATE TABLE IF NOT EXISTS exports (
     total INTEGER NOT NULL, stored_bytes INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL
 );
 """
+
+_PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
+           " FROM photos")
 
 
 @dataclass
@@ -148,7 +159,7 @@ class Library:
 
     def _photo(self, owner: str, batch_id: str, photo_id: str) -> sqlite3.Row:
         self._batch(owner, batch_id)
-        row = self._one("SELECT * FROM photos WHERE id = ? AND batch_id = ?", photo_id, batch_id)
+        row = self._one(_PHOTOS + " WHERE id = ? AND batch_id = ?", photo_id, batch_id)
         if row is None:
             raise not_found("Photo")
         return row
@@ -233,7 +244,7 @@ class Library:
             full = since is None or since > batch["revision"]
             after = -1 if full else since
             photos = self._all(
-                "SELECT * FROM photos WHERE batch_id = ? AND revision > ? ORDER BY position", batch_id, after)
+                _PHOTOS + " WHERE batch_id = ? AND revision > ? ORDER BY position", batch_id, after)
             removed = [] if full else self._all(
                 "SELECT photo_id FROM removed_photos WHERE batch_id = ? AND revision > ?", batch_id, after)
         return {
@@ -283,7 +294,7 @@ class Library:
 
     def existing_photo(self, owner: str, batch_id: str, client_key: str, upload_bytes: int) -> Optional[dict]:
         self._batch(owner, batch_id)
-        row = self._one("SELECT * FROM photos WHERE batch_id = ? AND client_key = ?", batch_id, client_key)
+        row = self._one(_PHOTOS + " WHERE batch_id = ? AND client_key = ?", batch_id, client_key)
         if row is None:
             return None
         if row["upload_bytes"] != upload_bytes:
@@ -379,8 +390,12 @@ class Library:
     def recover(self) -> None:
         """After a restart, put interrupted work back in the queue."""
         with self._tx() as db:
-            for photo in self._all("SELECT * FROM photos WHERE state = 'working'"):
-                self._retry_or_fail(photo, "processing_failed")
+            for photo in self._all("SELECT p.*, b.kind FROM photos p JOIN batches b ON b.id = p.batch_id"
+                                   " WHERE p.state = 'working'"):
+                if photo["kind"] == "single":  # the request that would have used the result is gone
+                    self._set_state(photo, "failed", "interrupted")
+                else:
+                    self._retry_or_fail(photo, "processing_failed")
             db.execute("UPDATE exports SET status = 'waiting', done = 0 WHERE status = 'working'")
 
     def claim(self) -> Optional[Job]:
@@ -466,6 +481,43 @@ class Library:
             raise not_found("Cutout")
         return row["file"] if kind == "cutout" else _thumb_name(row["file"])
 
+    # --- saved edits: how the editor turns a photo into the final picture. Stored as received.
+
+    def _edit(self, photo_id: str) -> tuple[int, str]:
+        """Revision and state as JSON, or 0 and "null" if nothing was saved."""
+        row = self._one("SELECT revision, state FROM edits WHERE photo_id = ?", photo_id)
+        return (row["revision"], row["state"]) if row else (0, "null")
+
+    def _editable(self, owner: str, photo_id: str, batch_id: Optional[str]) -> sqlite3.Row:
+        return self._photo(owner, batch_id, photo_id) if batch_id else self._image(owner, photo_id)
+
+    def edit(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        self._editable(owner, photo_id, batch_id)
+        revision, state = self._edit(photo_id)
+        return {"revision": revision, "state": json.loads(state)}
+
+    def save_edit(self, owner: str, photo_id: str, state: Optional[dict], base_revision: int,
+                  batch_id: Optional[str] = None) -> int:
+        """base_revision is the revision the change was made on, so two open tabs can't undo each other."""
+        try:
+            text = json.dumps(state, separators=(",", ":"), allow_nan=False)
+        except ValueError:
+            raise ApiError(422, "invalid_edit", "The edit contains an invalid number.") from None
+        if len(text) > MAX_EDIT_BYTES:
+            raise ApiError(413, "edit_too_large", "This photo has too many edits to save.")
+        version = state.get("version") if state is not None else 1
+        if type(version) is not int or version not in EDIT_VERSIONS:
+            raise ApiError(422, "unknown_edit_version", "This edit was made with another version of the app.")
+        with self._tx() as db:
+            photo = self._editable(owner, photo_id, batch_id)
+            revision, old = self._edit(photo_id)
+            if revision != base_revision:
+                raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
+            db.execute("UPDATE photos SET stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
+                       (len(text) - (len(old) if revision else 0), self._bump(photo["batch_id"]), photo_id))
+            return revision + 1
+
     # --- single images, used by the editor
 
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single") -> str:
@@ -530,21 +582,34 @@ class Library:
         return number
 
     def _superseded(self, image_id: str, name: str) -> list[sqlite3.Row]:
-        """Revisions to drop after saving a new one. The first cutout is always kept."""
+        """Revisions to drop after saving a new one, never the first cutout or what the saved edit uses."""
         if name not in PIXEL_EDITS:
             return self._all("SELECT * FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC",
                              image_id, name)[1:]
         edits = self._all("SELECT * FROM revisions WHERE photo_id = ? AND name IN (?, ?) ORDER BY number",
                           image_id, *PIXEL_EDITS)
+        saved = json.loads(self._edit(image_id)[1])
+        source = saved.get("source") if saved else None
+        in_use = [n for key in ("cutoutRevision", "originalRevision")
+                  if isinstance(source, dict) and type(n := source.get(key)) is int]
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
         extra = max(len(edits) - MAX_PIXEL_REVISIONS, 0)
-        return [r for r in edits if r["number"] != first_cutout][:extra]
+        keep = {first_cutout, edits[-1]["number"], *in_use}
+        return [r for r in edits if r["number"] not in keep][:extra]
 
     def image_info(self, owner: str, image_id: str) -> dict:
-        """The version fields included in API responses, oldest edit first."""
-        self._image(owner, image_id)
+        """The state of a photo in API responses, with versions oldest first."""
+        image = self._image(owner, image_id)
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? GROUP BY name ORDER BY n", image_id)
-        return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows}}
+        return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
+                "width": image["width"], "height": image["height"], "processing": image["state"] == "working",
+                "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0]}
+
+    def set_processing(self, owner: str, image_id: str, active: bool, error: Optional[str] = None) -> None:
+        """Record background removal, so a client that lost its connection can see how it went."""
+        with self._tx():
+            image = self._image(owner, image_id)
+            self._set_state(image, "working" if active else "failed" if error else "done", error)
 
     def latest_version(self, owner: str, image_id: str, among: Optional[tuple[str, ...]] = None) -> Optional[str]:
         """Most recently saved version, optionally limited to some names. None means the original."""
@@ -694,21 +759,23 @@ def _thumb_name(file: str) -> str:
     return file.removesuffix(".png") + "-thumb.webp"
 
 
+def _error_json(code: Optional[str]) -> Optional[dict]:
+    return {"code": code, "message": MESSAGES[code], "retryable": code in RETRYABLE} if code else None
+
+
 def _photo_json(p: sqlite3.Row) -> dict:
     url = f"/api/batches/{p['batch_id']}/photos/{p['id']}"
-    error = None
-    if p["error"]:
-        error = {"code": p["error"], "message": MESSAGES[p["error"]], "retryable": p["error"] in RETRYABLE}
     cutout = p["cutout"]
     return {
         **{k: p[k] for k in ("id", "client_key", "name", "relative_path", "position", "taken_at",
                              "width", "height", "state", "review")},
-        "error": error,
+        "error": _error_json(p["error"]),
         "thumb_url": f"{url}/thumb",
         "original_url": f"{url}/original",
         "cutout_thumb_url": f"{url}/cutout-thumb?v={cutout}" if cutout else None,
         "cutout_url": f"{url}/cutout?v={cutout}" if cutout else None,
         "version_revisions": {"nobg": cutout} if cutout else {},
+        "edit_revision": p["edit_revision"],
     }
 
 

@@ -15,8 +15,36 @@ after they were last used (`STUDIO_RETENTION_HOURS`).
 | `DELETE /api/images/{id}` | `{"status": "deleted"}` |
 | `POST /api/backgrounds` multipart `file` | 201 `{"image_id", "url", "width", "height"}`, kept out of the photo list |
 
-`Image` is `{"image_id", "filename", "url", "versions", "version_revisions"}`; uploads also
-return `width` and `height`.
+```jsonc
+// Image. /remove-bg and the other edits return the same fields, from "versions" on
+{
+  "image_id": "...", "filename": "mug.jpg", "url": "/api/images/...",
+  "versions": ["nobg"], "version_revisions": {"nobg": 1},
+  "width": 3840, "height": 5120,   // full size, whichever size is downloaded
+  "processing": false,             // true while the background is being removed
+  "error": null,                   // or {"code", "message", "retryable"} from the last removal
+  "edit_revision": 0               // 0 until an edit is saved
+}
+```
+
+If a phone loses its connection during `/remove-bg`, the work continues: poll `GET /api/images`
+until `processing` is false. If the server restarted meanwhile, `error.code` is `interrupted`;
+send the request again.
+
+## Saved edits
+
+| Request | Response |
+|---|---|
+| `GET /api/images/{id}/edit` | `{"revision": 3, "state": {...}}`, or revision 0 and state null |
+| `PUT /api/images/{id}/edit` `{"state": {...}, "base_revision": 3}` | `{"revision": 4}` |
+
+Batch photos have the same two at `/api/batches/{id}/photos/{pid}/edit`, and `edit_revision` in Photo.
+The state is stored and returned unchanged; state null removes it. `base_revision` is the
+revision that was loaded or last saved. If someone else saved since, the answer is 409
+`edit_conflict` and nothing is stored. Other errors: 413 `edit_too_large` (over 2 MB of JSON),
+422 `unknown_edit_version` or `invalid_edit`. Revisions used by a saved edit are never dropped.
+
+## Numbered revisions
 
 **Revisions.** `/remove-bg`, `/inpaint`, `/crop`, `/enhance` and `/compose` return `revision`, the
 number of the result. `/inpaint`, `/crop`, `/enhance`, `/export` and compose layers accept

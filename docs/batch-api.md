@@ -29,7 +29,8 @@ Photo = {
   "review": "unreviewed",          // editable from slice C
   "thumb_url", "cutout_thumb_url": null | "...",
   "original_url", "cutout_url": null | "...",
-  "version_revisions": {"nobg": 1}
+  "version_revisions": {"nobg": 1},
+  "edit_revision": 0               // see "Saved edits" in images-api.md
 }
 
 Export = {

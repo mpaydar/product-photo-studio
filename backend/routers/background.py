@@ -6,11 +6,13 @@ from typing import Annotated, Optional
 
 from backend.errors import ApiError
 from backend.limits import Colour, ImageIds
-from backend.routers.common import Lib, Owner, save_edit
+from backend.routers.common import Lib, Owner, edit_response, save_edit
 from backend.services import worker
 from backend.services.bg_removal import remove_background, AVAILABLE_MODELS, DEFAULT_MODEL
+from backend.services.library import MESSAGES, Library
 
 logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api", tags=["background"])
 
 
@@ -40,23 +42,36 @@ async def list_bg_models():
     return {"models": AVAILABLE_MODELS, "default": DEFAULT_MODEL}
 
 
+async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgRequest | RemoveBgBatchRequest,
+                   always_queue: bool = False) -> dict:
+    path = library.image_path(owner, image_id)
+    bgcolor = tuple(req.bgcolor) if req.bgcolor else None
+    library.set_processing(owner, image_id, True)
+    try:
+        result = await save_edit(worker.models, library, owner, image_id, "nobg", remove_background, path,
+                                 model=req.model, bgcolor=bgcolor, always_queue=always_queue)
+    except Exception as exc:
+        code = exc.code if isinstance(exc, ApiError) and exc.code in MESSAGES else "processing_failed"
+        try:
+            library.set_processing(owner, image_id, False, code)
+        except ApiError:  # the photo was deleted in the meantime
+            pass
+        raise
+    library.set_processing(owner, image_id, False)
+    return edit_response(library, owner, image_id, "nobg", result["revision"])
+
+
 @router.post("/remove-bg")
 async def remove_bg(req: RemoveBgRequest, owner: Owner, library: Lib):
-    path = library.image_path(owner, req.image_id)
-    bgcolor = tuple(req.bgcolor) if req.bgcolor else None
-    return await save_edit(worker.models, library, owner, req.image_id, "nobg",
-                           remove_background, path, model=req.model, bgcolor=bgcolor)
+    return await _cut_out(library, owner, req.image_id, req)
 
 
 @router.post("/remove-bg/batch")
 async def remove_bg_batch(req: RemoveBgBatchRequest, owner: Owner, library: Lib):
     results = []
-    bgcolor = tuple(req.bgcolor) if req.bgcolor else None
     for image_id in req.image_ids:
         try:
-            path = library.image_path(owner, image_id)
-            results.append(await save_edit(worker.models, library, owner, image_id, "nobg", remove_background, path,
-                                           model=req.model, bgcolor=bgcolor, always_queue=True))
+            results.append(await _cut_out(library, owner, image_id, req, always_queue=True))
         except ApiError as exc:
             results.append({"image_id": image_id, "error": "not found" if exc.status_code == 404 else exc.detail})
         except Exception:  # one bad photo must not lose the rest

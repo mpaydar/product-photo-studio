@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
-from backend.routers.common import Lib, Owner
+from backend.routers.common import Lib, Owner, SaveEdit
 from backend.services import worker
 from backend.services.batch_work import make_preview, prepare_upload
 from backend.services.library import Library, not_found, preview_path
@@ -45,12 +45,12 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
     failure = None
     for f in files:
         try:
-            image_id, width, height = await _store(library, owner, f)
+            image_id, _, _ = await _store(library, owner, f)
         except ApiError as exc:
             failure = failure or exc
             errors.append({"filename": f.filename, "code": exc.code, "message": exc.detail})
             continue
-        results.append({**_entry(library, owner, image_id, f.filename), "width": width, "height": height})
+        results.append(_entry(library, owner, image_id, f.filename))
     if failure and not results:
         raise failure
     return {"images": results, "errors": errors}
@@ -79,6 +79,16 @@ async def get_image(image_id: str, owner: Owner, library: Lib, version: Optional
     # A numbered revision never changes. A version keeps its URL when it is edited.
     cache = "private, no-cache" if version and revision is None else "private, max-age=3600"
     return FileResponse(path, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/images/{image_id}/edit")
+async def get_edit(image_id: str, owner: Owner, library: Lib):
+    return library.edit(owner, image_id)
+
+
+@router.put("/images/{image_id}/edit")
+async def save_edit(image_id: str, req: SaveEdit, owner: Owner, library: Lib):
+    return {"revision": library.save_edit(owner, image_id, req.state, req.base_revision)}
 
 
 @router.delete("/images/{image_id}")

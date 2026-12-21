@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
-from backend.routers.common import Lib, Owner
+from backend.routers.common import Lib, Owner, SaveEdit
 from backend.services import worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
@@ -130,6 +130,16 @@ async def remove_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib)
 @router.post("/{batch_id}/photos/{photo_id}/retry")
 async def retry_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib):
     return library.retry_photo(owner, batch_id, photo_id)
+
+
+@router.get("/{batch_id}/photos/{photo_id}/edit")
+async def get_edit(batch_id: str, photo_id: str, owner: Owner, library: Lib):
+    return library.edit(owner, photo_id, batch_id)
+
+
+@router.put("/{batch_id}/photos/{photo_id}/edit")
+async def save_edit(batch_id: str, photo_id: str, req: SaveEdit, owner: Owner, library: Lib):
+    return {"revision": library.save_edit(owner, photo_id, req.state, req.base_revision, batch_id)}
 
 
 @router.get("/{batch_id}/photos/{photo_id}/{kind}")
