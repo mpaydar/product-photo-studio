@@ -32,7 +32,9 @@ Photo = {
   "thumb_url", "cutout_thumb_url": null | "...",
   "original_url", "cutout_url": null | "...",
   "version_revisions": {"nobg": 1},
-  "edit_revision": 0               // see "Saved edits" in images-api.md
+  "edit_revision": 0,              // see "Saved edits" in images-api.md
+  "needs_review": null | ["..."],  // reasons to look at the cutout; null = not checked. Always null for now
+  "doubt": null | 0.4              // 0 to 1, for showing doubtful photos first
 }
 
 Export = {
@@ -74,6 +76,9 @@ automatically; `processing_timeout` can be retried but is not retried automatica
 
 - **Changes only.** If `since` is too old or higher than the current revision, the full state
   comes back with `"full": true`. Replace local state instead of merging.
+- **Images.** `original_url` and `cutout_url` accept `size=preview` (WebP, at most 1600 px a side).
+  `.../cutout?revision=N` returns an exact earlier cutout; the last 20 and the first are kept.
+  The ZIP uses the newest cutout, unless a saved edit names another.
 - **Repeated uploads.** `client_key` is the SHA-256 of the file, or path + name + size +
   modified time where hashing is unavailable. For a known key, the same size returns the
   existing photo and a different size returns 409 `key_conflict`.

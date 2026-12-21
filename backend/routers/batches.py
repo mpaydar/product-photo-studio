@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
-from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit
+from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
 from backend.services import worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
@@ -174,10 +174,10 @@ async def render_photo(batch_id: str, photo_id: str, req: RenderEdit, owner: Own
 @router.get("/{batch_id}/photos/{photo_id}/{kind}")
 async def photo_file(
     batch_id: str, photo_id: str, kind: Literal["original", "thumb", "cutout", "cutout-thumb"],
-    owner: Owner, library: Lib,
+    owner: Owner, library: Lib, revision: Optional[int] = None, size: Literal["full", "preview"] = "full",
 ):
-    headers = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
-    return FileResponse(library.photo_file(owner, batch_id, photo_id, kind), headers=headers)
+    path = library.photo_file(owner, batch_id, photo_id, kind, revision)
+    return await send_image(path, size == "preview" and kind in ("original", "cutout"))
 
 
 @router.post("/{batch_id}/exports", status_code=202)

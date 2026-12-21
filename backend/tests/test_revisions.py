@@ -1,9 +1,11 @@
 import io
+import zipfile
 
 import pytest
 from PIL import Image
 
 from backend.services import library as library_module
+from backend.services.batch_work import build_next_export, process_next_photo
 from backend.services.library import Library
 
 from .conftest import RED, png, product_photo
@@ -164,3 +166,70 @@ def test_database_from_another_version_is_not_touched(tmp_path):
     db.close()
     with pytest.raises(RuntimeError, match="another version"):
         Library(tmp_path)
+
+
+@pytest.fixture
+def batch_photo(client, library):
+    """URL of a finished photo in a batch, and a function that saves another cutout of it."""
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("mug.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    assert process_next_photo(library)
+
+    def save(colour, **kwargs):
+        img = png(Image.new("RGBA", (200, 200), (*colour, 255)))
+        return library.save_revision("local", photo, "nobg", img, batch=batch, thumb=img, **kwargs)
+
+    return f"/api/batches/{batch}/photos/{photo}", save
+
+
+def test_batch_photo_keeps_numbered_cutouts(client, library, batch_photo, monkeypatch):
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 3)
+    url, save = batch_photo
+    batch = url.split("/photos/")[0]
+    before = client.get(batch).json()["revision"]
+    assert [save((0, 0, n)) for n in range(2, 6)] == [2, 3, 4, 5]
+    photo = client.get(f"{batch}?since={before}").json()["photos"][0]
+    assert photo["version_revisions"] == {"nobg": 5} and photo["state"] == "done"
+    current = Image.open(io.BytesIO(client.get(photo["cutout_url"]).content))
+    assert current.getpixel((9, 9))[:3] == (0, 0, 5)
+    assert [client.get(f"{url}/cutout?revision={n}").status_code for n in range(1, 6)] == [200, 404, 404, 200, 200]
+    assert_error(client.get(f"{url}/cutout?revision=2"), 404, "revision_expired")
+    small = client.get(f"{url}/cutout?revision=4&size=preview")
+    assert small.headers["content-type"] == "image/webp"
+    folder = library.root / batch.rsplit("/", 1)[1]
+    kept = [p for p in folder.iterdir() if "preview" not in p.name]
+    assert len(kept) == 8, "original and thumbnail, and three cutouts with theirs"
+    assert library._one("SELECT stored_bytes FROM photos")["stored_bytes"] == sum(p.stat().st_size for p in kept)
+
+
+def test_planned_zip_keeps_its_cutout(client, library, batch_photo, monkeypatch):
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 2)
+    url, save = batch_photo
+    batch = url.split("/photos/")[0]
+    save((0, 200, 0))
+    export = client.post(f"{batch}/exports", json={"marketplaces": ["ebay"], "format": "png"}).json()
+    save((0, 0, 200))
+    save((200, 0, 0))
+    assert build_next_export(library)
+    body = client.get(f"{batch}/exports/{export['id']}").json()
+    assert (body["status"], body["done"]) == ("done", 1)
+    with zipfile.ZipFile(io.BytesIO(client.get(body["download_url"]).content)) as zf:
+        img = Image.open(io.BytesIO(zf.read("mug.png"))).convert("RGB")
+    assert img.getpixel((800, 800)) == (0, 200, 0)
+
+
+def test_review_hint_belongs_to_the_newest_cutout(client, batch_photo):
+    url, save = batch_photo
+
+    def hint():
+        photo = client.get(url.split("/photos/")[0]).json()["photos"][0]
+        return photo["needs_review"], photo["doubt"]
+
+    assert hint() == (None, None), "not checked, so nothing is claimed"
+    save((0, 0, 1), review=library_module.Review(["touches_edge"], 0.7))
+    assert hint() == (["touches_edge"], 0.7)
+    save((0, 0, 2), review=library_module.Review([], 0.1))
+    assert hint() == ([], 0.1)
+    save((0, 0, 3))
+    assert hint() == (None, None)

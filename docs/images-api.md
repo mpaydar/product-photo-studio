@@ -23,7 +23,8 @@ after they were last used (`STUDIO_RETENTION_HOURS`).
   "width": 3840, "height": 5120,   // full size, whichever size is downloaded
   "processing": false,             // true while the background is being removed
   "error": null,                   // or {"code", "message", "retryable"} from the last removal
-  "edit_revision": 0               // 0 until an edit is saved
+  "edit_revision": 0,              // 0 until an edit is saved
+  "needs_review": null, "doubt": null  // as in batch-api.md
 }
 ```
 

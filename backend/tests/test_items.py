@@ -118,6 +118,7 @@ def test_older_database_is_upgraded_with_its_photos(client, library, batch, add)
     library.close()
     db = sqlite3.connect(library.root / "library.db")
     db.executescript("ALTER TABLE batches DROP COLUMN grouping_revision; ALTER TABLE photos DROP COLUMN item_id;"
+                     "ALTER TABLE photos DROP COLUMN needs_review; ALTER TABLE photos DROP COLUMN doubt;"
                      "DROP TABLE items; PRAGMA user_version = 1;")
     db.close()
     for _ in range(2):  # the second time there is nothing left to do

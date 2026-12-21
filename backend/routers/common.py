@@ -1,14 +1,17 @@
 """Shared by the routers: who is asking, where data lives, and how an edit is saved."""
 import mimetypes
+from pathlib import Path
 from typing import Annotated, Any, Callable, Literal, Optional
 
 from annotated_types import Ge, Le
 from fastapi import Depends, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from backend.services import worker
+from backend.services.batch_work import make_preview
 from backend.services.edit_state import read_edit_state
-from backend.services.library import Library, get_library, not_found
+from backend.services.library import Library, get_library, not_found, preview_path
 from backend.services.render import encode, render
 
 
@@ -18,6 +21,19 @@ mimetypes.add_type("image/webp", ".webp")  # not known to Python before 3.13
 def current_owner() -> str:
     """Everyone is the same local user until there are accounts."""
     return "local"
+
+
+async def send_image(path: Path, preview: bool, cache: str = "private, max-age=3600") -> FileResponse:
+    """`preview` sends a WebP of at most 1600 px a side, for editing on a phone."""
+    if preview:
+        small = preview_path(path)
+        if not small.exists():
+            try:
+                await worker.images.run(make_preview, path, small)
+            except FileNotFoundError:  # deleted in the meantime
+                raise not_found("Image") from None
+        path = small
+    return FileResponse(path, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
 
 
 class SaveEdit(BaseModel):

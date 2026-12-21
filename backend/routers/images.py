@@ -1,14 +1,13 @@
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, File, UploadFile
-from fastapi.responses import FileResponse
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
-from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit
+from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
 from backend.services import worker
-from backend.services.batch_work import make_preview, prepare_upload
-from backend.services.library import Library, not_found, preview_path
+from backend.services.batch_work import prepare_upload
+from backend.services.library import Library
 
 router = APIRouter(prefix="/api", tags=["images"])
 
@@ -68,17 +67,9 @@ async def get_image(image_id: str, owner: Owner, library: Lib, version: Optional
                     revision: Optional[int] = None, size: Literal["full", "preview"] = "full"):
     """size=preview is a WebP of at most 1600 px a side, for editing on a phone."""
     path = library.image_path(owner, image_id, version, revision)
-    if size == "preview":
-        preview = preview_path(path)
-        if not preview.exists():
-            try:
-                await worker.images.run(make_preview, path, preview)
-            except FileNotFoundError:  # deleted in the meantime
-                raise not_found("Image") from None
-        path = preview
     # A numbered revision never changes. A version keeps its URL when it is edited.
     cache = "private, no-cache" if version and revision is None else "private, max-age=3600"
-    return FileResponse(path, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
+    return await send_image(path, size == "preview", cache)
 
 
 @router.get("/images/{image_id}/edit")

@@ -35,7 +35,7 @@ FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS photos (
     position INTEGER NOT NULL, taken_at TEXT, width INTEGER NOT NULL, height INTEGER NOT NULL,
     ext TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, last_number INTEGER NOT NULL DEFAULT 0,
-    revision INTEGER NOT NULL, item_id TEXT,
+    revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL,
     stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
@@ -98,10 +98,21 @@ _UPGRADES = {
 ALTER TABLE batches ADD COLUMN grouping_revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE photos ADD COLUMN item_id TEXT;
 """,
+    2: """
+ALTER TABLE photos ADD COLUMN needs_review TEXT;
+ALTER TABLE photos ADD COLUMN doubt REAL;
+""",
 }
 
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
            " FROM photos")
+
+
+@dataclass
+class Review:
+    """How doubtful a cutout is: reasons, and a score from 0 to 1 for sorting. A hint only."""
+    codes: list[str]
+    doubt: float
 
 
 @dataclass
@@ -476,8 +487,11 @@ class Library:
                 if photo["error"] in RETRYABLE:
                     self.retry_photo(owner, batch_id, photo["id"])
 
-    def photo_file(self, owner: str, batch_id: str, photo_id: str, kind: str) -> Path:
+    def photo_file(self, owner: str, batch_id: str, photo_id: str, kind: str, revision: Optional[int] = None) -> Path:
+        """`revision` is an exact earlier cutout. Without it the current one is used."""
         photo = self._photo(owner, batch_id, photo_id)
+        if kind == "cutout" and revision is not None:
+            return self._revision_file(photo, revision)
         if kind.startswith("cutout") and photo["cutout"] is None:
             raise not_found("Cutout")
         path = self._path(batch_id, self._file_name(photo, kind))
@@ -515,7 +529,7 @@ class Library:
                        (self._bump(batch["id"]), photo["id"]))
             return Job(photo["id"], batch["id"], batch["model"], self._path(batch["id"], self._file_name(photo, "original")))
 
-    def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float) -> None:
+    def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
         file = _new_file_name(job.photo_id)
         files = {file: cutout, _thumb_name(file): thumb}
         saved = False
@@ -531,10 +545,15 @@ class Library:
                     "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
                     " revision = ? WHERE id = ?",
                     (number, seconds, time.time(), self._bump(job.batch_id), job.photo_id))
+                self._set_review(db, job.photo_id, review)
             saved = True
         finally:
             if not saved:
                 self._discard(job.batch_id, *files)
+
+    def _set_review(self, db: sqlite3.Connection, photo_id: str, review: Optional[Review]) -> None:
+        db.execute("UPDATE photos SET needs_review = ?, doubt = ? WHERE id = ?",
+                   (json.dumps(review.codes) if review else None, review.doubt if review else None, photo_id))
 
     def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int) -> int:
         number = db.execute(
@@ -675,27 +694,38 @@ class Library:
             raise not_found("Version")
         return self._path(image["batch_id"], row["file"])
 
-    def save_revision(self, owner: str, image_id: str, name: str, data: bytes) -> int:
-        image = self._image(owner, image_id)
-        batch_id, file = image["batch_id"], _new_file_name(image_id)
+    def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
+                      thumb: Optional[bytes] = None, review: Optional[Review] = None) -> int:
+        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
+        assert batch is None or (name == "nobg" and thumb is not None)
+        batch_id, file = self._editable(owner, image_id, batch)["batch_id"], _new_file_name(image_id)
+        files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
+        size = sum(len(content) for content in files.values())
         try:
-            self._check_disk()
-            self._put(batch_id, file, data)
+            self._check_disk(size)
+            for file_name, content in files.items():
+                self._put(batch_id, file_name, content)
             with self._tx() as db:
-                self._image(owner, image_id)  # it may have been deleted in the meantime
-                number = self._add_revision(db, image_id, name, file, len(data))
-                self._bump(batch_id)
+                photo = self._editable(owner, image_id, batch)  # it may have been deleted in the meantime
+                if batch and photo["state"] != "done":
+                    raise ApiError(409, "not_ready", "This photo has not been processed yet.")
+                number = self._add_revision(db, image_id, name, file, size)
+                revision = self._bump(batch_id)
+                if batch:
+                    db.execute("UPDATE photos SET cutout = ?, revision = ? WHERE id = ?", (number, revision, image_id))
+                if name == "nobg":
+                    self._set_review(db, image_id, review)
                 dropped = self._superseded(image_id, name)
                 for row in dropped:
                     db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (image_id, row["number"]))
                     db.execute("UPDATE photos SET stored_bytes = stored_bytes - ? WHERE id = ?", (row["bytes"], image_id))
         except BaseException:
-            self._discard(batch_id, file)
+            self._discard(batch_id, *files)
             raise
         for row in dropped:
             path = self._path(batch_id, row["file"])
-            path.unlink(missing_ok=True)
-            preview_path(path).unlink(missing_ok=True)
+            for old in (path, preview_path(path), path.with_name(_thumb_name(path.name))):
+                old.unlink(missing_ok=True)
         return number
 
     def _superseded(self, image_id: str, name: str) -> list[sqlite3.Row]:
@@ -712,7 +742,11 @@ class Library:
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
         extra = max(len(edits) - MAX_PIXEL_REVISIONS, 0)
         keep = {first_cutout, edits[-1]["number"], *in_use}
-        return [r for r in edits if r["number"] not in keep][:extra]
+        # ZIPs that are still to be built use the files they were planned with
+        plans = "".join(r["plan"] for r in self._all(
+            "SELECT plan FROM exports WHERE status IN ('waiting', 'working')"
+            " AND batch_id = (SELECT batch_id FROM photos WHERE id = ?)", image_id))
+        return [r for r in edits if r["number"] not in keep and r["file"] not in plans][:extra]
 
     def image_info(self, owner: str, image_id: str) -> dict:
         """The state of a photo in API responses, with versions oldest first."""
@@ -720,7 +754,8 @@ class Library:
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? GROUP BY name ORDER BY n", image_id)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], "processing": image["state"] == "working",
-                "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0]}
+                "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
+                **_review_json(image)}
 
     def set_processing(self, owner: str, image_id: str, active: bool, error: Optional[str] = None) -> None:
         """Record background removal, so a client that lost its connection can see how it went."""
@@ -918,6 +953,12 @@ def _error_json(code: Optional[str]) -> Optional[dict]:
     return {"code": code, "message": MESSAGES[code], "retryable": code in RETRYABLE} if code else None
 
 
+def _review_json(photo: sqlite3.Row) -> dict:
+    """needs_review is null if the cutout was never checked, and empty if nothing looked doubtful."""
+    codes = photo["needs_review"]
+    return {"needs_review": json.loads(codes) if codes else None, "doubt": photo["doubt"]}
+
+
 def _photo_json(p: sqlite3.Row) -> dict:
     url = f"/api/batches/{p['batch_id']}/photos/{p['id']}"
     cutout = p["cutout"]
@@ -931,6 +972,7 @@ def _photo_json(p: sqlite3.Row) -> dict:
         "cutout_url": f"{url}/cutout?v={cutout}" if cutout else None,
         "version_revisions": {"nobg": cutout} if cutout else {},
         "edit_revision": p["edit_revision"],
+        **_review_json(p),
     }
 
 
