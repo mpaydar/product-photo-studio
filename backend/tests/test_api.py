@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 
 from .conftest import BLUE, RED, pixels, png, product_photo
 
@@ -398,3 +398,18 @@ def test_importing_the_app_does_not_load_ml_libraries():
     root = Path(__file__).parents[2]
     out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize("platform, side, margin", [("ebay", 1600, 80), ("facebook", 1200, 96), ("square", 1080, 129)])
+def test_marketplace_presets_have_no_shadow(client, cutout, platform, side, margin):
+    client.post("/api/enhance", json={"image_id": cutout, "platform": platform})
+    img = Image.open(io.BytesIO(client.get(f"/api/images/{cutout}?version=enhanced").content)).convert("RGB")
+    assert img.size == (side, side)
+    box = ImageChops.difference(img, Image.new("RGB", img.size, (255, 255, 255))).getbbox()
+    assert min(box) == pytest.approx(margin, abs=3), "only the product, up to the padding"
+
+
+def test_amazon_is_always_white(client, cutout):
+    client.post("/api/enhance", json={"image_id": cutout, "platform": "amazon", "bgcolor": [0, 0, 255]})
+    img = Image.open(io.BytesIO(client.get(f"/api/images/{cutout}?version=enhanced").content)).convert("RGB")
+    assert img.getpixel((3, 3)) == (255, 255, 255)

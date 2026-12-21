@@ -14,9 +14,9 @@ from backend.services.image_io import clear_hidden_pixels, flatten, load_image, 
 SHADOW_OPACITY = 40  # out of 255, before blurring
 
 PLATFORM_PRESETS = {
-    "ebay": {"output_size": 1600, "padding_pct": 0.10, "shadow": True},
-    "facebook": {"output_size": 1200, "padding_pct": 0.08, "shadow": True},
-    "square": {"output_size": 1080, "padding_pct": 0.12, "shadow": True},
+    "ebay": {"output_size": 1600, "padding_pct": 0.05, "shadow": False},
+    "facebook": {"output_size": 1200, "padding_pct": 0.08, "shadow": False},
+    "square": {"output_size": 1080, "padding_pct": 0.12, "shadow": False},
     "amazon": {"output_size": 2000, "padding_pct": 0.05, "shadow": False},
 }
 

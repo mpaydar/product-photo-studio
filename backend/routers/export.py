@@ -80,10 +80,12 @@ async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
     if req.platform and req.platform in PLATFORM_PRESETS:
         preset = PLATFORM_PRESETS[req.platform]
         output_size, padding_pct, shadow = preset["output_size"], preset["padding_pct"], preset["shadow"]
+    # Amazon's main image must be pure white
+    bgcolor = (255, 255, 255) if req.platform == "amazon" else tuple(req.bgcolor[:3])
 
     return await save_edit(worker.images, library, owner, req.image_id, "enhanced", marketplace_enhance, path,
                            output_size=output_size, padding_pct=padding_pct,
-                           bgcolor=tuple(req.bgcolor[:3]), shadow=shadow)
+                           bgcolor=bgcolor, shadow=shadow)
 
 
 @router.post("/crop")
