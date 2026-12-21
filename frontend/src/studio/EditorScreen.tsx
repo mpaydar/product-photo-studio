@@ -259,8 +259,9 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
     // The server's count includes batch photos and the one running, so it isn't shown as a place in line
     if (photo.ahead !== undefined) text = ahead > 0 ? "Waiting for other photos…" : "Waiting…";
     else text = ahead > 0 ? `Waiting, ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead` : "Waiting…";
-    if (photo.note) hint = photo.note;
-    else if (photo.safe && window.matchMedia("(pointer: coarse)").matches) hint = "You can lock your phone. We'll keep going.";
+    // With the server's queue the photo is safe also while it waits for memory
+    const canLock = photo.safe && window.matchMedia("(pointer: coarse)").matches;
+    hint = [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ");
   }
   else if (status === "removing") {
     announce = "Removing background";
