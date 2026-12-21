@@ -832,7 +832,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </form>
         </div>
       ) : (
-        <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 lg:flex-wrap">
+        <div className="flex flex-wrap gap-2">
           {photoOf(layer) && <a href={`#/photo/${photoOf(layer)!.key}?from=${collageKey}`} className={`${buttonClass("plain")} shrink-0`}>Edit</a>}
           {layer.kind === "photo" && (
             <Chip className="shrink-0" active={layer.edit.source.removeBackground || pendingCut.current.has(layer.id)}
