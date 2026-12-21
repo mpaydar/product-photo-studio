@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
-from backend.routers.common import Lib, Owner, SaveEdit
+from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit
 from backend.services import worker
 from backend.services.batch_work import make_preview, prepare_upload
 from backend.services.library import Library, not_found, preview_path
@@ -89,6 +89,12 @@ async def get_edit(image_id: str, owner: Owner, library: Lib):
 @router.put("/images/{image_id}/edit")
 async def save_edit(image_id: str, req: SaveEdit, owner: Owner, library: Lib):
     return {"revision": library.save_edit(owner, image_id, req.state, req.base_revision)}
+
+
+@router.post("/images/{image_id}/render")
+async def render_image(image_id: str, req: RenderEdit, owner: Owner, library: Lib):
+    """The finished picture, drawn from the given edit at full size."""
+    return await render_edit(library, owner, req, image_id)
 
 
 @router.delete("/images/{image_id}")

@@ -385,7 +385,7 @@ def test_export_names_skips_and_snapshot(client, batch, add, library, break_mode
     run_all(library)
     add(batch, "e")
     export = client.post(f"/api/batches/{batch}/exports", json={"marketplaces": ["ebay"], "format": "webp"}).json()
-    assert export["skipped_counts"] == {"failed": 1, "not_processed": 1, "left_out": 0}
+    assert export["skipped_counts"] == {"failed": 1, "not_processed": 1, "left_out": 0, "edit_not_drawn": 0}
     client.delete(f"/api/batches/{batch}/photos/{removed['id']}")
     batch_work.build_next_export(library)
     export = client.get(f"/api/batches/{batch}/exports/{export['id']}").json()

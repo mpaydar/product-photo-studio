@@ -36,9 +36,9 @@ Photo = {
 Export = {
   "id", "status": "waiting|working|done|failed", "done": 120, "total": 392,
   "download_url": null | "...", "expires_at": null | "...",
-  "skipped_counts": {"failed": 2, "not_processed": 0, "left_out": 2},
+  "skipped_counts": {"failed": 2, "not_processed": 0, "left_out": 2, "edit_not_drawn": 0},
   "skipped": [{"photo_id", "reason"}],
-  "warnings": [{"code", "message", ...}]   // such as too_many_photos or file_too_large; nothing is dropped
+  "warnings": [{"photo_id", "code"}]   // Amazon only: background_made_white, text_not_allowed
 }
 ```
 

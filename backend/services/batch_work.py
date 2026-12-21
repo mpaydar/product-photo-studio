@@ -14,9 +14,11 @@ from PIL import Image, ImageOps
 
 from backend.services import fake_models, model_process, worker
 from backend.services.bg_removal import remove_background
+from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.image_io import check_upload, flatten, load_image
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
 from backend.services.library import Library, get_library
+from backend.services.render import Sources, encode, render
 
 logger = logging.getLogger(__name__)
 
@@ -136,15 +138,26 @@ def build_next_export(library: Library) -> bool:
             done = 0
             for entry in plan["files"]:
                 try:
-                    data = render_for_marketplace(folder / entry["file"], plan["marketplaces"][0],
-                                                  plan["look"], plan["format"])
-                except FileNotFoundError:
-                    library.add_skipped(export_id, entry["photo_id"])
+                    if entry["edit"]:
+                        data = _render_edit(library.root, entry["edit"], plan["marketplaces"][0], plan["format"])
+                    else:
+                        data = render_for_marketplace(folder / entry["file"], plan["marketplaces"][0],
+                                                      plan["look"], plan["format"])
+                except Exception as exc:
+                    if not (folder / entry["file"]).exists():  # removed after the ZIP was requested
+                        library.add_skipped(export_id, entry["photo_id"], "left_out")
+                    elif entry["edit"]:  # report it, and never export the photo without its edits
+                        logger.warning("Could not draw the edit of photo %s", entry["photo_id"], exc_info=exc)
+                        library.add_skipped(export_id, entry["photo_id"], "edit_not_drawn")
+                    else:
+                        raise
                     continue
                 zf.writestr(unique_name(entry["name"], plan["format"], used), data)
                 done += 1
                 if not library.export_progress(export_id, done):
                     raise ExportDeleted
+        if not done:
+            raise RuntimeError("no photo could be exported")
         size = temp.stat().st_size
         os.replace(temp, target)
         if not library.finish_export(export_id, ok=True, stored_bytes=size):
@@ -156,6 +169,17 @@ def build_next_export(library: Library) -> bool:
         temp.unlink(missing_ok=True)
         library.finish_export(export_id, ok=False)
     return True
+
+
+def _render_edit(root: Path, edit: dict, marketplace: str, fmt: str) -> bytes:
+    """An edited photo keeps its shape and look, at the marketplace's size."""
+    state = read_edit_state(edit["state"])
+    if marketplace == "amazon" and state.source.removeBackground:  # its main image must be pure white
+        state.background = PlainColour(kind="color", color="#ffffff")
+    photo, original, background = (root / name if name else None for name in edit["sources"])
+    assert photo is not None
+    img = render(state, Sources(photo, original, background), PLATFORM_PRESETS[marketplace]["output_size"])
+    return encode(img, fmt, 95)[0]
 
 
 def render_for_marketplace(path: Path, marketplace: str, look: Optional[dict], fmt: str) -> bytes:

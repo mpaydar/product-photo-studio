@@ -44,6 +44,24 @@ revision that was loaded or last saved. If someone else saved since, the answer 
 `edit_conflict` and nothing is stored. Other errors: 413 `edit_too_large` (over 2 MB of JSON),
 422 `unknown_edit_version` or `invalid_edit`. Revisions used by a saved edit are never dropped.
 
+## Drawing an edit
+
+`POST /api/images/{id}/render` and `POST /api/batches/{id}/photos/{pid}/render` with
+`{"state": {...}, "format": "jpg"|"png"|"webp", "quality": 92}` return the finished file, up to
+5000 px a side. The saved edit is not used or changed; send the state to draw.
+
+The rules are those of the editor (`geometry.ts`), checked with the same cases. Missing values get
+the editor's defaults. Whatever the server can't draw is refused, never left out:
+
+- 422 `unsupported_edit`: an unknown field, or a value out of range.
+- 422 `unsupported_text`: a character the Inter font lacks, such as an emoji or Chinese.
+- 404 `not_found` or `revision_expired`: the background picture or cutout is gone.
+
+A batch ZIP draws photos that have a saved edit from that edit instead of the batch's look. They
+keep their shape, with the longest side at the marketplace's size. Photos whose edit can't be drawn
+are left out and listed in `skipped` as `edit_not_drawn`. For Amazon the background is always
+white; `warnings` lists photos where that changed something, or that contain text.
+
 ## Numbered revisions
 
 **Revisions.** `/remove-bg`, `/inpaint`, `/crop`, `/enhance` and `/compose` return `revision`, the

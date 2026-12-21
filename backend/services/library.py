@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from backend.errors import ApiError
+from backend.services.edit_state import EditState, Picture, read_edit_state
+from backend.services.render import Sources, check_texts
 
 logger = logging.getLogger(__name__)
 
@@ -518,6 +520,28 @@ class Library:
                        (len(text) - (len(old) if revision else 0), self._bump(photo["batch_id"]), photo_id))
             return revision + 1
 
+    def edit_sources(self, owner: str, photo_id: str, state: EditState, batch_id: Optional[str] = None) -> Sources:
+        """The files an edit is drawn from."""
+        photo = self._editable(owner, photo_id, batch_id)
+        original = self._revision_file(photo, state.source.originalRevision)
+        cut = state.source.removeBackground
+        background = None
+        if isinstance(state.background, Picture):
+            image = self._image(owner, state.background.imageId, ("single", "background"))
+            background = self._path(image["batch_id"], self._file_name(image, "original"))
+        return Sources(self._revision_file(photo, state.source.cutoutRevision) if cut else original, original, background)
+
+    def _revision_file(self, photo: sqlite3.Row, revision: Optional[int]) -> Path:
+        """One exact revision, or the original."""
+        if revision is None:
+            return self._path(photo["batch_id"], self._file_name(photo, "original"))
+        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", photo["id"], revision)
+        if row is None and 0 < revision <= photo["last_number"]:
+            raise ApiError(404, "revision_expired", "This earlier edit is no longer available.")
+        if row is None:
+            raise not_found("Version")
+        return self._path(photo["batch_id"], row["file"])
+
     # --- single images, used by the editor
 
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single") -> str:
@@ -545,15 +569,10 @@ class Library:
                    revision: Optional[int] = None) -> Path:
         """The original, the latest revision of a version, or one exact revision."""
         image = self._image(owner, image_id, ("single", "background"))
-        if revision is not None:
-            row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", image_id, revision)
-            if row is None and 0 < revision <= image["last_number"]:
-                raise ApiError(404, "revision_expired", "This earlier edit is no longer available.")
-        elif version:
-            row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC LIMIT 1",
-                            image_id, version)
-        else:
-            return self._path(image["batch_id"], self._file_name(image, "original"))
+        if revision is not None or not version:
+            return self._revision_file(image, revision)
+        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC LIMIT 1",
+                        image_id, version)
         if row is None:
             raise not_found("Version")
         return self._path(image["batch_id"], row["file"])
@@ -631,22 +650,43 @@ class Library:
         """The plan is a snapshot: cutout files never change, so later edits cannot mix in."""
         with self._tx() as db:
             batch = self.batch(owner, batch_id)
-            files, skipped = [], []
+            files, skipped, warnings = [], [], []
             for p in self._all("SELECT * FROM photos WHERE batch_id = ? ORDER BY position", batch_id):
                 if p["state"] == "done":
-                    files.append({"photo_id": p["id"], "name": p["name"], "file": self._file_name(p, "cutout")})
+                    entry = {"photo_id": p["id"], "name": p["name"], "file": self._file_name(p, "cutout")}
+                    try:
+                        entry["edit"] = self._export_edit(owner, batch_id, p["id"])
+                    except ApiError:
+                        skipped.append({"photo_id": p["id"], "reason": "edit_not_drawn"})
+                        continue
+                    if entry["edit"] and settings["marketplaces"][0] == "amazon":
+                        warnings += amazon_warnings(p["id"], entry["edit"]["state"])
+                    files.append(entry)
                 else:
                     reason = "failed" if p["state"] == "failed" else "not_processed"
                     skipped.append({"photo_id": p["id"], "reason": reason})
             if not files:
-                raise ApiError(409, "nothing_to_export", "No photos are ready yet.")
+                undrawn = any(s["reason"] == "edit_not_drawn" for s in skipped)
+                raise ApiError(409, "nothing_to_export", "The server can't draw the edits of these photos. Save them "
+                               "one at a time from the editor." if undrawn else "No photos are ready yet.")
             self._check_disk()
             export_id = secrets.token_urlsafe(16)
-            plan = {**settings, "look": batch["look"], "files": files}
+            plan = {**settings, "look": batch["look"], "files": files, "warnings": warnings}
             db.execute("INSERT INTO exports (id, batch_id, plan, skipped, total, created) VALUES (?, ?, ?, ?, ?, ?)",
                        (export_id, batch_id, json.dumps(plan), json.dumps(skipped), len(files), time.time()))
             self._bump(batch_id)
         return self.export(owner, batch_id, export_id)
+
+    def _export_edit(self, owner: str, batch_id: str, photo_id: str) -> Optional[dict]:
+        """The saved edit and its files, or None if the photo has no edit."""
+        saved = json.loads(self._edit(photo_id)[1])
+        if saved is None:
+            return None
+        state = read_edit_state(saved)
+        check_texts(state.texts)
+        sources = self.edit_sources(owner, photo_id, state, batch_id)
+        return {"state": saved, "sources": [str(p.relative_to(self.root)) if p else None for p in
+                                            (sources.photo, sources.original, sources.background)]}
 
     def _check_disk(self, incoming: int = 0) -> None:
         if shutil.disk_usage(self.root).free - incoming < MIN_FREE_BYTES:
@@ -662,7 +702,7 @@ class Library:
     def export(self, owner: str, batch_id: str, export_id: str) -> dict:
         row = self._export(owner, batch_id, export_id)
         skipped = json.loads(row["skipped"])
-        counts = {reason: 0 for reason in ("failed", "not_processed", "left_out")}
+        counts = {reason: 0 for reason in ("failed", "not_processed", "left_out", "edit_not_drawn")}
         for s in skipped:
             counts[s["reason"]] += 1
         ready = row["status"] == "done"
@@ -670,7 +710,7 @@ class Library:
         return {
             "id": export_id, "status": row["status"], "done": row["done"], "total": row["total"],
             "download_url": url if ready else None, "expires_at": _iso(row["created"] + EXPORT_RETENTION),
-            "skipped_counts": counts, "skipped": skipped, "warnings": [],
+            "skipped_counts": counts, "skipped": skipped, "warnings": json.loads(row["plan"])["warnings"],
         }
 
     def export_file(self, owner: str, batch_id: str, export_id: str) -> Path:
@@ -695,12 +735,11 @@ class Library:
         with self._tx() as db:
             return db.execute("UPDATE exports SET done = ? WHERE id = ?", (done, export_id)).rowcount == 1
 
-    def add_skipped(self, export_id: str, photo_id: str) -> None:
-        """A photo removed after the snapshot was taken."""
+    def add_skipped(self, export_id: str, photo_id: str, reason: str) -> None:
         with self._tx() as db:
             row = self._one("SELECT skipped FROM exports WHERE id = ?", export_id)
             if row is not None:
-                skipped = [*json.loads(row["skipped"]), {"photo_id": photo_id, "reason": "left_out"}]
+                skipped = [*json.loads(row["skipped"]), {"photo_id": photo_id, "reason": reason}]
                 db.execute("UPDATE exports SET skipped = ?, total = total - 1 WHERE id = ?",
                            (json.dumps(skipped), export_id))
 
@@ -757,6 +796,17 @@ def _new_file_name(photo_id: str) -> str:
 
 def _thumb_name(file: str) -> str:
     return file.removesuffix(".png") + "-thumb.webp"
+
+
+def amazon_warnings(photo_id: str, state: dict) -> list[dict]:
+    """What Amazon's rules for main images change or forbid."""
+    warnings = []
+    background = state.get("background") or {}
+    if background.get("kind", "transparent") != "transparent" and background.get("color", "").lower() != "#ffffff":
+        warnings.append({"photo_id": photo_id, "code": "background_made_white"})
+    if state.get("texts"):
+        warnings.append({"photo_id": photo_id, "code": "text_not_allowed"})
+    return warnings
 
 
 def _error_json(code: Optional[str]) -> Optional[dict]:

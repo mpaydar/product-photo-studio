@@ -1,0 +1,158 @@
+"""The editor's saved state, version 1. The browser's side is frontend/src/editor/editState.ts.
+
+Anything this server does not know is refused, never ignored: a picture must not silently lose an edit.
+"""
+from typing import Annotated, Any, Literal, Optional, Union
+
+from annotated_types import Ge, Le, Len
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from backend.errors import ApiError
+from backend.limits import MAX_SIDE
+
+Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+Number = Annotated[float, Field(allow_inf_nan=False)]
+Fraction = Annotated[Number, Ge(0), Le(1)]
+Position = Annotated[Number, Ge(-1), Le(2)]
+Adjustment = Annotated[Number, Ge(-1), Le(1)]
+Offset = Annotated[Number, Ge(-0.5), Le(0.5)]
+Side = Annotated[int, Ge(1), Le(MAX_SIDE)]
+Revision = Annotated[int, Ge(0)]
+
+
+class _Part(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Source(_Part):
+    removeBackground: bool = True
+    originalRevision: Optional[Revision] = None
+    cutoutRevision: Optional[Revision] = None
+
+    @model_validator(mode="after")
+    def _needs_a_cutout(self) -> "Source":
+        if self.cutoutRevision is None:
+            self.removeBackground = False
+        return self
+
+
+class Orient(_Part):
+    rotate: Literal[0, 90, 180, 270] = 0
+    flip: bool = False
+
+
+class Crop(_Part):
+    x: Fraction = 0
+    y: Fraction = 0
+    width: Annotated[Fraction, Ge(0.01)] = 1
+    height: Annotated[Fraction, Ge(0.01)] = 1
+
+    @model_validator(mode="after")
+    def _inside(self) -> "Crop":
+        if self.x + self.width > 1.00001 or self.y + self.height > 1.00001:
+            raise ValueError("the crop must be inside the photo")
+        return self
+
+
+class Stroke(_Part):
+    mode: Literal["erase", "restore"]
+    size: Annotated[Number, Ge(0.001), Le(1)] = 0.05
+    points: Annotated[list[Position], Len(2, 4000)]
+
+    @model_validator(mode="after")
+    def _pairs(self) -> "Stroke":
+        if len(self.points) % 2:
+            raise ValueError("points must be pairs")
+        return self
+
+
+class Transparent(_Part):
+    kind: Literal["transparent"] = "transparent"
+
+
+class PlainColour(_Part):
+    kind: Literal["color"]
+    color: Colour = "#ffffff"
+
+
+class Gradient(_Part):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    kind: Literal["gradient"]
+    start: Colour = Field("#ffffff", alias="from")
+    end: Colour = Field("#dddddd", alias="to")
+    angle: Number = 0
+
+
+class Picture(_Part):
+    kind: Literal["image"]
+    imageId: Annotated[str, Len(1, 100)]
+
+
+class Manual(_Part):
+    mode: Literal["manual"] = "manual"
+    x: Position = 0.5
+    y: Position = 0.5
+    scale: Annotated[Number, Ge(0.05), Le(10)] = 1
+
+
+class Fit(_Part):
+    mode: Literal["fit"]
+    padding: Annotated[Number, Ge(0), Le(0.45)] = 0.1
+
+
+class Adjust(_Part):
+    brightness: Adjustment = 0
+    contrast: Adjustment = 0
+
+
+class Shadow(_Part):
+    opacity: Fraction = 0.3
+    blur: Annotated[Number, Ge(0), Le(0.5)] = 0.04
+    offsetX: Offset = 0
+    offsetY: Offset = 0.02
+
+
+class Text(_Part):
+    id: str
+    text: Annotated[str, Len(0, 500)]
+    lines: Annotated[list[Annotated[str, Len(0, 500)]], Len(0, 500)]
+    x: Position = 0.5
+    y: Position = 0.12
+    size: Annotated[Number, Ge(0.005), Le(1)] = 0.08
+    maxWidth: Annotated[Number, Ge(0.05), Le(1)] = 0.9
+    color: Colour = "#111111"
+    align: Literal["left", "center", "right"] = "center"
+    bold: bool = True
+
+
+class Output(_Part):
+    width: Side
+    height: Side
+
+
+class EditState(_Part):
+    version: Literal[1] = 1
+    source: Source = Source()
+    orient: Orient = Orient()
+    crop: Crop = Crop()
+    brush: Annotated[list[Stroke], Len(0, 500)] = []
+    background: Annotated[Union[Transparent, PlainColour, Gradient, Picture], Field(discriminator="kind")] = Transparent()
+    subject: Annotated[Union[Manual, Fit], Field(discriminator="mode")] = Manual()
+    adjust: Adjust = Adjust()
+    shadow: Optional[Shadow] = None
+    texts: Annotated[list[Text], Len(0, 20)] = []
+    output: Optional[Output] = None
+
+    @property
+    def strokes(self) -> list[Stroke]:
+        """Strokes belong to the cutout and are ignored on the photo with its background."""
+        return self.brush if self.source.removeBackground else []
+
+
+def read_edit_state(value: Any) -> EditState:
+    try:
+        return EditState.model_validate(value)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        raise ApiError(422, "unsupported_edit", f"The server can't draw this edit ({where}: {first['msg']}).") from None
