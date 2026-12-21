@@ -1,23 +1,37 @@
 @import "tailwindcss";
+/* Served with the app, so no other company sees who visits */
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/archivo/wdth.css";
 
 /*
- * The whole look of the new app is set here. These are neutral placeholders until a style is chosen.
- * Components only use these names, never colors of their own.
+ * The whole look of the new app is set here. Components only use these names, never colors of their own.
  */
 @theme {
-  --color-paper: #f6f6f3;
-  --color-panel: #ffffff;
-  --color-ink: #1c1d1b;
-  --color-muted: #63655f;
-  --color-line: #dedfd9;
-  --color-accent: #0b6b4e;
+  --color-paper: #eef0f3; /* behind the photo in the editor */
+  --color-panel: #ffffff; /* bars, sheets, cards, start screen */
+  --color-ink: #14161a;
+  --color-muted: #565c66;
+  --color-line: #d9dde3; /* dividers and card edges */
+  --color-control: #878e99; /* edges of buttons and inputs, 3.3:1 on white */
+  --color-accent: #1f4fe0;
   --color-accent-ink: #ffffff;
-  --color-accent-soft: #e2f0ea;
-  --color-warn: #9a3412;
-  --color-warn-soft: #fdeee4;
+  --color-accent-soft: #e6edff;
+  --color-warn: #8a3b12;
+  --color-warn-soft: #fff1c7;
+  --color-toast: #14161a; /* messages, with accent-ink text */
+
+  --font-sans: "Figtree Variable", Figtree, system-ui, sans-serif;
+  --font-display: "Archivo Variable", Archivo, system-ui, sans-serif; /* start headline only */
+
   --radius-control: 0.75rem;
-  --radius-sheet: 1.25rem;
-  --animate-sweep: sweep 2.4s ease-in-out infinite;
+  --radius-sheet: 1.375rem;
+
+  --shadow-float: 0 1px 6px rgb(0 0 0 / 0.19);
+  --shadow-sheet: 0 -4px 18px rgb(0 0 0 / 0.12);
+  --shadow-photo: 0 1px 4px rgb(0 0 0 / 0.19);
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --animate-sweep: sweep 1.3s ease-in-out infinite;
 
   @keyframes sweep {
     from {
@@ -34,7 +48,7 @@
 }
 
 body {
-  @apply bg-paper text-ink font-sans m-0;
+  @apply bg-panel text-ink font-sans m-0;
 }
 
 /* In the base layer so utilities can override these */
@@ -57,6 +71,20 @@ body {
 
 @utility checkerboard {
   background: repeating-conic-gradient(#d9dad5 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px;
+}
+
+@utility rise-in {
+  animation: rise 160ms var(--ease-out);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
 @utility safe-bottom {

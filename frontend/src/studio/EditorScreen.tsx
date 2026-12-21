@@ -6,13 +6,12 @@ import { getImageUrl } from "../lib/api";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
 import { loadEdit, photosAhead, saveEdit, usePhotos, type StudioPhoto } from "./photos";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
+import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { Stage, type BrushSettings } from "./Stage";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
-
-const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
 
 export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   const { retry, keepBackground, setThumb } = usePhotos();
@@ -27,7 +26,8 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   const [backdrop, setBackdrop] = useState<{ id: string; picture: Picture }>();
   const [problem, setProblem] = useState<string>();
   const [fontsReady, setFontsReady] = useState(false);
-  const [tool, setTool] = useState<ToolName | null>(() => (isWide() ? "background" : null));
+  const [tool, setTool] = useState<ToolName>("looks");
+  const [comparing, setComparing] = useState(false);
   const [brush, setBrush] = useState<BrushSettings>({ mode: "erase", size: 36 });
   const [cropShape, setCropShape] = useState<number>();
   const [selectedText, setSelectedText] = useState<string>();
@@ -141,13 +141,17 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
 
   const openTool = (name: ToolName) => {
     onEnd();
-    // On a phone, tapping the open tool closes it to give the photo more room
-    setTool((t) => (t === name && !isWide() ? null : name));
+    setTool(name);
     if (name !== "text") setSelectedText(undefined);
   };
   const turned = original && turnedSize(original, state.orient);
   const cropRatio = cropShape && turned && (cropShape * turned.height) / turned.width;
   const heading = TOOLS.find((t) => t.name === tool)?.label;
+  const before = original && {
+    state: { ...state, source: { ...state.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 }, texts: [] },
+    pictures: { photo: original },
+  };
+  const showBefore = (on: boolean) => () => setComparing(on);
 
   return (
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
@@ -160,31 +164,43 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse">
-        {tool && original && (
-          <aside aria-label={heading} className="order-2 lg:order-none shrink-0 max-h-[42dvh] lg:max-h-none lg:w-80 overflow-y-auto overscroll-contain bg-panel border-t lg:border-t-0 lg:border-l">
-            <div className="max-w-xl mx-auto px-4 pt-2 pb-4 lg:py-6">
-              <div className="flex items-center justify-between min-h-11">
-                <h2 className="font-semibold">{heading}</h2>
-                <Button kind="quiet" className="lg:hidden -mr-4 text-accent" onClick={() => openTool(tool)}>Done</Button>
+        {original && (
+          <aside key={tool} aria-label={heading} className={`order-2 lg:order-none shrink-0 lg:w-88 max-h-[42dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+            <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-4"}`}>
+              <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
+                <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
+                <Button kind="quiet" className="lg:hidden -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>
               </div>
-              <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
+              {tool === "looks" ? (
+                <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
+              ) : (
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
+              )}
             </div>
           </aside>
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {pictures ? (
-            <Stage state={shown} pictures={pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching} onSelectText={(id) => {
+            <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching} onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}
+          {original && usesCutout && tool !== "crop" && (
+            <button type="button" className="absolute top-2 right-2 min-h-11 px-3.5 rounded-control bg-panel shadow-float text-sm font-semibold select-none touch-none outline-none focus-visible:ring-2 ring-accent" onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setComparing(true);
+            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
+              Hold for before
+            </button>
+          )}
           <StatusPill photo={photo} problem={problem} />
         </main>
-        <nav aria-label="Tools" className="order-3 lg:order-none shrink-0 flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-24 bg-panel border-t lg:border-t-0 lg:border-r safe-bottom">
+        <nav aria-label="Tools" className={`order-3 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
-            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`flex flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-14 lg:min-h-16 px-1 rounded-control text-[13px] font-medium outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
+            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 px-1 rounded-control text-[13px] lg:text-sm font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />
               {label}
             </button>
@@ -231,25 +247,25 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
 
   const failed = problem !== undefined || status === "failed";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
-  const pill = "flex flex-wrap items-center gap-x-3 rounded-control border shadow-sm pl-3.5 text-sm pointer-events-auto max-w-full";
+  const pill = "flex flex-wrap items-center gap-x-3 rounded-control shadow-float pl-3.5 text-sm font-semibold pointer-events-auto max-w-full";
   return (
     <div className="absolute left-2 bottom-2 right-28 flex flex-col items-start gap-2 pointer-events-none">
       {other && (
-        <div role="status" className={`${pill} bg-panel`}>
+        <div role="status" className={`${pill} bg-toast text-accent-ink`}>
           <span className="truncate max-w-48">{other.name} is ready.</span>
-          <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-accent`}>Open</a>
+          <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-inherit! underline underline-offset-4`}>Open</a>
         </div>
       )}
       {text && (
-        <div className={`${pill} min-h-11 ${failed ? "bg-warn-soft text-warn" : "bg-panel"}`}>
+        <div className={`${pill} min-h-11 ${failed ? "bg-warn-soft text-warn" : "bg-toast text-accent-ink"}`}>
           {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
           <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="py-2 pr-3.5 tabular-nums">
             {text}
-            {hint && <span className="block text-muted">{hint}</span>}
+            {hint && <span className="block font-normal">{hint}</span>}
           </span>
           {!failed && <span role="status" className="sr-only">{announce || text}</span>}
           {(status === "waiting" || status === "removing") && !problem && (
-            <Button kind="quiet" className="text-sm!" onClick={() => keepBackground(key)}>Stop</Button>
+            <Button kind="quiet" className="text-sm! text-inherit! underline underline-offset-4" onClick={() => keepBackground(key)}>Stop waiting</Button>
           )}
           {status === "failed" && !problem && (
             <span className="flex">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { change, startHistory, undo } from "../lib/history";
-import { copyLook, DEFAULT_SHADOW, edit, editText, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
+import { copyLook, DEFAULT_SHADOW, edit, editText, isBrushFull, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
 
 const full: EditState = {
   version: 1,
@@ -117,6 +117,13 @@ describe("brush strokes", () => {
     expect(edit(full, { shadow: null }).brush).toBe(full.brush);
     const brush = [{ mode: "erase", size: 1, points: [0.123456, 0] }, { mode: "erase", points: [1] }, { mode: "x", points: [0, 0] }];
     expect(readEditState({ brush }).brush).toEqual([{ mode: "erase", size: 1, points: [0.1235, 0] }]);
+  });
+
+  it("have a limit for all strokes together", () => {
+    const stroke = { mode: "erase" as const, size: 0.1, points: Array.from({ length: 4000 }, () => 0.5) };
+    expect(isBrushFull(Array.from({ length: 9 }, () => stroke))).toBe(false);
+    expect(isBrushFull(Array.from({ length: 10 }, () => stroke))).toBe(true);
+    expect(readEditState({ brush: Array.from({ length: 12 }, () => stroke) }).brush).toHaveLength(10);
   });
 
   it("aren't copied to other photos", () => {

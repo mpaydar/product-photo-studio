@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { edit, editText, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
+import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
 import {
   asManual, croppedSize, moveCrop, outputSize, outputToPhoto, resizeCrop, snapToMiddle, type Handle, type Point,
 } from "../editor/geometry";
@@ -263,6 +263,7 @@ export function Stage(props: StageProps) {
       return;
     }
     if (painting) {
+      if (isBrushFull(state.brush)) return; // The panel says so
       const from = withManualPlace(state);
       const place = renderer.place(from, pictures, out);
       const outputPixels = (brush.size / rect.width) * out.width;
@@ -324,7 +325,8 @@ export function Stage(props: StageProps) {
     if (active.kind === "paint") {
       if (distance(p, active.last) < 2) return;
       addPoint(active, p);
-      if (active.stroke.points.length >= MAX_STROKE_POINTS * 2) {
+      const left = Math.min(MAX_STROKE_POINTS, MAX_BRUSH_POINTS - brushPoints(active.from.brush));
+      if (active.stroke.points.length >= left * 2) {
         commitPaint(active);
         gesture.current = null;
       }
@@ -375,14 +377,14 @@ export function Stage(props: StageProps) {
     <div
       ref={box}
       data-stage
-      className={`relative flex-1 min-w-0 min-h-0 overflow-hidden touch-none select-none ${painting ? "cursor-none" : cropping ? "" : "cursor-move"}`}
+      className={`relative flex-1 min-w-0 min-h-0 overflow-hidden bg-paper touch-none select-none ${painting ? "cursor-none" : cropping ? "" : "cursor-move"}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
       onPointerLeave={() => ring.current && (ring.current.hidden = true)}
     >
-      <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-sm" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-photo" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />
       {sweeping && !cropping && (
         <div className="absolute overflow-hidden pointer-events-none motion-reduce:hidden" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
@@ -402,7 +404,7 @@ export function Stage(props: StageProps) {
       <div ref={ring} hidden className="absolute left-0 top-0 rounded-full border-2 border-white outline outline-black pointer-events-none" style={{ width: brush.size, height: brush.size }} />
       <canvas ref={loupe} hidden width={LOUPE * 2} height={LOUPE * 2} className="absolute top-2 rounded-full border-2 border-white shadow-lg pointer-events-none" style={{ width: LOUPE, height: LOUPE }} />
       {(painting || view.zoom > 1) && !cropping && (
-        <div className="absolute bottom-2 right-2 flex rounded-control bg-panel border shadow-sm cursor-default">
+        <div className="absolute bottom-2 right-2 flex rounded-control bg-panel shadow-float cursor-default">
           <IconButton icon="minus" label="Zoom out" disabled={view.zoom === 1} onClick={() => zoomAt({ x: area.width / 2, y: area.height / 2 }, 1 / 1.5)} />
           <IconButton icon="plus" label="Zoom in" disabled={view.zoom >= MAX_ZOOM} onClick={() => zoomAt({ x: area.width / 2, y: area.height / 2 }, 1.5)} />
         </div>

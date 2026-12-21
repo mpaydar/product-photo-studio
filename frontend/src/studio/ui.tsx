@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 const PATHS = {
+  looks: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16.5v4M16.5 18.5h4",
   back: "M15 5l-7 7 7 7",
   undo: "M9 7L4 12l5 5M4 12h10a5 5 0 010 10h-2",
   redo: "M15 7l5 5-5 5M20 12H10a5 5 0 000 10h2",
@@ -32,9 +33,9 @@ export const Icon = ({ name, className = "size-6" }: { name: IconName; className
 const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
 
 const KINDS = {
-  primary: "bg-accent text-accent-ink font-semibold",
-  plain: "bg-panel border text-ink font-medium",
-  quiet: "text-ink font-medium",
+  primary: "bg-accent text-accent-ink font-bold",
+  plain: "bg-panel border border-control text-ink font-semibold",
+  quiet: "text-ink font-semibold",
 };
 export const buttonClass = (kind: keyof typeof KINDS) =>
   `inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-control text-base disabled:opacity-40 active:opacity-80 ${FOCUS} ${KINDS[kind]}`;
@@ -59,13 +60,13 @@ export const IconButton = ({ icon, label, className = "", ...rest }: ButtonHTMLA
 
 /** One of a few choices, or an on/off button. */
 export const Chip = ({ active, className = "", children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean }) => (
-  <button type="button" aria-pressed={active} className={`min-h-11 px-3.5 rounded-control border text-sm font-medium ${active ? "bg-accent-soft border-accent text-accent" : "bg-panel"} ${FOCUS} ${className}`} {...rest}>
+  <button type="button" aria-pressed={active} className={`min-h-11 px-3.5 rounded-control border text-sm font-semibold ${active ? "bg-accent-soft border-accent text-accent" : "bg-panel border-control"} ${FOCUS} ${className}`} {...rest}>
     {children}
   </button>
 );
 
 export const Swatch = ({ active, label, background, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean; label: string; background?: string }) => (
-  <button type="button" aria-label={label} title={label} aria-pressed={active} className={`size-11 shrink-0 rounded-full border ${active ? "ring-2 ring-accent ring-offset-2" : ""} ${background ? "" : "checkerboard"} ${FOCUS}`} style={{ background }} {...rest} />
+  <button type="button" aria-label={label} title={label} aria-pressed={active} className={`size-11 shrink-0 rounded-control border border-control ${active ? "ring-2 ring-accent ring-offset-2" : ""} ${background ? "" : "checkerboard"} ${FOCUS}`} style={{ background }} {...rest} />
 );
 
 export function ColorPicker({ label, value, active, onChange, onEnd }: {
@@ -76,7 +77,7 @@ export function ColorPicker({ label, value, active, onChange, onEnd }: {
   onEnd: () => void;
 }) {
   return (
-    <label title={label} className={`relative size-11 shrink-0 rounded-full border focus-within:ring-2 focus-within:ring-accent ${active ? "ring-2 ring-accent ring-offset-2" : ""}`} style={{ background: active ? value : "conic-gradient(#e33, #ee3, #3c3, #3ce, #33e, #e3c, #e33)" }}>
+    <label title={label} className={`relative size-11 shrink-0 rounded-control border border-control focus-within:ring-2 focus-within:ring-accent ${active ? "ring-2 ring-accent ring-offset-2" : ""}`} style={{ background: active ? value : "conic-gradient(#e33, #ee3, #3c3, #3ce, #33e, #e3c, #e33)" }}>
       <span className="sr-only">{label}</span>
       <input type="color" value={value} onChange={(e) => onChange(e.target.value)} onBlur={onEnd} className="absolute inset-0 size-full opacity-0 cursor-pointer" />
     </label>

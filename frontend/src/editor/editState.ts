@@ -95,6 +95,8 @@ export interface TextLayer {
 export const MAX_OUTPUT_SIDE = 5000;
 export const MAX_STROKES = 500;
 export const MAX_STROKE_POINTS = 2000;
+/** For all strokes together. Keeps a saved state under about 300 KB. */
+export const MAX_BRUSH_POINTS = 20_000;
 export const MAX_TEXTS = 20;
 export const MAX_TEXT_LENGTH = 500;
 const MIN_CROP = 0.01;
@@ -187,7 +189,7 @@ export function readEditState(value: unknown): EditState {
       flip: orient.flip === true,
     },
     crop: readCrop(v.crop),
-    brush: Array.isArray(v.brush) ? v.brush.flatMap(readStroke).slice(0, MAX_STROKES) : [],
+    brush: Array.isArray(v.brush) ? withinLimit(v.brush.flatMap(readStroke)) : [],
     background: readBackground(v.background),
     subject: readPlacement(v.subject),
     adjust: {
@@ -243,6 +245,16 @@ function readStroke(value: unknown): Stroke[] {
   // Four decimals are finer than a pixel of a phone photo and keep saved states small
   const point = (n: number) => Math.round(number(n, 0, -1, 2) * 1e4) / 1e4;
   return [{ mode: v.mode, size: number(v.size, 0.05, 0.001, 1), points: points.map(point) }];
+}
+
+export const brushPoints = (brush: Stroke[]) => brush.reduce((sum, stroke) => sum + stroke.points.length / 2, 0);
+
+/** The editor stops painting then and says so, so nobody loses strokes without knowing. */
+export const isBrushFull = (brush: Stroke[]) => brush.length >= MAX_STROKES || brushPoints(brush) >= MAX_BRUSH_POINTS;
+
+function withinLimit(brush: Stroke[]): Stroke[] {
+  let points = 0;
+  return brush.slice(0, MAX_STROKES).filter((stroke) => (points += stroke.points.length / 2) <= MAX_BRUSH_POINTS);
 }
 
 function readBackground(value: unknown): Background {

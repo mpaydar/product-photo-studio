@@ -69,20 +69,22 @@ export function StartScreen({ missing }: { missing: boolean }) {
   return (
     <div className="min-h-dvh safe-top safe-bottom">
       <main className="max-w-5xl mx-auto px-4 sm:px-8 py-6 lg:py-12 space-y-8">
-        <p className="font-semibold">Product Photo Studio</p>
+        <p className="font-bold">Product Photo Studio</p>
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && <Notice onClose={clearProblem}>{problem}</Notice>}
 
-        <section className={`rounded-sheet border-2 border-dashed bg-panel px-5 py-10 sm:py-16 text-center ${dragging ? "border-accent bg-accent-soft" : ""}`}>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-balance">Add a photo of your item</h1>
-          <p className="mt-3 max-w-md mx-auto text-muted text-pretty">
-            The background is removed for you. Then change the background, touch it up, add text and save it for your listing.
+        <section className={`rounded-sheet py-4 lg:py-10 ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+          <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
+            Make your item look worth buying.
+          </h1>
+          <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
+            Add a photo. The background is removed for you, then pick a look and save it for your listing.
           </p>
-          <div className="mt-7 flex flex-col sm:flex-row justify-center gap-3 max-w-sm sm:max-w-none mx-auto">
-            <Button kind="primary" icon="camera" className="min-h-14 hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()}>
+          <div className="mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none">
+            <Button kind="primary" icon="camera" className="min-h-14.5 px-7! text-[19px]! hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()}>
               Take photo
             </Button>
-            <Button icon="photos" className="min-h-14 px-6 pointer-fine:bg-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
+            <Button icon="photos" className="min-h-14.5 px-7! text-[19px]! font-bold! pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
               Choose photos
             </Button>
           </div>

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { DEFAULT_SHADOW, edit, editText, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
+import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
 import { uploadFiles } from "../lib/api";
 import { SIZES, sizeOf, withSize } from "./saving";
@@ -29,7 +29,7 @@ export interface PanelProps {
 
 const COLORS = [
   ["White", "#ffffff"],
-  ["Light gray", "#f1f1ef"],
+  ["Light gray", "#e3e6ea"],
   ["Black", "#111111"],
   ["Sand", "#eadfce"],
   ["Sky", "#cfe3f1"],
@@ -37,6 +37,8 @@ const COLORS = [
   ["Rose", "#f3d6d6"],
   ["Yellow", "#fbe28b"],
 ] as const;
+
+const TEXT_COLORS = ["#111111", "#ffffff", "#c81e1e", "#0b6b4e", "#1f4fe0"];
 
 const GRADIENTS = [
   ["Studio gray", "#ffffff", "#d5d7d8"],
@@ -47,6 +49,8 @@ const GRADIENTS = [
 
 export function ToolPanel({ tool, ...props }: PanelProps & { tool: ToolName }) {
   switch (tool) {
+    case "looks":
+      return null; // LooksPanel, which draws the photo itself
     case "background":
       return <BackgroundPanel {...props} />;
     case "touchup":
@@ -85,7 +89,7 @@ function BackgroundPanel({ state, pending, onRemoveBackground, onKeepBackground,
   const custom = background.kind === "color" && !COLORS.some(([, c]) => c === background.color);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <Switch label="Background removed" checked={source.removeBackground || pending} onChange={(on) => {
         if (source.cutoutRevision !== null) onEdit(edit(state, { source: { ...source, removeBackground: on } }));
         else if (on) onRemoveBackground();
@@ -130,6 +134,7 @@ function TouchUpPanel({ state, pending, brush, onBrush }: PanelProps) {
         <Chip active={brush.mode === "restore"} onClick={() => onBrush({ ...brush, mode: "restore" })}>Bring back</Chip>
       </div>
       <Slider label="Brush size" min={8} max={108} value={brush.size} format={(v) => `${Math.round(v)}`} onChange={(size) => onBrush({ ...brush, size })} />
+      {isBrushFull(state.brush) && <p role="alert" className="text-sm text-warn">You have reached the limit for brush strokes on this photo. Undo some to paint more.</p>}
       <p className="text-sm text-muted">
         {brush.mode === "erase" ? "Paint over what should go." : "Paint where part of your item is missing."} Zoom in for a finer brush.
       </p>
@@ -212,12 +217,12 @@ function TextPanel({ state, selectedText, onSelectText, onEdit, onEnd }: PanelPr
   const change = (changes: Parameters<typeof editText>[2], group?: string) => onEdit(editText(state, text.id, changes), group);
   return (
     <div className="space-y-3">
-      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
+      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
       <div className="flex gap-3 overflow-x-auto lg:flex-wrap p-1 -m-1">
-        {["#111111", "#ffffff", "#c81e1e", "#0b6b4e", "#1d4ed8"].map((color) => (
+        {TEXT_COLORS.map((color) => (
           <Swatch key={color} label={`Text color ${color}`} background={color} active={text.color === color} onClick={() => change({ color })} />
         ))}
-        <ColorPicker label="Choose another text color" value={text.color} active={!["#111111", "#ffffff", "#c81e1e", "#0b6b4e", "#1d4ed8"].includes(text.color)} onChange={(color) => change({ color }, "text-color")} onEnd={onEnd} />
+        <ColorPicker label="Choose another text color" value={text.color} active={!TEXT_COLORS.includes(text.color)} onChange={(color) => change({ color }, "text-color")} onEnd={onEnd} />
       </div>
       <Slider label="Text size" min={0.02} max={0.3} value={text.size} format={(v) => String(Math.round(v * 1000))} onChange={(size) => change({ size }, "text-size")} onEnd={onEnd} />
       <div className="flex flex-wrap gap-2">
@@ -242,7 +247,7 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
         {SIZES.map((size) => (
           <Chip key={size.name} className="text-left py-2" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, withSize(state, size.output)))}>
             <span className="block">{size.name}</span>
-            <span className="block text-xs text-muted font-normal">{size.detail}</span>
+            <span className="block text-[13px] text-muted font-normal">{size.detail}</span>
           </Chip>
         ))}
       </div>
