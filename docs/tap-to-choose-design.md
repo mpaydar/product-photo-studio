@@ -113,7 +113,8 @@ after 40 s). UX's smart camera spec, stage 1.
 - **Order:** in front, then touching, then near; named before unnamed, then larger first.
 - **Names** come from EfficientDet-Lite2 (int8) at a score of 0.4 or more, from an allow-list of 23 COCO
   classes, each with the word shown (cup, bowl, spoon, phone, papers, ...). What things stand on (table,
-  bed, couch, chair, bench, toilet) is never mentioned: at a score of 0.3 or more, a piece shaped like
+  bed, couch, chair, bench, toilet; `backend/rules/surfaces.json`, served as `surfaces` in `GET /api/rules` so the
+  live camera uses the same list) is never mentioned: at a score of 0.3 or more, a piece shaped like
   its box (IoU 0.5) is left out, as the tap model finds only bits of wicker or legs.
 - **The item is never named:** a detection lying mostly on the item is the item misnamed ("tv" for an
   iMac, "mouse" for an earbud case) and is dropped. No person is ever named: a person's box at the item

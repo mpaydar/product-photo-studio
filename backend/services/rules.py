@@ -6,11 +6,18 @@ from functools import lru_cache
 from pathlib import Path
 
 RULES_FILE = Path(__file__).parents[1] / "rules" / "marketplaces.json"
+SURFACES_FILE = Path(__file__).parents[1] / "rules" / "surfaces.json"
 
 
 @lru_cache(maxsize=1)
 def marketplace_rules() -> dict:
     return json.loads(RULES_FILE.read_text())
+
+
+@lru_cache(maxsize=1)
+def surfaces() -> frozenset[str]:
+    """What things stand on, shared with the live camera."""
+    return frozenset(json.loads(SURFACES_FILE.read_text())["surfaces"])
 
 
 def _contact(lines: list[str]) -> set[str]:

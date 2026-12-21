@@ -11,6 +11,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from backend.services.rules import surfaces
 from backend.services.taps import covered
 
 SURE = 0.4
@@ -20,7 +21,7 @@ SHOWN = {"bowl": "bowl", "spoon": "spoon", "fork": "fork", "knife": "knife", "cu
          "cell phone": "phone", "book": "papers", "handbag": "bag", "backpack": "backpack", "potted plant": "plant",
          "banana": "banana", "apple": "apple", "sandwich": "sandwich", "toothbrush": "toothbrush", "clock": "clock",
          "vase": "vase", "teddy bear": "toy"}
-SURFACES = {"bed", "couch", "chair", "bench", "dining table", "toilet"}  # what things stand on, never clutter
+SURFACES = surfaces()  # what things stand on, never clutter: backend/rules/surfaces.json, shared
 SURFACE_SURE = 0.3  # surfaces are never shown, only left out of the pieces, so a lower bar is safe
 PATCH = 0.25  # a tap-model area under this share of its detector box is only a patch of the thing
 ITEM_BOX = 0.7  # a piece this much inside the item's own detector box is a part of the item
