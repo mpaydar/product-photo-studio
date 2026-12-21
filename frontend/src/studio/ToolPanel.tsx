@@ -6,7 +6,7 @@ import { chooseSize, SIZES, sizeOf } from "./saving";
 import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
 import type { ToolName } from "./tools";
-import { Button, Chip, ColorPicker, IconButton, Slider, Swatch, Switch } from "./ui";
+import { Button, Chip, ColorPicker, Icon, IconButton, Slider, Swatch, Switch } from "./ui";
 
 export interface PanelProps {
   state: EditState;
@@ -110,11 +110,15 @@ function BackgroundPanel(props: PanelProps) {
             {GRADIENTS.map(([label, from, to]) => (
               <Swatch key={label} label={label} background={`linear-gradient(180deg, ${from}, ${to})`} active={background.kind === "gradient" && background.from === from} onClick={() => onEdit(edit(state, { background: { kind: "gradient", from, to, angle: 180 } }))} />
             ))}
+            {/* Last in the row, so the panel stays short */}
+            <button type="button" aria-label="Use your own picture" title="Use your own picture" aria-pressed={background.kind === "image"} disabled={upload.busy}
+              onClick={() => input.current?.click()}
+              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2" : ""}`}>
+              <Icon name="photos" />
+            </button>
           </div>
+          {upload.busy && <p role="status" className="text-sm text-muted">Adding your picture…</p>}
           <ShadowControls {...props} />
-          <Button icon="photos" className="w-full" disabled={upload.busy} onClick={() => input.current?.click()}>
-            {upload.busy ? "Adding your picture…" : "Use your own picture"}
-          </Button>
           <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => {
             void pickImage(e.target.files?.[0]);
             e.target.value = "";

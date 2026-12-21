@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import { FONT_FAMILY, loadFonts, type Picture } from "../editor/render";
@@ -8,11 +8,16 @@ import { loadPicture, PREVIEW_SIDE } from "../studio/pictures";
 import { photoUrl } from "../studio/server";
 import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
-import { SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
+import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
+import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, type Guide } from "./handles";
 import { OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, exportCollage, type CollagePictures } from "./render";
+
+/** The layout once the seller has moved or resized a frame by hand. */
+export const CUSTOM = "custom";
+const HINT_SEEN = "studio.collageHintSeen";
 
 const LABELS = ["Front", "Back", "Ports", "Works", "Included", "Scratch", "Dent", "Crack", "Broken"];
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -178,7 +183,6 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     commit(placeLabels({ ...picture, layers: picture.layers.map((l) => (l.id === id ? change(l) : l)) }), group);
 
   // ---- Touch ----
-  const drag = useRef<{ id?: string; start: { x: number; y: number }; moved: boolean; frame?: Rect; label?: boolean; cover?: Rect } | undefined>(undefined);
   const toCollage = (e: ReactPointerEvent) => {
     const r = canvas.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
@@ -246,14 +250,60 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const [a, b] = [...fingers.current.values()];
     return { d: Math.hypot((a.x - b.x) * shown.width, (a.y - b.y) * shown.height), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
   };
+  // ---- Gestures (ux-collage-move-resize-2026-12-21.md, section 1) ----
+  type Gesture =
+    | { kind: "select"; id?: string; start: { x: number; y: number } }
+    | { kind: "pan"; id: string; start: { x: number; y: number }; subject: EditState["subject"]; frame: Rect }
+    | { kind: "lift"; id: string; start: { x: number; y: number }; frame: Rect }
+    | { kind: "move"; id: string; start: { x: number; y: number }; frame: Rect }
+    | { kind: "label"; id: string; start: { x: number; y: number }; box: Rect }
+    | { kind: "cover"; id: string; start: { x: number; y: number } };
+  const gesture = useRef<Gesture & { moved: boolean }>(undefined);
+  const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastTapTime = useRef(0);
+  const [lifted, setLiftedState] = useState<{ id: string; frame: Rect; target?: string }>();
+  // Also kept outside React's state, so letting go always sees the last position
+  const liftedNow = useRef<{ id: string; frame: Rect; target?: string }>(undefined);
+  const setLifted = (next: { id: string; frame: Rect; target?: string } | undefined) => {
+    liftedNow.current = next;
+    setLiftedState(next);
+  };
+  const [guides, setGuides] = useState<Guide[]>([]);
+  const touchReach = () => (matchMedia("(pointer: coarse)").matches ? 8 : 6);
+  const reach = () => ({ width: touchReach() / Math.max(shown.width, 1), height: touchReach() / Math.max(shown.height, 1) });
+  const isCustom = design.template === CUSTOM;
+  const stopHold = () => {
+    clearTimeout(holdTimer.current);
+    holdTimer.current = undefined;
+  };
+  const endGesture = () => {
+    stopHold();
+    gesture.current = undefined;
+    setLifted(undefined);
+    setGhost(undefined);
+    // Guides fade shortly after letting go
+    setTimeout(() => setGuides([]), 150);
+    setHistory(endGroup);
+  };
+  /** Starts lifting a frame, from the grip or after holding. */
+  const lift = (id: string, start: { x: number; y: number }) => {
+    const l = picture.layers.find((x) => x.id === id);
+    if (!l) return;
+    gesture.current = { kind: "lift", id, start, frame: l.frame, moved: true };
+    setLifted({ id, frame: l.frame });
+    navigator.vibrate?.(10);
+  };
+
   const onDown = (e: ReactPointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     fingers.current.set(e.pointerId, toCollage(e));
     if (fingers.current.size === 2) {
-      // Two fingers: zoom and move the photo in its frame (Layout), or resize the item (Group)
+      // Two fingers: zoom the photo in its frame (Layout), or resize the item (Group)
       const { d, mid } = spread();
       const target = layer ?? picture.layers.find((l) => l.id === hit(mid)?.id);
-      drag.current = undefined;
+      stopHold();
+      gesture.current = undefined;
+      setLifted(undefined);
       setGhost(undefined);
       if (target) {
         setSelected(target.id);
@@ -264,12 +314,30 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     }
     const p = toCollage(e);
     if (mode === "cover" && layer) {
-      drag.current = { id: layer.id, start: p, moved: false, cover: { x: p.x, y: p.y, width: 0, height: 0 } };
+      gesture.current = { kind: "cover", id: layer.id, start: p, moved: false };
       return;
     }
     const h = hit(p);
-    drag.current = { id: h?.id, start: p, moved: false, label: h?.label, frame: h && picture.layers.find((l) => l.id === h.id)!.frame };
+    const target = h && picture.layers.find((l) => l.id === h.id);
+    if (picture.kind === "group") {
+      if (h?.label && target?.label) gesture.current = { kind: "label", id: h.id, start: p, box: target.label.box, moved: false };
+      else if (target) gesture.current = { kind: "move", id: target.id, start: p, frame: target.frame, moved: false };
+      else gesture.current = { kind: "select", start: p, moved: false };
+      return;
+    }
+    if (target && target.id === selected) {
+      // Inside the selected frame: a drag pans the photo, holding lifts the frame
+      const subject = target.edit.subject.mode === "manual" ? target.edit.subject : { mode: "manual" as const, x: 0.5, y: 0.5, scale: 1 };
+      gesture.current = { kind: "pan", id: target.id, start: p, subject, frame: target.frame, moved: false };
+      holdTimer.current = setTimeout(() => {
+        if (gesture.current?.kind === "pan" && !gesture.current.moved) lift(target.id, p);
+      }, 400);
+      return;
+    }
+    // An unselected frame: a drag changes nothing but the selection
+    gesture.current = { kind: "select", id: target?.id, start: p, moved: false };
   };
+
   const onMove = (e: ReactPointerEvent) => {
     if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, toCollage(e));
     const pc = pinch.current;
@@ -281,40 +349,60 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         const scale = Math.min(6, Math.max(1, pc.subject.mode === "manual" ? pc.subject.scale * k : k));
         const x = (pc.subject.mode === "manual" ? pc.subject.x : 0.5) + (mid.x - pc.mid0.x) / f.width;
         const y = (pc.subject.mode === "manual" ? pc.subject.y : 0.5) + (mid.y - pc.mid0.y) / f.height;
-        // A zoomed photo can't be moved so far that its frame shows an empty edge
-        const room = (scale - 1) / 2 + 0.5;
-        const clampTo = (v: number) => Math.min(Math.max(v, 1 - room), room);
-        setLayer(pc.id, (l) => ({ ...l, edit: edit(l.edit, { subject: { mode: "manual", x: scale <= 1 ? 0.5 : clampTo(x), y: scale <= 1 ? 0.5 : clampTo(y), scale } }) }), `zoom-${pc.id}`);
+        setLayer(pc.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(scale, x, y) }) }), `zoom-${pc.id}`);
       } else {
-        setLayer(pc.id, (l) => resizeTo(l, pc.frame, k, { x: mid.x - pc.mid0.x, y: mid.y - pc.mid0.y }), `size-${pc.id}`);
+        setLayer(pc.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, pc.frame, k, { x: mid.x - pc.mid0.x, y: mid.y - pc.mid0.y }).frame) }), `size-${pc.id}`);
       }
       return;
     }
-    const d = drag.current;
-    if (!d?.id) return;
+    const g = gesture.current;
+    if (!g) return;
     const p = toCollage(e);
-    const dx = p.x - d.start.x;
-    const dy = p.y - d.start.y;
-    if (!d.moved && Math.hypot(dx * shown.width, dy * shown.height) < 6) return;
-    d.moved = true;
-    if (d.cover) {
-      d.cover = { x: Math.min(p.x, d.start.x), y: Math.min(p.y, d.start.y), width: Math.abs(dx), height: Math.abs(dy) };
-      setGhost(d.cover);
-      return;
+    const dx = p.x - g.start.x;
+    const dy = p.y - g.start.y;
+    // A drag starts after 8 px, so taps stay taps
+    if (!g.moved && Math.hypot(dx * shown.width, dy * shown.height) < 8) return;
+    if (!g.moved) {
+      g.moved = true;
+      stopHold();
+      dismissHint();
     }
-    if (picture.kind === "group" && d.frame) {
-      const f = d.frame;
-      if (d.label) {
-        const l = picture.layers.find((x) => x.id === d.id)!;
-        const next = { ...picture, design: { ...design, placed: [...new Set([...design.placed, d.id])] }, layers: picture.layers.map((x) => x.id === d.id && x.label ? { ...x, label: { ...x.label, corner: "free" as const, box: { ...l.label!.box, x: dragStartBox.current!.x + dx, y: dragStartBox.current!.y + dy } } } : x) };
-        commit(placeLabels(next), `label-${d.id}`);
-      } else {
-        setLayer(d.id, (l) => ({ ...l, frame: { ...f, x: Math.min(Math.max(f.x + dx, -f.width / 2), 1 - f.width / 2), y: Math.min(Math.max(f.y + dy, -f.height / 2), 1 - f.height / 2) } }), `move-${d.id}`);
+    switch (g.kind) {
+      case "select":
+        return;
+      case "cover":
+        setGhost({ x: Math.min(p.x, g.start.x), y: Math.min(p.y, g.start.y), width: Math.abs(dx), height: Math.abs(dy) });
+        return;
+      case "pan": {
+        const s = g.subject.mode === "manual" ? g.subject : { x: 0.5, y: 0.5, scale: 1 };
+        setLayer(g.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(s.scale, s.x + dx / g.frame.width, s.y + dy / g.frame.height) }) }), `pan-${g.id}`);
+        return;
+      }
+      case "lift": {
+        const others = picture.layers.filter((l) => l.id !== g.id).map((l) => l.frame);
+        const { frame, guides: caught } = moveWithSnap(g.frame, dx, dy, others, reach(), GAP);
+        setGuides(caught);
+        setLifted({ id: g.id, frame: insidePicture(frame), target: frameAt(picture.layers, p, g.id)?.id });
+        return;
+      }
+      case "move": {
+        setSelected(g.id);
+        const others = picture.layers.filter((l) => l.id !== g.id).map((l) => l.frame);
+        const { frame, guides: caught } = moveWithSnap(g.frame, dx, dy, others, reach());
+        if (caught.length > guides.length) navigator.vibrate?.(5);
+        setGuides(caught);
+        setLayer(g.id, (l) => ({ ...l, frame }), `move-${g.id}`);
+        return;
+      }
+      case "label": {
+        const next = { ...picture, design: { ...design, placed: [...new Set([...design.placed, g.id])] }, layers: picture.layers.map((x) => (x.id === g.id && x.label ? { ...x, label: { ...x.label, corner: "free" as const, box: { ...g.box, x: g.box.x + dx, y: g.box.y + dy } } } : x)) };
+        commit(placeLabels(next), `label-${g.id}`);
+        return;
       }
     }
   };
-  const dragStartBox = useRef<Rect | undefined>(undefined);
   const [ghost, setGhost] = useState<Rect>();
+
   const onUp = (e: ReactPointerEvent) => {
     fingers.current.delete(e.pointerId);
     if (pinch.current) {
@@ -324,35 +412,196 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       }
       return;
     }
-    const d = drag.current;
-    drag.current = undefined;
-    setGhost(undefined);
-    setHistory(endGroup);
-    if (!d) return;
+    const g = gesture.current;
+    const dropped = liftedNow.current;
     const p = toCollage(e);
-    if (d.cover && d.moved && layer) return addCover(layer, d.cover);
-    if (!d.moved) {
-      // Move: tap where the selected photo should go
-      if (mode === "move" && layer && picture.kind === "layout") {
-        const target = hit(p);
-        if (target && target.id !== layer.id) swap(layer.id, target.id);
-        setMode(undefined);
-        return;
-      }
-      setSelected(tapAt(p));
-      if (mode !== "cover") setMode(undefined);
+    endGesture();
+    if (!g) return;
+    if (g.kind === "cover") {
+      if (g.moved && layer) addCover(layer, { x: Math.min(p.x, g.start.x), y: Math.min(p.y, g.start.y), width: Math.abs(p.x - g.start.x), height: Math.abs(p.y - g.start.y) });
       return;
     }
-    // Dragging a photo onto another frame swaps them
-    if (picture.kind === "layout" && d.id && !d.label) {
-      const target = hit(p);
-      if (target && target.id !== d.id) swap(d.id, target.id);
+    if (g.kind === "lift") {
+      if (dropped?.target) return dropOn(g.id, dropped.target);
+      if (dropped && g.moved) moveFrameTo(g.id, dropped.frame);
+      return;
     }
+    // A drag on an unselected frame only selects it
+    if (g.kind === "select" && g.moved) {
+      if (g.id) setSelected(g.id);
+      return;
+    }
+    if (g.moved) return;
+    // A tap
+    if (mode === "move" && layer && picture.kind === "layout") {
+      const target = hit(p);
+      if (target && target.id !== layer.id) dropOn(layer.id, target.id);
+      setMode(undefined);
+      return;
+    }
+    const now = Date.now();
+    if (g.kind === "pan" && now - lastTapTime.current < 320) {
+      // Double tap: the whole photo, or filling the frame
+      lastTapTime.current = 0;
+      const l = picture.layers.find((x) => x.id === g.id)!;
+      const fill = fillScale(l);
+      const current = l.edit.subject.mode === "manual" ? l.edit.subject.scale : 1;
+      setLayer(g.id, (x) => ({ ...x, edit: edit(x.edit, { subject: { mode: "manual", x: 0.5, y: 0.5, scale: Math.abs(current - 1) < 0.01 ? fill : 1 } }) }));
+      return;
+    }
+    lastTapTime.current = now;
+    const id = tapAt(p);
+    if (id && id !== selected) showHintOnce();
+    setSelected(id);
+    if (mode !== "cover") setMode(undefined);
   };
-  useEffect(() => {
-    const l = picture.layers.find((x) => x.id === drag.current?.id);
-    dragStartBox.current = l?.label?.box;
+
+  /** A photo's pan and zoom, never showing an empty edge unless zoomed out to whole. */
+  const panned = (scale: number, x: number, y: number): EditState["subject"] => {
+    if (scale <= 1) return { mode: "manual", x: 0.5, y: 0.5, scale };
+    const room = (scale - 1) / 2 + 0.5;
+    const clampTo = (v: number) => Math.min(Math.max(v, 1 - room), room);
+    return { mode: "manual", x: clampTo(x), y: clampTo(y), scale };
+  };
+  /** The zoom at which a photo just fills its frame. */
+  const fillScale = (l: Layer) => {
+    if (l.kind === "screenshot" || l.edit.source.removeBackground) return 1;
+    const shape = shapes[picture.layers.findIndex((x) => x.id === l.id)] ?? 1;
+    const frameShape = (l.frame.width * out.width) / (l.frame.height * out.height);
+    return Math.max(shape / frameShape, frameShape / shape);
+  };
+  /** After a frame changes size by hand, its photo fills it again. */
+  const refit = (l: Layer): Layer => {
+    if (l.kind === "screenshot" || l.edit.source.removeBackground) return l;
+    return { ...l, edit: edit(l.edit, { subject: { mode: "manual", x: 0.5, y: 0.5, scale: fillScale(l) } }) };
+  };
+  /** Layout frames stay wholly inside the picture. */
+  const insidePicture = (f: Rect): Rect => ({ ...f, x: Math.min(Math.max(f.x, 0), 1 - f.width), y: Math.min(Math.max(f.y, 0), 1 - f.height) });
+  const asCustom = (p: PictureState): PictureState => ({ ...p, design: { ...designOf(p), template: CUSTOM } });
+
+  const dropOn = (id: string, target: string) => {
+    if (!isCustom) return swap(id, target);
+    // In Custom the frames stay where they are and only trade places
+    const a = picture.layers.find((l) => l.id === id)!;
+    const b = picture.layers.find((l) => l.id === target)!;
+    const traded = { ...picture, layers: picture.layers.map((l) => (l.id === id ? refit({ ...l, frame: b.frame }) : l.id === target ? refit({ ...l, frame: a.frame }) : l)) };
+    commit(placeLabels(reorder(traded, id, target)));
+  };
+  const moveFrameTo = (id: string, frame: Rect) =>
+    commit(placeLabels(asCustom({ ...picture, layers: picture.layers.map((l) => (l.id === id ? { ...l, frame } : l)) })));
+
+  // One-time hint on the first selection, once per device
+  const [hint, setHint] = useState(false);
+  const wheelEnd = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showHintOnce = () => {
+    if (picture.kind !== "layout" || localStorage.getItem(HINT_SEEN)) return;
+    localStorage.setItem(HINT_SEEN, "1");
+    setHint(true);
+    setTimeout(() => setHint(false), 5000);
+  };
+  const dismissHint = () => setHint(false);
+
+  /** Pointer handlers for a handle: it reports how far it moved, as collage fractions, and ends as one undo step. */
+  // The handle being dragged, with the collage as it was when the drag began; kept across renders
+  const handleDragging = useRef<{ key: string; x: number; y: number; picture: PictureState }>(undefined);
+  const handleDrag = (key: string, onDelta: (dx: number, dy: number, from: PictureState) => void) => ({
+    onPointerDown: (e: ReactPointerEvent) => {
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      handleDragging.current = { key, x: e.clientX, y: e.clientY, picture };
+      dismissHint();
+    },
+    onPointerMove: (e: ReactPointerEvent) => {
+      const d = handleDragging.current;
+      if (!d || d.key !== key) return;
+      onDelta((e.clientX - d.x) / shown.width, (e.clientY - d.y) / shown.height, d.picture);
+    },
+    onPointerUp: () => {
+      handleDragging.current = undefined;
+      setTimeout(() => setGuides([]), 150);
+      setHistory(endGroup);
+    },
+    onPointerCancel: () => {
+      handleDragging.current = undefined;
+      setGuides([]);
+      setHistory(endGroup);
+    },
   });
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const px = (r: Rect) => ({ left: r.x * shown.width, top: r.y * shown.height, width: r.width * shown.width, height: r.height * shown.height });
+
+  /** Handles for the selected frame or item, drawn over the picture. */
+  const handles = () => {
+    if (!layer || mode === "cover") return null;
+    const f = layer.frame;
+    const box = px(f);
+    const items: ReactNode[] = [];
+    const dot = coarse ? "size-3.5" : "size-2.5";
+    const area = coarse ? "size-11" : "size-6";
+    // Corners: resize the frame (Layout, which turns it Custom) or the item keeping its shape (Group)
+    for (const corner of ["top-left", "top-right", "bottom-left", "bottom-right"] as const) {
+      const left = corner.endsWith("left");
+      const top = corner.startsWith("top");
+      items.push(
+        <div key={corner} role="presentation" data-handle={corner}
+          className={`absolute ${area} -translate-1/2 grid place-items-center touch-none z-20 ${corner === "top-left" || corner === "bottom-right" ? "cursor-nwse-resize" : "cursor-nesw-resize"}`}
+          style={{ left: box.left + (left ? 0 : box.width), top: box.top + (top ? 0 : box.height) }}
+          {...handleDrag(`corner-${corner}`, (dx, dy, from) => {
+            const group = from.kind === "group";
+            const startFrame = from.layers.find((l) => l.id === layer.id)!.frame;
+            const next = resizeCorner(startFrame, corner, dx, dy, { keepShape: group, aspect: out.width / out.height, min: group ? MIN_ITEM : MIN_FRAME });
+            const changed = { ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? (group ? { ...l, frame: keepInside(next) } : refit({ ...l, frame: next })) : l)) };
+            commit(placeLabels(group ? changed : asCustom(changed)), `corner-${layer.id}`);
+          })}>
+          <span className={`${dot} rounded-full bg-white ring-2 ring-accent shadow`} />
+        </div>,
+      );
+    }
+    if (picture.kind === "layout") {
+      // Dividers on the gaps beside the selected frame
+      for (const d of dividersOf(picture.layers, layer.id)) {
+        const mid = (d.from + d.to) / 2;
+        const pos = d.axis === "x" ? { left: d.at * shown.width, top: mid * shown.height } : { left: mid * shown.width, top: d.at * shown.height };
+        items.push(
+          <div key={`div-${d.axis}-${d.before.join()}`} role="presentation" data-handle="divider"
+            className={`absolute size-11 -translate-1/2 grid place-items-center touch-none z-20 ${d.axis === "x" ? "cursor-col-resize" : "cursor-row-resize"}`}
+            style={pos}
+            {...handleDrag(`divider-${d.axis}-${d.before.join()}`, (dx, dy, from) => {
+              const snap = touchReach() / (d.axis === "x" ? shown.width : shown.height);
+              // The divider as it was when the drag began, so moving it never compounds
+              const first = dividersOf(from.layers, layer.id).find((x) => x.axis === d.axis && x.before.join() === d.before.join()) ?? d;
+              const moved = moveDivider(from.layers, first, d.axis === "x" ? dx : dy, snap);
+              setGuides(moved.snapped !== undefined ? [{ axis: d.axis, at: moved.snapped }] : []);
+              const layers = moved.layers.map((l) => ([...d.before, ...d.after].includes(l.id) ? refit(l) : l));
+              commit(placeLabels(asCustom({ ...picture, layers })), `divider-${d.axis}-${d.before.join()}`);
+            })}>
+            <span className={`block rounded-full bg-white ring-2 ring-accent shadow ${d.axis === "x" ? "w-1.5 h-7" : "h-1.5 w-7"}`} />
+          </div>,
+        );
+      }
+      // The move grip, centred on the top edge, half outside; just below it when the frame touches the top
+      const atTop = f.y * shown.height < 16;
+      items.push(
+        <div key="grip" role="presentation" data-handle="move" aria-label="Move this photo"
+          className="absolute size-11 -translate-x-1/2 -translate-y-1/2 grid place-items-center touch-none cursor-move z-20"
+          style={{ left: box.left + box.width / 2, top: box.top + (atTop ? (coarse ? 18 : 14) : 0) }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dismissHint();
+            lift(layer.id, toCollage(e));
+          }}
+          onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => endGesture()}>
+          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent shadow text-accent ${coarse ? "size-7" : "size-5.5"}`}>
+            <svg viewBox="0 0 24 24" className={coarse ? "size-4.5" : "size-3.5"} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />
+            </svg>
+          </span>
+        </div>,
+      );
+    }
+    return items;
+  };
 
   // Keyboard on a computer: arrows move the selected item in a Group or the selection in a Layout,
   // Delete removes it, Escape lets go, Ctrl+Z and Ctrl+Shift+Z undo and redo
@@ -383,20 +632,29 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       setSelected(undefined);
       return;
     }
+    if (e.key === "Tab" && !e.altKey) {
+      e.preventDefault();
+      const i = picture.layers.indexOf(layer);
+      setSelected(picture.layers[(i + (e.shiftKey ? -1 : 1) + picture.layers.length) % picture.layers.length].id);
+      return;
+    }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!step) return;
     e.preventDefault();
-    if (picture.kind === "group") {
-      const by = e.shiftKey ? 0.05 : 0.01;
-      setLayer(layer.id, (l) => resizeTo(l, l.frame, 1, { x: step[0] * by, y: step[1] * by }), `key-${layer.id}`);
-    } else {
-      const i = picture.layers.indexOf(layer);
-      setSelected(picture.layers[(i + step[0] + step[1] + picture.layers.length) % picture.layers.length].id);
-    }
+    // 1% a press, 5% with Shift; presses join into one undo step until a pause
+    const by = e.shiftKey ? 0.05 : 0.01;
+    const moved = (f: Rect) => ({ ...f, x: f.x + step[0] * by, y: f.y + step[1] * by });
+    if (picture.kind === "group") setLayer(layer.id, (l) => ({ ...l, frame: keepInside(moved(l.frame)) }), `key-${layer.id}`);
+    else commit(placeLabels(asCustom({ ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? { ...l, frame: insidePicture(moved(l.frame)) } : l)) })), `key-${layer.id}`);
   };
   useEffect(() => {
     const listen = (e: KeyboardEvent) => keys.current?.(e);
-    const settle = (e: KeyboardEvent) => e.key.startsWith("Arrow") && setHistory(endGroup);
+    let pause: ReturnType<typeof setTimeout> | undefined;
+    const settle = (e: KeyboardEvent) => {
+      if (!e.key.startsWith("Arrow")) return;
+      clearTimeout(pause);
+      pause = setTimeout(() => setHistory(endGroup), 1000);
+    };
     window.addEventListener("keydown", listen);
     window.addEventListener("keyup", settle);
     return () => {
@@ -514,8 +772,16 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   );
 
   const layoutsRow = picture.kind === "layout" && (
+    <>
+    {isCustom && (
+      <div className="flex items-center gap-2">
+        <span className="min-h-11 px-4 rounded-control border-2 border-accent text-accent font-semibold grid place-items-center">Custom</span>
+        <Button onClick={() => commit(arrange(asCustom(picture), sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Button>
+      </div>
+    )}
     <LayoutChoices picture={picture} sizes={sizes} pictures={pictures} offered={offered.map((o) => o.template.id)} current={design.template}
       onChoose={(id) => commit(arrange(picture, sizes, { template: id }))} />
+    </>
   );
 
   const lookRow = (
@@ -582,6 +848,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
             <>
               <Chip className="shrink-0" active={mode === "move"} onClick={() => setMode(mode === "move" ? undefined : "move")}>Move</Chip>
               {picture.layers[0].id !== layer.id && <Chip className="shrink-0" active={false} onClick={() => swap(layer.id, picture.layers[0].id)}>Make main</Chip>}
+              {isCustom && <Chip className="shrink-0" active={false} onClick={() => commit(arrange(picture, sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Chip>}
             </>
           ) : (
             <>
@@ -629,11 +896,39 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               <canvas
                 ref={canvas} data-collage aria-label="Your collage" role="img"
                 className="block size-full shadow-float touch-none select-none" style={shown}
-                onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { drag.current = undefined; pinch.current = undefined; fingers.current.delete(e.pointerId); setHistory(endGroup); }}
+                onWheel={(e) => {
+                  const target = layer ?? picture.layers.find((l) => l.id === hit(toCollage(e as unknown as ReactPointerEvent))?.id);
+                  if (!target) return;
+                  const k = Math.exp(-e.deltaY * 0.002);
+                  if (picture.kind === "layout") {
+                    const sub = target.edit.subject.mode === "manual" ? target.edit.subject : { x: 0.5, y: 0.5, scale: 1 };
+                    setLayer(target.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(Math.min(6, Math.max(1, sub.scale * k)), sub.x, sub.y) }) }), `wheel-${target.id}`);
+                  } else {
+                    setLayer(target.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, l.frame, k, { x: 0, y: 0 }).frame) }), `wheel-${target.id}`);
+                  }
+                  clearTimeout(wheelEnd.current);
+                  wheelEnd.current = setTimeout(() => setHistory(endGroup), 400);
+                }}
+                onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { pinch.current = undefined; fingers.current.delete(e.pointerId); endGesture(); }}
               />
-              {layer && (
-                <div aria-hidden className="absolute pointer-events-none outline-2 outline-accent outline-offset-2 rounded-sm"
-                  style={{ left: layer.frame.x * shown.width, top: layer.frame.y * shown.height, width: layer.frame.width * shown.width, height: layer.frame.height * shown.height }} />
+              {layer && !lifted && (
+                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]" style={px(layer.frame)} />
+              )}
+              {lifted && (
+                <>
+                  {lifted.target && <div aria-hidden className="absolute pointer-events-none border-[3px] border-accent bg-accent/10" style={px(picture.layers.find((l) => l.id === lifted.target)!.frame)} />}
+                  <div aria-hidden className="absolute pointer-events-none border-2 border-accent bg-white/30 shadow-float scale-[1.03]" style={px(lifted.frame)} />
+                </>
+              )}
+              {guides.map((g) => (
+                <div key={`${g.axis}${g.at}`} aria-hidden className="absolute pointer-events-none bg-[#e5177e]"
+                  style={g.axis === "x" ? { left: g.at * shown.width, top: 0, width: 1, height: shown.height } : { top: g.at * shown.height, left: 0, height: 1, width: shown.width }} />
+              ))}
+              {handles()}
+              {hint && (
+                <p role="status" className="absolute left-1/2 -translate-x-1/2 -top-2 -translate-y-full whitespace-nowrap rounded-full bg-ink text-white text-[13px] px-3 py-1.5 pointer-events-none shadow-float">
+                  Drag ✥ to move, drag inside to adjust the photo
+                </p>
               )}
               {picture.layers.filter((l) => waitingFor(l)).map((l) => (
                 <div key={l.id} aria-hidden className="absolute pointer-events-none overflow-hidden motion-reduce:hidden"
