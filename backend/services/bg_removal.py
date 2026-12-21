@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 from pathlib import Path
 from typing import Optional, Tuple
@@ -6,6 +7,7 @@ from typing import Optional, Tuple
 import numpy as np
 from PIL import Image, ImageChops
 
+from backend.errors import ApiError
 from backend.services import fake_models, model_process
 from backend.services.edge_colour import clean_edges
 from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
@@ -25,19 +27,25 @@ AVAILABLE_MODELS = [
 # (99.96% overlap), but native deformable convolutions, so a photo needs about 2.1 GB instead of 6.4 GB.
 # Kept out of git; set STUDIO_MODEL_FILE to its path. Without it rembg's own, larger file is used.
 LITE_FILE = os.environ.get("STUDIO_MODEL_FILE") or None
+MODEL_UNAVAILABLE = "Background removal isn't set up correctly on this computer."
 LITE_SHA256 = "80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954"
 
 _sessions: dict[str, object] = {}
+logger = logging.getLogger(__name__)
 
 
 def _checked(path: Path) -> str:
     """Never load a model file other than the one that was measured."""
     digest = hashlib.sha256()
+    if not path.is_file():
+        logger.error("The model file %s does not exist", path)
+        raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
     if digest.hexdigest() != LITE_SHA256:
-        raise RuntimeError(f"{path} is not the expected model file (sha256 {digest.hexdigest()})")
+        logger.error("%s is not the expected model file (sha256 %s), so it is not loaded", path, digest.hexdigest())
+        raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
     return str(path)
 
 
