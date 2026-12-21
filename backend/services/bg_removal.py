@@ -1,3 +1,5 @@
+import hashlib
+import os
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -19,7 +21,37 @@ AVAILABLE_MODELS = [
     "birefnet-portrait",
 ]
 
+# The default model exported again at ONNX opset 22 by the accuracy work: the same weights and cutouts
+# (99.96% overlap), but native deformable convolutions, so a photo needs about 2.1 GB instead of 6.4 GB.
+# Kept out of git; set STUDIO_MODEL_FILE to its path. Without it rembg's own, larger file is used.
+LITE_FILE = os.environ.get("STUDIO_MODEL_FILE") or None
+LITE_SHA256 = "80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954"
+
 _sessions: dict[str, object] = {}
+
+
+def _checked(path: Path) -> str:
+    """Never load a model file other than the one that was measured."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != LITE_SHA256:
+        raise RuntimeError(f"{path} is not the expected model file (sha256 {digest.hexdigest()})")
+    return str(path)
+
+
+def _lite_session(options):
+    from rembg.sessions.birefnet_general_lite import BiRefNetSessionGeneralLite
+
+    path = _checked(Path(LITE_FILE))
+
+    class Local(BiRefNetSessionGeneralLite):
+        @classmethod
+        def download_models(cls, *args, **kwargs):
+            return path
+
+    return Local(DEFAULT_MODEL, options)
 
 
 def get_session(model_name: str):
@@ -35,7 +67,10 @@ def get_session(model_name: str):
         options = ort.SessionOptions()
         options.enable_cpu_mem_arena = False
         options.enable_mem_pattern = False
-        _sessions[model_name] = new_session(model_name, sess_opts=options)
+        if model_name == DEFAULT_MODEL and LITE_FILE:
+            _sessions[model_name] = _lite_session(options)
+        else:
+            _sessions[model_name] = new_session(model_name, sess_opts=options)
     return _sessions[model_name]
 
 

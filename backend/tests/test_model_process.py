@@ -211,3 +211,14 @@ def test_shutdown_does_not_wait_for_memory(process, monkeypatch):
     started = time.time()
     process.stop()
     assert result() is None and time.time() - started < 5
+
+
+def test_only_the_measured_model_file_is_loaded(tmp_path, monkeypatch):
+    from backend.services import bg_removal
+
+    wrong = tmp_path / "model.onnx"
+    wrong.write_bytes(b"not the model")
+    with pytest.raises(RuntimeError, match="not the expected model file"):
+        bg_removal._checked(wrong)
+    monkeypatch.setattr(bg_removal, "LITE_SHA256", __import__("hashlib").sha256(b"not the model").hexdigest())
+    assert bg_removal._checked(wrong) == str(wrong)

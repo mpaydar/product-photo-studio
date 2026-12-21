@@ -16,7 +16,9 @@ from backend.services.model_worker import receive, send
 logger = logging.getLogger(__name__)
 
 # BiRefNet-lite was measured at up to 7.3 GB for one photo
-MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or 7500)
+# Free memory needed before a model runs: the measured peak of one photo plus a margin. With the opset 22
+# file (STUDIO_MODEL_FILE) a photo peaked at 2.0-2.2 GB, model loading included; rembg's own file at 6.2-6.4 GB.
+MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or (2800 if os.environ.get("STUDIO_MODEL_FILE") else 7500))
 TIMEOUT_SECONDS = float(os.environ.get("STUDIO_MODEL_TIMEOUT") or 600)
 MEMORY_SAMPLE_SECONDS = 0.5  # for the log at the end of each run
 MEMORY_WAIT_SECONDS = 120.0  # for a photo someone is looking at; batches wait as long as needed
