@@ -29,7 +29,7 @@ export function LooksPanel({ state, pictures, pending, onEdit }: {
 
   return (
     <div>
-      <ul className="flex gap-3 overflow-x-auto px-4 pt-1 pb-2 lg:grid lg:grid-cols-2 lg:px-1 lg:-mx-1 lg:overflow-visible">
+      <ul className="flex gap-3 overflow-x-auto [scrollbar-width:none] px-4 pt-1 pb-2 lg:grid lg:grid-cols-2 lg:px-1 lg:-mx-1 lg:overflow-visible">
         {LOOKS.map((look) => {
           const active = look === current;
           return (

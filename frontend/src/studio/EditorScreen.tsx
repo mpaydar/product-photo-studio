@@ -247,9 +247,9 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
 
   const failed = problem !== undefined || status === "failed";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
-  const pill = "flex flex-wrap items-center gap-x-3 rounded-control shadow-float pl-3.5 text-sm font-semibold pointer-events-auto max-w-full";
+  const pill = "flex items-center rounded-control shadow-float pl-3.5 text-sm font-semibold pointer-events-auto max-w-full";
   return (
-    <div className="absolute left-2 bottom-2 right-28 flex flex-col items-start gap-2 pointer-events-none">
+    <div className="absolute left-2 bottom-2 right-2 flex flex-col items-start gap-2 pointer-events-none">
       {other && (
         <div role="status" className={`${pill} bg-toast text-accent-ink`}>
           <span className="truncate max-w-48">{other.name} is ready.</span>
@@ -268,8 +268,8 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
             <Button kind="quiet" className="text-sm! text-inherit! underline underline-offset-4" onClick={() => keepBackground(key)}>Stop waiting</Button>
           )}
           {status === "failed" && !problem && (
-            <span className="flex">
-              <Button kind="quiet" className="text-sm! pl-0!" onClick={() => retry(key)}>Try again</Button>
+            <span className="flex flex-col sm:flex-row">
+              <Button kind="quiet" className="text-sm!" onClick={() => retry(key)}>Try again</Button>
               {photo.imageId && <Button kind="quiet" className="text-sm!" onClick={() => keepBackground(key)}>Keep background</Button>}
             </span>
           )}

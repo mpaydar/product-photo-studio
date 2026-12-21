@@ -93,24 +93,27 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/50" />
-        <Dialog.Content aria-describedby={undefined} className="fixed inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
-          <div className="p-4 space-y-4">
+        <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }} className="fixed inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
+          <div className="p-4 pt-2 space-y-3">
             <div className="flex items-center justify-between">
               <Dialog.Title className="text-lg font-semibold">Save photo</Dialog.Title>
               <IconButton icon="close" label="Close" onClick={onClose} />
             </div>
-            <div className="grid place-items-center h-[38dvh] rounded-control checkerboard overflow-hidden">
-              {finished ? <img src={finished.url} alt="Your finished photo" className="max-w-full max-h-[38dvh]" /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
+            <div className="grid place-items-center h-[30dvh] sm:h-[38dvh] rounded-control bg-paper overflow-hidden">
+              {finished ? <img src={finished.url} alt="Your finished photo" className="max-w-full max-h-[30dvh] sm:max-h-[38dvh] checkerboard" /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Size">
+            <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
               {SIZES.filter((s) => s.common || s === sizeOf(state)).map((size) => (
                 <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, withSize(state, size.output)))}>{size.name}</Chip>
               ))}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <Chip active={format === "jpg"} onClick={() => setFormat("jpg")}>JPG, for listings</Chip>
-              <Chip active={format === "png"} onClick={() => setFormat("png")}>PNG, keeps transparency</Chip>
+              <Chip active={format === "png"} onClick={() => setFormat("png")}>PNG, transparent</Chip>
             </div>
             <p className="text-sm text-muted min-h-5">
               {finished && `${finished.width} × ${finished.height}, ${fileSize(finished.file.size)}. `}

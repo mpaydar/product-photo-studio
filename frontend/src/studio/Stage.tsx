@@ -148,6 +148,8 @@ export function Stage(props: StageProps) {
     schedule();
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  // Zoom belongs to painting. In other tools a pinch resizes the item instead
+  useEffect(() => setView(WHOLE), [tool]);
 
   /** A finger hides what it paints, so the spot is shown larger in a corner. */
   const drawLoupe = (paint: Extract<Gesture, { kind: "paint" }> | undefined) => {
