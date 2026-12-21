@@ -22,7 +22,7 @@ export interface UploadResult {
 }
 
 /** Uploads what it can. Unusable files don't stop the others. */
-export async function uploadFiles(files: File[]): Promise<UploadResult> {
+export async function uploadFiles(files: File[], options: { removeBackground?: boolean } = {}): Promise<UploadResult> {
   const refused: { filename: string; message: string }[] = [];
   const form = new FormData();
   for (const file of files) {
@@ -30,6 +30,8 @@ export async function uploadFiles(files: File[]): Promise<UploadResult> {
     if (message) refused.push({ filename: file.name, message });
     else form.append("files", file);
   }
+  // Queued on the server in the same request, so a phone that locks right after uploading loses nothing
+  if (options.removeBackground) form.append("remove_bg", "true");
   let images: ImageEntry[] = [];
   if (refused.length < files.length) {
     const res = await request(`${BASE}/api/upload`, { method: "POST", body: form });

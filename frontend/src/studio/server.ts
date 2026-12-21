@@ -9,7 +9,12 @@ export interface ServerPhoto extends ImageEntry {
   height?: number;
   /** True from the request until the result, also while it waits for memory or behind other photos. */
   processing?: boolean;
+  /** "queue" behind other photos, "low_memory" while short of memory, null once it runs. */
   waiting_reason?: string | null;
+  /** Photos that come first. Servers with a queue only. */
+  ahead?: number | null;
+  /** When the work began, while it runs. Servers with a queue only. */
+  started_at?: string | null;
   error?: { code: string; message: string; retryable: boolean } | null;
 }
 
@@ -20,6 +25,16 @@ export function photoUrl(imageId: string, options: { revision?: number | null; p
   if (options.preview) params.set("size", "preview");
   const query = params.toString();
   return `/api/images/${imageId}${query && `?${query}`}`;
+}
+
+/** Puts the photo in the server's queue. Asking again is harmless. Older servers answer 404 or 405. */
+export async function queueCutout(imageId: string): Promise<ServerPhoto> {
+  return (await postJson(`/api/images/${imageId}/cutout`, {})).json();
+}
+
+/** Takes a waiting photo out of the queue. One that already runs is finished. */
+export async function stopCutout(imageId: string): Promise<ServerPhoto> {
+  return (await request(`/api/images/${imageId}/cutout`, { method: "DELETE" })).json();
 }
 
 export async function uploadBackground(file: File): Promise<string> {

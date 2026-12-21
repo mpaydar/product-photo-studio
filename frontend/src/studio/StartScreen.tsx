@@ -112,7 +112,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">{photo.name}</span>
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>
-                        {STATUS[photo.status] || "Ready to edit"}
+                        {STATUS[photo.status] || (photo.stopped && !photo.cutoutRevision ? "Background kept" : "Ready to edit")}
                       </span>
                     </span>
                   </a>

@@ -255,7 +255,13 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
   if (problem) text = problem;
   else if (status === "failed") text = photo.error ?? "Something went wrong.";
   else if (status === "uploading") text = "Uploading…";
-  else if (status === "waiting") text = ahead > 0 ? `Waiting, ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead` : "Waiting…";
+  else if (status === "waiting") {
+    // The server's count includes batch photos and the one running, so it isn't shown as a place in line
+    if (photo.ahead !== undefined) text = ahead > 0 ? "Waiting for other photos…" : "Waiting…";
+    else text = ahead > 0 ? `Waiting, ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead` : "Waiting…";
+    if (photo.note) hint = photo.note;
+    else if (photo.safe && window.matchMedia("(pointer: coarse)").matches) hint = "You can lock your phone. We'll keep going.";
+  }
   else if (status === "removing") {
     announce = "Removing background";
     text = elapsed < 10_000 ? announce : `${announce} ${clock(elapsed)}`;

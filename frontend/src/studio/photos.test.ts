@@ -3,6 +3,8 @@ import { ApiError } from "../lib/http";
 
 const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listImages: vi.fn(), deleteImage: vi.fn() }));
 vi.mock("../lib/api", () => api);
+const server = vi.hoisted(() => ({ queueCutout: vi.fn(), stopCutout: vi.fn() }));
+vi.mock("./server", () => server);
 
 const file = (name = "mug.jpg") => new File(["x"], name, { type: "image/jpeg" });
 const image = (id: string, nobg?: number) => ({ image_id: id, versions: [], version_revisions: nobg ? { nobg } : {} });
@@ -28,6 +30,9 @@ beforeEach(() => {
     removeItem: (k: string) => storage.delete(k),
   });
   Object.values(api).forEach((mock) => mock.mockReset());
+  Object.values(server).forEach((mock) => mock.mockReset());
+  // Most tests are about older servers, which have no queue
+  server.queueCutout.mockRejectedValue(new ApiError("Not Found", 404));
   let id = 0;
   api.uploadFiles.mockImplementation(async () => ({ images: [image(`id${++id}`)] }));
 });
@@ -317,5 +322,104 @@ describe("a server that reports its progress", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
     expect(api.removeBg).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("with the server's queue", () => {
+  const queued = (ahead = 0) => ({ ...image("id1"), processing: true, waiting_reason: "queue", ahead, started_at: null, error: null });
+  const running = () => ({ ...image("id1"), processing: true, waiting_reason: null, started_at: new Date().toISOString(), error: null });
+  const done = () => ({ ...image("id1", 1), processing: false, error: null });
+
+  it("queues at upload, shows the queue, and never sends the photo again", async () => {
+    api.uploadFiles.mockResolvedValue({ images: [queued(2)] });
+    api.listImages.mockResolvedValueOnce([queued(1)]).mockResolvedValueOnce([running()]).mockResolvedValue([done()]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.uploadFiles).toHaveBeenCalledWith([expect.any(File)], { removeBackground: true });
+    expect(photo()).toMatchObject({ status: "waiting", ahead: 2, safe: true });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(photo()).toMatchObject({ status: "waiting", ahead: 1 });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(photo()).toMatchObject({ status: "removing", ahead: undefined });
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1, safe: undefined });
+    expect(server.queueCutout).not.toHaveBeenCalled();
+    expect(api.removeBg).not.toHaveBeenCalled();
+  });
+
+  it("sends it to the queue when the upload didn't, and says when it waits for memory", async () => {
+    server.queueCutout.mockResolvedValue({ ...queued(), waiting_reason: "low_memory" });
+    api.listImages.mockResolvedValueOnce([{ ...queued(), waiting_reason: "low_memory" }]).mockResolvedValue([done()]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(photo()).toMatchObject({ status: "waiting", note: "Waiting for free memory on the computer.", safe: true });
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", note: undefined });
+    expect(api.removeBg).not.toHaveBeenCalled();
+  });
+
+  it("sends again only when a lost request never arrived", async () => {
+    server.queueCutout.mockRejectedValueOnce(offline()).mockResolvedValue(queued());
+    api.listImages.mockResolvedValueOnce([{ ...image("id1"), processing: false, error: null }]).mockResolvedValue([done()]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready" });
+    expect(server.queueCutout).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes a waiting photo out of the queue on Stop, without an error", async () => {
+    api.uploadFiles.mockResolvedValue({ images: [queued(3)] });
+    server.stopCutout.mockResolvedValue({ ...image("id1"), processing: false, error: null });
+    api.listImages.mockResolvedValue([queued(3)]);
+    const { store, photo } = await openApp();
+    const [key] = store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().keepBackground(key);
+    expect(server.stopCutout).toHaveBeenCalledWith("id1");
+    api.listImages.mockResolvedValue([{ ...image("id1"), processing: false, error: null }]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", stopped: true });
+    expect(photo().cutoutRevision ?? photo().error).toBeUndefined();
+    expect(server.queueCutout).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's error with Try again", async () => {
+    api.uploadFiles.mockResolvedValue({ images: [running()] });
+    const error = { code: "processing_failed", message: "The background couldn't be removed.", retryable: true };
+    api.listImages.mockResolvedValue([{ ...image("id1"), processing: false, error }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "failed", error: error.message });
+  });
+
+  it("never gives up while the server is away, because it keeps working", async () => {
+    api.uploadFiles.mockResolvedValue({ images: [running()] });
+    api.listImages.mockRejectedValue(offline());
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(photo()).toMatchObject({ status: "removing", note: "Connection lost. Checking again…" });
+    api.listImages.mockResolvedValue([done()]);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(photo()).toMatchObject({ status: "ready", note: undefined });
+  });
+
+  it("asks the queue again after a reload, which is harmless", async () => {
+    api.uploadFiles.mockResolvedValue({ images: [running()] });
+    api.listImages.mockResolvedValue([running()]);
+    const first = await openApp();
+    first.store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    server.queueCutout.mockResolvedValue(running());
+    api.listImages.mockResolvedValueOnce([running()]).mockResolvedValue([done()]);
+    const second = await openApp();
+    await second.store.getState().load();
+    await vi.runAllTimersAsync();
+    expect(second.photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+    expect(api.removeBg).not.toHaveBeenCalled();
   });
 });
