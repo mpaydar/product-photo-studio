@@ -14,7 +14,7 @@ describe("getImageUrl", () => {
   });
 
   it("changes when a version is saved again", () => {
-    expect(getImageUrl({ image_id: "a", revision: 7 }, "nobg")).toBe("/api/images/a?version=nobg&_t=7");
+    expect(getImageUrl({ image_id: "a", version_revisions: { nobg: 7 } }, "nobg")).toBe("/api/images/a?version=nobg&rev=7");
   });
 });
 
@@ -26,7 +26,7 @@ describe("failed requests", () => {
 
   it("does not return an error body as an exported image", async () => {
     respond(404, JSON.stringify({ detail: "Image not found" }));
-    await expect(exportImage("a", "png", 95)).rejects.toBeInstanceOf(ApiError);
+    await expect(exportImage("a", "png", 95, null)).rejects.toBeInstanceOf(ApiError);
   });
 
   it("handles non-JSON errors and an unreachable server", async () => {

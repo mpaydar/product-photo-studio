@@ -32,7 +32,7 @@ export function RemoveBgPage() {
     try {
       const result = await removeBg(activeImage.image_id, bgSettings.model, bgSettings.bgcolor);
       if (result.versions) {
-        updateImageVersions(activeImage.image_id, result.versions);
+        updateImageVersions(activeImage.image_id, result);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Background removal failed.");
@@ -52,12 +52,17 @@ export function RemoveBgPage() {
         bgSettings.bgcolor,
       );
       if (Array.isArray(result.results)) {
-        const results = result.results as { image_id: string; versions?: string[]; error?: string }[];
+        const results = result.results as {
+          image_id: string;
+          versions?: string[];
+          version_revisions?: Record<string, number>;
+          error?: string;
+        }[];
         const failed = results.filter((r) => r.error).length;
         if (failed > 0) setError(`${failed} of ${results.length} images couldn't be processed.`);
         for (const r of results) {
           if (r.versions) {
-            updateImageVersions(r.image_id, r.versions);
+            updateImageVersions(r.image_id, { versions: r.versions, version_revisions: r.version_revisions });
           }
         }
       }

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
+import { latestVersion } from "../lib/versions";
 import { getImageUrl, uploadFiles, removeBg, deleteImage as deleteImageApi } from "../lib/api";
 
 export function ImageSidebar() {
@@ -22,7 +23,7 @@ export function ImageSidebar() {
     setProcessingId(imageId);
     try {
       const result = await removeBg(imageId, bgSettings.model, bgSettings.bgcolor);
-      if (result.versions) updateImageVersions(imageId, result.versions);
+      if (result.versions) updateImageVersions(imageId, result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Background removal failed.");
     } finally {
@@ -74,7 +75,7 @@ export function ImageSidebar() {
         const isActive = img.image_id === activeImageId;
         const versions = img.versions ?? [];
         const hasNobg = versions.includes("nobg");
-        const latestVersion = versions.length > 0 ? versions[versions.length - 1] : undefined;
+        const latest = latestVersion(img);
         const isProcessing = processingId === img.image_id;
 
         return (
@@ -86,7 +87,7 @@ export function ImageSidebar() {
             }`}
           >
             <img
-              src={getImageUrl(img, latestVersion)}
+              src={getImageUrl(img, latest)}
               alt={img.filename}
               className="w-full aspect-square object-cover bg-zinc-800"
             />

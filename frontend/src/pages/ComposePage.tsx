@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
 import { composeImages, uploadFiles, getImageUrl } from "../lib/api";
+import { latestCutout } from "../lib/versions";
 import { createLayer, loadImageSize, resizeLayer, toApiLayer, type Layer } from "../lib/layers";
 
 type CanvasPreset = { label: string; w: number; h: number };
@@ -71,22 +72,23 @@ export function ComposePage() {
   }
 
   // Images with bg removed
-  const bgRemovedImages = images.filter((img) => (img.versions ?? []).includes("nobg"));
+  const bgRemovedImages = images.filter((img) => latestCutout(img));
 
   // ---- Add existing bg-removed image ----
   async function addExistingImage(imageId: string) {
     const img = images.find((i) => i.image_id === imageId);
-    if (!img) return;
+    const version = img && latestCutout(img);
+    if (!version) return;
     setShowAddDropdown(false);
     setError(null);
     try {
-      const image = await loadImageSize(getImageUrl(img, "nobg"));
+      const image = await loadImageSize(getImageUrl(img, version));
       setLayers((prev) => [
         ...prev,
         createLayer({
           imageId,
           filename: img.filename,
-          version: "nobg",
+          version,
           canvas: canvasSize,
           image,
           fraction: 0.5,
@@ -106,15 +108,21 @@ export function ComposePage() {
       const uploaded = await uploadFiles(Array.from(files));
       addImages(uploaded);
       // Add each uploaded image as a layer (using original — no bg removal needed for overlays like screenshots)
-      const sizes = await Promise.all(uploaded.map((img) => loadImageSize(getImageUrl(img))));
+      const loaded = await Promise.allSettled(
+        uploaded.map(async (img) => ({ img, size: await loadImageSize(getImageUrl(img)) })),
+      );
+      const ready = loaded.filter((r) => r.status === "fulfilled").map((r) => r.value);
+      if (ready.length < uploaded.length) {
+        setError(`${uploaded.length - ready.length} of ${uploaded.length} images couldn't be opened.`);
+      }
       setLayers((prev) => [
         ...prev,
-        ...uploaded.map((img, i) =>
+        ...ready.map(({ img, size }, i) =>
           createLayer({
             imageId: img.image_id,
             filename: img.filename,
             canvas: canvasSize,
-            image: sizes[i],
+            image: size,
             fraction: 0.4,
             index: prev.length + i,
           }),
@@ -294,8 +302,8 @@ export function ComposePage() {
     try {
       const result = await composeImages(layers.map(toApiLayer), canvasSize.w, canvasSize.h, [255, 255, 255]);
       if (result.image_id) {
-        updateImageVersions(result.image_id, result.versions ?? []);
-        setComposedUrl(getImageUrl({ image_id: result.image_id, revision: Date.now() }, "composed"));
+        updateImageVersions(result.image_id, result);
+        setComposedUrl(getImageUrl(result, "composed"));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Compose failed.");
@@ -475,7 +483,7 @@ export function ComposePage() {
                       className="w-full flex items-center gap-2 px-3 py-2 hover:bg-zinc-700 text-left"
                     >
                       <img
-                        src={getImageUrl(img, "nobg")}
+                        src={getImageUrl(img, latestCutout(img))}
                         alt={img.filename}
                         className="w-8 h-8 object-contain rounded bg-white"
                       />

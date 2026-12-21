@@ -18,7 +18,7 @@ interface AppState {
   setImages: (images: ImageEntry[]) => void;
   addImages: (images: ImageEntry[]) => void;
   removeImage: (id: string) => void;
-  updateImageVersions: (id: string, versions: string[]) => void;
+  updateImageVersions: (id: string, saved: Pick<ImageEntry, "versions" | "version_revisions">) => void;
   setActiveImage: (id: string | null) => void;
   setStep: (step: Step) => void;
   setBgSettings: (s: Partial<BgSettings>) => void;
@@ -35,7 +35,7 @@ export const useAppStore = create<AppState>((set) => ({
   bgModels: [],
   bgModelsStatus: "loading",
   inpaintSettings: { brushSize: 30 },
-  exportSettings: { format: "png", quality: 95, width: 1600, height: 1600 },
+  exportSettings: { format: "png", quality: 95, width: 0, height: 0 },
   processing: false,
 
   loadBgModels: async () => {
@@ -62,12 +62,10 @@ export const useAppStore = create<AppState>((set) => ({
       images: s.images.filter((i) => i.image_id !== id),
       activeImageId: s.activeImageId === id ? null : s.activeImageId,
     })),
-  updateImageVersions: (id, versions) =>
+  updateImageVersions: (id, { versions, version_revisions }) =>
     set((s) => ({
       images: s.images.map((i) =>
-        i.image_id === id
-          ? { ...i, versions, revision: Math.max(Date.now(), (i.revision ?? 0) + 1) }
-          : i
+        i.image_id === id ? { ...i, versions, version_revisions } : i
       ),
     })),
   setActiveImage: (id) => set({ activeImageId: id }),

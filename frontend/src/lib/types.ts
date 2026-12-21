@@ -3,8 +3,8 @@ export interface ImageEntry {
   filename: string;
   url: string;
   versions: string[];
-  /** Changes whenever a version is saved, so image URLs change too. Set on the client. */
-  revision?: number;
+  /** Rises every time a version is saved; the highest is the latest. */
+  version_revisions?: Record<string, number>;
 }
 
 export type Step = 0 | 1 | 2 | 3 | 4;

@@ -18,11 +18,12 @@ export async function listImages(): Promise<ImageEntry[]> {
 }
 
 /** URL for an image, or one of its edited versions. The revision makes the browser reload a version that was saved again. */
-export function getImageUrl(img: Pick<ImageEntry, "image_id" | "revision">, version?: string): string {
+export function getImageUrl(img: Pick<ImageEntry, "image_id" | "version_revisions">, version?: string): string {
   const url = `${BASE}/api/images/${img.image_id}`;
   if (!version) return url;
   const params = new URLSearchParams({ version });
-  if (img.revision) params.set("_t", String(img.revision));
+  const revision = img.version_revisions?.[version];
+  if (revision) params.set("rev", String(revision));
   return `${url}?${params}`;
 }
 
@@ -53,23 +54,30 @@ export async function inpaint(imageId: string, maskBase64: string, version?: str
 export async function cropImage(
   imageId: string,
   x: number, y: number, width: number, height: number,
-  outputWidth?: number, outputHeight?: number,
   version?: string,
 ) {
   const res = await postJson(`${BASE}/api/crop`, {
     image_id: imageId, version, x, y, width, height,
-    output_width: outputWidth, output_height: outputHeight,
   });
   return res.json();
 }
 
-export async function exportImage(imageId: string, format: string, quality: number, version?: string) {
-  const res = await postJson(`${BASE}/api/export`, { image_id: imageId, format, quality, version });
+/** Exact output size. The server fits the image inside and pads it; null keeps the original size. */
+export type OutputSize = { width: number; height: number } | null;
+
+const sizeParams = (size: OutputSize) => ({ output_width: size?.width, output_height: size?.height });
+
+export async function exportImage(imageId: string, format: string, quality: number, size: OutputSize, version?: string) {
+  const res = await postJson(`${BASE}/api/export`, {
+    image_id: imageId, format, quality, version, ...sizeParams(size),
+  });
   return res.blob();
 }
 
-export async function exportBatch(imageIds: string[], format: string, quality: number, version?: string) {
-  const res = await postJson(`${BASE}/api/export/batch`, { image_ids: imageIds, format, quality, version });
+export async function exportBatch(imageIds: string[], format: string, quality: number, size: OutputSize) {
+  const res = await postJson(`${BASE}/api/export/batch`, {
+    image_ids: imageIds, format, quality, ...sizeParams(size),
+  });
   return res.blob();
 }
 
