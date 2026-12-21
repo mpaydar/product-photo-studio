@@ -74,18 +74,17 @@ it("picks up the result when the phone dropped the request", async () => {
 it("says so when the server restarted, and uploads the photo again on Try again", async () => {
   api.removeBg.mockRejectedValueOnce(offline()).mockResolvedValue(image("id2", 1));
   api.listImages.mockResolvedValue([]);
-  const { store, module, photo } = await openApp();
+  const { store, photo } = await openApp();
   const [key] = store.getState().add([file()]);
-  const { newEditState, edit } = await import("../editor/editState");
-  const edited = edit(newEditState(), { adjust: { brightness: 0.5, contrast: 0 } });
-  module.saveEdit(key, edited);
+  storage.set(`studio.edit.${key}`, JSON.stringify({ state: { adjust: { brightness: 0.5 } }, base: 4, unsent: false }));
   await vi.runAllTimersAsync();
   expect(photo()).toMatchObject({ status: "failed", imageId: undefined });
   expect(photo().error).toContain("server restarted");
   store.getState().retry(key);
   await vi.runAllTimersAsync();
   expect(photo()).toMatchObject({ status: "ready", imageId: "id2" });
-  expect(module.loadEdit(key)).toEqual(edited);
+  // The new upload has no saved edits yet, so they are sent again
+  expect(JSON.parse(storage.get(`studio.edit.${key}`)!)).toMatchObject({ state: { adjust: { brightness: 0.5 } }, base: 0, unsent: true });
 });
 
 it("stops waiting after half a minute when the server stays away", async () => {
@@ -186,5 +185,41 @@ describe("keeping the background", () => {
     finish();
     await vi.runAllTimersAsync();
     expect(api.removeBg.mock.calls.map(([id]) => id)).toEqual(["id1", "id3"]);
+  });
+});
+
+describe("a server that reports its progress", () => {
+  const working = { ...image("id1"), processing: true, error: null };
+  const interrupted = { ...image("id1"), processing: false, error: { code: "interrupted", message: "Stopped.", retryable: true } };
+
+  it("asks again when a restart interrupted the removal", async () => {
+    api.removeBg.mockRejectedValueOnce(offline()).mockResolvedValue(image("id1", 1));
+    api.listImages.mockResolvedValueOnce([working]).mockResolvedValue([interrupted]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+    expect(api.removeBg).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up on a photo that stops the server every time", async () => {
+    api.removeBg.mockRejectedValue(offline());
+    api.listImages.mockResolvedValue([interrupted]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "failed" });
+    expect(photo().error).toContain("keeps stopping");
+    expect(api.removeBg).toHaveBeenCalledTimes(3);
+  });
+
+  it("explains a wait for memory and carries on by itself", async () => {
+    api.removeBg.mockRejectedValueOnce(new ApiError("Not enough memory right now.", 503, { retryAfterMs: 5000 })).mockResolvedValue(image("id1", 1));
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(photo()).toMatchObject({ status: "removing", note: "Not enough memory right now." });
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", note: undefined });
   });
 });

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { newEditState, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
-import { getImageUrl } from "../lib/api";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { loadEdit, photosAhead, saveEdit, usePhotos, type StudioPhoto } from "./photos";
+import { EditSaver, loadLocalEdit } from "./edits";
+import { photosAhead, usePhotos, type StudioPhoto } from "./photos";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
+import { photoUrl } from "./server";
 import { Stage, type BrushSettings } from "./Stage";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
@@ -17,7 +18,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   const { retry, keepBackground, setThumb } = usePhotos();
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
-      loadEdit(photo.key) ?? { ...newEditState(), background: { kind: "color", color: "#ffffff" } },
+      loadLocalEdit(photo.key) ?? { ...newEditState(), background: { kind: "color", color: "#ffffff" } },
     ),
   );
   const state = history.present;
@@ -33,30 +34,30 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   const [selectedText, setSelectedText] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [touching, setTouching] = useState(false);
-  const { key, imageId, file, cutoutRevision } = photo;
+  const { key, imageId, file, cutoutRevision, width, height } = photo;
 
   // The picked file shows at once; after a reload the photo comes from the server
-  const source = file ?? (imageId ? getImageUrl({ image_id: imageId }) : undefined);
+  const source = file ?? (imageId ? photoUrl(imageId, { preview: true }) : undefined);
   useEffect(() => {
     if (!source) return;
     let current = true;
-    loadPicture(source, PREVIEW_SIDE).then((p) => current && setOriginal(p), (err: Error) => current && setProblem(err.message));
+    loadPicture(source, PREVIEW_SIDE, width && height ? { width, height } : undefined).then((p) => current && setOriginal(p), (err: Error) => current && setProblem(err.message));
     return () => {
       current = false;
     };
-  }, [source]);
+  }, [source, width, height]);
 
   useEffect(() => {
     if (!imageId || !cutoutRevision) return;
     let current = true;
-    loadPicture(getImageUrl({ image_id: imageId, version_revisions: { nobg: cutoutRevision } }, "nobg"), PREVIEW_SIDE).then(
+    loadPicture(photoUrl(imageId, { revision: cutoutRevision, preview: true }), PREVIEW_SIDE, width && height ? { width, height } : undefined).then(
       (picture) => current && setCutout(picture),
       (err: Error) => current && setProblem(err.message),
     );
     return () => {
       current = false;
     };
-  }, [imageId, cutoutRevision]);
+  }, [imageId, cutoutRevision, width, height]);
 
   // Waits for the finger to lift, because a drag in progress would put the old photo back
   useEffect(() => {
@@ -69,7 +70,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   useEffect(() => {
     if (!backdropId) return;
     let current = true;
-    loadPicture(getImageUrl({ image_id: backdropId }), PREVIEW_SIDE).then(
+    loadPicture(photoUrl(backdropId, { preview: true }), PREVIEW_SIDE).then(
       (picture) => current && setBackdrop({ id: backdropId, picture }),
       () => current && setProblem("Your background picture is no longer available. Please choose another."),
     );
@@ -98,12 +99,27 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   const pictures = picture && { photo: picture, original, background: backdropReady ? backdrop?.picture : undefined };
   const shown: EditState = backdropReady ? state : { ...state, background: { kind: "transparent" } };
 
+  const saver = useRef<EditSaver>(null);
+  useEffect(() => {
+    if (!imageId) return;
+    const next = new EditSaver(key, imageId, setProblem);
+    saver.current = next;
+    let current = true;
+    void next.newer().then((newer) => {
+      // Someone who has already started editing keeps what they see
+      if (newer && current) setHistory((h) => (h.past.length === 0 ? startHistory(newer) : h));
+    });
+    return () => {
+      current = false;
+    };
+  }, [key, imageId]);
+
   // Saves the edits and a small picture for the start screen, shortly after the last change
   const thumbRenderer = useRef<Renderer>(null);
   const saveNow = useRef(() => {});
   saveNow.current = () => {
     if (!imageId) return;
-    saveEdit(key, state);
+    saver.current?.save(state);
     if (!pictures) return;
     thumbRenderer.current ??= new Renderer();
     const canvas = document.createElement("canvas");
@@ -166,7 +182,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse">
         {original && (
           <aside key={tool} aria-label={heading} className={`order-2 lg:order-none shrink-0 lg:w-88 max-h-[42dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
-            <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-4"}`}>
+            <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
                 <Button kind="quiet" className="lg:hidden -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>
@@ -177,6 +193,8 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
                 <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
               )}
             </div>
+            {/* Fades out whatever is cut off, so it is clear that the panel scrolls */}
+            {tool !== "looks" && <div aria-hidden className="sticky bottom-0 -mt-8 h-8 bg-linear-to-t from-panel to-transparent pointer-events-none lg:hidden" />}
           </aside>
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
@@ -207,7 +225,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
           ))}
         </nav>
       </div>
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
@@ -240,7 +258,7 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
   else if (status === "removing") {
     announce = "Removing background";
     text = elapsed < 10_000 ? announce : `${announce} ${clock(elapsed)}`;
-    if (photo.offline) hint = "Connection lost. Checking again…";
+    if (photo.note) hint = photo.note;
     else if (elapsed >= 180_000) hint = "Taking longer than usual. You can leave this photo and come back.";
     else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
   } else if (recent && finished.key === key) text = "Done. Check the edges.";

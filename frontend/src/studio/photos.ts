@@ -1,8 +1,8 @@
 import { create } from "zustand";
-import { readEditState, type EditState } from "../editor/editState";
 import { deleteImage, listImages, removeBg, uploadFiles } from "../lib/api";
 import { ApiError } from "../lib/http";
-import type { ImageEntry } from "../lib/types";
+import { forgetEdit, restartEdit } from "./edits";
+import type { ServerPhoto } from "./server";
 
 export interface StudioPhoto {
   /** Stays the same from the moment the photo is picked, before the server has given it an id. */
@@ -19,8 +19,11 @@ export interface StudioPhoto {
   startedAt?: number;
   /** Place in the line for background removal. */
   queued?: number;
-  /** Checks for the result are failing right now. */
-  offline?: boolean;
+  /** Full size in pixels, known once uploaded. */
+  width?: number;
+  height?: number;
+  /** Why it is taking longer, such as a lost connection. */
+  note?: string;
   /** The person chose to keep the background, so a cutout that still arrives is only held. */
   stopped?: boolean;
   heldCutout?: number;
@@ -31,13 +34,12 @@ export interface StudioPhoto {
 }
 
 const LIST = "studio.photos";
-/** By photo key, so edits survive when a photo has to be uploaded again. */
-const editKey = (key: string) => `studio.edit.${key}`;
 /** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
 const REMOVAL_LIMIT_MS = 5 * 60_000;
 const POLL_MS = 3000;
 /** Failed checks in a row before saying that the server has stopped. */
 const MAX_FAILED_POLLS = 10;
+const MAX_ATTEMPTS = 3;
 
 /** Storage can be full or switched off. The app still works then, but forgets the edits on reload. */
 function save(key: string, value: unknown) {
@@ -55,69 +57,75 @@ function read(key: string): unknown {
   }
 }
 
-export const saveEdit = (key: string, state: EditState) => save(editKey(key), state);
-
-export function loadEdit(key: string): EditState | undefined {
-  const saved = read(editKey(key));
-  try {
-    return saved === null ? undefined : readEditState(saved);
-  } catch {
-    return undefined;
-  }
-}
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
 
 /** The server lost the photo, for example because it restarted. */
 class PhotoGoneError extends Error {}
 
-/** Phones drop requests when the screen locks, but the server carries on. This picks up its result. */
-async function waitForCutout(imageId: string, until: number, onOffline: (offline: boolean) => void): Promise<number> {
+type OnNote = (note: string | undefined) => void;
+
+/**
+ * Phones drop requests when the screen locks, but the server carries on. This waits for its result.
+ * Returns undefined when the server isn't working on the photo, so it has to be asked again.
+ */
+async function waitForCutout(imageId: string, until: number, onNote: OnNote): Promise<number | undefined> {
   let failedPolls = 0;
   while (Date.now() < until) {
-    let images: ImageEntry[] | undefined;
+    let images: ServerPhoto[] | undefined;
     try {
       images = await listImages();
-      if (failedPolls > 0) onOffline(false);
       failedPolls = 0;
+      onNote(undefined);
     } catch {
       failedPolls += 1;
       // One failed check is normal when a phone wakes up
-      if (failedPolls === 2) onOffline(true);
+      if (failedPolls >= 2) onNote("Connection lost. Checking again…");
       if (failedPolls >= MAX_FAILED_POLLS) throw new Error("The server stopped responding. Your edits are kept.");
     }
     if (images) {
       const image = images.find((i) => i.image_id === imageId);
       if (!image) throw new PhotoGoneError();
       if (image.version_revisions?.nobg) return image.version_revisions.nobg;
+      if (image.processing === false) {
+        if (image.error && image.error.code !== "interrupted") throw new Error(image.error.message);
+        return undefined;
+      }
     }
     await sleep(POLL_MS);
   }
   throw new Error("This took too long. Your edits are kept.");
 }
 
-async function makeCutout(
-  imageId: string,
-  startedAt: number,
-  alreadyRunning: boolean,
-  onOffline: (offline: boolean) => void,
-): Promise<number> {
+async function makeCutout(imageId: string, startedAt: number, alreadyRunning: boolean, onNote: OnNote): Promise<number> {
   const until = startedAt + REMOVAL_LIMIT_MS;
-  if (alreadyRunning) return waitForCutout(imageId, until, onOffline);
-  for (;;) {
+  let waiting = alreadyRunning;
+  // The server can be interrupted more than once, but a photo that keeps stopping it must not go on forever
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; ) {
+    if (waiting) {
+      const revision = await waitForCutout(imageId, until, onNote);
+      if (revision) return revision;
+    }
     try {
-      const result: ImageEntry = await removeBg(imageId, null, null);
+      const result: ServerPhoto = await removeBg(imageId, null, null);
       return result.version_revisions?.nobg ?? 1;
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
-      if (err.status === 503 && Date.now() < until) await sleep(err.retryAfterMs ?? 10_000);
-      else if (err.status === 0 || err.status === 502 || err.status === 504) return waitForCutout(imageId, until, onOffline);
-      else if (err.status === 404) throw new PhotoGoneError();
+      if (err.status === 503 && Date.now() < until) {
+        // Busy, or short of memory: the server says which
+        onNote(err.message);
+        await sleep(err.retryAfterMs ?? 10_000);
+        waiting = false;
+      } else if (err.status === 0 || err.status === 502 || err.status === 504) {
+        attempt += 1;
+        waiting = true;
+      } else if (err.status === 404) throw new PhotoGoneError();
+      else if (err.status === 503) throw err;
       else if (err.status >= 500) throw new Error("The background couldn't be removed. Your photo is unchanged.");
       else throw err;
     }
   }
+  throw new Error("The server keeps stopping while it works on this photo. Your edits are kept.");
 }
 
 /** How many photos have their background removed before this one. */
@@ -154,8 +162,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
       LIST,
       get()
         .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved }) => ({
-          key, name, imageId, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved,
+        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved }) => ({
+          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved,
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
@@ -176,7 +184,9 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const startedAt = running ? photo.startedAt! : Date.now();
       patch(key, { status: "removing", startedAt, error: undefined });
       try {
-        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running, (offline) => patch(key, { offline }));
+        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running, (note) => {
+          if (find(key)?.note !== note) patch(key, { note });
+        });
         if (find(key)?.stopped) {
           patch(key, { heldCutout: cutoutRevision, startedAt: undefined });
         } else if (find(key)) {
@@ -191,6 +201,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         } else if (photo.file) {
           // Without an id, trying again uploads the photo once more
           const error = "The server restarted before your photo was finished. Your edits are kept.";
+          restartEdit(key);
           patch(key, { status: "failed", error, startedAt: undefined, imageId: undefined, cutoutRevision: undefined });
         } else {
           const error = "The server no longer has this photo. Please add it again.";
@@ -198,7 +209,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         }
       } finally {
         working.delete(key);
-        patch(key, { offline: undefined });
+        if (find(key)?.note) patch(key, { note: undefined });
       }
     });
   };
@@ -215,7 +226,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
         return;
       }
       if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
-      patch(key, { imageId: images[0].image_id });
+      const { image_id, width, height }: ServerPhoto = images[0];
+      patch(key, { imageId: image_id, width, height });
       queueRemoval(key);
     } catch (err) {
       patch(key, { status: "failed", error: messageOf(err) });
@@ -232,12 +244,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
         const saved = read(LIST);
         let known = (Array.isArray(saved) ? saved : []) as Omit<StudioPhoto, "status">[];
         try {
-          const images = known.length > 0 ? await listImages() : [];
+          const images: ServerPhoto[] = known.length > 0 ? await listImages() : [];
           const before = known.length;
           known = known.flatMap((photo) => {
             const image = images.find((i) => i.image_id === photo.imageId);
             if (!image) {
-              localStorage.removeItem(editKey(photo.key));
+              forgetEdit(photo.key);
               return [];
             }
             const cutout = image.version_revisions?.nobg;
@@ -291,7 +303,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         if (photo.imageId) {
           await deleteImage(photo.imageId);
         }
-        localStorage.removeItem(editKey(key));
+        forgetEdit(key);
         set({ photos: get().photos.filter((p) => p.key !== key) });
         remember();
       } catch (err) {

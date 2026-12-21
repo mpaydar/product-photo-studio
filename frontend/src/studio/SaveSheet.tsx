@@ -1,10 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
+import type { Size } from "../editor/geometry";
 import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
-import { getImageUrl } from "../lib/api";
 import { usePhotos } from "./photos";
 import { loadPicture } from "./pictures";
+import { photoUrl, renderOnServer } from "./server";
 import { fileName, saveCheck, SIZES, sizeOf, withSize } from "./saving";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
@@ -18,26 +19,35 @@ interface Finished {
   reduced: boolean;
 }
 
-async function makeFile(state: EditState, imageId: string, name: string, format: FileFormat): Promise<Finished> {
+async function makeFile(state: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
   const { source, background, brush } = state;
-  const cutoutUrl = getImageUrl({ image_id: imageId, version_revisions: { nobg: source.cutoutRevision ?? 0 } }, "nobg");
-  const originalUrl = getImageUrl({ image_id: imageId });
-  const [photo, original, backdrop] = await Promise.all([
-    loadPicture(source.removeBackground ? cutoutUrl : originalUrl),
-    source.removeBackground && brush.some((s) => s.mode === "restore") ? loadPicture(originalUrl) : undefined,
-    background.kind === "image" ? loadPicture(getImageUrl({ image_id: background.imageId })) : undefined,
-  ]);
-  const blob = await exportFile(state, { photo, original, background: backdrop }, format);
+  let photo = size;
+  let blob: Blob | undefined;
+  if (size && exportSideLimit(state, size) !== Infinity) {
+    // Too large to draw on this device. If the server can't do it either, a smaller file is made here
+    blob = await renderOnServer(imageId, state, format).catch(() => undefined);
+  }
+  const reduced = blob === undefined;
+  if (!blob) {
+    const originalUrl = photoUrl(imageId, { revision: source.originalRevision });
+    const [picture, original, backdrop] = await Promise.all([
+      loadPicture(source.removeBackground ? photoUrl(imageId, { revision: source.cutoutRevision }) : originalUrl),
+      source.removeBackground && brush.some((s) => s.mode === "restore") ? loadPicture(originalUrl) : undefined,
+      background.kind === "image" ? loadPicture(photoUrl(background.imageId)) : undefined,
+    ]);
+    photo = { width: picture.width, height: picture.height };
+    blob = await exportFile(state, { photo: picture, original, background: backdrop }, format);
+  }
   const file = new File([blob], fileName(name, state, format), { type: blob.type });
   const url = URL.createObjectURL(blob);
   const { width, height } = await loadPicture(url);
-  return { file, url, width, height, photo: { width: photo.width, height: photo.height }, reduced: exportSideLimit(state, photo) !== Infinity };
+  return { file, url, width, height, photo: photo!, reduced: reduced && exportSideLimit(state, photo!) !== Infinity };
 }
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
-  photo: { key: string; name: string; imageId: string };
+  photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
   onEdit: (state: EditState) => void;
@@ -48,7 +58,8 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
   const [finished, setFinished] = useState<Finished>();
   const [problem, setProblem] = useState<string>();
   const [downloaded, setDownloaded] = useState(false);
-  const { key, imageId, name } = photo;
+  const { key, imageId, name, size } = photo;
+  const { width: photoWidth, height: photoHeight } = size ?? {};
   const { photos, markSaved } = usePhotos();
   const isSaved = photos.find((p) => p.key === key)?.saved;
   const next = photos.find((p) => p.key !== key && !p.saved && p.imageId);
@@ -60,7 +71,7 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
     setFinished(undefined);
     setProblem(undefined);
     setDownloaded(false);
-    makeFile(state, imageId, name, format).then(
+    makeFile(state, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined).then(
       (result) => {
         url = result.url;
         if (current) setFinished(result);
@@ -72,7 +83,7 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
       current = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [state, imageId, name, format]);
+  }, [state, imageId, name, format, photoWidth, photoHeight]);
 
   // Browsers only offer sharing on secure (https) addresses
   const shareable = finished && navigator.canShare?.({ files: [finished.file] });

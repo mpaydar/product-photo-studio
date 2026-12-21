@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
-import { uploadFiles } from "../lib/api";
 import { SIZES, sizeOf, withSize } from "./saving";
+import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
 import type { ToolName } from "./tools";
 import { Button, Chip, ColorPicker, Slider, Swatch, Switch } from "./ui";
@@ -66,7 +66,8 @@ export function ToolPanel({ tool, ...props }: PanelProps & { tool: ToolName }) {
   }
 }
 
-function BackgroundPanel({ state, pending, onRemoveBackground, onKeepBackground, onEdit, onEnd }: PanelProps) {
+function BackgroundPanel(props: PanelProps) {
+  const { state, pending, onRemoveBackground, onKeepBackground, onEdit, onEnd } = props;
   const { background, source } = state;
   const input = useRef<HTMLInputElement>(null);
   const [upload, setUpload] = useState<{ busy: boolean; problem?: string }>({ busy: false });
@@ -78,9 +79,9 @@ function BackgroundPanel({ state, pending, onRemoveBackground, onKeepBackground,
     if (!file) return;
     setUpload({ busy: true });
     try {
-      const { images, problem } = await uploadFiles([file]);
-      if (images[0]) latest.current.onEdit(edit(latest.current.state, { background: { kind: "image", imageId: images[0].image_id } }));
-      setUpload({ busy: false, problem });
+      const imageId = await uploadBackground(file);
+      latest.current.onEdit(edit(latest.current.state, { background: { kind: "image", imageId } }));
+      setUpload({ busy: false });
     } catch (err) {
       setUpload({ busy: false, problem: err instanceof Error ? err.message : "The picture couldn't be added." });
     }
@@ -109,6 +110,7 @@ function BackgroundPanel({ state, pending, onRemoveBackground, onKeepBackground,
               <Swatch key={label} label={label} background={`linear-gradient(180deg, ${from}, ${to})`} active={background.kind === "gradient" && background.from === from} onClick={() => onEdit(edit(state, { background: { kind: "gradient", from, to, angle: 180 } }))} />
             ))}
           </div>
+          <ShadowControls {...props} />
           <Button icon="photos" className="w-full" disabled={upload.busy} onClick={() => input.current?.click()}>
             {upload.busy ? "Adding your picture…" : "Use your own picture"}
           </Button>
@@ -170,13 +172,12 @@ function CropPanel({ state, photo, cropShape, onCropShape, onEdit }: PanelProps)
   );
 }
 
-function LightPanel({ state, pending, onEdit, onEnd }: PanelProps) {
-  const { adjust, shadow } = state;
+/** The shadow falls on the background, so it is chosen there. */
+function ShadowControls({ state, pending, onEdit, onEnd }: PanelProps) {
+  const { shadow } = state;
   const canShadow = state.source.removeBackground || pending;
   return (
-    <div className="space-y-2">
-      <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
-      <Slider label="Contrast" min={-1} max={1} value={adjust.contrast} onChange={(contrast) => onEdit(edit(state, { adjust: { ...adjust, contrast } }), "contrast")} onEnd={onEnd} />
+    <div>
       <Switch label="Shadow" checked={shadow !== null && canShadow} disabled={!canShadow} onChange={(on) => onEdit(edit(state, { shadow: on ? DEFAULT_SHADOW : null }))} />
       {!canShadow && <p className="text-sm text-muted">A shadow needs the background removed.</p>}
       {shadow && pending && <p className="text-sm text-muted">It appears when the background is gone.</p>}
@@ -187,6 +188,16 @@ function LightPanel({ state, pending, onEdit, onEnd }: PanelProps) {
           <Slider label="Shadow distance" min={0} max={0.1} value={shadow.offsetY} format={(v) => String(Math.round(v * 1000))} onChange={(offsetY) => onEdit(edit(state, { shadow: { ...shadow, offsetY } }), "shadow-offset")} onEnd={onEnd} />
         </>
       )}
+    </div>
+  );
+}
+
+function LightPanel({ state, onEdit, onEnd }: PanelProps) {
+  const { adjust } = state;
+  return (
+    <div className="space-y-2">
+      <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
+      <Slider label="Contrast" min={-1} max={1} value={adjust.contrast} onChange={(contrast) => onEdit(edit(state, { adjust: { ...adjust, contrast } }), "contrast")} onEnd={onEnd} />
     </div>
   );
 }
@@ -253,8 +264,8 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
       </div>
       {cutout && (
         <>
+          {state.subject.mode !== "fit" && <Button className="w-full" onClick={() => onEdit(edit(state, { subject: { mode: "fit", padding: 0.05 } }))}>Center the item</Button>}
           <Slider label="Space around the item" min={0} max={0.4} value={state.subject.mode === "fit" ? state.subject.padding : 0.05} format={(v) => (state.subject.mode === "fit" ? `${Math.round(v * 100)}%` : "Moved by hand")} onChange={(padding) => onEdit(edit(state, { subject: { mode: "fit", padding } }), "padding")} onEnd={onEnd} />
-          <Button className="w-full" disabled={state.subject.mode === "fit"} onClick={() => onEdit(edit(state, { subject: { mode: "fit", padding: 0.05 } }))}>Center the item</Button>
         </>
       )}
     </div>

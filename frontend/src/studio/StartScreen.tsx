@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { usePhotos, type StudioPhoto } from "./photos";
+import { hasStartPicture, StartPicture } from "./StartPicture";
 import { Button, IconButton, Notice } from "./ui";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
@@ -69,11 +70,16 @@ export function StartScreen({ missing }: { missing: boolean }) {
   return (
     <div className="min-h-dvh safe-top safe-bottom">
       <main className="max-w-5xl mx-auto px-4 sm:px-8 py-6 lg:py-12 space-y-8">
-        <p className="font-bold">Product Photo Studio</p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="font-bold shrink-0">Product Photo Studio</p>
+          {/* Only set for trial versions */}
+          {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted text-right">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
+        </div>
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && <Notice onClose={clearProblem}>{problem}</Notice>}
 
-        <section className={`rounded-sheet py-4 lg:py-10 ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+        <section className={`rounded-sheet py-4 lg:py-10 ${hasStartPicture ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+          <div>
           <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
             Make your item look worth buying.
           </h1>
@@ -89,6 +95,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
             </Button>
           </div>
           <p className="mt-4 text-sm text-muted hidden pointer-fine:block">You can also drop photos here or paste one.</p>
+          </div>
+          <StartPicture className="mt-8 lg:mt-0" />
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
         </section>
