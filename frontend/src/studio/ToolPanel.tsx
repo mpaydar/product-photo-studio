@@ -1,3 +1,4 @@
+import { requestZoom } from "./zoom";
 import { useRef, useState } from "react";
 import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
@@ -5,7 +6,7 @@ import { chooseSize, SIZES, sizeOf } from "./saving";
 import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
 import type { ToolName } from "./tools";
-import { Button, Chip, ColorPicker, Slider, Swatch, Switch } from "./ui";
+import { Button, Chip, ColorPicker, IconButton, Slider, Swatch, Switch } from "./ui";
 
 export interface PanelProps {
   state: EditState;
@@ -97,10 +98,10 @@ function BackgroundPanel(props: PanelProps) {
         else onKeepBackground();
       }} />
       {pending && <p className="text-sm text-muted">Choose now. It appears when the background is gone.</p>}
-      {source.removeBackground && <p className="text-sm text-muted">Edges not right? Use Erase, or Bring back for missing parts.</p>}
       {(source.removeBackground || pending) && (
         <>
-          <div className="flex flex-wrap gap-1.5 py-1">
+          {/* One row that scrolls, showing part of the next colour */}
+          <div className="flex gap-1.5 py-1 overflow-x-auto [scrollbar-width:none] -mx-4 px-4 lg:mx-0 lg:px-0 lg:flex-wrap">
             <Swatch label="Transparent" active={background.kind === "transparent"} onClick={() => onEdit(edit(state, { background: { kind: "transparent" } }))} />
             {COLORS.map(([label, color]) => (
               <Swatch key={color} label={label} background={color} active={isColor(color)} onClick={() => onEdit(edit(state, { background: { kind: "color", color } }))} />
@@ -135,7 +136,15 @@ function TouchUpPanel({ state, pending, brush, onBrush }: PanelProps) {
         <Chip active={brush.mode === "erase"} onClick={() => onBrush({ ...brush, mode: "erase" })}>Erase</Chip>
         <Chip active={brush.mode === "restore"} onClick={() => onBrush({ ...brush, mode: "restore" })}>Bring back</Chip>
       </div>
-      <Slider label="Brush size" min={8} max={108} value={brush.size} format={(v) => `${Math.round(v)}`} onChange={(size) => onBrush({ ...brush, size })} />
+      <div className="flex items-end gap-2">
+        <div className="flex-1 min-w-0">
+          <Slider label="Brush size" min={8} max={108} value={brush.size} format={(v) => `${Math.round(v)}`} onChange={(size) => onBrush({ ...brush, size })} />
+        </div>
+        <div role="group" aria-label="Zoom" className="flex shrink-0 rounded-control border">
+          <IconButton icon="minus" label="Zoom out" onClick={() => requestZoom(1 / 1.5)} />
+          <IconButton icon="plus" label="Zoom in" onClick={() => requestZoom(1.5)} />
+        </div>
+      </div>
       {isBrushFull(state.brush) && <p role="alert" className="text-sm text-warn">You have reached the limit for brush strokes on this photo. Undo some to paint more.</p>}
       <p className="text-sm text-muted">
         {brush.mode === "erase" ? "Paint over what should go." : "Paint where part of your item is missing."} Zoom in for a finer brush.
@@ -184,8 +193,11 @@ function ShadowControls({ state, pending, onEdit, onEnd }: PanelProps) {
       {shadow && canShadow && (
         <>
           <Slider label="Shadow strength" min={0} max={1} value={shadow.opacity} onChange={(opacity) => onEdit(edit(state, { shadow: { ...shadow, opacity } }), "shadow-opacity")} onEnd={onEnd} />
-          <Slider label="Shadow softness" min={0} max={0.1} value={shadow.blur} format={(v) => String(Math.round(v * 1000))} onChange={(blur) => onEdit(edit(state, { shadow: { ...shadow, blur } }), "shadow-blur")} onEnd={onEnd} />
-          <Slider label="Shadow distance" min={0} max={0.1} value={shadow.offsetY} format={(v) => String(Math.round(v * 1000))} onChange={(offsetY) => onEdit(edit(state, { shadow: { ...shadow, offsetY } }), "shadow-offset")} onEnd={onEnd} />
+          <details className="group">
+            <summary className="min-h-11 flex items-center text-sm font-semibold text-accent cursor-pointer list-none">More shadow settings</summary>
+            <Slider label="Shadow softness" min={0} max={0.1} value={shadow.blur} format={(v) => String(Math.round(v * 1000))} onChange={(blur) => onEdit(edit(state, { shadow: { ...shadow, blur } }), "shadow-blur")} onEnd={onEnd} />
+            <Slider label="Shadow distance" min={0} max={0.1} value={shadow.offsetY} format={(v) => String(Math.round(v * 1000))} onChange={(offsetY) => onEdit(edit(state, { shadow: { ...shadow, offsetY } }), "shadow-offset")} onEnd={onEnd} />
+          </details>
         </>
       )}
     </div>
@@ -254,17 +266,22 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
   const cutout = state.source.removeBackground;
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2">
+      {/* Two rows of three, so the panel never scrolls on a small phone */}
+      <div className="grid grid-cols-3 gap-2">
         {SIZES.map((size) => (
-          <Chip key={size.name} className="text-left py-2" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>
+          <Chip key={size.name} className="text-left py-1.5 px-2.5! leading-tight" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>
             <span className="block">{size.name}</span>
-            <span className="block text-[13px] text-muted font-normal">{size.detail}</span>
+            <span className="block text-[13px] text-muted font-normal whitespace-nowrap">{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
           </Chip>
         ))}
       </div>
       {cutout && (
         <>
-          {state.subject.mode !== "fit" && <Button className="w-full" onClick={() => onEdit(edit(state, { subject: { mode: "fit", padding: 0.05 } }))}>Center the item</Button>}
+          {state.subject.mode !== "fit" && (
+            <div className="flex justify-end -mb-3">
+              <Button kind="quiet" className="text-sm!" onClick={() => onEdit(edit(state, { subject: { mode: "fit", padding: 0.05 } }))}>Center the item</Button>
+            </div>
+          )}
           <Slider label="Space around the item" min={0} max={0.4} value={state.subject.mode === "fit" ? state.subject.padding : 0.05} format={(v) => (state.subject.mode === "fit" ? `${Math.round(v * 100)}%` : "Moved by hand")} onChange={(padding) => onEdit(edit(state, { subject: { mode: "fit", padding } }), "padding")} onEnd={onEnd} />
         </>
       )}

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from "react";
 
 const PATHS = {
   looks: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18.5 16.5v4M16.5 18.5h4",
@@ -21,6 +21,7 @@ const PATHS = {
   download: "M12 4v11M8 11l4 4 4-4M5 20h14",
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
+  compare: "M4 5h16v14H4zM12 3v18M7 9l2 2-2 2",
 };
 export type IconName = keyof typeof PATHS;
 
@@ -100,7 +101,7 @@ export function Slider({ label, value, min, max, onChange, onEnd, format }: {
         <span className="font-medium">{label}</span>
         <span className="text-muted tabular-nums">{text}</span>
       </span>
-      <input type="range" min={min} max={max} step={(max - min) / 100} value={value} aria-valuetext={text} onChange={(e) => onChange(Number(e.target.value))} onPointerUp={onEnd} onKeyUp={onEnd} className="block w-full h-9 accent-accent" />
+      <input type="range" min={min} max={max} step={(max - min) / 100} value={value} aria-valuetext={text} onChange={(e) => onChange(Number(e.target.value))} onPointerUp={onEnd} onKeyUp={onEnd} className="slider block w-full" style={{ "--fill": `${((value - min) / (max - min)) * 100}%` } as CSSProperties} />
     </label>
   );
 }

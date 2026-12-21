@@ -190,14 +190,24 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
         <p className="flex-1 min-w-0 truncate text-sm text-muted">{photo.name}</p>
+        {original && usesCutout && tool !== "crop" && (
+          <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
+            className={`grid place-items-center size-11 rounded-control select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
+            onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setComparing(true);
+            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
+            <Icon name="compare" />
+          </button>
+        )}
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
         {original && (
-          <aside key={tool} aria-label={heading} className={`order-2 lg:order-none shrink-0 lg:w-88 max-h-[42dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} aria-label={heading} className={`order-2 lg:order-none shrink-0 lg:w-88 max-h-[64dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
@@ -209,8 +219,6 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
                 <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
               )}
             </div>
-            {/* Fades out whatever is cut off, so it is clear that the panel scrolls */}
-            {tool !== "looks" && <div aria-hidden className="sticky bottom-0 -mt-8 h-8 bg-linear-to-t from-panel to-transparent pointer-events-none lg:hidden" />}
           </aside>
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
@@ -222,16 +230,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           ) : (
             <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}
-          {original && usesCutout && tool !== "crop" && (
-            <button type="button" className="absolute top-2 right-2 min-h-11 px-3.5 rounded-control bg-panel shadow-float text-sm font-semibold select-none touch-none outline-none focus-visible:ring-2 ring-accent" onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setComparing(true);
-            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
-              Hold for before
-            </button>
-          )}
-          <StatusPill photo={photo} problem={problem} />
         </main>
+        {/* One message place, right above the panel */}
+        <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
+          <StatusPill photo={photo} problem={problem} />
+        </div>
         <nav aria-label="Tools" className={`order-3 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
             <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 px-1 rounded-control text-[13px] lg:text-sm font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
@@ -290,25 +293,28 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
   const done = text !== "" && status === "ready" && !problem;
   const failed = problem !== undefined || status === "failed";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
-  const pill = "flex items-center rounded-control shadow-float pl-3.5 text-sm font-semibold pointer-events-auto max-w-full";
+  const line = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
+  // One line at a time: this photo's own news first, then another photo that finished
+  if (!text && !other) return null;
   return (
-    <div className="absolute left-2 bottom-2 right-2 flex flex-col items-start gap-2 pointer-events-none">
-      {other && (
-        <div role="status" className={`${pill} bg-toast text-accent-ink`}>
-          <span className="truncate max-w-48">{other.name} is ready.</span>
-          <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-inherit! underline underline-offset-4`}>Open</a>
+    <div>
+      {!text && other && (
+        <div role="status" className={`${line} min-h-11`}>
+          <span className="truncate">{other.name} is ready.</span>
+          <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-sm! underline underline-offset-4 ml-auto`}>Open</a>
         </div>
       )}
       {text && (
-        <div className={`${pill} min-h-11 ${done ? "fade-late" : ""} ${failed ? "bg-warn-soft text-warn" : "bg-toast text-accent-ink"}`}>
+        <div className={`${line} min-h-11 ${done ? "fade-late" : ""} ${failed ? "text-warn" : ""}`}>
           {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
-          <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="py-2 pr-3.5 tabular-nums">
-            {text}
-            {hint && <span className="block font-normal">{hint}</span>}
+          {(status === "waiting" || status === "removing") && !problem && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />}
+          <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="flex-1 min-w-0 py-2 tabular-nums">
+            <span className="font-semibold">{text}</span>
+            {hint && <span className="text-muted"> {hint}</span>}
           </span>
           {!failed && <span role="status" className="sr-only">{announce || text}</span>}
           {(status === "waiting" || status === "removing") && !problem && (
-            <Button kind="quiet" className="text-sm! text-inherit! border border-current/60 mx-2 my-1.5 shrink-0 whitespace-nowrap" onClick={() => keepBackground(key)}>Stop waiting</Button>
+            <Button className="text-sm! my-1 shrink-0 whitespace-nowrap" onClick={() => keepBackground(key)}>Stop waiting</Button>
           )}
           {status === "failed" && !problem && (
             <span className="flex flex-col sm:flex-row">

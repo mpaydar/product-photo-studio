@@ -1,3 +1,4 @@
+import { onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
 import {
@@ -6,7 +7,6 @@ import {
 import { Renderer, textBounds, type Pictures } from "../editor/render";
 import { PREVIEW_SIDE } from "./pictures";
 import type { ToolName } from "./tools";
-import { IconButton } from "./ui";
 
 export interface BrushSettings {
   mode: Stroke["mode"];
@@ -201,6 +201,13 @@ export function Stage(props: StageProps) {
       const cy = point.y - area.height / 2;
       return { zoom: next, x: cx - (cx - v.x) * change, y: cy - (cy - v.y) * change };
     });
+
+  // The Erase panel's zoom buttons zoom around the middle
+  const latestZoom = useRef(zoomAt);
+  latestZoom.current = zoomAt;
+  const centre = useRef({ x: 0, y: 0 });
+  centre.current = { x: area.width / 2, y: area.height / 2 };
+  useEffect(() => onZoomRequest((factor) => latestZoom.current(centre.current, factor)), []);
 
   const latestWheel = useRef((_: WheelEvent) => {});
   useEffect(() => {
@@ -405,12 +412,6 @@ export function Stage(props: StageProps) {
       )}
       <div ref={ring} hidden className="absolute left-0 top-0 rounded-full border-2 border-white outline outline-black pointer-events-none" style={{ width: brush.size, height: brush.size }} />
       <canvas ref={loupe} hidden width={LOUPE * 2} height={LOUPE * 2} className="absolute top-2 rounded-full border-2 border-white shadow-lg pointer-events-none" style={{ width: LOUPE, height: LOUPE }} />
-      {(painting || view.zoom > 1) && !cropping && (
-        <div className="absolute bottom-2 right-2 flex rounded-control bg-panel shadow-float cursor-default">
-          <IconButton icon="minus" label="Zoom out" disabled={view.zoom === 1} onClick={() => zoomAt({ x: area.width / 2, y: area.height / 2 }, 1 / 1.5)} />
-          <IconButton icon="plus" label="Zoom in" disabled={view.zoom >= MAX_ZOOM} onClick={() => zoomAt({ x: area.width / 2, y: area.height / 2 }, 1.5)} />
-        </div>
-      )}
       {children}
     </div>
   );
