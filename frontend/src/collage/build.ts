@@ -1,6 +1,6 @@
 /** Making a collage from photos, and laying it out again when its kind, shape or template changes. */
 import { edit, newEditState, type EditState } from "../editor/editState";
-import { arrangeGroup, bestShape, fitScale, framesFor, GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
+import { arrangeGroup, bestShape, framesFor, GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import type { Layer, PictureState } from "./pictureState";
 
 /** What the collage needs to know about a photo. */
@@ -87,7 +87,7 @@ export function arrange(
     const frameShape = (frame.width * out.width) / (frame.height * out.height);
     const subject: EditState["subject"] = cutout
       ? { mode: "fit", padding: kind === "group" ? 0 : 0.06 }
-      : { mode: "manual", x: 0.5, y: 0.5, scale: kind === "group" ? 1 : fitScale(shapes[i], frameShape, false) };
+      : { mode: "manual", x: 0.5, y: 0.5, scale: kind === "group" || layer.kind === "screenshot" ? 1 : cover(shapes[i], frameShape) };
     return { ...layer, frame, clip: kind === "layout", edit: edit(layer.edit, { subject }) };
   });
   // A new arrangement places every label anew
@@ -172,3 +172,6 @@ export function placeLabels(picture: PictureState): PictureState {
   });
   return { ...picture, layers };
 }
+
+/** A photo with its background fills its frame, centred; pinching out shows it whole. Screenshots always stay whole. */
+const cover = (photoShape: number, frameShape: number) => Math.max(photoShape / frameShape, frameShape / photoShape);

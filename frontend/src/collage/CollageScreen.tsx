@@ -647,11 +647,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               )}
             </div>
           </div>
-          {strip}
           <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
             {message}
             {problem && <button type="button" className="ml-2 underline min-h-11" onClick={() => setProblem(undefined)}>OK</button>}
           </p>
+          {strip}
         </div>
 
         {/* Same height whatever it shows, so the picture never jumps under the finger */}
