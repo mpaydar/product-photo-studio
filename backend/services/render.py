@@ -141,6 +141,9 @@ def _draw_layer(canvas: Image.Image, picture, layer, sources: Sources) -> None:
     drawn = Image.new("RGBA", out)
     drawn.paste(_background(state, size, sources.background), (int(left - region.x), int(top - region.y)))
     transparent = state.background.kind == "transparent"
+    if layer.rotate:
+        _draw_turned(canvas, picture, layer, state, photo, crop, place, region, drawn, (left, top, right, bottom))
+        return
     if picture.shadow and layer.is_cutout and transparent:
         drawn.alpha_composite(_shadow(picture.shadow, photo.getchannel("A"), crop, place, out, min(canvas.size)))
     elif state.shadow and layer.is_cutout:
@@ -150,6 +153,42 @@ def _draw_layer(canvas: Image.Image, picture, layer, sources: Sources) -> None:
     drawn.alpha_composite(_adjusted(subject, state.adjust))
     _draw_covers(drawn, state, turned, crop, place)
     canvas.alpha_composite(drawn, (int(region.x), int(region.y)))
+
+
+def _turn(img: Image.Image, degrees: float, centre: tuple[float, float]) -> Image.Image:
+    """Clockwise on screen, about a point. Premultiplied, so edges don't darken."""
+    return img.convert("RGBa").rotate(-degrees, Image.Resampling.BICUBIC, center=centre).convert("RGBA")
+
+
+def _draw_turned(canvas: Image.Image, picture, layer, state, photo: Image.Image, crop: Rect, place: Rect, region: Rect,
+                 drawn: Image.Image, frame: tuple[int, int, int, int]) -> None:
+    """A group item turned about its frame's centre: drawn as usual, then turned, then its shadow cast below it,
+    in the collage's directions (one light)."""
+    left, top, right, bottom = frame
+    centre = ((left + right) / 2, (top + bottom) / 2)
+    out = (int(region.width), int(region.height))
+    subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size
+    del photo
+    drawn.alpha_composite(_adjusted(subject, state.adjust))
+    _draw_covers(drawn, state, turned, crop, place)
+    whole = Image.new("RGBA", canvas.size)
+    whole.alpha_composite(drawn, (int(region.x), int(region.y)))
+    whole = _turn(whole, layer.rotate, centre)
+    shadow = picture.shadow if picture.shadow and state.background.kind == "transparent" else state.shadow
+    if shadow and layer.is_cutout:
+        item = Image.new("L", canvas.size)
+        item.paste(subject.getchannel("A"), (int(region.x), int(region.y)))
+        item = item.rotate(-layer.rotate, Image.Resampling.BICUBIC, center=centre)
+        side = min(canvas.size) if shadow is picture.shadow else min(right - left, bottom - top)
+        whole_rect = Rect(0, 0, *canvas.size)
+        cast = _shadow(shadow, item, whole_rect, whole_rect, canvas.size, side)
+        if layer.clip:  # cut at the turned frame, as an unturned frame cuts it
+            inside = Image.new("L", canvas.size)
+            inside.paste(255, frame)
+            inside = inside.rotate(-layer.rotate, Image.Resampling.BICUBIC, center=centre)
+            cast.putalpha(ImageChops.multiply(cast.getchannel("A"), inside))
+        canvas.alpha_composite(cast)
+    canvas.alpha_composite(whole)
 
 
 def _draw_label(canvas: Image.Image, label, style: str) -> None:
