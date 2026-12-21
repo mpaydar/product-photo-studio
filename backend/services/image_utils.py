@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+from backend.errors import ApiError
 from backend.services.image_io import clear_hidden_pixels, flatten, load_image, paste_layer, to_png
 
 
@@ -20,7 +21,11 @@ def crop_and_resize(
     output_height: Optional[int] = None,
 ) -> bytes:
     img = load_image(image_path)
-    cropped = img.crop((x, y, x + w, y + h))
+    # Stay inside the image, so a wrong box cannot allocate a huge canvas
+    box = (max(x, 0), max(y, 0), min(x + w, img.width), min(y + h, img.height))
+    if box[0] >= box[2] or box[1] >= box[3]:
+        raise ApiError(422, "invalid_crop", "The crop area is outside the image.")
+    cropped = img.crop(box)
     if output_width and output_height:
         cropped = cropped.resize((output_width, output_height), Image.LANCZOS)
     return to_png(clear_hidden_pixels(cropped))

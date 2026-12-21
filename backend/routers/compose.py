@@ -1,7 +1,11 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
+from annotated_types import Len
+
+from backend.limits import Colour, Offset, Side
+from backend.services import worker
 from backend.services.composer import compose_images
 from backend.services.image_store import store
 
@@ -11,17 +15,17 @@ router = APIRouter(prefix="/api", tags=["compose"])
 class LayerConfig(BaseModel):
     image_id: str
     version: Optional[str] = None  # e.g. "nobg"; omitted means the original
-    x: int = 0
-    y: int = 0
-    width: int = 400
-    height: int = 400
+    x: Offset = 0
+    y: Offset = 0
+    width: Side = 400
+    height: Side = 400
 
 
 class ComposeRequest(BaseModel):
-    layers: List[LayerConfig]
-    canvas_width: int = 1600
-    canvas_height: int = 1600
-    bgcolor: List[int] = [255, 255, 255]
+    layers: Annotated[List[LayerConfig], Len(1, 50)]
+    canvas_width: Side = 1600
+    canvas_height: Side = 1600
+    bgcolor: Colour = [255, 255, 255]
     # Save to a specific image_id (first layer's id by default)
     target_image_id: Optional[str] = None
 
@@ -30,10 +34,7 @@ class ComposeRequest(BaseModel):
 async def compose(req: ComposeRequest):
     # Resolve layer paths
     resolved_layers = []
-    first_id = None
     for layer in req.layers:
-        if first_id is None:
-            first_id = layer.image_id
         path = store.get_path(layer.image_id, version=layer.version)
         if path is None:
             raise HTTPException(404, f"Image {layer.image_id} not found")
@@ -45,11 +46,12 @@ async def compose(req: ComposeRequest):
             "height": layer.height,
         })
 
-    target_id = req.target_image_id or first_id
+    target_id = req.target_image_id or req.layers[0].image_id
     if store.get_meta(target_id) is None:
         raise HTTPException(404, "Target image not found")
 
-    result_bytes = compose_images(
+    result_bytes = await worker.images.run(
+        compose_images,
         resolved_layers,
         canvas_width=req.canvas_width,
         canvas_height=req.canvas_height,

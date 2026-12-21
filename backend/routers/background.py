@@ -1,10 +1,15 @@
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import AfterValidator, BaseModel
-from typing import Annotated, Optional, List
+from typing import Annotated, Optional
 
+from backend.limits import Colour, ImageIds
+from backend.services import worker
 from backend.services.bg_removal import remove_background, AVAILABLE_MODELS, DEFAULT_MODEL
 from backend.services.image_store import store
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["background"])
 
 
@@ -20,13 +25,13 @@ BgModel = Annotated[str, AfterValidator(_check_model)]
 class RemoveBgRequest(BaseModel):
     image_id: str
     model: BgModel = DEFAULT_MODEL
-    bgcolor: Optional[List[int]] = None  # [R, G, B, A]
+    bgcolor: Optional[Colour] = None  # [R, G, B, A]
 
 
 class RemoveBgBatchRequest(BaseModel):
-    image_ids: List[str]
+    image_ids: ImageIds
     model: BgModel = DEFAULT_MODEL
-    bgcolor: Optional[List[int]] = None
+    bgcolor: Optional[Colour] = None
 
 
 @router.get("/models/bg")
@@ -41,7 +46,7 @@ async def remove_bg(req: RemoveBgRequest):
         raise HTTPException(404, "Image not found")
 
     bgcolor_tuple = tuple(req.bgcolor) if req.bgcolor else None
-    result_bytes = remove_background(path, model=req.model, bgcolor=bgcolor_tuple)
+    result_bytes = await worker.models.run(remove_background, path, model=req.model, bgcolor=bgcolor_tuple)
     store.save_version(req.image_id, "nobg", result_bytes, ext=".png")
 
     return {
@@ -60,8 +65,15 @@ async def remove_bg_batch(req: RemoveBgBatchRequest):
         if path is None:
             results.append({"image_id": image_id, "error": "not found"})
             continue
-        result_bytes = remove_background(path, model=req.model, bgcolor=bgcolor_tuple)
-        store.save_version(image_id, "nobg", result_bytes, ext=".png")
+        try:
+            result_bytes = await worker.models.run(
+                remove_background, path, model=req.model, bgcolor=bgcolor_tuple, always_queue=True
+            )
+            store.save_version(image_id, "nobg", result_bytes, ext=".png")
+        except Exception:  # one bad photo must not lose the rest
+            logger.exception("Background removal failed for %s", image_id)
+            results.append({"image_id": image_id, "error": "processing failed"})
+            continue
         results.append({
             "image_id": image_id,
             "result_url": f"/api/images/{image_id}?version=nobg",

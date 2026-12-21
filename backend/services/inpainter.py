@@ -7,8 +7,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from backend.errors import ApiError
 from backend.services import fake_models
-from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
+from backend.services.image_io import check_upload, clear_hidden_pixels, flatten, load_image, to_png
 
 _model_manager: Any = None
 
@@ -32,8 +33,12 @@ def get_model_manager() -> Any:
 
 def _decode_mask(mask_b64: str, target_w: int, target_h: int) -> np.ndarray:
     """Decode base64 PNG mask and resize to target dimensions."""
-    mask_data = base64.b64decode(mask_b64)
-    mask_img = Image.open(io.BytesIO(mask_data)).convert("L")
+    try:
+        mask_data = base64.b64decode(mask_b64)
+        check_upload(mask_data)
+        mask_img = Image.open(io.BytesIO(mask_data)).convert("L")
+    except (ApiError, ValueError):
+        raise ApiError(422, "invalid_mask", "The mask is not a valid image.") from None
     mask_img = mask_img.resize((target_w, target_h), Image.NEAREST)
     return np.array(mask_img)
 
@@ -108,7 +113,10 @@ def _is_background_stroke(matches_background: np.ndarray, mask_np: np.ndarray) -
 def _inpaint_with_lama(img_np: np.ndarray, mask_np: np.ndarray) -> np.ndarray:
     if fake_models.enabled():
         return fake_models.inpaint(img_np, mask_np)
-    from iopaint.schema import HDStrategy, InpaintRequest
+    try:
+        from iopaint.schema import HDStrategy, InpaintRequest
+    except ImportError:
+        raise ApiError(501, "not_installed", "AI repair is not installed on this server.") from None
 
     config = InpaintRequest(
         hd_strategy=HDStrategy.CROP,

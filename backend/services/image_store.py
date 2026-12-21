@@ -1,29 +1,41 @@
 import os
+import re
 import uuid
 import time
 from pathlib import Path
 from typing import Optional
 
+from backend.errors import ApiError
+
 UPLOAD_DIR = Path(os.environ.get("STUDIO_UPLOAD_DIR") or Path(__file__).parent.parent / "uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-# TTL in seconds (1 hour)
-TTL = 3600
+# Images are deleted this long after they were last used
+RETENTION_SECONDS = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
+
+# Only files with names this store creates are ever cleaned up
+_STORED_NAME = re.compile(r"[0-9a-f]{12}(_[a-z]+)?\.(png|jpe?g|webp)")
+
+
+def _write(dest: Path, data: bytes) -> None:
+    """Replace the file in one step, so a reader never sees half of it."""
+    temp = dest.with_name(dest.name + ".tmp")
+    temp.write_bytes(data)
+    os.replace(temp, dest)
 
 
 class ImageStore:
     def __init__(self):
         self._meta: dict[str, dict] = {}
 
-    def save(self, file_bytes: bytes, filename: str) -> str:
+    def save(self, file_bytes: bytes, filename: str, ext: str) -> str:
         image_id = uuid.uuid4().hex[:12]
-        ext = Path(filename).suffix.lower() or ".png"
         dest = UPLOAD_DIR / f"{image_id}{ext}"
-        dest.write_bytes(file_bytes)
+        _write(dest, file_bytes)
         self._meta[image_id] = {
             "path": dest,
             "original_name": filename,
-            "created": time.time(),
+            "last_used": time.time(),
             "versions": {},
             "revisions": {},
             "revision": 0,
@@ -31,22 +43,25 @@ class ImageStore:
         return image_id
 
     def save_version(self, image_id: str, version_name: str, file_bytes: bytes, ext: str = ".png") -> str:
+        meta = self._meta.get(image_id)
+        if meta is None:  # deleted while it was being processed
+            raise ApiError(404, "not_found", "Image not found")
         version_id = f"{image_id}_{version_name}"
         dest = UPLOAD_DIR / f"{version_id}{ext}"
-        dest.write_bytes(file_bytes)
-        if image_id in self._meta:
-            meta = self._meta[image_id]
-            meta["revision"] += 1
-            meta["revisions"][version_name] = meta["revision"]
-            # Re-insert so the last key is always the most recent edit; the UI relies on it
-            versions = meta["versions"]
-            versions.pop(version_name, None)
-            versions[version_name] = dest
+        _write(dest, file_bytes)
+        meta["last_used"] = time.time()
+        meta["revision"] += 1
+        meta["revisions"][version_name] = meta["revision"]
+        # Re-insert so the last key is always the most recent edit; the UI relies on it
+        versions = meta["versions"]
+        versions.pop(version_name, None)
+        versions[version_name] = dest
         return version_id
 
     def get_path(self, image_id: str, version: Optional[str] = None) -> Optional[Path]:
         if image_id not in self._meta:
             return None
+        self._meta[image_id]["last_used"] = time.time()
         if version:
             return self._meta[image_id]["versions"].get(version)
         return self._meta[image_id]["path"]
@@ -80,10 +95,14 @@ class ImageStore:
         return True
 
     def cleanup_expired(self):
-        now = time.time()
-        expired = [k for k, v in self._meta.items() if now - v["created"] > TTL]
-        for image_id in expired:
+        cutoff = time.time() - RETENTION_SECONDS
+        for image_id in [k for k, v in self._meta.items() if v["last_used"] < cutoff]:
             self.delete(image_id)
+        # Files left behind by an earlier run of the server
+        for path in UPLOAD_DIR.iterdir():
+            known = path.name[:12] in self._meta
+            if not known and _STORED_NAME.fullmatch(path.name) and path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
 
 
 store = ImageStore()

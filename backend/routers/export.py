@@ -1,8 +1,10 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
-from typing import Optional, List
+from typing import Literal, Optional
 
+from backend.limits import Colour, ImageIds, Offset, Side
+from backend.services import worker
 from backend.services.image_utils import crop_and_resize, export_image, export_zip, marketplace_enhance
 from backend.services.image_store import store
 
@@ -12,18 +14,18 @@ router = APIRouter(prefix="/api", tags=["export"])
 class CropRequest(BaseModel):
     image_id: str
     version: Optional[str] = None
-    x: int
-    y: int
-    width: int
-    height: int
-    output_width: Optional[int] = None
-    output_height: Optional[int] = None
+    x: Offset
+    y: Offset
+    width: int = Field(ge=1, le=50_000)
+    height: int = Field(ge=1, le=50_000)
+    output_width: Optional[Side] = None
+    output_height: Optional[Side] = None
 
 
 class OutputSize(BaseModel):
     """Optional exact output size. The image is fitted inside and padded, never stretched."""
-    output_width: Optional[int] = Field(None, ge=1, le=5000)
-    output_height: Optional[int] = Field(None, ge=1, le=5000)
+    output_width: Optional[Side] = None
+    output_height: Optional[Side] = None
 
     @model_validator(mode="after")
     def _both_or_neither(self):
@@ -41,23 +43,23 @@ class OutputSize(BaseModel):
 class ExportRequest(OutputSize):
     image_id: str
     version: Optional[str] = None
-    format: str = "png"
-    quality: int = 95
+    format: Literal["png", "jpg", "webp"] = "png"
+    quality: int = Field(95, ge=1, le=100)
 
 
 class ExportBatchRequest(OutputSize):
-    image_ids: List[str]
+    image_ids: ImageIds
     version: Optional[str] = None
-    format: str = "png"
-    quality: int = 95
+    format: Literal["png", "jpg", "webp"] = "png"
+    quality: int = Field(95, ge=1, le=100)
 
 
 class EnhanceRequest(BaseModel):
     image_id: str
     version: Optional[str] = None
-    output_size: int = 1600
-    padding_pct: float = 0.10
-    bgcolor: List[int] = [255, 255, 255]
+    output_size: Side = 1600
+    padding_pct: float = Field(0.10, ge=0, le=0.45)
+    bgcolor: Colour = [255, 255, 255]
     shadow: bool = True
     platform: Optional[str] = None  # "ebay", "facebook", "square"
 
@@ -89,7 +91,8 @@ async def enhance(req: EnhanceRequest):
         padding_pct = preset["padding_pct"]
         shadow = preset["shadow"]
 
-    result_bytes = marketplace_enhance(
+    result_bytes = await worker.images.run(
+        marketplace_enhance,
         path,
         output_size=output_size,
         padding_pct=padding_pct,
@@ -111,8 +114,8 @@ async def crop(req: CropRequest):
     if path is None:
         raise HTTPException(404, "Image not found")
 
-    result_bytes = crop_and_resize(
-        path, req.x, req.y, req.width, req.height,
+    result_bytes = await worker.images.run(
+        crop_and_resize, path, req.x, req.y, req.width, req.height,
         req.output_width, req.output_height,
     )
     store.save_version(req.image_id, "cropped", result_bytes, ext=".png")
@@ -132,7 +135,7 @@ async def export_single(req: ExportRequest):
     if path is None:
         raise HTTPException(404, "Image not found")
 
-    data, media_type = export_image(path, req.format, req.quality, req.size)
+    data, media_type = await worker.images.run(export_image, path, req.format, req.quality, req.size)
     ext = {"jpg": ".jpg", "webp": ".webp"}.get(req.format, ".png")
     filename = f"product_{req.image_id}{ext}"
 
@@ -155,7 +158,7 @@ async def export_batch(req: ExportBatchRequest):
     if not paths:
         raise HTTPException(404, "No images found")
 
-    zip_bytes = export_zip(paths, req.format, req.quality, req.size)
+    zip_bytes = await worker.images.run(export_zip, paths, req.format, req.quality, req.size)
 
     return Response(
         content=zip_bytes,

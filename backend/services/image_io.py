@@ -7,11 +7,41 @@ import io
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFile, ImageOps
+from PIL import Image, ImageOps
 
-ImageFile.LOAD_TRUNCATED_IMAGES = True
+from backend.errors import ApiError
+from backend.limits import MAX_IMAGE_PIXELS
 
 WHITE = (255, 255, 255)
+
+
+# MPO is a JPEG with extra pictures inside, which many phones produce
+EXTENSIONS = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+
+
+def check_upload(data: bytes) -> str:
+    """Validate an uploaded image by its content and return the extension to store it under."""
+    try:
+        img = Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"])
+    except Image.DecompressionBombError:
+        raise ApiError(413, "image_too_large", _TOO_MANY_PIXELS) from None
+    except Exception:
+        raise ApiError(415, "unsupported_type", "Not a readable JPEG, PNG or WebP image.") from None
+    with img:
+        # The header is enough for the size, so oversized images are never decoded
+        if img.width * img.height > MAX_IMAGE_PIXELS:
+            raise ApiError(413, "image_too_large", _TOO_MANY_PIXELS)
+        extension = EXTENSIONS.get(img.format or "")
+        if extension is None:
+            raise ApiError(415, "unsupported_type", "Not a readable JPEG, PNG or WebP image.")
+        try:
+            img.load()
+        except Exception:
+            raise ApiError(400, "invalid_image", "The image is damaged or incomplete.") from None
+    return extension
+
+
+_TOO_MANY_PIXELS = f"The image is larger than {MAX_IMAGE_PIXELS // 1_000_000} megapixels."
 
 
 def load_image(image_path: Path) -> Image.Image:

@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from typing import Literal
 
+from backend.services import worker
 from backend.services.inpainter import inpaint_image
 from backend.services.image_store import store
 
@@ -11,7 +13,7 @@ class InpaintApiRequest(BaseModel):
     image_id: str
     mask: str  # base64 encoded PNG mask (white = area to inpaint)
     version: str | None = None  # which version of the image to inpaint (e.g. "nobg")
-    mode: str = "auto"  # "auto" (smart detect), "ai" (always LaMa), "fill" (always fill with bg color)
+    mode: Literal["auto", "ai", "fill"] = "auto"  # "auto" (smart detect), "ai" (always LaMa), "fill" (always fill with bg color)
 
 
 @router.post("/inpaint")
@@ -21,7 +23,7 @@ async def inpaint(req: InpaintApiRequest):
     if path is None:
         raise HTTPException(404, "Image not found")
 
-    result_bytes = inpaint_image(path, req.mask, mode=req.mode)
+    result_bytes = await worker.models.run(inpaint_image, path, req.mask, mode=req.mode)
 
     version_name = "inpainted"
     store.save_version(req.image_id, version_name, result_bytes, ext=".png")

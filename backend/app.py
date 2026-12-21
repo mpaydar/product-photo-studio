@@ -1,11 +1,36 @@
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
+from backend.errors import install_error_handlers
+from backend.limits import RequestSizeLimit
 from backend.routers import images, background, inpaint, export, compose
+from backend.services.image_store import store
 
-app = FastAPI(title="Product Photo Studio")
+CLEANUP_INTERVAL = 600  # seconds
+
+
+async def _cleanup_loop():
+    while True:
+        store.cleanup_expired()
+        await asyncio.sleep(CLEANUP_INTERVAL)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cleanup = asyncio.create_task(_cleanup_loop())
+    yield
+    cleanup.cancel()
+
+
+app = FastAPI(title="Product Photo Studio", lifespan=lifespan)
+install_error_handlers(app)
+
+app.add_middleware(RequestSizeLimit)
 
 app.add_middleware(
     CORSMiddleware,
