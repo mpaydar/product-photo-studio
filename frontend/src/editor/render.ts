@@ -165,7 +165,7 @@ export class Renderer {
       ctx.restore();
     }
     const canvas = this.preparedSubject(state, pictures, place);
-    const { shadow } = state;
+    const shadow = state.source.removeBackground ? state.shadow : null;
     ctx.save();
     if (shadow) {
       const side = Math.min(out.width, out.height);

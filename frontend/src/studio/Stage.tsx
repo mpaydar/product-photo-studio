@@ -26,6 +26,10 @@ interface StageProps {
   /** Changes with the same group are undone together. */
   onEdit: (state: EditState, group?: string) => void;
   onSelectText: (id: string | undefined) => void;
+  /** True while a finger or the mouse is changing something. */
+  onTouching: (touching: boolean) => void;
+  /** Background removal is running. */
+  sweeping: boolean;
   children?: ReactNode;
 }
 
@@ -69,10 +73,11 @@ let gestureCount = 0;
 
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
-  const { state, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, children } = props;
+  const { state, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const loupe = useRef<HTMLCanvasElement>(null);
+  const fading = useRef<HTMLCanvasElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const [renderer] = useState(() => new Renderer());
   const [area, setArea] = useState({ width: 0, height: 0 });
@@ -105,6 +110,20 @@ export function Stage(props: StageProps) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  // The old picture fades out over the new one when the background goes or comes back
+  const lastPhoto = useRef(pictures.photo.image);
+  useLayoutEffect(() => {
+    if (lastPhoto.current === pictures.photo.image) return;
+    lastPhoto.current = pictures.photo.image;
+    const from = canvas.current!;
+    const over = fading.current!;
+    if (from.width === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    over.width = from.width;
+    over.height = from.height;
+    over.getContext("2d")!.drawImage(from, 0, 0);
+    over.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: "both" });
+  }, [pictures.photo.image]);
 
   const draw = () => {
     if (!canvas.current || rect.width < 1) return;
@@ -228,6 +247,7 @@ export function Stage(props: StageProps) {
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = local(e);
     pointers.current.set(e.pointerId, p);
+    onTouching(true);
     if (pointers.current.size === 2) return startPinch();
     const group = `drag-${++gestureCount}`;
 
@@ -334,6 +354,7 @@ export function Stage(props: StageProps) {
 
   const onPointerEnd = (e: PointerEvent) => {
     if (!pointers.current.delete(e.pointerId)) return;
+    if (pointers.current.size === 0) onTouching(false);
     const active = gesture.current;
     gesture.current = null;
     setGuides({ x: false, y: false });
@@ -362,6 +383,12 @@ export function Stage(props: StageProps) {
       onPointerLeave={() => ring.current && (ring.current.hidden = true)}
     >
       <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-sm" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />
+      {sweeping && !cropping && (
+        <div className="absolute overflow-hidden pointer-events-none motion-reduce:hidden" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
+          <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
+        </div>
+      )}
       {guides.x && <div className="absolute w-px bg-accent pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
       {guides.y && <div className="absolute h-px bg-accent pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
       {outline && <div className="absolute border-2 border-dashed border-accent rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)} />}

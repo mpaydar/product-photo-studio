@@ -26,7 +26,7 @@ export interface EditState {
   subject: Placement;
   /** From -1 to 1. 0 leaves the photo as it is. Affects the subject only. */
   adjust: { brightness: number; contrast: number };
-  /** Lengths are fractions of the output's shorter side. null means no shadow. */
+  /** Lengths are fractions of the output's shorter side. null means no shadow. Ignored while the original is shown. */
   shadow: Shadow | null;
   /** Drawn in order, the last one on top. */
   texts: TextLayer[];

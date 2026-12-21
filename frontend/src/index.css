@@ -17,6 +17,16 @@
   --color-warn-soft: #fdeee4;
   --radius-control: 0.75rem;
   --radius-sheet: 1.25rem;
+  --animate-sweep: sweep 2.4s ease-in-out infinite;
+
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
 }
 
 :root {

@@ -17,6 +17,15 @@ export interface StudioPhoto {
   cutoutRevision?: number;
   /** When background removal began, in ms. */
   startedAt?: number;
+  /** Place in the line for background removal. */
+  queued?: number;
+  /** Checks for the result are failing right now. */
+  offline?: boolean;
+  /** The person chose to keep the background, so a cutout that still arrives is only held. */
+  stopped?: boolean;
+  heldCutout?: number;
+  /** Shared or downloaded at least once. */
+  saved?: boolean;
   /** Small picture of the edited photo. */
   thumb?: string;
 }
@@ -64,15 +73,18 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Somet
 class PhotoGoneError extends Error {}
 
 /** Phones drop requests when the screen locks, but the server carries on. This picks up its result. */
-async function waitForCutout(imageId: string, until: number): Promise<number> {
+async function waitForCutout(imageId: string, until: number, onOffline: (offline: boolean) => void): Promise<number> {
   let failedPolls = 0;
   while (Date.now() < until) {
     let images: ImageEntry[] | undefined;
     try {
       images = await listImages();
+      if (failedPolls > 0) onOffline(false);
       failedPolls = 0;
     } catch {
       failedPolls += 1;
+      // One failed check is normal when a phone wakes up
+      if (failedPolls === 2) onOffline(true);
       if (failedPolls >= MAX_FAILED_POLLS) throw new Error("The server stopped responding. Your edits are kept.");
     }
     if (images) {
@@ -82,12 +94,17 @@ async function waitForCutout(imageId: string, until: number): Promise<number> {
     }
     await sleep(POLL_MS);
   }
-  throw new Error("Removing the background took too long.");
+  throw new Error("This took too long. Your edits are kept.");
 }
 
-async function makeCutout(imageId: string, startedAt: number, alreadyRunning: boolean): Promise<number> {
+async function makeCutout(
+  imageId: string,
+  startedAt: number,
+  alreadyRunning: boolean,
+  onOffline: (offline: boolean) => void,
+): Promise<number> {
   const until = startedAt + REMOVAL_LIMIT_MS;
-  if (alreadyRunning) return waitForCutout(imageId, until);
+  if (alreadyRunning) return waitForCutout(imageId, until, onOffline);
   for (;;) {
     try {
       const result: ImageEntry = await removeBg(imageId, null, null);
@@ -95,12 +112,17 @@ async function makeCutout(imageId: string, startedAt: number, alreadyRunning: bo
     } catch (err) {
       if (!(err instanceof ApiError)) throw err;
       if (err.status === 503 && Date.now() < until) await sleep(err.retryAfterMs ?? 10_000);
-      else if (err.status === 0 || err.status === 502 || err.status === 504) return waitForCutout(imageId, until);
+      else if (err.status === 0 || err.status === 502 || err.status === 504) return waitForCutout(imageId, until, onOffline);
       else if (err.status === 404) throw new PhotoGoneError();
+      else if (err.status >= 500) throw new Error("The background couldn't be removed. Your photo is unchanged.");
       else throw err;
     }
   }
 }
+
+/** How many photos have their background removed before this one. */
+export const photosAhead = (photos: StudioPhoto[], { queued = 0 }: StudioPhoto) =>
+  photos.filter((p) => (p.status === "waiting" || p.status === "removing") && (p.queued ?? 0) < queued).length;
 
 interface PhotosState {
   photos: StudioPhoto[];
@@ -110,7 +132,13 @@ interface PhotosState {
   load: () => Promise<void>;
   /** Shows the photos at once and uploads them in the background. Returns their keys. */
   add: (files: File[]) => string[];
+  /** The photo whose background was removed last, to announce it. */
+  finished?: { key: string; at: number };
+  /** Tries again after a failure, or removes the background after all. */
   retry: (key: string) => void;
+  /** Keeps the background: stops waiting, or settles a failed photo. */
+  keepBackground: (key: string) => void;
+  markSaved: (key: string) => void;
   remove: (key: string) => Promise<void>;
   setThumb: (key: string, thumb: string) => void;
   clearProblem: () => void;
@@ -126,26 +154,39 @@ export const usePhotos = create<PhotosState>((set, get) => {
       LIST,
       get()
         .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, cutoutRevision, startedAt, thumb }) => ({
-          key, name, imageId, cutoutRevision, startedAt, thumb,
+        .map(({ key, name, imageId, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved }) => ({
+          key, name, imageId, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved,
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
 
   // The server runs one model at a time, so photos wait here in the order they were added
   let removals: Promise<unknown> = Promise.resolve();
+  let lastPlace = 0;
+  /** Photos the server is working on, including ones the person stopped waiting for. */
+  const working = new Set<string>();
   const queueRemoval = (key: string) => {
+    patch(key, { status: "waiting", queued: ++lastPlace, error: undefined, stopped: false });
     removals = removals.then(async () => {
       const photo = find(key);
-      if (!photo?.imageId) return;
+      // Stopped, deleted, or already done through an earlier place in the line
+      if (!photo?.imageId || photo.status !== "waiting") return;
+      working.add(key);
       const running = photo.startedAt !== undefined && Date.now() - photo.startedAt < REMOVAL_LIMIT_MS;
       const startedAt = running ? photo.startedAt! : Date.now();
       patch(key, { status: "removing", startedAt, error: undefined });
       try {
-        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running);
-        patch(key, { status: "ready", cutoutRevision, startedAt: undefined });
+        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running, (offline) => patch(key, { offline }));
+        if (find(key)?.stopped) {
+          patch(key, { heldCutout: cutoutRevision, startedAt: undefined });
+        } else if (find(key)) {
+          patch(key, { status: "ready", cutoutRevision, startedAt: undefined });
+          set({ finished: { key, at: Date.now() } });
+        }
       } catch (err) {
-        if (!(err instanceof PhotoGoneError)) {
+        if (find(key)?.stopped) {
+          patch(key, { startedAt: undefined });
+        } else if (!(err instanceof PhotoGoneError)) {
           patch(key, { status: "failed", error: messageOf(err), startedAt: undefined });
         } else if (photo.file) {
           // Without an id, trying again uploads the photo once more
@@ -155,6 +196,9 @@ export const usePhotos = create<PhotosState>((set, get) => {
           const error = "The server no longer has this photo. Please add it again.";
           patch(key, { status: "failed", error, startedAt: undefined });
         }
+      } finally {
+        working.delete(key);
+        patch(key, { offline: undefined });
       }
     });
   };
@@ -171,7 +215,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         return;
       }
       if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
-      patch(key, { imageId: images[0].image_id, status: "waiting" });
+      patch(key, { imageId: images[0].image_id });
       queueRemoval(key);
     } catch (err) {
       patch(key, { status: "failed", error: messageOf(err) });
@@ -196,7 +240,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
               localStorage.removeItem(editKey(photo.key));
               return [];
             }
-            return [{ ...photo, cutoutRevision: image.version_revisions?.nobg ?? photo.cutoutRevision }];
+            const cutout = image.version_revisions?.nobg;
+            return [photo.stopped ? { ...photo, heldCutout: cutout } : { ...photo, cutoutRevision: cutout ?? photo.cutoutRevision }];
           });
           const lost = before - known.length;
           if (lost > 0) {
@@ -205,7 +250,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         } catch (err) {
           set({ problem: messageOf(err) });
         }
-        const photos = known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision ? "ready" : "waiting" }));
+        const photos = known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
         // Photos may have been added while the list was loading
         set({ photos: [...get().photos, ...photos], loaded: true });
         remember();
@@ -227,9 +272,17 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const photo = find(key);
       if (!photo) return;
       if (!photo.imageId) return void upload(key);
-      patch(key, { status: "waiting", error: undefined });
-      queueRemoval(key);
+      if (photo.heldCutout) {
+        patch(key, { status: "ready", cutoutRevision: photo.heldCutout, heldCutout: undefined, stopped: false });
+      } else if (working.has(key)) {
+        patch(key, { status: "removing", stopped: false });
+      } else {
+        queueRemoval(key);
+      }
     },
+
+    keepBackground: (key) => patch(key, { status: "ready", stopped: true, error: undefined }),
+    markSaved: (key) => patch(key, { saved: true }),
 
     remove: async (key) => {
       const photo = find(key);

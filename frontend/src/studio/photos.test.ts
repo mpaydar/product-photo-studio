@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 
 const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listImages: vi.fn(), deleteImage: vi.fn() }));
@@ -130,4 +130,61 @@ it("explains an unusable file and drops it from the list", async () => {
   store.getState().add([file("a.heic")]);
   await vi.runAllTimersAsync();
   expect(store.getState()).toMatchObject({ photos: [], problem: "Couldn't add 1 of 1 files." });
+});
+
+describe("keeping the background", () => {
+  /** A removal that ends when told to. */
+  const slowRemoval = () => {
+    let finish = () => {};
+    api.removeBg.mockImplementation((id: string) => new Promise((resolve) => {
+      finish = () => resolve(image(id, 1));
+    }));
+    return () => finish();
+  };
+
+  it("ignores a result that arrives after Stop, until removal is turned on again", async () => {
+    const finish = slowRemoval();
+    const { store, photo } = await openApp();
+    const [key] = store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().keepBackground(key);
+    finish();
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", heldCutout: 1 });
+    expect(photo().cutoutRevision).toBeUndefined();
+    expect(store.getState().finished).toBeUndefined();
+    store.getState().retry(key);
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+    expect(api.removeBg).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes back to waiting when removal is turned on while the server still works", async () => {
+    const finish = slowRemoval();
+    const { store, photo } = await openApp();
+    const [key] = store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().keepBackground(key);
+    store.getState().retry(key);
+    expect(photo().status).toBe("removing");
+    finish();
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+    expect(api.removeBg).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a waiting photo out of the line and counts who is ahead", async () => {
+    const finish = slowRemoval();
+    const { store, module } = await openApp();
+    const [, second, third] = store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    const ahead = () => module.photosAhead(store.getState().photos, store.getState().photos.find((p) => p.key === third)!);
+    expect(ahead()).toBe(2);
+    store.getState().keepBackground(second);
+    expect(ahead()).toBe(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(10);
+    finish();
+    await vi.runAllTimersAsync();
+    expect(api.removeBg.mock.calls.map(([id]) => id)).toEqual(["id1", "id3"]);
+  });
 });

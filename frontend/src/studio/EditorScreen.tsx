@@ -4,18 +4,18 @@ import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { getImageUrl } from "../lib/api";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { loadEdit, saveEdit, usePhotos, type StudioPhoto } from "./photos";
+import { loadEdit, photosAhead, saveEdit, usePhotos, type StudioPhoto } from "./photos";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import { SaveSheet } from "./SaveSheet";
 import { Stage, type BrushSettings } from "./Stage";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
-import { Button, Icon, IconButton } from "./ui";
+import { Button, buttonClass, Icon, IconButton } from "./ui";
 
 const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
 
 export function EditorScreen({ photo }: { photo: StudioPhoto }) {
-  const { retry, setThumb } = usePhotos();
+  const { retry, keepBackground, setThumb } = usePhotos();
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
       loadEdit(photo.key) ?? { ...newEditState(), background: { kind: "color", color: "#ffffff" } },
@@ -32,6 +32,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   const [cropShape, setCropShape] = useState<number>();
   const [selectedText, setSelectedText] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [touching, setTouching] = useState(false);
   const { key, imageId, file, cutoutRevision } = photo;
 
   // The picked file shows at once; after a reload the photo comes from the server
@@ -49,18 +50,20 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
     if (!imageId || !cutoutRevision) return;
     let current = true;
     loadPicture(getImageUrl({ image_id: imageId, version_revisions: { nobg: cutoutRevision } }, "nobg"), PREVIEW_SIDE).then(
-      (picture) => {
-        if (!current) return;
-        setCutout(picture);
-        // Not an edit of its own, so undo never brings the background back by surprise
-        setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision === cutoutRevision ? s : withCutout(s, cutoutRevision))));
-      },
+      (picture) => current && setCutout(picture),
       (err: Error) => current && setProblem(err.message),
     );
     return () => {
       current = false;
     };
   }, [imageId, cutoutRevision]);
+
+  // Waits for the finger to lift, because a drag in progress would put the old photo back
+  useEffect(() => {
+    if (!cutout || !cutoutRevision || touching) return;
+    // Not an edit of its own, so undo never brings the background back by surprise
+    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision === cutoutRevision ? s : withCutout(s, cutoutRevision))));
+  }, [cutout, cutoutRevision, touching]);
 
   const backdropId = state.background.kind === "image" ? state.background.imageId : undefined;
   useEffect(() => {
@@ -107,6 +110,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
     thumbRenderer.current.render(canvas, fontsReady ? shown : { ...shown, texts: [] }, pictures, { maxSide: 320 });
     setThumb(key, canvas.toDataURL("image/webp", 0.8));
   };
+  const pending = !state.source.cutoutRevision && ["uploading", "waiting", "removing"].includes(photo.status);
   const canSave = Boolean(imageId && pictures);
   useEffect(() => {
     if (!canSave) return;
@@ -163,64 +167,98 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
                 <h2 className="font-semibold">{heading}</h2>
                 <Button kind="quiet" className="lg:hidden -mr-4 text-accent" onClick={() => openTool(tool)}>Done</Button>
               </div>
-              <ToolPanel tool={tool} state={state} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
+              <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
             </div>
           </aside>
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {pictures ? (
-            <Stage state={shown} pictures={pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} onSelectText={(id) => {
+            <Stage state={shown} pictures={pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching} onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}
-          <StatusMessage photo={photo} problem={problem} onRetry={() => retry(key)} />
+          <StatusPill photo={photo} problem={problem} />
         </main>
         <nav aria-label="Tools" className="order-3 lg:order-none shrink-0 flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-24 bg-panel border-t lg:border-t-0 lg:border-r safe-bottom">
           {TOOLS.map(({ name, label, icon }) => (
-            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`flex flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-14 lg:min-h-16 px-1 rounded-control text-[11px] sm:text-xs font-medium outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
+            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`flex flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-14 lg:min-h-16 px-1 rounded-control text-[13px] font-medium outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />
               {label}
             </button>
           ))}
         </nav>
       </div>
-      {saving && imageId && <SaveSheet photo={{ name: photo.name, imageId }} state={state} removing={!cutoutRevision && photo.status !== "failed"} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
 
-function StatusMessage({ photo, problem, onRetry }: { photo: StudioPhoto; problem?: string; onRetry: () => void }) {
-  const { status, startedAt, error } = photo;
+const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
+/** Says what is happening to the background, in one corner so that it never hides the photo. */
+function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }) {
+  const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
+  const { key, status, startedAt = now } = photo;
+  const recent = finished && now - finished.at < 5000;
+  const ticking = status === "removing" || recent;
   useEffect(() => {
-    if (status !== "removing") return;
+    setNow(Date.now());
+    if (!ticking) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [status]);
+  }, [ticking, finished]);
 
-  const text = {
-    uploading: "Uploading your photo…",
-    waiting: "Waiting to remove the background…",
-    removing: `Removing the background… ${Math.max(0, Math.round((now - (startedAt ?? now)) / 1000))} s`,
-    failed: error ?? "Something went wrong.",
-    ready: "",
-  }[status];
-  const message = problem ?? text;
-  if (!message) return null;
+  const elapsed = Math.max(0, now - startedAt);
+  const ahead = photosAhead(photos, photo);
+  let text = "";
+  let hint = "";
+  let announce = "";
+  if (problem) text = problem;
+  else if (status === "failed") text = photo.error ?? "Something went wrong.";
+  else if (status === "uploading") text = "Uploading…";
+  else if (status === "waiting") text = ahead > 0 ? `Waiting, ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead` : "Waiting…";
+  else if (status === "removing") {
+    announce = "Removing background";
+    text = elapsed < 10_000 ? announce : `${announce} ${clock(elapsed)}`;
+    if (photo.offline) hint = "Connection lost. Checking again…";
+    else if (elapsed >= 180_000) hint = "Taking longer than usual. You can leave this photo and come back.";
+    else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
+  } else if (recent && finished.key === key) text = "Done. Check the edges.";
+
   const failed = problem !== undefined || status === "failed";
+  const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
+  const pill = "flex flex-wrap items-center gap-x-3 rounded-control border shadow-sm pl-3.5 text-sm pointer-events-auto max-w-full";
   return (
-    <div className="absolute inset-x-3 top-3 flex justify-center pointer-events-none">
-      <div role={failed ? "alert" : "status"} className={`flex items-center gap-3 rounded-control border shadow-sm px-4 py-2 text-sm pointer-events-auto ${failed ? "bg-warn-soft text-warn" : "bg-panel"}`}>
-        {!failed && <span className="size-4 shrink-0 rounded-full border-2 border-accent border-t-transparent! animate-spin motion-reduce:animate-none" />}
-        <span className="tabular-nums">
-          {message}
-          {status === "removing" && !problem && <span className="block text-muted">Usually about a minute. You can crop and adjust meanwhile.</span>}
-        </span>
-        {status === "failed" && <Button className="text-sm! shrink-0" onClick={onRetry}>Try again</Button>}
-      </div>
+    <div className="absolute left-2 bottom-2 right-28 flex flex-col items-start gap-2 pointer-events-none">
+      {other && (
+        <div role="status" className={`${pill} bg-panel`}>
+          <span className="truncate max-w-48">{other.name} is ready.</span>
+          <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-accent`}>Open</a>
+        </div>
+      )}
+      {text && (
+        <div className={`${pill} min-h-11 ${failed ? "bg-warn-soft text-warn" : "bg-panel"}`}>
+          {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
+          <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="py-2 pr-3.5 tabular-nums">
+            {text}
+            {hint && <span className="block text-muted">{hint}</span>}
+          </span>
+          {!failed && <span role="status" className="sr-only">{announce || text}</span>}
+          {(status === "waiting" || status === "removing") && !problem && (
+            <Button kind="quiet" className="text-sm!" onClick={() => keepBackground(key)}>Stop</Button>
+          )}
+          {status === "failed" && !problem && (
+            <span className="flex">
+              <Button kind="quiet" className="text-sm! pl-0!" onClick={() => retry(key)}>Try again</Button>
+              {photo.imageId && <Button kind="quiet" className="text-sm!" onClick={() => keepBackground(key)}>Keep background</Button>}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -12,11 +12,26 @@ const subscribe = (onChange: () => void) => {
 
 export function StudioApp() {
   const route = useSyncExternalStore(subscribe, () => window.location.hash.slice(1));
-  const { photos, loaded, load } = usePhotos();
+  const { photos, loaded, finished, load } = usePhotos();
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Someone waiting in another tab sees it in the tab's title
+  useEffect(() => {
+    if (!finished || !document.hidden) return;
+    const title = document.title;
+    document.title = "Done: Product Photo Studio";
+    const restore = () => {
+      document.title = title;
+    };
+    document.addEventListener("visibilitychange", restore, { once: true });
+    return () => {
+      restore();
+      document.removeEventListener("visibilitychange", restore);
+    };
+  }, [finished]);
 
   if (route === "/classic") {
     return (

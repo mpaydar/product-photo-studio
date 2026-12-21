@@ -2,12 +2,18 @@ import { useRef, useState } from "react";
 import { DEFAULT_SHADOW, edit, editText, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
 import { uploadFiles } from "../lib/api";
+import { SIZES, sizeOf, withSize } from "./saving";
 import type { BrushSettings } from "./Stage";
 import type { ToolName } from "./tools";
 import { Button, Chip, ColorPicker, Slider, Swatch, Switch } from "./ui";
 
 export interface PanelProps {
   state: EditState;
+  /** The background is being removed, or waiting for it. */
+  pending: boolean;
+  /** Starts removing the background when there is no cutout yet. */
+  onRemoveBackground: () => void;
+  onKeepBackground: () => void;
   photo: Size;
   brush: BrushSettings;
   onBrush: (brush: BrushSettings) => void;
@@ -56,7 +62,7 @@ export function ToolPanel({ tool, ...props }: PanelProps & { tool: ToolName }) {
   }
 }
 
-function BackgroundPanel({ state, onEdit, onEnd }: PanelProps) {
+function BackgroundPanel({ state, pending, onRemoveBackground, onKeepBackground, onEdit, onEnd }: PanelProps) {
   const { background, source } = state;
   const input = useRef<HTMLInputElement>(null);
   const [upload, setUpload] = useState<{ busy: boolean; problem?: string }>({ busy: false });
@@ -80,8 +86,14 @@ function BackgroundPanel({ state, onEdit, onEnd }: PanelProps) {
 
   return (
     <div className="space-y-3">
-      <Switch label="Remove background" checked={source.removeBackground} disabled={source.cutoutRevision === null} onChange={(on) => onEdit(edit(state, { source: { ...source, removeBackground: on } }))} />
-      {source.removeBackground && (
+      <Switch label="Background removed" checked={source.removeBackground || pending} onChange={(on) => {
+        if (source.cutoutRevision !== null) onEdit(edit(state, { source: { ...source, removeBackground: on } }));
+        else if (on) onRemoveBackground();
+        else onKeepBackground();
+      }} />
+      {pending && <p className="text-sm text-muted">Choose now. It appears when the background is gone.</p>}
+      {source.removeBackground && <p className="text-sm text-muted">Edges not right? Use Erase, or Bring back for missing parts.</p>}
+      {(source.removeBackground || pending) && (
         <>
           <div className="flex gap-3 overflow-x-auto lg:flex-wrap p-1 -m-1">
             <Swatch label="Transparent" active={background.kind === "transparent"} onClick={() => onEdit(edit(state, { background: { kind: "transparent" } }))} />
@@ -107,9 +119,9 @@ function BackgroundPanel({ state, onEdit, onEnd }: PanelProps) {
   );
 }
 
-function TouchUpPanel({ state, brush, onBrush }: PanelProps) {
+function TouchUpPanel({ state, pending, brush, onBrush }: PanelProps) {
   if (!state.source.removeBackground) {
-    return <p className="text-muted">Erasing works on a photo with its background removed.</p>;
+    return <p className="text-muted">{pending ? "You can paint as soon as the background is gone." : "Turn on Background removed first, under Background."}</p>;
   }
   return (
     <div className="space-y-3">
@@ -153,14 +165,17 @@ function CropPanel({ state, photo, cropShape, onCropShape, onEdit }: PanelProps)
   );
 }
 
-function LightPanel({ state, onEdit, onEnd }: PanelProps) {
+function LightPanel({ state, pending, onEdit, onEnd }: PanelProps) {
   const { adjust, shadow } = state;
+  const canShadow = state.source.removeBackground || pending;
   return (
     <div className="space-y-2">
       <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
       <Slider label="Contrast" min={-1} max={1} value={adjust.contrast} onChange={(contrast) => onEdit(edit(state, { adjust: { ...adjust, contrast } }), "contrast")} onEnd={onEnd} />
-      <Switch label="Shadow" checked={shadow !== null} disabled={!state.source.removeBackground} onChange={(on) => onEdit(edit(state, { shadow: on ? DEFAULT_SHADOW : null }))} />
-      {shadow && state.source.removeBackground && (
+      <Switch label="Shadow" checked={shadow !== null && canShadow} disabled={!canShadow} onChange={(on) => onEdit(edit(state, { shadow: on ? DEFAULT_SHADOW : null }))} />
+      {!canShadow && <p className="text-sm text-muted">A shadow needs the background removed.</p>}
+      {shadow && pending && <p className="text-sm text-muted">It appears when the background is gone.</p>}
+      {shadow && canShadow && (
         <>
           <Slider label="Shadow strength" min={0} max={1} value={shadow.opacity} onChange={(opacity) => onEdit(edit(state, { shadow: { ...shadow, opacity } }), "shadow-opacity")} onEnd={onEnd} />
           <Slider label="Shadow softness" min={0} max={0.1} value={shadow.blur} format={(v) => String(Math.round(v * 1000))} onChange={(blur) => onEdit(edit(state, { shadow: { ...shadow, blur } }), "shadow-blur")} onEnd={onEnd} />
@@ -219,30 +234,15 @@ function TextPanel({ state, selectedText, onSelectText, onEdit, onEnd }: PanelPr
   );
 }
 
-const SIZES: [string, string, EditState["output"]][] = [
-  ["Original", "Same shape as the photo", null],
-  ["eBay", "1600 × 1600", { width: 1600, height: 1600 }],
-  ["Facebook", "1200 × 1200", { width: 1200, height: 1200 }],
-  ["Amazon", "2000 × 2000", { width: 2000, height: 2000 }],
-  ["Instagram post", "1080 × 1350", { width: 1080, height: 1350 }],
-  ["Story", "1080 × 1920", { width: 1080, height: 1920 }],
-];
-
 function SizePanel({ state, onEdit, onEnd }: PanelProps) {
   const cutout = state.source.removeBackground;
-  const choose = (output: EditState["output"]) =>
-    onEdit(edit(state, {
-      output,
-      // A new shape needs a new position: the product centered with a little space, or the whole photo
-      subject: cutout && output ? { mode: "fit", padding: 0.05 } : { mode: "manual", x: 0.5, y: 0.5, scale: 1 },
-    }));
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
-        {SIZES.map(([label, detail, output]) => (
-          <Chip key={label} className="text-left py-2" active={JSON.stringify(output) === JSON.stringify(state.output)} onClick={() => choose(output)}>
-            <span className="block">{label}</span>
-            <span className="block text-xs text-muted font-normal">{detail}</span>
+        {SIZES.map((size) => (
+          <Chip key={size.name} className="text-left py-2" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, withSize(state, size.output)))}>
+            <span className="block">{size.name}</span>
+            <span className="block text-xs text-muted font-normal">{size.detail}</span>
           </Chip>
         ))}
       </div>
