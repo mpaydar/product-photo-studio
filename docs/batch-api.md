@@ -1,0 +1,97 @@
+# Batch API (draft 2)
+
+Status: agreed for mocking. Nothing here is implemented yet.
+
+Errors are `{"error": {"code", "message"}}`; 429 and 503 also send `Retry-After`. IDs are
+unguessable strings. Times are ISO 8601 UTC. There are no accounts yet.
+
+## Shapes
+
+```
+Batch = {
+  "id", "status": "active|paused|done|cancelled", "created_at",
+  "expires_at",                    // see Limits and expiry
+  "revision": 42,                  // rises on every change; stored, so it survives a restart
+  "counts": {"waiting", "working", "done", "failed", "cancelled", "total"},
+  "seconds_per_photo": null | 47.5,  // recent average; null until 5 photos are done
+  "marketplaces": ["ebay"],        // ebay | facebook | amazon | square; editable at any time
+  "look": {"background", "padding", "shadow"} | null   // null = marketplace defaults
+}
+
+Photo = {
+  "id", "client_key", "name", "relative_path", "position",
+  "taken_at": null | "...",        // photo metadata only, never upload time
+  "width", "height",               // stored size, after any scaling down
+  "state": "waiting|working|done|failed|cancelled",
+  "error": null | {"code", "message", "retryable"},
+  "review": "unreviewed",          // editable from slice C
+  "thumb_url", "cutout_thumb_url": null | "...",
+  "original_url", "cutout_url": null | "...",
+  "version_revisions": {"nobg": 1}
+}
+
+Export = {
+  "id", "status": "waiting|working|done|failed", "done": 120, "total": 392,
+  "download_url": null | "...", "expires_at": null | "...",
+  "skipped_counts": {"failed": 2, "not_processed": 0, "left_out": 2},
+  "skipped": [{"photo_id", "reason"}],
+  "warnings": [{"code", "message", ...}]   // such as too_many_photos or file_too_large; nothing is dropped
+}
+```
+
+A batch is `done` when no photo is waiting or working. Adding or retrying a photo makes it
+active again, unless it is cancelled. Thumbnails are WebP, 320 px on the longest side, with
+orientation applied and transparency kept for cutouts. Image URLs change when content changes.
+
+Photo error codes: `processing_failed` and `processing_timeout` can be retried;
+`source_unreadable` cannot.
+
+## Slice A
+
+| Request | Response |
+|---|---|
+| `POST /api/batches` `{"model"?, "marketplaces"?, "look"?}` | 201 Batch |
+| `GET /api/batches` | `{"batches": [Batch]}`. Local use only; 404 when disabled |
+| `GET /api/batches/{id}` | Batch, `"photos"`, `"removed_ids": []`, `"full": true` |
+| `GET /api/batches/{id}?since=REV` | Batch, only photos changed after REV, ids removed after REV, `"full": false` |
+| `PATCH /api/batches/{id}` `{"marketplaces"?, "look"?}` | Batch |
+| `DELETE /api/batches/{id}` | 204, deletes all files |
+| `POST /api/batches/{id}/photos` multipart `file`, `client_key`, `relative_path`? | 201 Photo, or 200 with the existing Photo |
+| `DELETE /api/batches/{id}/photos/{pid}` | 204 |
+| `POST /api/batches/{id}/photos/{pid}/retry` | Photo, or 409 `not_retryable` |
+| `POST /api/batches/{id}/retry-failed` | Batch. Retries only what can be retried |
+| `POST /api/batches/{id}/pause`, `/resume` | Batch. Pausing lets the current photo finish |
+| `POST /api/batches/{id}/cancel` | Batch. Waiting photos become cancelled; finished ones stay downloadable |
+| `POST /api/batches/{id}/exports` `{"marketplaces", "format": "jpg\|png\|webp"}` | 202 Export |
+| `GET /api/batches/{id}/exports/{eid}` | Export |
+| `GET /api/batches/{id}/exports/{eid}/download` | ZIP, or 409 `not_ready` |
+
+- **Changes only.** If `since` is too old or higher than the current revision, the full state
+  comes back with `"full": true`. Replace local state instead of merging.
+- **Repeated uploads.** `client_key` is the SHA-256 of the file, or path + name + size +
+  modified time where hashing is unavailable. For a known key, the same size returns the
+  existing photo and a different size returns 409 `key_conflict`.
+- **Upload errors.** 400 `invalid_image`, 413 `file_too_large` or `image_too_large`,
+  415 `unsupported_type`, 409 `batch_full`, 409 `batch_cancelled`, 507 `storage_full`.
+  The type is read from the content, never from the file name.
+- **Exports** are a snapshot of the batch at that moment. Slice A accepts one marketplace.
+- **File names** in the ZIP are flat: `SKU_01.jpg`, or `20261221-001_01.jpg` (date and item
+  number) without a SKU. The first photo is the main one. With several marketplaces, each has
+  its own folder. Before items exist (slice A), names come from the uploaded files, with
+  duplicates numbered.
+
+## Limits and expiry (proposed, configurable)
+
+- 25 MiB and 50 megapixels per photo. Photos above 25 megapixels are scaled down on arrival.
+- 300 photos and 5 GB per batch, counting originals, cutouts, thumbnails and ZIPs.
+- JPEG, PNG and WebP. HEIC is not accepted until its licensing is clear.
+- Finished and cancelled batches are kept for 7 days after the last activity, unfinished ones
+  for 30 days. ZIPs expire after 24 hours and can be rebuilt.
+
+## Later slices
+
+- **B:** `PUT /api/batches/{id}/items` with `{"grouping_revision", "items": [{"id"?, "sku", "photo_ids"}]}`.
+  Grouping has its own revision, so uploads never cause a conflict. Photos missing from the list
+  go to an ungrouped tail. Uploads accept `replaces=<photo id>` to take over a photo's place.
+- **C:** `PATCH /api/batches/{id}/photos` with `{"photo_ids", "review"}` for bulk review, and
+  several marketplaces per export.

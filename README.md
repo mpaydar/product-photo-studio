@@ -64,4 +64,13 @@ STUDIO_FAKE_MODELS=1 uvicorn backend.app:app --port 8000 --reload
 | `STUDIO_FAKE_MODELS` | Set to `1` to replace the AI models with fakes |
 | `STUDIO_UPLOAD_DIR` | Where images are stored (default `backend/uploads`) |
 
-Run the tests from `backend/` with `pytest`. They need no AI libraries or downloads. `pytest -m model` runs the real default model, which downloads about 220 MB and needs about 8 GB of free memory.
+Install the locked development dependencies and run the checks with Python 3.12:
+
+```bash
+cd backend
+pip install --require-hashes -r requirements-dev.txt
+ruff check .
+pytest
+```
+
+The tests need no AI libraries or downloads. `pytest -m model` runs the real default model, which downloads about 220 MB and needs about 8 GB of free memory.
