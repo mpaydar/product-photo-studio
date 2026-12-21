@@ -24,6 +24,13 @@ class Select(BaseModel):
     keep_points: Annotated[list[Annotated[list[Fraction], Len(2, 2)]], Len(0, 32)] = []
 
 
+class Check(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: Annotated[int, Ge(1)]
+    # The seller's keep taps on the item; left out when they confirmed the cutout as their item
+    points: Optional[Annotated[list[Annotated[list[Fraction], Len(2, 2)]], Len(1, 32)]] = None
+
+
 class Apply(BaseModel):
     model_config = ConfigDict(extra="forbid")
     selection_id: Annotated[str, Len(1, 64)]
@@ -49,6 +56,11 @@ async def select(image_id: str, req: Select, owner: Owner, taps: Store):
                                    keep_points=req.keep_points)
 
 
+@router.post("/images/{image_id}/select/check")
+async def check(image_id: str, req: Check, owner: Owner, taps: Store):
+    return await worker.images.run(taps.check, owner, image_id, req.revision, req.points)
+
+
 @router.post("/images/{image_id}/select/apply")
 async def apply(image_id: str, req: Apply, owner: Owner, taps: Store):
     revision = await worker.images.run(taps.apply, owner, image_id, req.selection_id, req.area, req.brush,
@@ -70,6 +82,11 @@ async def preparation_in_batch(batch_id: str, photo_id: str, owner: Owner, taps:
 async def select_in_batch(batch_id: str, photo_id: str, req: Select, owner: Owner, taps: Store):
     return await worker.images.run(taps.select, owner, photo_id, req.revision, req.points, req.action, batch_id,
                                    req.keep_points)
+
+
+@router.post("/batches/{batch_id}/photos/{photo_id}/select/check")
+async def check_in_batch(batch_id: str, photo_id: str, req: Check, owner: Owner, taps: Store):
+    return await worker.images.run(taps.check, owner, photo_id, req.revision, req.points, batch_id)
 
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select/apply")

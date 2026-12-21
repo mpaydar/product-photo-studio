@@ -21,6 +21,9 @@ SHOWN = {"bowl": "bowl", "spoon": "spoon", "fork": "fork", "knife": "knife", "cu
          "banana": "banana", "apple": "apple", "sandwich": "sandwich", "toothbrush": "toothbrush", "clock": "clock",
          "vase": "vase", "teddy bear": "toy"}
 SURFACES = {"bed", "couch", "chair", "bench", "dining table", "toilet"}  # what things stand on, never clutter
+SURFACE_SURE = 0.3  # surfaces are never shown, only left out of the pieces, so a lower bar is safe
+PATCH = 0.25  # a tap-model area under this share of its detector box is only a patch of the thing
+ITEM_BOX = 0.7  # a piece this much inside the item's own detector box is a part of the item
 HAND = "person"
 ITEM_SHARE = 0.5  # a box this much on the item is the item, whatever the detector calls it
 TOUCHING = 0.01  # of the photo's diagonal
@@ -54,17 +57,6 @@ def _kind(mask: np.ndarray, item: np.ndarray) -> Optional[str]:
     return None  # far from the item: not mentioned
 
 
-def item_point(cutout: np.ndarray) -> tuple[int, int]:
-    """Where the item probably is: of the points well inside the cutout (at least half as deep as the
-    deepest), the one nearest the photo's centre. Sellers frame the item; the deepest point alone favours
-    big furniture around it."""
-    distance = cv2.distanceTransform(np.pad(cutout.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
-    ys, xs = np.nonzero(distance >= 0.5 * distance.max())
-    h, w = cutout.shape
-    i = int(np.argmin((xs - w / 2) ** 2 + (ys - h / 2) ** 2))
-    return int(xs[i]), int(ys[i])
-
-
 def _point_inside(mask: np.ndarray) -> tuple[int, int]:
     """The point deepest inside, so a tap there lands on the thing."""
     distance = cv2.distanceTransform(np.pad(mask.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
@@ -72,18 +64,28 @@ def _point_inside(mask: np.ndarray) -> tuple[int, int]:
     return int(x), int(y)
 
 
-def _thing_mask(box: tuple, item: np.ndarray, decode: Decode) -> np.ndarray:
+def _thing_mask(box: tuple, item: np.ndarray, decode: Decode, surface: bool = False,
+                cutout: Optional[np.ndarray] = None) -> np.ndarray:
     """The tap model's area for a detector box: the largest area at the box's centre that stays near the box and
-    isn't mostly the item. The box itself if none is."""
+    isn't mostly the item. Else, or when that area is a small patch of the box (the inside of a bowl), what the
+    cutout kept in the box."""
     x, y, bw, bh = box
     h, w = item.shape
     centre = (min(w - 1, max(0, int(x + bw / 2))), min(h - 1, max(0, int(y + bh / 2))))
     near_box = _box_mask((x - 0.2 * bw, y - 0.2 * bh, 1.4 * bw, 1.4 * bh), item.shape)
     for area in reversed(decode(centre)):  # it may lie inside the item's area: a bowl in front of a stand
         size = area.sum()
-        if size and (area & near_box).sum() >= 0.9 * size and size < 0.5 * item.sum():
-            return area
-    return _box_mask(box, item.shape)  # the box itself: it may lie in the item's area, as a bowl before a stand
+        if size and (area & near_box).sum() >= 0.9 * size:
+            if surface and (area & item).sum() < 0.5 * size:  # a table may be far bigger than the item
+                return area & ~item
+            if not surface and size < 0.5 * item.sum():
+                if size >= PATCH * bw * bh:
+                    return area
+                break
+    if surface:  # its box holds the item and what lies on the table: no stand-in
+        return np.zeros_like(item)
+    in_box = _box_mask(box, item.shape)  # it may lie in the item's area, as a bowl before a stand
+    return in_box & cutout if cutout is not None and (in_box & cutout).any() else in_box
 
 
 def item_area(areas: list[np.ndarray], cutout: np.ndarray) -> Optional[np.ndarray]:
@@ -123,14 +125,23 @@ def find(item: np.ndarray, cutout: np.ndarray, detections: np.ndarray, names: li
     if not item.any():
         return found
     item_box = _bounds(item)
+    surfaces = np.zeros_like(item)
+    item_boxes = np.zeros_like(item)  # the detector's boxes around the item itself, whatever it calls it
+    surface_boxes: list[tuple] = []
     for x, y, bw, bh, score, cls in detections:
         name = names[int(cls)] if int(cls) < len(names) else ""
-        if score < SURE or name in SURFACES or (name not in SHOWN and name != HAND):
-            continue
         box = (float(x), float(y), float(bw), float(bh))
+        if score >= SURFACE_SURE and _iou(box, item_box) >= ITEM_SHARE:  # widened: an edge may stick out
+            item_boxes |= _box_mask((x - 0.05 * bw, y - 0.05 * bh, 1.1 * bw, 1.1 * bh), item.shape)
+        if score >= SURFACE_SURE and name in SURFACES:
+            surface_boxes.append(box)  # a table or chair the cutout kept: never clutter, never named
+            surfaces |= _thing_mask(box, item, decode, surface=True) & ~item
+            continue
+        if score < SURE or (name not in SHOWN and name != HAND):
+            continue
         if name != HAND and _iou(box, item_box) >= ITEM_SHARE:
             continue  # the item itself, misnamed (an iMac as "tv", an earbud case as "mouse")
-        mask = _box_mask(box, item.shape) & ~item if name == HAND else _thing_mask(box, item, decode)
+        mask = _box_mask(box, item.shape) & ~item if name == HAND else _thing_mask(box, item, decode, cutout=cutout)
         if mask.any():
             found.append({"name": "hand" if name == HAND else SHOWN[name], "mask": mask})
     # A named thing inside the item's area, such as a bowl in front of a stand, is not the item
@@ -144,7 +155,7 @@ def find(item: np.ndarray, cutout: np.ndarray, detections: np.ndarray, names: li
     found = named
     # What the background removal kept besides the item and the named things: often a cable or a tissue
     smallest = PIECE * item.size
-    taken = item.copy()
+    taken = item | surfaces
     for thing in found:
         taken |= thing["mask"]
     rest = cutout & ~cv2.dilate(taken.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
@@ -154,12 +165,16 @@ def find(item: np.ndarray, cutout: np.ndarray, detections: np.ndarray, names: li
             continue
         # Grown back by the pixel taken off at the item's edge, so contact with the item counts
         piece = cv2.dilate((labels == i).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & cutout
+        if (piece & item_boxes).sum() >= ITEM_BOX * piece.sum():
+            continue
+        if any(_iou(_bounds(piece), b) >= ITEM_SHARE for b in surface_boxes):
+            continue  # wicker or legs the tap model can't take whole: the piece has the surface's shape
         if _part_of_item(piece, item, cutout, decode):
             continue
         kind = _kind(piece, item)
         if kind:
             found.append({"kind": kind, "name": None, "mask": piece})
-    found.sort(key=lambda t: (KIND_ORDER[t["kind"]], -int(t["mask"].sum())))
+    found.sort(key=lambda t: (KIND_ORDER[t["kind"]], t["name"] is None, -int(t["mask"].sum())))
     for thing in found:
         thing["point"] = _point_inside(thing["mask"])
     return found[:MAX_SHOWN]

@@ -87,14 +87,18 @@ stepping to Less would lose them. The app keeps them with the undo step.
 This needs tests that undo brings back the old cutout together with its strokes, and that Less and More
 keep them.
 
-## Checks after each photo (smart camera, stage 1)
+## Checks around the item (smart camera, stage 1)
 
-**Off by default (`STUDIO_CHECKS=1` turns it on).** On 8 public photos it named the hand right, named
-nothing wrongly, and found 4 of 8 things to move, with 1 false alarm. One automatic point finds only part of
-an item made of parts (an iMac's screen without its stand), and the rest is then taken for clutter.
+**On by default (`STUDIO_CHECKS=0` turns it off).** The check runs on the item the seller chose, after their
+first keep or start-over tap, or when they confirm the cutout ("Yes, that's my item"); it matches the live
+camera, which also starts with "Tap your item". Guessing the item without a tap found only part of items
+made of parts (an iMac's screen without its stand) and was dropped.
 
-`GET .../select` fills `checks` once the photo is prepared and has a cutout; it is `null` until then, and
-`[]` when there is nothing to say (the app then says nothing). UX's smart camera spec, stage 1.
+`POST .../select/check` with `{"revision": n, "points": [[x, y], ...]}` (the keep taps, fractions of the
+unturned photo) or `{"revision": n}` (the cutout is the item) answers `{"checks": [...]}` in 1-3 s; `GET
+.../select` then returns the same `checks`. It is `null` before any check and `[]` when there is nothing to
+say (the app then says nothing). An unprepared photo is prepared first, as for taps (503 `still_preparing`
+after 40 s). UX's smart camera spec, stage 1.
 
 ```jsonc
 "checks": [{                       // at most two, most important first
@@ -106,16 +110,26 @@ an item made of parts (an iMac's screen without its stand), and the rest is then
 }]
 ```
 
-- **Order:** in front, then touching, then near; larger first within each.
+- **Order:** in front, then touching, then near; named before unnamed, then larger first.
 - **Names** come from EfficientDet-Lite2 (int8) at a score of 0.4 or more, from an allow-list of 23 COCO
   classes, each with the word shown (cup, bowl, spoon, phone, papers, ...). What things stand on (table,
-  bed, couch, chair, bench, toilet) is never mentioned.
+  bed, couch, chair, bench, toilet) is never mentioned: at a score of 0.3 or more, a piece shaped like
+  its box (IoU 0.5) is left out, as the tap model finds only bits of wicker or legs.
 - **The item is never named:** a detection lying mostly on the item is the item misnamed ("tv" for an
   iMac, "mouse" for an earbud case) and is dropped. No person is ever named: a person's box at the item
   is "hand"; elsewhere it isn't mentioned.
+- **The item's own parts:** a piece lying mostly (70%) inside the detector's box around the item, widened
+  by 10%, is an edge the item's area missed, not clutter.
 - **Unnamed things** are pieces the background removal kept that aren't the item: cables, tissues and
   whatever the detector has no class for.
-- **The item** is the tap model's largest area at the deepest point of the cutout.
+- **A named thing's area** is the tap model's area at its box centre; where that is only a patch of the
+  box (under 25%, as inside a bowl), what the cutout kept in the box.
+- **Measured** (real cutouts, the tap model and the detector on this computer, Accuracy's item taps):
+  on 8 public photos, 1 right name ("hand"), 0 wrong names, 0 false alarms; found the console's cable, a
+  loose earbud, a plugged cable and the hand. On two private iMac photos, bowl and spoon named on both.
+  Missed: an earbud the tap's area took into the item, a loose USB plug, and things farther away than
+  "near" (a phone behind, a second handheld 6% of the width away). Only two are ever shown, so the iMac
+  photos' tissue, bag and keyboard wait for the next check.
 - **Cost:** one detector run (0.2-0.3 s) and one tap-model call per thing, after the preparation.
 - **The detector** needs Google's `ai-edge-litert` (Apache-2.0), STUDIO_DETECTOR_FILE pointing to
   `efficientdet_lite2_int8.tflite` (checked by sha256). Without them nothing is named, and unnamed

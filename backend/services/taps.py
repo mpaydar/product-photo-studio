@@ -43,8 +43,8 @@ COVER_CONTACT = 0.01  # the covered note: share of the item's outline the area t
 COVER_INSIDE = 0.05  # ...and share of the area inside the item's outer shape
 NEAR_DUPLICATE = 0.95
 EDGES = os.environ.get("STUDIO_TAP_EDGES", "1") != "0"
-# The check after each photo (smart camera, stage 1). Off until it finds whole items reliably
-CHECKS = os.environ.get("STUDIO_CHECKS", "0") == "1"  # the accuracy work's combine step; 0 for plain edges
+# The check around the item the seller chose (smart camera, stage 1): STUDIO_CHECKS=0 turns it off
+CHECKS = os.environ.get("STUDIO_CHECKS", "1") != "0"
 SPECK = 0.001  # holes smaller than this share of the photo are the model's noise
 HALO_LOW, HALO_HIGH = 64, 191  # the edge ramp: below 64 becomes clear, above 191 solid
 NEAR_TAP = 0.01  # pieces within this share of the photo's diagonal of a tap count as tapped
@@ -59,8 +59,7 @@ class Preparation:
     done: threading.Event = field(default_factory=threading.Event)
     photo_id: str = ""
     folder: str = ""  # the photo's batch folder, for its cutout
-    checks: Optional[list[dict]] = None  # what to move out of the photo; None until a cutout exists
-    checking: bool = False
+    checks: Optional[list[dict]] = None  # what to move out of the photo; None until checked
 
 
 @dataclass
@@ -196,9 +195,6 @@ class Taps:
         self._original(owner, photo_id, batch_id)  # the owner check
         prep = self._prepared.get(photo_id)
         if prep:
-            if CHECKS and prep.status == "ready" and prep.checks is None and not prep.checking and self._cutout_of(prep):
-                prep.checking = True  # the cutout came after preparing
-                self._preparing.submit(self._check, prep)
             return self._status(prep)
         waiting = self._ahead is not None and self._ahead[1] == photo_id
         return {"status": "waiting" if waiting else "not_prepared", "error": None, "checks": None}
@@ -248,62 +244,54 @@ class Taps:
         finally:
             model_process.models.taps_waiting -= 1
             prep.done.set()
-        if CHECKS and prep.status == "ready" and self._cutout_of(prep):
-            prep.checking = True
-            self._check(prep)
 
-    # --- the check after each photo (smart camera, stage 1)
+    # --- the check around the item (smart camera, stage 1)
 
-    def _cutout_of(self, prep: Preparation) -> Optional[Path]:
-        row = self.lib._one("SELECT file FROM revisions WHERE photo_id = ? AND name = 'nobg' ORDER BY number DESC"
-                            " LIMIT 1", prep.photo_id)
-        return self.lib._path(prep.folder, row["file"]) if row else None
+    def check(self, owner: str, photo_id: str, revision: int, points: Optional[list[list[float]]],
+              batch_id: Optional[str] = None) -> dict:
+        """Up to two things to move out of the photo, around the item the seller chose: their keep taps
+        (points), or the cutout as it is when they confirmed it (no points)."""
+        original = self._original(owner, photo_id, batch_id)
+        cutout = self._cutout_file(owner, photo_id, revision, batch_id)
+        prep = self._ready(owner, photo_id, batch_id)
+        prep.checks = self._check(prep, original, cutout, points) if CHECKS else []
+        return {"checks": prep.checks}
 
-    def _check(self, prep: Preparation) -> None:
-        """Up to two things to move out of the photo, from this preparation and the photo's cutout."""
+    def _check(self, prep: Preparation, original: Path, cutout_path: Path,
+               points: Optional[list[list[float]]]) -> list[dict]:
         from backend.services import checks, detector
 
-        try:
-            cutout_path = self._cutout_of(prep)
-            if cutout_path is None:
-                return
-            w, h = prep.size
-            cut = load_image(cutout_path).getchannel("A").resize((w, h), Image.Resampling.BILINEAR)
-            cutout = np.asarray(cut) > 127
-            if not cutout.any():
-                prep.checks = []
-                return
-            body = cutout.astype(np.uint8)
-            count, labels, stats, _ = cv2.connectedComponentsWithStats(body, connectivity=8)
-            largest = labels == 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
-            centre = checks.item_point(cutout)
+        w, h = prep.size
+        cutout = np.asarray(load_image(cutout_path).getchannel("A").resize((w, h), Image.Resampling.BILINEAR)) > 127
+        if not cutout.any():
+            return []
 
-            def areas_at(point: tuple[int, int]) -> list[np.ndarray]:
-                at = np.array([[point[0] / w * SIDE, point[1] / h * SIDE]], np.float32)
-                logits, _ = self._decode(prep, at, np.ones(1, np.int32), wait=True)
-                return sorted((tidy(_resize(m, (w, h)), [point]) for m in logits), key=lambda m: int(m.sum()))
+        def areas_at(point: tuple[int, int]) -> list[np.ndarray]:
+            at = np.array([[point[0] / w * SIDE, point[1] / h * SIDE]], np.float32)
+            logits, _ = self._decode(prep, at, np.ones(1, np.int32), wait=True)
+            return sorted((tidy(_resize(m, (w, h)), [point]) for m in logits), key=lambda m: int(m.sum()))
 
-            item = checks.item_area(areas_at(centre), cutout)
-            if item is None:
-                item = largest
-            detections = np.zeros((0, 6), np.float32)
-            if not fake_models.enabled() and detector.available():
-                photo = np.asarray(load_image(cutout_path.parent / self.lib._file_name(
-                    self.lib._one("SELECT * FROM photos WHERE id = ?", prep.photo_id), "original"))
-                    .convert("RGB").resize((w, h), Image.Resampling.BILINEAR))
-                detections = model_process.models.run("detect", {}, photo)
-            names = detector.labels() if detector.available() else []
-            found = checks.find(item, cutout, detections, names, areas_at)
-            prep.checks = [{"kind": thing["kind"], "name": thing["name"], "box": _fraction_box(thing["mask"]),
-                            "point": [round(thing["point"][0] / w, 4), round(thing["point"][1] / h, 4)],
-                            "mask": _png(thing["mask"])} for thing in found]
-        except ApiError as exc:  # busy or short of memory: try again when asked next
-            logger.info("Checking %s waits: %s", prep.photo_id, exc.code)
-        except Exception:
-            logger.exception("Checking %s for clutter failed", prep.photo_id)
-            prep.checks = []
-        finally:
-            prep.checking = False
+        if points:  # what the seller's keep taps chose, as select() suggests it
+            at = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in points]
+            logits, scores = self._decode(prep, np.array([[x * SIDE, y * SIDE] for x, y in points], np.float32),
+                                          np.ones(len(points), np.int32), wait=True)
+            masks = [tidy(_resize(m, (w, h)), at) for m in logits]
+            picked = choose(masks, [float(s) for s in scores], cutout, "keep")
+            if not picked["order"]:
+                return []
+            item = masks[picked["order"][picked["suggested"]]]
+        else:  # the cutout is the item: its largest piece
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(cutout.astype(np.uint8), connectivity=8)
+            item = labels == 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+        detections = np.zeros((0, 6), np.float32)
+        if not fake_models.enabled() and detector.available():
+            photo = load_image(original).convert("RGB").resize((w, h), Image.Resampling.BILINEAR)
+            detections = model_process.models.run("detect", {}, np.asarray(photo))
+        names = detector.labels() if detector.available() else []
+        found = checks.find(item, cutout, detections, names, areas_at)
+        return [{"kind": thing["kind"], "name": thing["name"], "box": _fraction_box(thing["mask"]),
+                 "point": [round(thing["point"][0] / w, 4), round(thing["point"][1] / h, 4)],
+                 "mask": _png(thing["mask"])} for thing in found]
 
     # --- tapping
 

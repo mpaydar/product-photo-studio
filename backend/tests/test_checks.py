@@ -61,30 +61,53 @@ def test_a_person_at_the_item_is_only_ever_a_hand():
     assert run([[170, 0, 30, 30, 0.9, PERSON]]) == []  # someone in the background: never mentioned
 
 
-def test_the_check_comes_with_the_preparation(client, upload, library, monkeypatch):
-    monkeypatch.setattr(taps_module, "CHECKS", True)
-    image = upload(png(product_photo()))
-    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
-    url = f"/api/images/{image}/select"
-    client.post(f"{url}/prepare")
-    taps_module.get_taps()._prepared[image].done.wait(5)
-    assert client.get(url).json()["checks"] is None, "no cutout yet"
-    monkeypatch.delenv("STUDIO_FAKE_MODELS")
-    client.post(f"/api/images/{image}/cutout")
-    assert batch_work.process_next_photo(library)
-    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
-    client.get(url)  # the cutout is there now: the check starts
-    taps_module.get_taps()._preparing.submit(lambda: None).result(5)
-    checks = client.get(url).json()["checks"]
-    assert isinstance(checks, list) and len(checks) <= 2  # the stand-in model's discs only show the flow
-    assert all(set(c) == {"kind", "name", "box", "point", "mask"} for c in checks)
+def test_a_table_the_cutout_kept_is_never_clutter():
+    table = box(40, 80, 160, 100)  # the cutout kept the table under the item
+    assert run([[40, 80, 120, 20, 0.6, TABLE]], cutout=ITEM | table) == []
+    assert [t["name"] for t in run([], cutout=ITEM | table)] == [None], "without the detector it is a piece"
 
 
-def test_off_unless_switched_on(client, upload, library, monkeypatch):
+def test_a_piece_shaped_like_an_unsure_table_is_the_table():
+    legs = box(40, 80, 160, 100) & ~box(45, 80, 155, 95)  # thin: the tap model only finds bits of it
+    found_bits = lambda point: [box(point[0], point[1], point[0] + 1, point[1] + 1)]  # noqa: E731
+    table = np.array([[40, 80, 120, 20, 0.33, TABLE]], np.float32)
+    assert find(ITEM, ITEM | legs, table, NAMES, found_bits) == []
+    cable = box(100, 80, 140, 83)  # touches the item and lies on the table, much smaller than it
+    assert [t["kind"] for t in find(ITEM, ITEM | cable, table, NAMES, found_bits)] == ["touching"]
+
+
+def test_a_piece_inside_the_items_own_box_is_part_of_it():
+    edge = box(60, 80, 140, 84)  # the item's bottom edge, which its area missed
+    assert run([[60, 20, 80, 64, 0.8, MOUSE]], cutout=ITEM | edge) == []
+    assert [t["kind"] for t in run([], cutout=ITEM | edge)] == ["touching"], "without the box it is a piece"
+
+
+def _ready_photo(client, upload, library, monkeypatch):
     image = upload(png(product_photo()))
     client.post(f"/api/images/{image}/cutout")
     assert batch_work.process_next_photo(library)
     monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
     client.post(f"/api/images/{image}/select/prepare")
     taps_module.get_taps()._prepared[image].done.wait(5)
-    assert client.get(f"/api/images/{image}/select").json()["checks"] is None
+    return image, client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+
+
+def test_the_check_runs_on_the_item_the_seller_chose(client, upload, library, monkeypatch):
+    image, revision = _ready_photo(client, upload, library, monkeypatch)
+    url = f"/api/images/{image}/select"
+    assert client.get(url).json()["checks"] is None, "nothing is checked before the seller chooses"
+    for body in ({"revision": revision, "points": [[0.5, 0.5]]}, {"revision": revision}):  # a keep tap, or "that's my item"
+        response = client.post(f"{url}/check", json=body)
+        assert response.status_code == 200, response.text
+        checks = response.json()["checks"]
+        assert isinstance(checks, list) and len(checks) <= 2  # the stand-in model's discs only show the flow
+        assert all(set(c) == {"kind", "name", "box", "point", "mask"} for c in checks)
+        assert client.get(url).json()["checks"] == checks
+    assert client.post(f"{url}/check", json={"revision": revision, "points": []}).status_code == 422
+    assert client.post(f"{url}/check", json={"revision": revision + 9}).status_code == 404
+
+
+def test_off_when_switched_off(client, upload, library, monkeypatch):
+    image, revision = _ready_photo(client, upload, library, monkeypatch)
+    monkeypatch.setattr(taps_module, "CHECKS", False)
+    assert client.post(f"/api/images/{image}/select/check", json={"revision": revision}).json() == {"checks": []}
