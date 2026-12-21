@@ -1,3 +1,4 @@
+import { ApiError, postJson, request } from "./http";
 import type { ImageEntry } from "./types";
 
 const BASE = "";
@@ -5,50 +6,47 @@ const BASE = "";
 export async function uploadFiles(files: FileList | File[]): Promise<ImageEntry[]> {
   const form = new FormData();
   for (const f of files) form.append("files", f);
-  const res = await fetch(`${BASE}/api/upload`, { method: "POST", body: form });
+  const res = await request(`${BASE}/api/upload`, { method: "POST", body: form });
   const data = await res.json();
   return data.images;
 }
 
 export async function listImages(): Promise<ImageEntry[]> {
-  const res = await fetch(`${BASE}/api/images`);
+  const res = await request(`${BASE}/api/images`);
   const data = await res.json();
   return data.images;
 }
 
-export function getImageUrl(imageId: string, version?: string): string {
-  const params = version ? `?version=${version}` : "";
-  return `${BASE}/api/images/${imageId}${params}`;
+/** URL for an image, or one of its edited versions. The revision makes the browser reload a version that was saved again. */
+export function getImageUrl(img: Pick<ImageEntry, "image_id" | "revision">, version?: string): string {
+  const url = `${BASE}/api/images/${img.image_id}`;
+  if (!version) return url;
+  const params = new URLSearchParams({ version });
+  if (img.revision) params.set("_t", String(img.revision));
+  return `${url}?${params}`;
 }
 
 export async function deleteImage(imageId: string): Promise<void> {
-  await fetch(`${BASE}/api/images/${imageId}`, { method: "DELETE" });
+  try {
+    await request(`${BASE}/api/images/${imageId}`, { method: "DELETE" });
+  } catch (err) {
+    // Already gone from the server, which is what was asked for
+    if (!(err instanceof ApiError && err.status === 404)) throw err;
+  }
 }
 
 export async function removeBg(imageId: string, model: string, bgcolor: number[] | null) {
-  const res = await fetch(`${BASE}/api/remove-bg`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: imageId, model, bgcolor }),
-  });
+  const res = await postJson(`${BASE}/api/remove-bg`, { image_id: imageId, model, bgcolor });
   return res.json();
 }
 
 export async function removeBgBatch(imageIds: string[], model: string, bgcolor: number[] | null) {
-  const res = await fetch(`${BASE}/api/remove-bg/batch`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_ids: imageIds, model, bgcolor }),
-  });
+  const res = await postJson(`${BASE}/api/remove-bg/batch`, { image_ids: imageIds, model, bgcolor });
   return res.json();
 }
 
 export async function inpaint(imageId: string, maskBase64: string, version?: string, mode: string = "auto") {
-  const res = await fetch(`${BASE}/api/inpaint`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: imageId, mask: maskBase64, version, mode }),
-  });
+  const res = await postJson(`${BASE}/api/inpaint`, { image_id: imageId, mask: maskBase64, version, mode });
   return res.json();
 }
 
@@ -58,37 +56,25 @@ export async function cropImage(
   outputWidth?: number, outputHeight?: number,
   version?: string,
 ) {
-  const res = await fetch(`${BASE}/api/crop`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      image_id: imageId, version, x, y, width, height,
-      output_width: outputWidth, output_height: outputHeight,
-    }),
+  const res = await postJson(`${BASE}/api/crop`, {
+    image_id: imageId, version, x, y, width, height,
+    output_width: outputWidth, output_height: outputHeight,
   });
   return res.json();
 }
 
 export async function exportImage(imageId: string, format: string, quality: number, version?: string) {
-  const res = await fetch(`${BASE}/api/export`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_id: imageId, format, quality, version }),
-  });
+  const res = await postJson(`${BASE}/api/export`, { image_id: imageId, format, quality, version });
   return res.blob();
 }
 
 export async function exportBatch(imageIds: string[], format: string, quality: number, version?: string) {
-  const res = await fetch(`${BASE}/api/export/batch`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_ids: imageIds, format, quality, version }),
-  });
+  const res = await postJson(`${BASE}/api/export/batch`, { image_ids: imageIds, format, quality, version });
   return res.blob();
 }
 
 export async function fetchBgModels(): Promise<{ models: string[]; default: string }> {
-  const res = await fetch(`${BASE}/api/models/bg`);
+  const res = await request(`${BASE}/api/models/bg`);
   return res.json();
 }
 
@@ -99,16 +85,12 @@ export async function composeImages(
   bgcolor?: number[],
   targetImageId?: string,
 ) {
-  const res = await fetch(`${BASE}/api/compose`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      layers,
-      canvas_width: canvasWidth,
-      canvas_height: canvasHeight,
-      bgcolor: bgcolor ?? [255, 255, 255],
-      target_image_id: targetImageId,
-    }),
+  const res = await postJson(`${BASE}/api/compose`, {
+    layers,
+    canvas_width: canvasWidth,
+    canvas_height: canvasHeight,
+    bgcolor: bgcolor ?? [255, 255, 255],
+    target_image_id: targetImageId,
   });
   return res.json();
 }
@@ -122,18 +104,14 @@ export async function enhanceForMarketplace(
   shadow?: boolean,
   version?: string,
 ) {
-  const res = await fetch(`${BASE}/api/enhance`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      image_id: imageId,
-      platform,
-      output_size: outputSize,
-      padding_pct: paddingPct,
-      bgcolor,
-      shadow,
-      version,
-    }),
+  const res = await postJson(`${BASE}/api/enhance`, {
+    image_id: imageId,
+    platform,
+    output_size: outputSize,
+    padding_pct: paddingPct,
+    bgcolor,
+    shadow,
+    version,
   });
   return res.json();
 }

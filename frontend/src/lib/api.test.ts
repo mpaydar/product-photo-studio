@@ -1,0 +1,45 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { exportImage, getImageUrl, removeBg } from "./api";
+import { ApiError, errorMessage } from "./http";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const respond = (status: number, body: string) =>
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
+
+describe("getImageUrl", () => {
+  it("builds a valid URL for an unedited image", () => {
+    // Regression: Touch Up requested /api/images/a&_t=0
+    expect(getImageUrl({ image_id: "a" })).toBe("/api/images/a");
+  });
+
+  it("changes when a version is saved again", () => {
+    expect(getImageUrl({ image_id: "a", revision: 7 }, "nobg")).toBe("/api/images/a?version=nobg&_t=7");
+  });
+});
+
+describe("failed requests", () => {
+  it("throws with the server's message", async () => {
+    respond(500, JSON.stringify({ detail: "model crashed" }));
+    await expect(removeBg("a", "m", null)).rejects.toThrow("model crashed");
+  });
+
+  it("does not return an error body as an exported image", async () => {
+    respond(404, JSON.stringify({ detail: "Image not found" }));
+    await expect(exportImage("a", "png", 95)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("handles non-JSON errors and an unreachable server", async () => {
+    respond(500, "Internal Server Error");
+    await expect(removeBg("a", "m", null)).rejects.toThrow("error 500");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    await expect(removeBg("a", "m", null)).rejects.toThrow("Can't reach the server");
+  });
+});
+
+describe("errorMessage", () => {
+  it("reads the structured format and hides validation details", () => {
+    expect(errorMessage(413, { error: { code: "file_too_large", message: "Max 25 MB" } })).toBe("Max 25 MB");
+    expect(errorMessage(422, { detail: [{ loc: ["body"], msg: "int" }] })).toContain("error 422");
+  });
+});

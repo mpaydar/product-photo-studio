@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
 import { composeImages, uploadFiles, getImageUrl } from "../lib/api";
-import { createLayer, toApiLayer, type Layer } from "../lib/layers";
+import { createLayer, loadImageSize, resizeLayer, toApiLayer, type Layer } from "../lib/layers";
 
 type CanvasPreset = { label: string; w: number; h: number };
 
@@ -65,25 +65,37 @@ export function ComposePage() {
 
   const selectedLayer = layers.find((l) => l.id === selectedLayerId) ?? null;
 
+  function layerUrl(layer: Layer): string {
+    const img = images.find((i) => i.image_id === layer.imageId);
+    return getImageUrl(img ?? { image_id: layer.imageId }, layer.version);
+  }
+
   // Images with bg removed
   const bgRemovedImages = images.filter((img) => (img.versions ?? []).includes("nobg"));
 
   // ---- Add existing bg-removed image ----
-  function addExistingImage(imageId: string) {
+  async function addExistingImage(imageId: string) {
     const img = images.find((i) => i.image_id === imageId);
     if (!img) return;
-    setLayers((prev) => [
-      ...prev,
-      createLayer({
-        imageId,
-        filename: img.filename,
-        version: "nobg",
-        canvas: canvasSize,
-        fraction: 0.5,
-        index: prev.length,
-      }),
-    ]);
     setShowAddDropdown(false);
+    setError(null);
+    try {
+      const image = await loadImageSize(getImageUrl(img, "nobg"));
+      setLayers((prev) => [
+        ...prev,
+        createLayer({
+          imageId,
+          filename: img.filename,
+          version: "nobg",
+          canvas: canvasSize,
+          image,
+          fraction: 0.5,
+          index: prev.length,
+        }),
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't add that image.");
+    }
   }
 
   // ---- Upload new image from computer and add as layer ----
@@ -94,6 +106,7 @@ export function ComposePage() {
       const uploaded = await uploadFiles(Array.from(files));
       addImages(uploaded);
       // Add each uploaded image as a layer (using original — no bg removal needed for overlays like screenshots)
+      const sizes = await Promise.all(uploaded.map((img) => loadImageSize(getImageUrl(img))));
       setLayers((prev) => [
         ...prev,
         ...uploaded.map((img, i) =>
@@ -101,13 +114,14 @@ export function ComposePage() {
             imageId: img.image_id,
             filename: img.filename,
             canvas: canvasSize,
+            image: sizes[i],
             fraction: 0.4,
             index: prev.length + i,
           }),
         ),
       ]);
-    } catch {
-      setError("Upload failed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setProcessing(false);
       setShowAddDropdown(false);
@@ -281,10 +295,10 @@ export function ComposePage() {
       const result = await composeImages(layers.map(toApiLayer), canvasSize.w, canvasSize.h, [255, 255, 255]);
       if (result.image_id) {
         updateImageVersions(result.image_id, result.versions ?? []);
-        setComposedUrl(getImageUrl(result.image_id, "composed") + `&_t=${Date.now()}`);
+        setComposedUrl(getImageUrl({ image_id: result.image_id, revision: Date.now() }, "composed"));
       }
-    } catch {
-      setError("Compose failed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Compose failed.");
     } finally {
       setProcessing(false);
     }
@@ -292,7 +306,13 @@ export function ComposePage() {
 
   function updateSelectedLayer(field: "x" | "y" | "width" | "height" | "zDepth", value: number) {
     if (!selectedLayerId) return;
-    setLayers((prev) => prev.map((l) => (l.id === selectedLayerId ? { ...l, [field]: Math.round(value) } : l)));
+    setLayers((prev) =>
+      prev.map((l) => {
+        if (l.id !== selectedLayerId) return l;
+        if (field === "width" || field === "height") return resizeLayer(l, field, value);
+        return { ...l, [field]: Math.round(value) };
+      }),
+    );
   }
 
   const scaledW = Math.round(canvasSize.w * displayScale);
@@ -347,7 +367,7 @@ export function ComposePage() {
             {/* Layers */}
             {layers.map((layer) => {
               const isSelected = layer.id === selectedLayerId;
-              const src = getImageUrl(layer.imageId, layer.version);
+              const src = layerUrl(layer);
               return (
                 <div
                   key={layer.id}
@@ -455,7 +475,7 @@ export function ComposePage() {
                       className="w-full flex items-center gap-2 px-3 py-2 hover:bg-zinc-700 text-left"
                     >
                       <img
-                        src={getImageUrl(img.image_id, "nobg")}
+                        src={getImageUrl(img, "nobg")}
                         alt={img.filename}
                         className="w-8 h-8 object-contain rounded bg-white"
                       />
@@ -486,7 +506,7 @@ export function ComposePage() {
                     }`}
                   >
                     <img
-                      src={getImageUrl(layer.imageId, layer.version)}
+                      src={layerUrl(layer)}
                       alt={layer.filename}
                       className="w-8 h-8 object-contain rounded bg-white shrink-0"
                     />
@@ -570,7 +590,7 @@ export function ComposePage() {
             </svg>
             Back
           </button>
-          <button type="button" onClick={() => setStep(3)}
+          <button type="button" onClick={() => setStep(4)}
             className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-200 text-sm font-medium px-4 py-2.5 rounded-lg">
             Skip
           </button>

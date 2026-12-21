@@ -29,9 +29,7 @@ export function TouchUpPage() {
   }
 
   const sourceVersion = activeImage ? getSourceVersion(activeImage.versions ?? []) : undefined;
-  // Add cache-busting timestamp so the canvas reloads after inpainting
-  const [cacheKey, setCacheKey] = useState(0);
-  const imageSrc = activeImage ? getImageUrl(activeImage.image_id, sourceVersion) + `&_t=${cacheKey}` : null;
+  const imageSrc = activeImage ? getImageUrl(activeImage, sourceVersion) : null;
 
   async function handleErase() {
     const mask = maskCanvasRef.current;
@@ -47,7 +45,6 @@ export function TouchUpPage() {
       const result = await inpaint(activeImage.image_id, base64, sourceVersion);
       if (result.versions) {
         updateImageVersions(activeImage.image_id, result.versions);
-        setCacheKey((k) => k + 1); // force canvas to reload with new image
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Inpainting failed.");

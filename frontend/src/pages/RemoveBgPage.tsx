@@ -64,7 +64,10 @@ export function RemoveBgPage() {
         bgSettings.bgcolor,
       );
       if (Array.isArray(result.results)) {
-        for (const r of result.results as { image_id: string; versions: string[] }[]) {
+        const results = result.results as { image_id: string; versions?: string[]; error?: string }[];
+        const failed = results.filter((r) => r.error).length;
+        if (failed > 0) setError(`${failed} of ${results.length} images couldn't be processed.`);
+        for (const r of results) {
           if (r.versions) {
             updateImageVersions(r.image_id, r.versions);
           }
@@ -99,7 +102,7 @@ export function RemoveBgPage() {
                 ].join(" ")}
               >
                 <img
-                  src={getImageUrl(img.image_id)}
+                  src={getImageUrl(img)}
                   alt={img.filename}
                   className="w-full h-full object-cover"
                 />
@@ -115,8 +118,8 @@ export function RemoveBgPage() {
               <img
                 src={
                   hasBgRemoved && !showOriginal
-                    ? getImageUrl(activeImage.image_id, "nobg")
-                    : getImageUrl(activeImage.image_id)
+                    ? getImageUrl(activeImage, "nobg")
+                    : getImageUrl(activeImage)
                 }
                 alt={activeImage.filename}
                 className="max-w-full max-h-full object-contain"

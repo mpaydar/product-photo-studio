@@ -56,8 +56,8 @@ export function ExportPage() {
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
 
   const latestVersion = activeImage ? getLatestVersion(activeImage.versions) : undefined;
-  const originalSrc = activeImage ? getImageUrl(activeImage.image_id, getOriginalVersion(activeImage.versions ?? [])) : null;
-  const latestSrc = activeImage ? getImageUrl(activeImage.image_id, latestVersion) : null;
+  const originalSrc = activeImage ? getImageUrl(activeImage, getOriginalVersion(activeImage.versions ?? [])) : null;
+  const latestSrc = activeImage ? getImageUrl(activeImage, latestVersion) : null;
 
   async function handleCrop(x: number, y: number, w: number, h: number) {
     if (!activeImage) return;
@@ -194,7 +194,7 @@ export function ExportPage() {
                     }`}
                   >
                     <img
-                      src={getImageUrl(img.image_id, getLatestVersion(img.versions))}
+                      src={getImageUrl(img, getLatestVersion(img.versions))}
                       alt={img.filename}
                       className="w-full h-full object-cover"
                     />

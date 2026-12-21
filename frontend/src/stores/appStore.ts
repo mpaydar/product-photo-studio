@@ -45,7 +45,9 @@ export const useAppStore = create<AppState>((set) => ({
   updateImageVersions: (id, versions) =>
     set((s) => ({
       images: s.images.map((i) =>
-        i.image_id === id ? { ...i, versions } : i
+        i.image_id === id
+          ? { ...i, versions, revision: Math.max(Date.now(), (i.revision ?? 0) + 1) }
+          : i
       ),
     })),
   setActiveImage: (id) => set({ activeImageId: id }),
