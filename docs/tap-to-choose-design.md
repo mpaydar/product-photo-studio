@@ -89,10 +89,37 @@ keep them.
 
 ## Checks after each photo (smart camera, stage 1)
 
-`GET /api/images/{id}/select` has a field `checks`, null for now. The clutter check of UX's smart camera
-spec (stage 1) will fill it from the same preparation, without a new request: things touching, in front
-of or near the item, `[{"kind": "in_front" | "touching" | "near", "mask", "name": null}]`. Names need a
-naming model first.
+**Off by default (`STUDIO_CHECKS=1` turns it on).** On 8 public photos it named the hand right, named
+nothing wrongly, and found 4 of 8 things to move, with 1 false alarm. One automatic point finds only part of
+an item made of parts (an iMac's screen without its stand), and the rest is then taken for clutter.
+
+`GET .../select` fills `checks` once the photo is prepared and has a cutout; it is `null` until then, and
+`[]` when there is nothing to say (the app then says nothing). UX's smart camera spec, stage 1.
+
+```jsonc
+"checks": [{                       // at most two, most important first
+  "kind": "in_front",              // in_front, touching or near (within 5% of the photo's width)
+  "name": "spoon",                 // or null: the app says "Something here". "hand" means "Your hand"
+  "box":  {"x": 0.4, "y": 0.6, "width": 0.1, "height": 0.2},   // fractions of the unturned photo
+  "point": [0.45, 0.7],            // a tap there selects it: Tap to erase sends it as a remove point
+  "mask": "data:image/png;base64,..."  // at the prepared size, for the ring
+}]
+```
+
+- **Order:** in front, then touching, then near; larger first within each.
+- **Names** come from EfficientDet-Lite2 (int8) at a score of 0.4 or more, from an allow-list of 23 COCO
+  classes, each with the word shown (cup, bowl, spoon, phone, papers, ...). What things stand on (table,
+  bed, couch, chair, bench, toilet) is never mentioned.
+- **The item is never named:** a detection lying mostly on the item is the item misnamed ("tv" for an
+  iMac, "mouse" for an earbud case) and is dropped. No person is ever named: a person's box at the item
+  is "hand"; elsewhere it isn't mentioned.
+- **Unnamed things** are pieces the background removal kept that aren't the item: cables, tissues and
+  whatever the detector has no class for.
+- **The item** is the tap model's largest area at the deepest point of the cutout.
+- **Cost:** one detector run (0.2-0.3 s) and one tap-model call per thing, after the preparation.
+- **The detector** needs Google's `ai-edge-litert` (Apache-2.0), STUDIO_DETECTOR_FILE pointing to
+  `efficientdet_lite2_int8.tflite` (checked by sha256). Without them nothing is named, and unnamed
+  things are still found.
 
 ## How it works
 

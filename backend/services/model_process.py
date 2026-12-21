@@ -28,15 +28,17 @@ TAP_MEMORY_MB = int(os.environ.get("STUDIO_TAP_MEMORY_MB") or 1500)
 TAP_IDLE_SECONDS = 300.0  # taps come in short sessions; the prepared features are kept outside the process
 
 # Which model each operation loads. Each is loaded, counted and unloaded on its own.
-OP_MODEL = {"mask": "cutout", "inpaint": "erase", "tap_encode": "tap", "tap_decode": "tap"}
+OP_MODEL = {"mask": "cutout", "inpaint": "erase", "tap_encode": "tap", "tap_decode": "tap", "detect": "detector"}
+# The clutter detector (EfficientDet-Lite2 int8): measured well under 1.2 GB
+DETECTOR_MEMORY_MB = int(os.environ.get("STUDIO_DETECTOR_MEMORY_MB") or 600)
 
 
 def memory_needed(model: str) -> int:
-    return TAP_MEMORY_MB if model == "tap" else MIN_MEMORY_MB
+    return {"tap": TAP_MEMORY_MB, "detector": DETECTOR_MEMORY_MB}.get(model, MIN_MEMORY_MB)
 
 
 def idle_seconds(model: str) -> float:
-    return TAP_IDLE_SECONDS if model == "tap" else IDLE_SECONDS
+    return TAP_IDLE_SECONDS if model in ("tap", "detector") else IDLE_SECONDS
 
 ROOT = Path(__file__).parents[2]
 

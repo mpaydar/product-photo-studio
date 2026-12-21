@@ -38,6 +38,10 @@ def execute(op: str, params: dict, arrays: list[np.ndarray]) -> np.ndarray:
         from backend.services.tap_model import decode
 
         return decode(arrays[:3], arrays[3], arrays[4])
+    if op == "detect":
+        from backend.services.detector import detect
+
+        return detect(arrays[0])
     if op == "unload":
         return unload(params["models"])
     raise ValueError(f"Unknown operation: {op}")
@@ -52,6 +56,8 @@ def unload(models: list[str]) -> list[np.ndarray]:
         sys.modules["backend.services.bg_removal"]._sessions.clear()
     if "erase" in models and "backend.services.inpainter" in sys.modules:
         sys.modules["backend.services.inpainter"]._model_manager = None
+    if "detector" in models and "backend.services.detector" in sys.modules:
+        sys.modules["backend.services.detector"]._model.clear()
     if "tap" in models and "backend.services.tap_model" in sys.modules:
         sys.modules["backend.services.tap_model"]._sessions.clear()
     gc.collect()
