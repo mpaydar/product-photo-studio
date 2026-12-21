@@ -40,8 +40,11 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
 - **One object, several points.** One tap on the iMac's screen scored 0.41; screen, chin and stand
   together 0.91. To extend a selection, the app sends `select` again with the same `revision` and
   the longer list, then `apply` with `instead_of` set to the revision from the shorter one.
-- **Several quick taps on different objects:** the app sends the next `select` after the previous `apply` has answered,
-  using the new revision.
+- **Several quick taps on different objects:** the app sends the next `select` after the previous
+  `apply` has answered, using the new revision.
+- **Start over** (`only`) takes all points in one request and returns areas that cover them together.
+  To take a point out, send the shorter list. The result ignores earlier strokes, so `brush` stays
+  empty, and the app clears its strokes in the same undo step.
 - **Undo and Reset** need no request: go back to an earlier revision, or to the first cutout,
   which is never dropped.
 - `apply` answers like `/remove-bg`, with the new `revision`.
@@ -52,7 +55,13 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
 erase stroke would hide a part that a tap has just brought back. The app therefore sends its current
 strokes as `brush`, the server draws them into the cutout before the tap, and the app clears them in
 the same undo step. The picture stays the same, and undo restores both.
-This needs a test that undo brings back the old cutout together with its strokes.
+
+With `instead_of`, the result is made again from the cutout before the tap, but the app has already
+cleared its strokes by then. `brush` must therefore carry the strokes from before the tap, or
+stepping to Less would lose them. The app keeps them with the undo step.
+
+This needs tests that undo brings back the old cutout together with its strokes, and that Less and More
+keep them.
 
 ## How it works
 
@@ -75,6 +84,9 @@ This needs a test that undo brings back the old cutout together with its strokes
   on a larger server.
 - **During a batch the gate is almost always taken.** The batch worker should let a waiting tap go
   first between two photos, or taps would never get a turn until the batch ends.
+- **Decided: prepare single photos ahead.** Right after its cutout, a single photo is prepared for
+  taps if nothing is waiting and memory allows. It stops as soon as a new photo arrives, by ending
+  the small process. Never for batches. A setting, because it costs about 12 s per photo.
 - **Speed.** `select` returns only small masks, so it should fit the 1 to 2 s the design needs if the
   model does. `apply` reads and writes the full cutout, about 2 to 3 s at 20 MP here. The app can
   show the change from the mask meanwhile. Over 4 s per tap, the UX design prefers drawing a loop.
