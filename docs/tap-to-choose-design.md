@@ -25,7 +25,7 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
     "mask": "data:image/png;base64,...",  // whole photo, at most 1024 px a side, for the highlight
     "share": 0.12                  // of the item now visible; the app asks before removing over 0.5
   }],
-  "suggested": 1                   // the middle one of three
+  "suggested": 1                   // index of the area to show first
 }
 
 // apply
@@ -33,7 +33,12 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
 ```
 
 - The app chooses the action, because it knows what the user sees: visible means `remove`, faint
-  means `keep`. It shows the area for 0.8 s, and can send `apply` at the start of that time.
+  means `keep`. Removing shows the area for 0.8 s and happens by itself, so `apply` can be sent at
+  the start of that time. Bringing back always asks first ("Add 2 parts?").
+- **`points` is a list for every action.** The areas cover all points together, also when they are
+  on separate parts, as with several parts to bring back.
+- **`suggested` never comes from the model's own score**, which proved unreliable. The accuracy work
+  will supply the rule. Until then it is the middle area by size.
 - **Less and More** apply another area of the same selection, so they start from the cutout before
   the tap. `instead_of` names the revision this replaces, which is then dropped, so that stepping
   through sizes doesn't use up the 20 kept revisions.
