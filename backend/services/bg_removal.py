@@ -5,6 +5,7 @@ import numpy as np
 from PIL import Image, ImageChops
 
 from backend.services import fake_models, model_process
+from backend.services.edge_colour import clean_edges
 from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
 
 # Only models whose weights are published under a license that allows commercial use.
@@ -88,8 +89,10 @@ def remove_background(
     if img.mode == "RGBA":
         mask = ImageChops.darker(mask, img.getchannel("A"))
 
-    # Apply mask to original full-res image
-    cutout = img.convert("RGBA")
+    # Apply mask to original full-res image, without the old background's colour in its edges
+    cutout = (img if fake_models.enabled() else clean_edges(rgb, mask)).convert("RGBA")
+    if img.mode == "RGBA":  # pixels that were already see-through have their own colour, without a background
+        cutout.paste(img, mask=img.getchannel("A").point(lambda a: 0 if a == 255 else 255))
     cutout.putalpha(mask)
 
     if bgcolor:
