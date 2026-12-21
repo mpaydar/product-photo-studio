@@ -1,17 +1,19 @@
 import { useState } from "react";
-import before from "./start/headphones.jpg";
-
-// Not in the app until the real cutout has been made
+// Both pictures are optional, so the app also builds without them. The comparison shows only when the real
+// cutout has been made, so it never shows an invented result
+const [before] = Object.values(
+  import.meta.glob<string>("./start/headphones.jpg", { eager: true, query: "?url", import: "default" }),
+);
 const [cutout] = Object.values(
   import.meta.glob<string>("./start/headphones-cutout.webp", { eager: true, query: "?url", import: "default" }),
 );
 
-export const hasStartPicture = cutout !== undefined;
+export const hasStartPicture = before !== undefined && cutout !== undefined;
 
 /** One used item before and after, with a divider to drag. */
 export function StartPicture({ className = "" }: { className?: string }) {
   const [position, setPosition] = useState(50);
-  if (!cutout) return null;
+  if (!hasStartPicture) return null;
   return (
     <figure aria-label="Used headphones on a desk, before and after the background is removed" className={`relative aspect-[3/2] rounded-sheet overflow-hidden select-none ${className}`}>
       <img src={before} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
