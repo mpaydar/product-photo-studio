@@ -2,17 +2,21 @@
 
 Prepared as measured by the accuracy work: the photo at most 1024 px a side, squashed to 1024x1024.
 """
+import logging
 import os
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
-from backend.services.bg_removal import _checked
+from backend.errors import ApiError
+from backend.services.bg_removal import MODEL_UNAVAILABLE, _checked
 
-TAP_DIR = Path(os.environ.get("STUDIO_TAP_MODEL_DIR", "/home/moe/photo-studio-models/sam2.1-tiny"))
+TAP_DIR = os.environ.get("STUDIO_TAP_MODEL_DIR", "")  # the folder with encoder.onnx and decoder.onnx
 SHA256 = {"encoder.onnx": "765fc5c4b9b3ea4f187b7ff4d97d22984f5f37bc2ee99942ba700855fd2083bd",
           "decoder.onnx": "53fbf0faf299e4da56e6a3f8cf53f6ced6f0dd37deac77eb9e9c2b77a2a07fc1"}
+logger = logging.getLogger(__name__)
+
 SIDE = 1024
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
@@ -26,7 +30,10 @@ def _session(name: str):
 
         options = ort.SessionOptions()
         options.enable_cpu_mem_arena = False  # measured at 1.2 GB at most this way
-        _sessions[name] = ort.InferenceSession(_checked(TAP_DIR / name, SHA256[name]), options,
+        if not TAP_DIR:
+            logger.error("STUDIO_TAP_MODEL_DIR is not set, so tap to choose can't run")
+            raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
+        _sessions[name] = ort.InferenceSession(_checked(Path(TAP_DIR) / name, SHA256[name]), options,
                                                providers=["CPUExecutionProvider"])
     return _sessions[name]
 

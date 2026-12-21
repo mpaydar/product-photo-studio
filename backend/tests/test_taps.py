@@ -236,3 +236,14 @@ def test_only_tapped_pieces_stay_and_tiny_holes_close():
     tidied = tidy(mask, [(21, 181), (50, 60), (94, 62)])
     assert tidied[50, 50] and tidied[181, 21] and tidied[62, 92]
     assert not tidied[151, 151] and not tidied[150, 120] and not tidied[31, 97]
+
+
+def test_an_unset_model_folder_says_so(monkeypatch):
+    from backend.errors import ApiError
+    from backend.services import tap_model
+
+    monkeypatch.setattr(tap_model, "TAP_DIR", "")
+    monkeypatch.setattr(tap_model, "_sessions", {})
+    with pytest.raises(ApiError) as caught:
+        tap_model._session("encoder.onnx")
+    assert caught.value.code == "model_unavailable"

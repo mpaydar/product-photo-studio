@@ -64,6 +64,7 @@ STUDIO_FAKE_MODELS=1 uvicorn backend.app:app --port 8000 --reload
 | `STUDIO_FAKE_MODELS` | Set to `1` to replace the AI models with fakes |
 | `STUDIO_UPLOAD_DIR` | Where images are stored (default `backend/uploads`) |
 | `STUDIO_MODEL_FILE` | The default model exported at ONNX opset 22 (`lite_opset22_1024.onnx`, checked by its sha256). Same cutouts, about 2.1 GB per photo instead of 6.4 GB. Needs onnxruntime 1.20 or later |
+| `STUDIO_TAP_MODEL_DIR` | The folder with the tap-to-choose model, SAM 2.1 tiny (`encoder.onnx`, `decoder.onnx`, checked by sha256). Unset, tap to choose answers 503 `model_unavailable` |
 | `STUDIO_MODEL_MEMORY_MB` | Free memory needed before an AI model runs (default 2800 with `STUDIO_MODEL_FILE`, otherwise 7500; measured peak plus a margin) |
 | `STUDIO_MODEL_TIMEOUT` | Seconds before a model run is stopped (default 600) |
 | `STUDIO_LIST_BATCHES` | Set to `0` to turn off the list of batches |

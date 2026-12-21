@@ -3,8 +3,8 @@
 The user taps a part the cutout lost, to bring it back, or a part it wrongly kept, to remove it.
 
 **Model (decided):** SAM 2.1 hiera tiny, Apache-2.0 weights, exported to ONNX by the accuracy work:
-`/home/moe/photo-studio-models/sam2.1-tiny/` (`encoder.onnx`, `decoder.onnx`, checked by sha256; never in
-git). `STUDIO_TAP_MODEL_DIR` points to that folder. Preparing a photo takes 10-16 s here, each tap 0.2-0.3 s,
+the folder named by `STUDIO_TAP_MODEL_DIR` (`encoder.onnx`, `decoder.onnx`, checked by sha256; never in
+git). Unset, taps answer 503 model_unavailable. Preparing a photo takes 10-16 s here, each tap 0.2-0.3 s,
 1.2 GB at most. It runs in the same model process as background removal, so the two take turns by themselves.
 
 Follows the UX design "Fix cutout: tap to choose" of 21 December 2026.
