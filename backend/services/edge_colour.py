@@ -3,8 +3,9 @@ import numpy as np
 from PIL import Image
 
 SOLID = 250  # alpha at or above this is product and is never changed
-TILE = 768
-MARGIN = 64  # context around each tile, so tiles join without seams
+# Small tiles skip more of the photo and keep to nearby colours: faster and more accurate than 768
+TILE = 256
+MARGIN = 32  # context around each tile, so tiles join without seams
 
 
 def clean_edges(img: Image.Image, mask: Image.Image) -> Image.Image:
