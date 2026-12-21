@@ -98,6 +98,8 @@ class ModelProcess:
         self._idle: Optional[threading.Timer] = None
         self._closing = threading.Event()
         self._loaded: dict[str, float] = {}  # model: when it was last used (time.monotonic)
+        self.current: Optional[str] = None  # the model running now
+        self.taps_waiting = 0  # batch photos let taps go first
 
     @property
     def pid(self) -> Optional[int]:
@@ -154,6 +156,7 @@ class ModelProcess:
                 self._process = subprocess.Popen(self._command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             self.log_memory("Model run started", model)
             self._loaded[model] = time.monotonic()
+            self.current = model
             process = self._process
             assert process and process.stdin and process.stdout
             timed_out = threading.Event()
@@ -171,6 +174,7 @@ class ModelProcess:
             except OSError:  # it died while we were writing
                 reply = None
             finally:
+                self.current = None
                 timer.cancel()
                 watch.finish(op, "ended" if reply else "stopped")
             if reply is None:

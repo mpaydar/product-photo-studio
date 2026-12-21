@@ -1,0 +1,225 @@
+"""Tap to choose. The model is a stand-in (discs around the tap); the rules are tested on drawn masks."""
+import base64
+import io
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from backend.services import batch_work, model_process, taps as taps_module
+from backend.services.taps import choose, covered
+
+from .conftest import png, product_photo
+from .test_safety import assert_error
+
+
+@pytest.fixture
+def photo(client, upload, library, monkeypatch):
+    """A photo with its cutout: the red middle half kept."""
+    image_id = upload(png(product_photo()))
+    client.post(f"/api/images/{image_id}/cutout")
+    assert batch_work.process_next_photo(library)
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    return image_id
+
+
+def cutout_revision(client, image_id):
+    return client.get(f"/api/images/{image_id}/status").json()["version_revisions"]["nobg"]
+
+
+def ready(client, url):
+    res = client.post(f"{url}/select/prepare")
+    assert res.status_code == 202, res.text
+    taps_module.get_taps()._prepared  # the preparation runs on its own thread
+    for _ in range(100):
+        body = client.get(f"{url}/select").json()
+        if body["status"] == "ready":
+            return body
+        import time
+        time.sleep(0.02)
+    raise AssertionError(body)
+
+
+def mask_of(area):
+    return np.array(Image.open(io.BytesIO(base64.b64decode(area["mask"].split(",")[1]))).convert("L")) > 0
+
+
+def alpha(client, image_id):
+    res = client.get(f"/api/images/{image_id}", params={"version": "nobg"})
+    return np.array(Image.open(io.BytesIO(res.content)).getchannel("A"))
+
+
+def test_prepare_once_then_tap_to_bring_back(client, photo):
+    url = f"/api/images/{photo}"
+    assert ready(client, url) == {"status": "ready", "error": None, "checks": None}
+    assert client.post(f"{url}/select/prepare").json()["status"] == "ready", "preparing again is harmless"
+    revision = cutout_revision(client, photo)
+    assert alpha(client, photo)[30, 30] == 0
+    tap = {"revision": revision, "points": [[0.15, 0.15]], "action": "keep"}
+    body = client.post(f"{url}/select", json=tap).json()
+    sizes = [mask_of(a).sum() for a in body["areas"]]
+    assert sizes == sorted(sizes) and len(sizes) == 3
+    assert client.post(f"{url}/select", json=tap).json()["areas"] == body["areas"], "the same order every time"
+    box = body["areas"][0]["box"]
+    assert box["x"] < 0.15 < box["x"] + box["width"] and box["y"] < 0.15 < box["y"] + box["height"]
+    assert body["note"] is None and body["suggested"] is not None
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0})
+    assert res.status_code == 200 and res.json()["revision"] > revision
+    after = alpha(client, photo)
+    assert after[30, 30] == 255 and after[100, 100] == 255 and after[2, 198] == 0
+    colour = Image.open(io.BytesIO(client.get(f"{url}", params={"version": "nobg"}).content)).getpixel((30, 30))
+    assert colour[:3] == (20, 40, 220), "colours come from the photo"
+
+
+def test_remove_suggests_a_safe_area_and_sizes_replace_each_other(client, photo, library):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    revision = cutout_revision(client, photo)
+    body = client.post(f"{url}/select", json={"revision": revision, "points": [[0.5, 0.5]], "action": "remove"}).json()
+    # The middle disc would take more than 10% of the item and the largest covers the border: the smallest it is
+    assert body["suggested"] == 0 and body["note"] is None
+    assert [a["covered"] for a in body["areas"]] == [False, False, True]  # only the largest reaches the outline
+    first = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0}).json()
+    assert alpha(client, photo)[100, 100] == 0 and alpha(client, photo)[75, 75] == 255
+    # More: the next size replaces the first, which is dropped
+    second = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 1,
+                                                       "instead_of": first["revision"]}).json()
+    assert alpha(client, photo)[75, 75] == 0
+    numbers = [r["number"] for r in library._all("SELECT number FROM revisions WHERE photo_id = ?", photo)]
+    assert first["revision"] not in numbers and second["revision"] in numbers and revision in numbers
+
+
+def test_brush_strokes_from_before_the_tap_are_drawn_in(client, photo):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    revision = cutout_revision(client, photo)
+    body = client.post(f"{url}/select", json={"revision": revision, "points": [[0.15, 0.15]], "action": "keep"}).json()
+    stroke = {"mode": "erase", "size": 0.05, "points": [0.6, 0.6, 0.7, 0.7]}
+    client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0, "brush": [stroke]})
+    after = alpha(client, photo)
+    assert after[130, 130] == 0 and after[30, 30] == 255
+
+
+def test_taps_in_a_batch(client, library, monkeypatch):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    assert batch_work.process_next_photo(library)
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    url = f"/api/batches/{batch}/photos/{photo}"
+    ready(client, url)
+    revision = library._one("SELECT cutout FROM photos WHERE id = ?", photo)["cutout"]
+    body = client.post(f"{url}/select", json={"revision": revision, "points": [[0.15, 0.15]], "action": "keep"}).json()
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0}).json()
+    assert library._one("SELECT cutout FROM photos WHERE id = ?", photo)["cutout"] == res["revision"] > revision
+    # A selection belongs to its photo
+    assert_error(client.post(f"/api/images/{photo}/select/apply", json={"selection_id": body["selection_id"],
+                                                                        "area": 0}), 404, "not_found")
+
+
+def test_refusals(client, photo, upload):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    revision = cutout_revision(client, photo)
+    assert_error(client.post(f"{url}/select/apply", json={"selection_id": "gone", "area": 0}), 404, "selection_expired")
+    assert client.post(f"{url}/select", json={"revision": revision, "points": [], "action": "keep"}).status_code == 422
+    assert client.post(f"{url}/select", json={"revision": revision, "points": [[1.2, 0]],
+                                              "action": "keep"}).status_code == 422
+    other = upload(png(product_photo()))
+    assert_error(client.post(f"/api/images/{other}/select", json={"revision": revision, "points": [[0.5, 0.5]],
+                                                                  "action": "keep"}), 404, "not_found")
+    from backend.app import app
+    from backend.routers.common import current_owner
+
+    app.dependency_overrides[current_owner] = lambda: "someone-else"
+    try:
+        assert_error(client.post(f"{url}/select/prepare"), 404, "not_found")
+        assert_error(client.get(f"{url}/select"), 404, "not_found")
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_busy_while_a_photo_is_in_the_model(client, photo, monkeypatch):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    revision = cutout_revision(client, photo)
+    monkeypatch.delenv("STUDIO_FAKE_MODELS")
+    models = model_process.models
+    monkeypatch.setattr(models, "current", "cutout")
+    with models._lock:
+        assert_error(client.post(f"{url}/select", json={"revision": revision, "points": [[0.5, 0.5]],
+                                                        "action": "keep"}), 503, "busy_with_photo")
+
+
+def test_batch_photos_let_taps_go_first(client, library, monkeypatch):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                data={"client_key": "a"})
+    monkeypatch.setattr(model_process.models, "taps_waiting", 1)
+    assert batch_work.process_next_photo(library) is False
+    monkeypatch.setattr(model_process.models, "taps_waiting", 0)
+    assert batch_work.process_next_photo(library) is True
+
+
+# --- the accuracy work's rules, on drawn masks
+
+def box(x0, y0, x1, y1, size=100):
+    m = np.zeros((size, size), bool)
+    m[y0:y1, x0:x1] = True
+    return m
+
+
+ITEM = box(30, 30, 70, 70)  # 1600 px
+
+
+def test_remove_skips_a_high_scoring_area_that_is_the_item():
+    cable = box(70, 50, 90, 52)
+    item_and_cable = ITEM | cable
+    picked = choose([cable, item_and_cable, box(0, 0, 100, 100)], [0.5, 0.95, 0.9], ITEM, "remove")
+    assert picked["order"] == [0, 1, 2]
+    assert picked["suggested"] == 0 and picked["note"] is None
+
+
+def test_remove_with_nothing_safe_says_tap_closer():
+    picked = choose([box(30, 30, 50, 50), box(30, 30, 60, 60)], [0.9, 0.9], ITEM, "remove")
+    assert picked["suggested"] is None and picked["note"] == "tap_closer"
+
+
+def test_score_floor_for_remove():
+    small, large = box(75, 40, 80, 45), box(72, 35, 85, 50)
+    assert choose([small, large], [0.9, 0.3], ITEM, "remove")["suggested"] == 0
+    assert choose([small, large], [0.9, 0.5], ITEM, "remove")["suggested"] == 1
+
+
+def test_keep_takes_the_largest_away_from_the_border():
+    part, whole, table = box(40, 40, 50, 50), ITEM, box(0, 60, 100, 100)
+    picked = choose([table, part, whole], [0.9, 0.9, 0.2], np.zeros((100, 100), bool), "keep")
+    assert picked["order"] == [1, 2, 0] and picked["suggested"] == 1
+    # All touching the border: then all count
+    assert choose([table], [0.5], ITEM, "keep")["suggested"] == 0
+
+
+def test_near_duplicates_are_dropped():
+    almost = ITEM.copy()
+    almost[30, 30] = False
+    assert choose([ITEM, almost, box(0, 0, 10, 10)], [0.5, 0.5, 0.5], ITEM, "keep")["order"] == [2, 1]
+
+
+def test_covered_note():
+    in_front = box(45, 20, 55, 50)  # a cable lying across the item's top edge
+    beside = box(70, 40, 80, 60)  # only touching
+    far = box(85, 85, 95, 95)
+    assert covered(in_front, ITEM)
+    assert not covered(far, ITEM)
+    assert not covered(beside, ITEM)
+
+
+def test_specks_go_but_a_small_tapped_thing_stays():
+    from backend.services.taps import tidy
+
+    mask = box(10, 10, 90, 90, size=200)
+    mask[50, 50] = False  # a one-pixel hole
+    mask[150:153, 150:153] = True  # a speck
+    mask[180:183, 20:23] = True  # a small thing someone tapped
+    tidied = tidy(mask, [(21, 181)])
+    assert tidied[50, 50] and not tidied[151, 151] and tidied[181, 21]

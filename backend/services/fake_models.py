@@ -26,3 +26,12 @@ def background_mask(img: Image.Image) -> Image.Image:
 
 def inpaint(img_np: np.ndarray, mask_np: np.ndarray) -> np.ndarray:
     return cv2.inpaint(img_np, (mask_np > 127).astype(np.uint8), 5, cv2.INPAINT_TELEA)
+
+
+def tap_masks(points: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Three discs around the points, small to large, as logits in the 256x256 space of the tap model."""
+    centre = points.reshape(-1, 2).mean(axis=0) / 4
+    yy, xx = np.mgrid[0:256, 0:256]
+    distance = np.hypot(xx - centre[0], yy - centre[1])
+    masks = np.stack([(radius - distance) / 4 for radius in (20, 50, 110)]).astype(np.float32)
+    return masks, np.array([0.9, 0.6, 0.5], np.float32)

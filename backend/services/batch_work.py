@@ -99,6 +99,8 @@ def process_next_photo(library: Library) -> bool:
         library.waiting_reason = "low_memory" if waiting else None
         return False
     library.waiting_reason = None
+    if model_process.models.taps_waiting:  # someone is tapping: a second's wait for them, not 35 s
+        return False
     job = library.claim()
     if job is None:
         return False

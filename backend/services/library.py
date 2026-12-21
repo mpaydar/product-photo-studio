@@ -771,6 +771,14 @@ class Library:
         self._delete_revision_files(batch_id, dropped + superseded)
         return number
 
+    def drop_cutout(self, owner: str, image_id: str, number: int, batch: Optional[str] = None) -> None:
+        """Drop a cutout made by a tap that another size replaced, unless something still needs it."""
+        with self._tx() as db:
+            photo = self._editable(owner, image_id, batch)
+            rows = [r for r in self._droppable(image_id) if r["number"] == number and r["name"] == "nobg"]
+            self._drop(db, rows)
+        self._delete_revision_files(photo["batch_id"], rows)
+
     def _delete_revision_files(self, batch_id: str, rows: list[sqlite3.Row]) -> None:
         for row in rows:
             path = self._path(batch_id, row["file"])

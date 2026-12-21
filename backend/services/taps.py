@@ -1,0 +1,365 @@
+"""Tap to choose: areas from a tap, and a new cutout from the chosen one.
+
+The slow part, preparing a photo (10-16 s), runs once per photo in the background. Its features are kept
+here, outside the model process, so unloading the model loses nothing. A tap then takes 0.2-0.5 s.
+Rules for which area to suggest come from the accuracy work (docs/tap-to-choose-design.md).
+"""
+import base64
+import io
+import logging
+import secrets
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from backend.errors import ApiError
+from backend.services import fake_models, model_process
+from backend.services.edit_state import Stroke
+from backend.services.image_io import load_image
+from backend.services.library import Library
+
+logger = logging.getLogger(__name__)
+
+SIDE = 1024  # the model's own space; prepared photos are at most this size
+KEPT_FEATURES = 6  # photos whose preparation is kept; about 16 MB each
+SELECTION_SECONDS = 600.0
+MAX_SELECTIONS = 50
+WAIT_FOR_PREPARING = 40.0  # a tap before the photo is prepared waits this long at most
+
+# The accuracy work's rules
+BORDER_SHARE = 0.15  # areas covering this much of the photo's border are the background
+SCORE_SHARE = 0.5  # removing: only areas scoring at least half the best
+MAX_TAKEN = 0.10  # removing never takes more than this share of the kept item
+COVER_CONTACT = 0.01  # the covered note: share of the item's outline the area touches...
+COVER_INSIDE = 0.05  # ...and share of the area inside the item's outer shape
+NEAR_DUPLICATE = 0.95
+SPECK = 0.001  # islands and holes smaller than this share of the photo are the model's noise
+
+
+@dataclass
+class Preparation:
+    status: str = "waiting"  # waiting, working, ready, failed
+    size: tuple[int, int] = (0, 0)  # the photo at most 1024 px a side
+    features: Optional[list[np.ndarray]] = None
+    error: Optional[str] = None
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
+class Selection:
+    owner: str
+    photo_id: str
+    batch_id: Optional[str]
+    revision: int
+    action: str
+    masks: np.ndarray  # the chosen areas, small to large, at the prepared size, 0 or 1
+    created: float
+
+
+def _fraction_box(mask: np.ndarray) -> dict:
+    ys, xs = np.nonzero(mask)
+    h, w = mask.shape
+    left, top, right, bottom = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    return {"x": round(left / w, 4), "y": round(top / h, 4),
+            "width": round((right - left) / w, 4), "height": round((bottom - top) / h, 4)}
+
+
+def _png(mask: np.ndarray) -> str:
+    buf = io.BytesIO()
+    Image.fromarray(mask).convert("1").save(buf, format="PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _resize(logits: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    return cv2.resize(logits, size, interpolation=cv2.INTER_LINEAR) >= 0
+
+
+def tidy(mask: np.ndarray, points: list[tuple[int, int]]) -> np.ndarray:
+    """Without the specks the model leaves on textured surfaces: tiny islands, unless tapped, and tiny holes."""
+    smallest = max(16, round(SPECK * mask.size))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    tapped = {labels[y, x] for x, y in points}
+    keep = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= smallest or i in tapped]
+    mask = np.isin(labels, keep)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((~mask).astype(np.uint8), connectivity=4)
+    holes = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] < smallest]
+    return mask | np.isin(labels, holes)
+
+
+def _border_share(mask: np.ndarray) -> float:
+    border = np.concatenate([mask[0], mask[-1], mask[1:-1, 0], mask[1:-1, -1]])
+    return float(border.mean())
+
+
+def covered(area: np.ndarray, kept: np.ndarray) -> bool:
+    """Did the removed area lie over the item? It touches its outline and reaches into its outer shape."""
+    if not kept.any() or not area.any():
+        return False
+    reach = max(1, round(3 * max(kept.shape) / SIDE))
+    kept8 = kept.astype(np.uint8)
+    outline = kept8 - cv2.erode(kept8, np.ones((3, 3), np.uint8))
+    near = cv2.dilate(area.astype(np.uint8), np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))
+    contact = (outline & near).sum() / max(outline.sum(), 1)
+    contours, _ = cv2.findContours(kept8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    hull = np.zeros_like(kept8)
+    cv2.fillPoly(hull, [cv2.convexHull(np.concatenate(contours))], 1)
+    inside = (area & hull.astype(bool)).sum() / area.sum()
+    return bool(contact >= COVER_CONTACT and inside >= COVER_INSIDE)
+
+
+def choose(masks: list[np.ndarray], scores: list[float], kept: np.ndarray, action: str) -> dict:
+    """Order the areas small to large without near duplicates, and pick the one to show first.
+
+    Returns {"order": indexes into masks, "suggested": index into order or None, "note": None or a code}.
+    """
+    sizes = [int(m.sum()) for m in masks]
+    order: list[int] = []
+    for i in sorted((i for i in range(len(masks)) if sizes[i]), key=lambda i: (sizes[i], i)):
+        if all((masks[i] & masks[j]).sum() / max((masks[i] | masks[j]).sum(), 1) < NEAR_DUPLICATE for j in order):
+            order.append(i)
+    if not order:
+        return {"order": [], "suggested": None, "note": None}
+    candidates = [i for i in order if _border_share(masks[i]) < BORDER_SHARE] or order
+    if action != "remove":
+        best = max(candidates, key=lambda i: sizes[i])
+        return {"order": order, "suggested": order.index(best), "note": None}
+    best_score = max(scores[i] for i in candidates)
+    candidates = sorted((i for i in candidates if scores[i] >= SCORE_SHARE * best_score), key=lambda i: -sizes[i])
+    item = int(kept.sum())
+    for i in candidates:
+        if item and (masks[i] & kept).sum() > MAX_TAKEN * item:
+            continue
+        return {"order": order, "suggested": order.index(i), "note": "covered" if covered(masks[i], kept) else None}
+    return {"order": order, "suggested": None, "note": "tap_closer"}
+
+
+class Taps:
+    def __init__(self, library: Library):
+        self.lib = library
+        self._lock = threading.Lock()
+        self._prepared: OrderedDict[str, Preparation] = OrderedDict()
+        self._selections: OrderedDict[str, Selection] = OrderedDict()
+        self._preparing = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tap-prepare")
+
+    # --- preparing
+
+    def _original(self, owner: str, photo_id: str, batch_id: Optional[str]) -> Path:
+        photo = self.lib._editable(owner, photo_id, batch_id)
+        return self.lib._path(photo["batch_id"], self.lib._file_name(photo, "original"))
+
+    def prepare(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        original = self._original(owner, photo_id, batch_id)
+        with self._lock:
+            prep = self._prepared.get(photo_id)
+            if prep is None or prep.status == "failed":
+                prep = self._prepared[photo_id] = Preparation()
+                self._preparing.submit(self._prepare, prep, original)
+            self._prepared.move_to_end(photo_id)
+            while len(self._prepared) > KEPT_FEATURES:
+                self._prepared.popitem(last=False)
+        return self._status(prep)
+
+    def status(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        self._original(owner, photo_id, batch_id)  # the owner check
+        prep = self._prepared.get(photo_id)
+        return self._status(prep) if prep else {"status": "not_prepared", "error": None, "checks": None}
+
+    @staticmethod
+    def _status(prep: Preparation) -> dict:
+        # "checks" is for the check after each photo (smart camera, stage 1), filled from this preparation later
+        return {"status": prep.status, "error": prep.error, "checks": None}
+
+    def _prepare(self, prep: Preparation, original: Path) -> None:
+        prep.status = "working"
+        model_process.models.taps_waiting += 1
+        try:
+            img = load_image(original).convert("RGB")
+            img.thumbnail((SIDE, SIDE), Image.Resampling.LANCZOS)
+            prep.size = img.size
+            if fake_models.enabled():
+                prep.features = [np.zeros(1, np.float32)] * 3
+            else:
+                model_process.models.wait_for_memory("tap")
+                prep.features = model_process.models.run_all("tap_encode", {}, np.asarray(img))
+            prep.status = "ready"
+        except ApiError as exc:
+            prep.status, prep.error = "failed", exc.code
+        except Exception:
+            logger.exception("Preparing %s for taps failed", original.name)
+            prep.status, prep.error = "failed", "processing_failed"
+        finally:
+            model_process.models.taps_waiting -= 1
+            prep.done.set()
+
+    # --- tapping
+
+    def select(self, owner: str, photo_id: str, revision: int, points: list[list[float]], action: str,
+               batch_id: Optional[str] = None) -> dict:
+        cutout = self._cutout_file(owner, photo_id, revision, batch_id)
+        prep = self._ready(owner, photo_id, batch_id)
+        w, h = prep.size
+        model_points = np.array([[x * SIDE, y * SIDE] for x, y in points], np.float32)
+        # Every tap marks the thing itself, also to remove it: a negative point alone finds something else
+        labels = np.ones(len(points), np.int32)
+        logits, scores = self._decode(prep, model_points, labels)
+        at = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in points]
+        masks = [tidy(_resize(m, (w, h)), at) for m in logits]
+        kept_img = load_image(cutout)
+        kept = np.asarray(kept_img.getchannel("A").resize((w, h), Image.Resampling.BILINEAR)) > 127
+        picked = choose(masks, [float(s) for s in scores], kept, action)
+        if not picked["order"]:
+            raise ApiError(422, "nothing_found", "Nothing was found there. Tap on the thing itself.")
+        item = max(int(kept.sum()), 1)
+        areas = [{"mask": _png(masks[i]), "share": round(float((masks[i] & kept).sum() / item), 3),
+                  "box": _fraction_box(masks[i]), **({"covered": covered(masks[i], kept)} if action == "remove" else {})}
+                 for i in picked["order"]]
+        selection_id = secrets.token_urlsafe(12)
+        with self._lock:
+            self._selections[selection_id] = Selection(owner, photo_id, batch_id, revision, action,
+                                                       np.stack([masks[i] for i in picked["order"]]).astype(np.uint8),
+                                                       time.time())
+            self._forget_old()
+        return {"selection_id": selection_id, "areas": areas, "suggested": picked["suggested"], "note": picked["note"]}
+
+    def _ready(self, owner: str, photo_id: str, batch_id: Optional[str]) -> Preparation:
+        prep = self._prepared.get(photo_id)
+        if prep is None or prep.status == "failed":
+            self.prepare(owner, photo_id, batch_id)
+            prep = self._prepared[photo_id]
+        if not prep.done.wait(WAIT_FOR_PREPARING):
+            raise ApiError(503, "still_preparing", "Still getting the photo ready. Try again in a moment.", 5)
+        if prep.status != "ready":
+            raise ApiError(503, prep.error or "processing_failed", "Getting the photo ready failed. Try again.", 5)
+        return prep
+
+    def _decode(self, prep: Preparation, points: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if fake_models.enabled():
+            return fake_models.tap_masks(points, labels)
+        models = model_process.models
+        if models.busy and models.current in ("cutout", "erase"):
+            raise ApiError(503, "busy_with_photo", "Available when the current photo is done.", 10)
+        assert prep.features is not None
+        models.taps_waiting += 1
+        try:
+            logits, scores = models.run_all("tap_decode", {}, *prep.features, points, labels)
+        finally:
+            models.taps_waiting -= 1
+        return logits, scores
+
+    def _forget_old(self) -> None:
+        cutoff = time.time() - SELECTION_SECONDS
+        for key in [k for k, s in self._selections.items() if s.created < cutoff]:
+            del self._selections[key]
+        while len(self._selections) > MAX_SELECTIONS:
+            self._selections.popitem(last=False)
+
+    def _cutout_file(self, owner: str, photo_id: str, revision: int, batch_id: Optional[str]) -> Path:
+        photo = self.lib._editable(owner, photo_id, batch_id)
+        row = self.lib._one("SELECT name FROM revisions WHERE photo_id = ? AND number = ?", photo_id, revision)
+        if row is not None and row["name"] != "nobg":
+            raise ApiError(422, "not_a_cutout", "Taps change a cutout. Remove the background first.")
+        return self.lib._revision_file(photo, revision)
+
+    # --- applying
+
+    def apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
+              instead_of: Optional[int], batch_id: Optional[str] = None) -> int:
+        original = self._original(owner, photo_id, batch_id)  # the photo and its owner first
+        selection = self._selections.get(selection_id)
+        if selection is None or (selection.owner, selection.photo_id, selection.batch_id) != (owner, photo_id, batch_id):
+            raise ApiError(404, "selection_expired", "Tap again: that choice is no longer available.")
+        if not 0 <= area < len(selection.masks):
+            raise ApiError(422, "invalid_area", "That area doesn't exist.")
+        base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
+        data, thumb = self._draw(original, base, selection, area, [Stroke(**s) for s in brush])
+        number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb)
+        if instead_of is not None:
+            self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
+        return number
+
+    def _draw(self, original_path: Path, base_path: Path, selection: Selection, area: int,
+              strokes: list[Stroke]) -> tuple[bytes, Optional[bytes]]:
+        from backend.services.render import _brush
+
+        cutout = load_image(base_path).convert("RGBA")
+        if strokes:  # strokes drawn on the cutout before the tap become part of it
+            cutout = _brush(cutout, strokes, original_path)
+        source = load_image(original_path).convert("RGB")
+        if source.size != cutout.size:
+            source = source.resize(cutout.size, Image.Resampling.LANCZOS)
+        original = np.asarray(source)
+        pixels = np.array(cutout)
+        alpha = pixels[..., 3].astype(np.float32)
+        w, h = cutout.size
+        mask = (cv2.resize(selection.masks[area].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR) >= 0.5
+                ).astype(np.uint8)
+        if selection.action == "remove":  # a little wider, so no rim of it stays
+            reach = max(2, round(0.002 * min(w, h)))
+            mask = cv2.dilate(mask, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))
+        soft = cv2.GaussianBlur(mask.astype(np.float32) * 255, (3, 3), 0)
+        if selection.action == "keep":
+            new_alpha = np.maximum(alpha, soft)
+        elif selection.action == "remove":
+            new_alpha = alpha * (1 - soft / 255)
+        else:  # only: the area alone, keeping the cutout's own fine edges where they overlap
+            band = max(2, round(0.004 * min(w, h)))  # only along the area's own edge
+            edge = mask - cv2.erode(mask, np.ones((2 * band + 1, 2 * band + 1), np.uint8))
+            new_alpha = np.where((edge > 0) & (alpha > 0) & (alpha < 255), alpha, soft)
+        new_alpha = np.clip(new_alpha + 0.5, 0, 255).astype(np.uint8)
+        revealed = (pixels[..., 3] == 0) & (new_alpha > 0)
+        pixels[..., :3][revealed] = original[revealed]
+        pixels[..., 3] = new_alpha
+        result = Image.fromarray(pixels, "RGBA")
+        if not fake_models.enabled():
+            result = _clean_changed_edges(result, original, alpha.astype(np.uint8) != new_alpha)
+        buf = io.BytesIO()
+        result.save(buf, format="PNG")
+        thumb = None
+        if selection.batch_id:
+            from backend.services.batch_work import _thumb
+
+            thumb = _thumb(result)
+        return buf.getvalue(), thumb
+
+
+def _clean_changed_edges(cutout: Image.Image, original: np.ndarray, changed: np.ndarray) -> Image.Image:
+    """The product's own colour at the new edges, worked out only around what changed."""
+    from backend.services.edge_colour import clean_edges
+
+    ys, xs = np.nonzero(changed)
+    if not len(xs):
+        return cutout
+    pad = 16
+    left, top = max(0, xs.min() - pad), max(0, ys.min() - pad)
+    right, bottom = min(cutout.width, xs.max() + pad + 1), min(cutout.height, ys.max() + pad + 1)
+    box = (int(left), int(top), int(right), int(bottom))
+    part = cutout.crop(box)
+    cleaned = clean_edges(Image.fromarray(original[top:bottom, left:right]), part.getchannel("A"))
+    alpha = np.asarray(part.getchannel("A"))
+    edge = Image.fromarray(((alpha > 0) & (alpha < 255) & changed[top:bottom, left:right]).astype(np.uint8) * 255)
+    rgb = part.convert("RGB")
+    rgb.paste(cleaned.convert("RGB"), mask=edge)
+    rgb.putalpha(part.getchannel("A"))
+    cutout.paste(rgb, box[:2])
+    return cutout
+
+
+_taps: Optional[Taps] = None
+
+
+def get_taps() -> Taps:
+    from backend.services import library as library_module
+
+    global _taps
+    lib = library_module.get_library()
+    if _taps is None or _taps.lib is not lib:
+        _taps = Taps(lib)
+    return _taps
