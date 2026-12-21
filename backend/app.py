@@ -20,7 +20,13 @@ app.include_router(inpaint.router)
 app.include_router(export.router)
 app.include_router(compose.router)
 
-# Serve built frontend if it exists
+
+@app.get("/api/health", tags=["health"])
+async def health():
+    return {"status": "ok"}
+
+
+# Serve built frontend if it exists. Keep this mount last: "/" catches every path.
 frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
 if frontend_dist.exists():
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")

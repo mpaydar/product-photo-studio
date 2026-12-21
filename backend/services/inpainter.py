@@ -1,24 +1,25 @@
 import io
 import base64
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import cv2
 import numpy as np
-import torch
-from PIL import Image, ImageFile
+from PIL import Image
 
-ImageFile.LOAD_TRUNCATED_IMAGES = True
+from backend.services import fake_models
+from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
 
-from iopaint.model_manager import ModelManager
-from iopaint.schema import InpaintRequest as IOPaintInpaintRequest, HDStrategy
-
-_model_manager: ModelManager | None = None
+_model_manager: Any = None
 
 
-def get_model_manager() -> ModelManager:
+def get_model_manager() -> Any:
     global _model_manager
     if _model_manager is None:
+        # Heavy imports, deferred until AI inpainting is needed
+        import torch
+        from iopaint.model_manager import ModelManager
+
         if torch.cuda.is_available():
             device = torch.device("cuda")
         elif torch.backends.mps.is_available():
@@ -27,15 +28,6 @@ def get_model_manager() -> ModelManager:
             device = torch.device("cpu")
         _model_manager = ModelManager(name="lama", device=device)
     return _model_manager
-
-
-def _load_image_np(image_path: Path) -> np.ndarray:
-    """Load image as RGB numpy array, using OpenCV for progressive JPEG support."""
-    bgr = cv2.imread(str(image_path))
-    if bgr is not None and bgr.mean() > 0:
-        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    img = Image.open(image_path).convert("RGB")
-    return np.array(img)
 
 
 def _decode_mask(mask_b64: str, target_w: int, target_h: int) -> np.ndarray:
@@ -89,54 +81,79 @@ def _detect_bgcolor(img_np: np.ndarray, mask_np: np.ndarray) -> Optional[Tuple[i
     return None
 
 
+def _has_transparent_background(alpha: np.ndarray, mask_np: np.ndarray) -> bool:
+    """True if most unmasked border pixels are fully transparent."""
+    h, w = alpha.shape
+    border = max(int(min(h, w) * 0.05), 10)
+    is_border = np.ones((h, w), dtype=bool)
+    is_border[border:-border, border:-border] = False
+    samples = alpha[is_border & (mask_np < 128)]
+    return samples.size > 0 and float((samples == 0).mean()) > 0.5
+
+
+def _surroundings(mask_np: np.ndarray) -> np.ndarray:
+    """Boolean mask of the unpainted pixels just around the stroke."""
+    radius = max(int(min(mask_np.shape) * 0.01), 5)
+    painted = (mask_np > 127).astype(np.uint8)
+    kernel = np.ones((2 * radius + 1, 2 * radius + 1), np.uint8)
+    return (cv2.dilate(painted, kernel) - painted).astype(bool)
+
+
+def _is_background_stroke(matches_background: np.ndarray, mask_np: np.ndarray) -> bool:
+    """True if the stroke is mostly surrounded by background rather than by the product."""
+    samples = matches_background[_surroundings(mask_np)]
+    return samples.size == 0 or float(samples.mean()) > 0.5
+
+
+def _inpaint_with_lama(img_np: np.ndarray, mask_np: np.ndarray) -> np.ndarray:
+    if fake_models.enabled():
+        return fake_models.inpaint(img_np, mask_np)
+    from iopaint.schema import HDStrategy, InpaintRequest
+
+    config = InpaintRequest(
+        hd_strategy=HDStrategy.CROP,
+        hd_strategy_crop_trigger_size=800,
+        hd_strategy_crop_margin=128,
+    )
+    result_bgr = get_model_manager()(img_np, mask_np, config)
+    return cv2.cvtColor(result_bgr, cv2.COLOR_BGR2RGB)
+
+
 def inpaint_image(image_path: Path, mask_b64: str, mode: str = "auto") -> bytes:
     """
-    Inpaint masked areas.
-    mode: "auto" (detect bg and fill or use AI), "ai" (always LaMa), "fill" (always fill with detected bg color)
+    Inpaint masked areas, preserving transparency.
+    mode: "auto" (fill strokes on a plain background, repair strokes on the product with AI),
+          "ai" (always LaMa), "fill" (always fill with the background if it is plain)
+    On a cutout the background is transparent, so filling erases the masked area.
     """
-    img_np = _load_image_np(image_path)
+    img = load_image(image_path)
+    alpha = np.array(img.getchannel("A")) if img.mode == "RGBA" else None
+    img_np = np.array(flatten(img))
     h, w = img_np.shape[:2]
     mask_np = _decode_mask(mask_b64, w, h)
 
-    # Decide whether to fill with solid color or use AI
-    use_fill = False
-    bgcolor = None
+    # Blur mask edges for smooth blending
+    blend = cv2.GaussianBlur(mask_np.astype(np.float32), (21, 21), 7) / 255.0
 
-    if mode in ("auto", "fill"):
-        bgcolor = _detect_bgcolor(img_np, mask_np)
-        if bgcolor is not None:
-            use_fill = True
+    transparent_bg = alpha is not None and _has_transparent_background(alpha, mask_np)
+    bgcolor = None if transparent_bg else _detect_bgcolor(img_np, mask_np)
+    fill = mode in ("auto", "fill") and (transparent_bg or bgcolor is not None)
+    if fill and mode == "auto":
+        if transparent_bg:
+            is_background = alpha < 128
+        else:
+            is_background = np.abs(img_np.astype(int) - np.array(bgcolor)).max(axis=2) < 40
+        fill = _is_background_stroke(is_background, mask_np)
 
-    if mode == "ai":
-        use_fill = False
-
-    if use_fill and bgcolor is not None:
-        # Simple fill: replace masked pixels with bgcolor
-        result = img_np.copy()
-        fill_mask = mask_np > 127
-
-        # Apply gaussian blur to mask edges for smooth blending
-        blur_mask = cv2.GaussianBlur(mask_np.astype(np.float32), (21, 21), 7)
-        blur_mask = blur_mask / 255.0
-
-        bg = np.full_like(img_np, bgcolor, dtype=np.uint8)
-        # Blend: result = bg * alpha + original * (1 - alpha)
-        for c in range(3):
-            result[:, :, c] = (bg[:, :, c] * blur_mask + img_np[:, :, c] * (1 - blur_mask)).astype(np.uint8)
-
-        result_img = Image.fromarray(result)
+    if not fill:
+        result = _inpaint_with_lama(img_np, mask_np)
+    elif transparent_bg:
+        result = np.array(img.convert("RGB"))
+        alpha = (alpha * (1 - blend)).astype(np.uint8)
     else:
-        # AI inpainting with LaMa
-        config = IOPaintInpaintRequest(
-            hd_strategy=HDStrategy.CROP,
-            hd_strategy_crop_trigger_size=800,
-            hd_strategy_crop_margin=128,
-        )
-        manager = get_model_manager()
-        result_bgr = manager(img_np, mask_np, config)
-        result_rgb = cv2.cvtColor(result_bgr, cv2.COLOR_BGR2RGB)
-        result_img = Image.fromarray(result_rgb)
+        weight = blend[:, :, None]
+        result = (np.array(bgcolor) * weight + img_np * (1 - weight)).astype(np.uint8)
 
-    buf = io.BytesIO()
-    result_img.save(buf, format="PNG")
-    return buf.getvalue()
+    if alpha is None:
+        return to_png(Image.fromarray(result))
+    return to_png(clear_hidden_pixels(Image.fromarray(np.dstack([result, alpha]))))

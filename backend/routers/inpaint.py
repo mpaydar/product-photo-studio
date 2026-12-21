@@ -29,5 +29,5 @@ async def inpaint(req: InpaintApiRequest):
     return {
         "image_id": req.image_id,
         "result_url": f"/api/images/{req.image_id}?version={version_name}",
-        "versions": list(store.get_meta(req.image_id)["versions"].keys()),
+        **store.version_info(req.image_id),
     }

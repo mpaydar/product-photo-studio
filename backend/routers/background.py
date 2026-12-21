@@ -1,28 +1,37 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from typing import Optional, List
+from pydantic import AfterValidator, BaseModel
+from typing import Annotated, Optional, List
 
-from backend.services.bg_removal import remove_background, AVAILABLE_MODELS
+from backend.services.bg_removal import remove_background, AVAILABLE_MODELS, DEFAULT_MODEL
 from backend.services.image_store import store
 
 router = APIRouter(prefix="/api", tags=["background"])
 
 
+def _check_model(name: str) -> str:
+    if name not in AVAILABLE_MODELS:
+        raise ValueError(f"model must be one of: {', '.join(AVAILABLE_MODELS)}")
+    return name
+
+
+BgModel = Annotated[str, AfterValidator(_check_model)]
+
+
 class RemoveBgRequest(BaseModel):
     image_id: str
-    model: str = "bria-rmbg"
+    model: BgModel = DEFAULT_MODEL
     bgcolor: Optional[List[int]] = None  # [R, G, B, A]
 
 
 class RemoveBgBatchRequest(BaseModel):
     image_ids: List[str]
-    model: str = "bria-rmbg"
+    model: BgModel = DEFAULT_MODEL
     bgcolor: Optional[List[int]] = None
 
 
 @router.get("/models/bg")
 async def list_bg_models():
-    return {"models": AVAILABLE_MODELS, "default": "bria-rmbg"}
+    return {"models": AVAILABLE_MODELS, "default": DEFAULT_MODEL}
 
 
 @router.post("/remove-bg")
@@ -38,7 +47,7 @@ async def remove_bg(req: RemoveBgRequest):
     return {
         "image_id": req.image_id,
         "result_url": f"/api/images/{req.image_id}?version=nobg",
-        "versions": list(store.get_meta(req.image_id)["versions"].keys()),
+        **store.version_info(req.image_id),
     }
 
 
@@ -56,5 +65,6 @@ async def remove_bg_batch(req: RemoveBgBatchRequest):
         results.append({
             "image_id": image_id,
             "result_url": f"/api/images/{image_id}?version=nobg",
+            **store.version_info(image_id),
         })
     return {"results": results}

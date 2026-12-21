@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api", tags=["compose"])
 
 class LayerConfig(BaseModel):
     image_id: str
-    version: Optional[str] = None  # e.g. "nobg" to use bg-removed version
+    version: Optional[str] = None  # e.g. "nobg"; omitted means the original
     x: int = 0
     y: int = 0
     width: int = 400
@@ -34,14 +34,7 @@ async def compose(req: ComposeRequest):
     for layer in req.layers:
         if first_id is None:
             first_id = layer.image_id
-        # Auto-select best version: nobg > original
-        version = layer.version
-        if version is None:
-            meta = store.get_meta(layer.image_id)
-            if meta and "nobg" in meta["versions"]:
-                version = "nobg"
-
-        path = store.get_path(layer.image_id, version=version)
+        path = store.get_path(layer.image_id, version=layer.version)
         if path is None:
             raise HTTPException(404, f"Image {layer.image_id} not found")
         resolved_layers.append({
@@ -52,6 +45,10 @@ async def compose(req: ComposeRequest):
             "height": layer.height,
         })
 
+    target_id = req.target_image_id or first_id
+    if store.get_meta(target_id) is None:
+        raise HTTPException(404, "Target image not found")
+
     result_bytes = compose_images(
         resolved_layers,
         canvas_width=req.canvas_width,
@@ -59,11 +56,10 @@ async def compose(req: ComposeRequest):
         bgcolor=tuple(req.bgcolor[:3]),
     )
 
-    target_id = req.target_image_id or first_id
     store.save_version(target_id, "composed", result_bytes, ext=".png")
 
     return {
         "image_id": target_id,
         "result_url": f"/api/images/{target_id}?version=composed",
-        "versions": list(store.get_meta(target_id)["versions"].keys()),
+        **store.version_info(target_id),
     }

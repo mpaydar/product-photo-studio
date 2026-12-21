@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List
 
 from backend.services.image_utils import crop_and_resize, export_image, export_zip, marketplace_enhance
@@ -20,14 +20,32 @@ class CropRequest(BaseModel):
     output_height: Optional[int] = None
 
 
-class ExportRequest(BaseModel):
+class OutputSize(BaseModel):
+    """Optional exact output size. The image is fitted inside and padded, never stretched."""
+    output_width: Optional[int] = Field(None, ge=1, le=5000)
+    output_height: Optional[int] = Field(None, ge=1, le=5000)
+
+    @model_validator(mode="after")
+    def _both_or_neither(self):
+        if (self.output_width is None) != (self.output_height is None):
+            raise ValueError("output_width and output_height must be sent together")
+        return self
+
+    @property
+    def size(self) -> Optional[tuple[int, int]]:
+        if self.output_width is None or self.output_height is None:
+            return None
+        return self.output_width, self.output_height
+
+
+class ExportRequest(OutputSize):
     image_id: str
     version: Optional[str] = None
     format: str = "png"
     quality: int = 95
 
 
-class ExportBatchRequest(BaseModel):
+class ExportBatchRequest(OutputSize):
     image_ids: List[str]
     version: Optional[str] = None
     format: str = "png"
@@ -54,16 +72,8 @@ PLATFORM_PRESETS = {
 
 @router.post("/enhance")
 async def enhance(req: EnhanceRequest):
-    # Pick version: prefer nobg > inpainted > original
-    version = req.version
-    if version is None:
-        meta = store.get_meta(req.image_id)
-        if meta is None:
-            raise HTTPException(404, "Image not found")
-        for v in ["nobg", "inpainted"]:
-            if v in meta["versions"]:
-                version = v
-                break
+    # Default to the latest product edit, never an already framed image
+    version = req.version or store.latest_version(req.image_id, among=("nobg", "inpainted"))
 
     path = store.get_path(req.image_id, version=version)
     if path is None:
@@ -91,7 +101,7 @@ async def enhance(req: EnhanceRequest):
     return {
         "image_id": req.image_id,
         "result_url": f"/api/images/{req.image_id}?version=enhanced",
-        "versions": list(store.get_meta(req.image_id)["versions"].keys()),
+        **store.version_info(req.image_id),
     }
 
 
@@ -110,27 +120,19 @@ async def crop(req: CropRequest):
     return {
         "image_id": req.image_id,
         "result_url": f"/api/images/{req.image_id}?version=cropped",
+        **store.version_info(req.image_id),
     }
 
 
 @router.post("/export")
 async def export_single(req: ExportRequest):
-    # Use the latest version available: cropped > inpainted > nobg > original
-    version = req.version
-    if version is None:
-        meta = store.get_meta(req.image_id)
-        if meta is None:
-            raise HTTPException(404, "Image not found")
-        for v in ["cropped", "inpainted", "nobg"]:
-            if v in meta["versions"]:
-                version = v
-                break
+    version = req.version or store.latest_version(req.image_id)
 
     path = store.get_path(req.image_id, version=version)
     if path is None:
         raise HTTPException(404, "Image not found")
 
-    data, media_type = export_image(path, req.format, req.quality)
+    data, media_type = export_image(path, req.format, req.quality, req.size)
     ext = {"jpg": ".jpg", "webp": ".webp"}.get(req.format, ".png")
     filename = f"product_{req.image_id}{ext}"
 
@@ -145,14 +147,7 @@ async def export_single(req: ExportRequest):
 async def export_batch(req: ExportBatchRequest):
     paths = []
     for image_id in req.image_ids:
-        version = req.version
-        if version is None:
-            meta = store.get_meta(image_id)
-            if meta:
-                for v in ["cropped", "inpainted", "nobg"]:
-                    if v in meta["versions"]:
-                        version = v
-                        break
+        version = req.version or store.latest_version(image_id)
         path = store.get_path(image_id, version=version)
         if path:
             paths.append(path)
@@ -160,7 +155,7 @@ async def export_batch(req: ExportBatchRequest):
     if not paths:
         raise HTTPException(404, "No images found")
 
-    zip_bytes = export_zip(paths, req.format, req.quality)
+    zip_bytes = export_zip(paths, req.format, req.quality, req.size)
 
     return Response(
         content=zip_bytes,

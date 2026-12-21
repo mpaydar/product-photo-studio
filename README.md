@@ -50,3 +50,18 @@ cd frontend && npm run dev
 ```
 
 Then open http://localhost:5173.
+
+### Backend development
+
+Run the backend without any AI libraries, using crude instant stand-ins for the models:
+
+```bash
+STUDIO_FAKE_MODELS=1 uvicorn backend.app:app --port 8000 --reload
+```
+
+| Variable | Purpose |
+|---|---|
+| `STUDIO_FAKE_MODELS` | Set to `1` to replace the AI models with fakes |
+| `STUDIO_UPLOAD_DIR` | Where images are stored (default `backend/uploads`) |
+
+Run the tests from `backend/` with `pytest`. They need no AI libraries or downloads. `pytest -m model` runs the real default model, which downloads about 220 MB and needs about 8 GB of free memory.

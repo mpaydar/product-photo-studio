@@ -17,7 +17,7 @@ async def upload_images(files: List[UploadFile] = File(...)):
             "image_id": image_id,
             "filename": f.filename,
             "url": f"/api/images/{image_id}",
-            "versions": [],
+            **store.version_info(image_id),
         })
     return {"images": results}
 
@@ -46,6 +46,6 @@ async def list_images():
             "image_id": image_id,
             "filename": meta["original_name"],
             "url": f"/api/images/{image_id}",
-            "versions": list(meta["versions"].keys()),
+            **store.version_info(image_id),
         })
     return {"images": images}
