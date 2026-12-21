@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
-import { SIZES, sizeOf, withSize } from "./saving";
+import { chooseSize, SIZES, sizeOf } from "./saving";
 import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
 import type { ToolName } from "./tools";
@@ -256,7 +256,7 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         {SIZES.map((size) => (
-          <Chip key={size.name} className="text-left py-2" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, withSize(state, size.output)))}>
+          <Chip key={size.name} className="text-left py-2" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>
             <span className="block">{size.name}</span>
             <span className="block text-[13px] text-muted font-normal">{size.detail}</span>
           </Chip>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { newEditState, withCutout, type EditState } from "../editor/editState";
+import { edit, newEditState, withCutout, type EditState } from "../editor/editState";
+import { lastSize, withSize } from "./saving";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -14,12 +15,18 @@ import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 
+/** A new photo starts white, at the size chosen last (eBay the first time). */
+function startState(): EditState {
+  const state: EditState = { ...newEditState(), background: { kind: "color", color: "#ffffff" } };
+  return edit(state, withSize(state, lastSize()));
+}
+
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
-  const { retry, keepBackground, setThumb } = usePhotos();
+  const { retry, keepBackground, setThumb, unreadable } = usePhotos();
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
-      loadLocalEdit(photo.key) ?? { ...newEditState(), background: { kind: "color", color: "#ffffff" } },
+      loadLocalEdit(photo.key) ?? startState(),
     ),
   );
   const state = history.present;
@@ -42,7 +49,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!source) return;
     let current = true;
-    loadPicture(source, PREVIEW_SIDE, width && height ? { width, height } : undefined).then((p) => current && setOriginal(p), (err: Error) => current && setProblem(err.message));
+    loadPicture(source, PREVIEW_SIDE, width && height ? { width, height } : undefined).then((p) => current && setOriginal(p), (err: Error) => {
+      if (!current) return;
+      // A picked file that isn't a picture never opens an empty editor
+      if (file) {
+        unreadable(key);
+        window.location.hash = "/";
+      } else setProblem(err.message);
+    });
     return () => {
       current = false;
     };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useCollages } from "../collage/collages";
-import { usePhotos, type StudioPhoto } from "./photos";
+import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { hasStartPicture, StartPicture } from "./StartPicture";
 import { Button, IconButton, Notice } from "./ui";
 
@@ -113,7 +113,14 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
-        {problem && <Notice onClose={clearProblem}>{problem}</Notice>}
+        {problem && (
+          <Notice onClose={clearProblem}>
+            {problem}
+            {problem === UNREADABLE && (
+              <button type="button" className="ml-2 underline underline-offset-4 font-semibold min-h-11" onClick={() => { clearProblem(); library.current?.click(); }}>Choose another photo</button>
+            )}
+          </Notice>
+        )}
 
         <section className={`rounded-sheet py-4 lg:py-10 ${hasStartPicture ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
           <div>

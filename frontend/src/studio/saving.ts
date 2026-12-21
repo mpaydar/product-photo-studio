@@ -24,6 +24,29 @@ export const SIZES: SizePreset[] = [
 export const sizeOf = ({ output }: EditState): SizePreset | undefined =>
   SIZES.find((s) => s.output?.width === output?.width && s.output?.height === output?.height);
 
+const LAST_SIZE = "studio.lastSize";
+
+/** The size the seller chose last, or eBay the first time, as agreed. */
+export function lastSize(): EditState["output"] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_SIZE) ?? "undefined") as EditState["output"] | undefined;
+    if (saved === null || SIZES.some((s) => s.output?.width === saved?.width && s.output?.height === saved?.height)) return saved ?? SIZES[0].output;
+  } catch {
+    // Nothing remembered
+  }
+  return SIZES[0].output;
+}
+
+/** Chooses a size and remembers it for the next photo. */
+export function chooseSize(state: EditState, output: EditState["output"]): Partial<EditState> {
+  try {
+    localStorage.setItem(LAST_SIZE, JSON.stringify(output));
+  } catch {
+    // Not remembered, which only costs a tap next time
+  }
+  return withSize(state, output);
+}
+
 /** A new shape needs a new position: the item centered with a little space, or the whole photo. */
 export const withSize = (state: EditState, output: EditState["output"]): Partial<EditState> => ({
   output,

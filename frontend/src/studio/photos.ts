@@ -44,6 +44,8 @@ const REMOVAL_LIMIT_MS = 5 * 60_000;
 /** While the server says it is working, it is trusted for longer. It has its own limit and reports failures. */
 const WORKING_LIMIT_MS = 15 * 60_000;
 const BUSY_RETRY_MS = 60_000;
+export const UNREADABLE = "This file can't be opened. It may not be a photo.";
+
 const POLL_MS = 3000;
 export const MEMORY_NOTE = "Waiting for free memory on the computer. Closing other programs there helps.";
 const WATCH_MS = 5000;
@@ -218,6 +220,8 @@ interface PhotosState {
   finished?: { key: string; at: number };
   /** Tries again after a failure, or removes the background after all. */
   retry: (key: string) => void;
+  /** A picked file that can't be opened as a picture. */
+  unreadable: (key: string) => void;
   /** Keeps the background: stops waiting, or settles a failed photo. */
   keepBackground: (key: string) => void;
   markSaved: (key: string) => void;
@@ -547,5 +551,14 @@ export const usePhotos = create<PhotosState>((set, get) => {
 
     setThumb: (key, thumb) => patch(key, { thumb }),
     clearProblem: () => set({ problem: undefined }),
+
+    unreadable: (key) => {
+      // Nothing to edit: the photo leaves the list, and the start screen says why with a way on
+      const photo = find(key);
+      if (photo?.imageId) void deleteImage(photo.imageId).catch(() => undefined);
+      keepWhole.delete(key);
+      set({ photos: get().photos.filter((p) => p.key !== key), problem: UNREADABLE });
+      remember();
+    },
   };
 });

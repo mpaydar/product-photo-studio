@@ -6,7 +6,7 @@ import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
 import { usePhotos } from "./photos";
 import { loadPicture } from "./pictures";
 import { photoUrl, renderOnServer } from "./server";
-import { fileName, saveCheck, SIZES, sizeOf, withSize } from "./saving";
+import { fileName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
 interface Finished {
@@ -119,7 +119,7 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
             {problem && <p role="alert" className="text-warn">{problem}</p>}
             <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
               {SIZES.filter((s) => s.common || s === sizeOf(state)).map((size) => (
-                <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, withSize(state, size.output)))}>{size.name}</Chip>
+                <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>{size.name}</Chip>
               ))}
             </div>
             <div className="grid grid-cols-2 gap-2">

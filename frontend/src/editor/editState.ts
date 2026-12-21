@@ -160,8 +160,18 @@ export function editText(state: EditState, id: string, changes: Partial<Omit<Tex
 }
 
 /** Uses the result of removing the background, erasing or repairing. */
-export const withCutout = (state: EditState, cutoutRevision: number): EditState =>
-  edit(state, { source: { ...state.source, removeBackground: true, cutoutRevision } });
+/**
+ * Uses a finished cutout. A photo with a set size whose position was never touched is then centred with
+ * a little space, as the size's own look would have it.
+ */
+export function withCutout(state: EditState, cutoutRevision: number): EditState {
+  const { subject, output } = state;
+  const untouched = subject.mode === "manual" && subject.x === 0.5 && subject.y === 0.5 && subject.scale === 1;
+  return edit(state, {
+    source: { ...state.source, removeBackground: true, cutoutRevision },
+    ...(untouched && output !== null && { subject: { mode: "fit" as const, padding: 0.05 } }),
+  });
+}
 
 /** Copies the look of one photo to another. The other photo keeps its own pixels, turning and crop. */
 export function copyLook(from: EditState, to: EditState, withTexts = false): EditState {
