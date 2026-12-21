@@ -87,6 +87,20 @@ body {
   }
 }
 
+/* For messages that are removed after five seconds */
+@utility fade-late {
+  animation: fade-late 250ms var(--ease-out) 4s both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes fade-late {
+  to {
+    opacity: 0;
+  }
+}
+
 @utility safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
 }

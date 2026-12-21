@@ -100,7 +100,7 @@ function BackgroundPanel(props: PanelProps) {
       {source.removeBackground && <p className="text-sm text-muted">Edges not right? Use Erase, or Bring back for missing parts.</p>}
       {(source.removeBackground || pending) && (
         <>
-          <div className="flex flex-wrap gap-3 py-1">
+          <div className="flex flex-wrap gap-1.5 py-1">
             <Swatch label="Transparent" active={background.kind === "transparent"} onClick={() => onEdit(edit(state, { background: { kind: "transparent" } }))} />
             {COLORS.map(([label, color]) => (
               <Swatch key={color} label={label} background={color} active={isColor(color)} onClick={() => onEdit(edit(state, { background: { kind: "color", color } }))} />
@@ -229,7 +229,7 @@ function TextPanel({ state, selectedText, onSelectText, onEdit, onEnd }: PanelPr
   return (
     <div className="space-y-3">
       <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
-      <div className="flex flex-wrap gap-3 py-1">
+      <div className="flex flex-wrap gap-1.5 py-1">
         {TEXT_COLORS.map((color) => (
           <Swatch key={color} label={`Text color ${color}`} background={color} active={text.color === color} onClick={() => change({ color })} />
         ))}

@@ -263,6 +263,7 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
     else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
   } else if (recent && finished.key === key) text = "Done. Check the edges.";
 
+  const done = text !== "" && status === "ready" && !problem;
   const failed = problem !== undefined || status === "failed";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
   const pill = "flex items-center rounded-control shadow-float pl-3.5 text-sm font-semibold pointer-events-auto max-w-full";
@@ -275,7 +276,7 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
         </div>
       )}
       {text && (
-        <div className={`${pill} min-h-11 ${failed ? "bg-warn-soft text-warn" : "bg-toast text-accent-ink"}`}>
+        <div className={`${pill} min-h-11 ${done ? "fade-late" : ""} ${failed ? "bg-warn-soft text-warn" : "bg-toast text-accent-ink"}`}>
           {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
           <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="py-2 pr-3.5 tabular-nums">
             {text}

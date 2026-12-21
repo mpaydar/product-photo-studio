@@ -13,16 +13,18 @@ export function LooksPanel({ state, pictures, pending, onEdit }: {
   const canvases = useRef(new Map<string, HTMLCanvasElement>());
   const [renderer] = useState(() => new Renderer());
   const current = currentLook(state);
+  const drawn = useRef(false);
 
-  // Six small drawings, so they wait until the photo hasn't changed for a moment
+  // Six small drawings, so after the first time they wait until the photo hasn't changed for a moment
   useEffect(() => {
     if (!pictures) return;
     const timer = setTimeout(() => {
+      drawn.current = true;
       for (const look of LOOKS) {
         const canvas = canvases.current.get(look.id);
         if (canvas) renderer.render(canvas, applyLook({ ...state, texts: [] }, look), pictures, { maxSide: 240 });
       }
-    }, 150);
+    }, drawn.current ? 150 : 0);
     return () => clearTimeout(timer);
     // The pictures object is new on every render; its contents are what matter
   }, [state, pictures?.photo.image, pictures?.original?.image, renderer]);
