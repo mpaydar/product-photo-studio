@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { edit, MAX_COVERS, withCutout, type Rect } from "../editor/editState";
+import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import { FONT_FAMILY, loadFonts, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo, type History } from "../lib/history";
@@ -184,15 +184,84 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
   };
   const inside = (p: { x: number; y: number }, b: Rect) => p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
-  const hit = (p: { x: number; y: number }) => {
-    // Labels are on top, then layers from the top down
-    const labelled = [...picture.layers].reverse().find((l) => l.label && inside(p, l.label.box));
-    if (labelled) return { id: labelled.id, label: true };
-    const found = [...picture.layers].reverse().find((l) => inside(p, l.frame));
-    return found && { id: found.id, label: false };
+  /** What is visible at a point, from the top down: labels, then items whose pixel there isn't empty. */
+  const under = (p: { x: number; y: number }) => {
+    const items: { id: string; label: boolean }[] = [];
+    for (const l of [...picture.layers].reverse()) if (l.label && inside(p, l.label.box)) items.push({ id: l.id, label: true });
+    for (const l of [...picture.layers].reverse()) {
+      if (!inside(p, l.frame)) continue;
+      // In a Group, a tap through an empty part of a cutout reaches what is behind it
+      if (picture.kind === "group" && l.edit.source.removeBackground && !opaqueAt(l, p)) continue;
+      items.push({ id: l.id, label: false });
+    }
+    if (items.length === 0 && picture.kind === "group") {
+      // Nothing exactly there: the nearest item within 24 px, so thin cables can be hit
+      const reach = 24 / Math.max(shown.width, 1);
+      const near = picture.layers.map((l) => ({ l, d: Math.hypot(Math.max(l.frame.x - p.x, 0, p.x - l.frame.x - l.frame.width), Math.max(l.frame.y - p.y, 0, p.y - l.frame.y - l.frame.height) * (shown.height / shown.width)) }))
+        .filter((n) => n.d <= reach).sort((a, b) => a.d - b.d)[0];
+      if (near) items.push({ id: near.l.id, label: false });
+    }
+    return items;
+  };
+  const hit = (p: { x: number; y: number }) => under(p)[0];
+  const lastTap = useRef<{ x: number; y: number; id: string }>(undefined);
+  /** Tapping the same spot again selects the item below, then back to the top one. */
+  const tapAt = (p: { x: number; y: number }) => {
+    const items = under(p).filter((i) => !i.label || picture.kind === "group");
+    if (items.length === 0) return undefined;
+    const t = lastTap.current;
+    const again = t && Math.hypot((t.x - p.x) * shown.width, (t.y - p.y) * shown.height) < 12;
+    const i = again ? (items.findIndex((x) => x.id === t.id) + 1) % items.length : 0;
+    lastTap.current = { ...p, id: items[i].id };
+    return items[i].id;
+  };
+  /** Whether the shown collage has a non-transparent pixel of this item there, read from the canvas itself. */
+  const opaqueAt = (l: Layer, p: { x: number; y: number }) => {
+    const c = canvas.current;
+    const pics = pictures.layers[l.id];
+    if (!c || !pics) return true;
+    try {
+      const { place } = renderer.placeOf(l, pics, out);
+      const q = outputToPhoto({ x: p.x * out.width, y: p.y * out.height }, place, l.edit);
+      if (q.x < 0 || q.y < 0 || q.x > 1 || q.y > 1) return false;
+      const img = pics.photo;
+      const probe = probeCanvas.current ??= document.createElement("canvas");
+      probe.width = probe.height = 1;
+      const ctx = probe.getContext("2d", { willReadFrequently: true })!;
+      ctx.clearRect(0, 0, 1, 1);
+      // The image may be a smaller copy than the size it reports
+      const source = img.image as HTMLImageElement | HTMLCanvasElement;
+      const w = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+      const h = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+      ctx.drawImage(img.image, Math.floor(q.x * w), Math.floor(q.y * h), 1, 1, 0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3] > 20;
+    } catch {
+      return true;
+    }
+  };
+  const probeCanvas = useRef<HTMLCanvasElement>(undefined);
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ id: string; d0: number; mid0: { x: number; y: number }; frame: Rect; subject: EditState["subject"] }>(undefined);
+  const spread = () => {
+    const [a, b] = [...fingers.current.values()];
+    return { d: Math.hypot((a.x - b.x) * shown.width, (a.y - b.y) * shown.height), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
   };
   const onDown = (e: ReactPointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
+    fingers.current.set(e.pointerId, toCollage(e));
+    if (fingers.current.size === 2) {
+      // Two fingers: zoom and move the photo in its frame (Layout), or resize the item (Group)
+      const { d, mid } = spread();
+      const target = layer ?? picture.layers.find((l) => l.id === hit(mid)?.id);
+      drag.current = undefined;
+      setGhost(undefined);
+      if (target) {
+        setSelected(target.id);
+        const subject = target.edit.subject.mode === "manual" ? target.edit.subject : { mode: "manual" as const, x: 0.5, y: 0.5, scale: 1 };
+        pinch.current = { id: target.id, d0: Math.max(d, 1), mid0: mid, frame: target.frame, subject };
+      }
+      return;
+    }
     const p = toCollage(e);
     if (mode === "cover" && layer) {
       drag.current = { id: layer.id, start: p, moved: false, cover: { x: p.x, y: p.y, width: 0, height: 0 } };
@@ -202,6 +271,25 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     drag.current = { id: h?.id, start: p, moved: false, label: h?.label, frame: h && picture.layers.find((l) => l.id === h.id)!.frame };
   };
   const onMove = (e: ReactPointerEvent) => {
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, toCollage(e));
+    const pc = pinch.current;
+    if (pc && fingers.current.size === 2) {
+      const { d: dist, mid } = spread();
+      const k = dist / pc.d0;
+      if (picture.kind === "layout") {
+        const f = pc.frame;
+        const scale = Math.min(6, Math.max(1, pc.subject.mode === "manual" ? pc.subject.scale * k : k));
+        const x = (pc.subject.mode === "manual" ? pc.subject.x : 0.5) + (mid.x - pc.mid0.x) / f.width;
+        const y = (pc.subject.mode === "manual" ? pc.subject.y : 0.5) + (mid.y - pc.mid0.y) / f.height;
+        // A zoomed photo can't be moved so far that its frame shows an empty edge
+        const room = (scale - 1) / 2 + 0.5;
+        const clampTo = (v: number) => Math.min(Math.max(v, 1 - room), room);
+        setLayer(pc.id, (l) => ({ ...l, edit: edit(l.edit, { subject: { mode: "manual", x: scale <= 1 ? 0.5 : clampTo(x), y: scale <= 1 ? 0.5 : clampTo(y), scale } }) }), `zoom-${pc.id}`);
+      } else {
+        setLayer(pc.id, (l) => resizeTo(l, pc.frame, k, { x: mid.x - pc.mid0.x, y: mid.y - pc.mid0.y }), `size-${pc.id}`);
+      }
+      return;
+    }
     const d = drag.current;
     if (!d?.id) return;
     const p = toCollage(e);
@@ -228,6 +316,14 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const dragStartBox = useRef<Rect | undefined>(undefined);
   const [ghost, setGhost] = useState<Rect>();
   const onUp = (e: ReactPointerEvent) => {
+    fingers.current.delete(e.pointerId);
+    if (pinch.current) {
+      if (fingers.current.size === 0) {
+        pinch.current = undefined;
+        setHistory(endGroup);
+      }
+      return;
+    }
     const d = drag.current;
     drag.current = undefined;
     setGhost(undefined);
@@ -243,7 +339,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         setMode(undefined);
         return;
       }
-      setSelected(d.id);
+      setSelected(tapAt(p));
       if (mode !== "cover") setMode(undefined);
       return;
     }
@@ -257,6 +353,57 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const l = picture.layers.find((x) => x.id === drag.current?.id);
     dragStartBox.current = l?.label?.box;
   });
+
+  // Keyboard on a computer: arrows move the selected item in a Group or the selection in a Layout,
+  // Delete removes it, Escape lets go, Ctrl+Z and Ctrl+Shift+Z undo and redo
+  const keys = useRef<(e: KeyboardEvent) => void>(undefined);
+  keys.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("input, textarea, [contenteditable]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      setHistory(e.shiftKey ? redo : undo);
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      setHistory(redo);
+      return;
+    }
+    if (e.key === "Escape") {
+      setSelected(undefined);
+      setMode(undefined);
+      return;
+    }
+    if (!layer) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && picture.layers.length > 2) {
+      e.preventDefault();
+      commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
+      setSelected(undefined);
+      return;
+    }
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    if (picture.kind === "group") {
+      const by = e.shiftKey ? 0.05 : 0.01;
+      setLayer(layer.id, (l) => resizeTo(l, l.frame, 1, { x: step[0] * by, y: step[1] * by }), `key-${layer.id}`);
+    } else {
+      const i = picture.layers.indexOf(layer);
+      setSelected(picture.layers[(i + step[0] + step[1] + picture.layers.length) % picture.layers.length].id);
+    }
+  };
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => keys.current?.(e);
+    const settle = (e: KeyboardEvent) => e.key.startsWith("Arrow") && setHistory(endGroup);
+    window.addEventListener("keydown", listen);
+    window.addEventListener("keyup", settle);
+    return () => {
+      window.removeEventListener("keydown", listen);
+      window.removeEventListener("keyup", settle);
+    };
+  }, []);
 
   const swap = (a: string, b: string) => {
     const la = picture.layers.find((l) => l.id === a)!;
@@ -482,15 +629,17 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               <canvas
                 ref={canvas} data-collage aria-label="Your collage" role="img"
                 className="block size-full shadow-float touch-none select-none" style={shown}
-                onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = undefined)}
+                onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { drag.current = undefined; pinch.current = undefined; fingers.current.delete(e.pointerId); setHistory(endGroup); }}
               />
               {layer && (
                 <div aria-hidden className="absolute pointer-events-none outline-2 outline-accent outline-offset-2 rounded-sm"
                   style={{ left: layer.frame.x * shown.width, top: layer.frame.y * shown.height, width: layer.frame.width * shown.width, height: layer.frame.height * shown.height }} />
               )}
               {picture.layers.filter((l) => waitingFor(l)).map((l) => (
-                <div key={l.id} aria-hidden className="absolute pointer-events-none overflow-hidden sweep"
-                  style={{ left: l.frame.x * shown.width, top: l.frame.y * shown.height, width: l.frame.width * shown.width, height: l.frame.height * shown.height }} />
+                <div key={l.id} aria-hidden className="absolute pointer-events-none overflow-hidden motion-reduce:hidden"
+                  style={{ left: l.frame.x * shown.width, top: l.frame.y * shown.height, width: l.frame.width * shown.width, height: l.frame.height * shown.height }}>
+                  <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
+                </div>
               ))}
               {ghost && (
                 <div aria-hidden className="absolute pointer-events-none bg-ink/80"
@@ -505,7 +654,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </p>
         </div>
 
-        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-3 lg:p-5 space-y-4">
+        {/* Same height whatever it shows, so the picture never jumps under the finger */}
+        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-3 lg:p-5 space-y-4 max-lg:h-[13.25rem]">
           {layer ? photoBar : (
             <>
               <div className={tab === "layout" ? "space-y-3" : "max-lg:hidden space-y-3"}>
@@ -525,11 +675,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
             </>
           )}
         </aside>
-        {!layer && (
+        {(
           <nav aria-label="Tools" className="lg:hidden flex shrink-0 bg-panel safe-bottom px-1">
             {([["layout", "Layout", "crop"], ["look", "Look", "looks"], ["labels", "Labels", "text"]] as const).map(([t, label, icon]) => (
-              <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)}
-                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-15 rounded-control text-[13px] font-semibold ${tab === t ? "text-accent" : "text-muted"}`}>
+              <button key={t} type="button" aria-pressed={!layer && tab === t} onClick={() => { setTab(t); setSelected(undefined); setMode(undefined); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-15 rounded-control text-[13px] font-semibold ${!layer && tab === t ? "text-accent" : "text-muted"}`}>
                 <Icon name={icon} />
                 {label}
               </button>
@@ -559,7 +709,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 /** Grows or shrinks an item around its middle, staying at least partly in the collage. */
 function resize(l: Layer, factor: number): Layer {
   const f = l.frame;
-  const width = Math.min(1, Math.max(0.05, f.width * factor));
+  const fit = Math.min(1 / f.width, 1 / f.height);
+  const width = Math.max(0.05, f.width * Math.min(factor, fit));
   const height = (f.height * width) / f.width;
   return { ...l, frame: { x: f.x + (f.width - width) / 2, y: f.y + (f.height - height) / 2, width, height } };
 }
@@ -610,4 +761,17 @@ function LayoutChoices({ picture, sizes, pictures, offered, current, onChoose }:
       })}
     </ul>
   );
+}
+
+/** Grows or shrinks an item from its size at the start of a pinch, never larger than the collage nor entirely out of it. */
+function resizeTo(l: Layer, start: Rect, k: number, moved: { x: number; y: number }): Layer {
+  const fit = Math.min(1 / start.width, 1 / start.height);
+  const factor = Math.min(Math.max(k, 0.1 / start.width), fit);
+  const width = start.width * factor;
+  const height = start.height * factor;
+  const cx = start.x + start.width / 2 + moved.x;
+  const cy = start.y + start.height / 2 + moved.y;
+  const x = Math.min(Math.max(cx - width / 2, -width / 2), 1 - width / 2);
+  const y = Math.min(Math.max(cy - height / 2, -height / 2), 1 - height / 2);
+  return { ...l, frame: { x, y, width, height } };
 }

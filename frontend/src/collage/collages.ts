@@ -39,31 +39,31 @@ interface CollagesState {
 }
 
 /** The seller's collages. Kept in this browser until they are saved on the server. */
-export const useCollages = create<CollagesState>((set, get) => {
-  const save = () => {
+export const useCollages = create<CollagesState>((set) => {
+  // Every change is made to what is stored now, so two open tabs never undo each other's collages
+  const change = (update: (list: SavedCollage[]) => SavedCollage[]) => {
+    const next = update(read());
     try {
-      localStorage.setItem(LIST, JSON.stringify(get().collages));
+      localStorage.setItem(LIST, JSON.stringify(next));
     } catch {
       // Storage full or off: the collage still works until the page is closed
     }
+    set({ collages: next });
   };
-  const patch = (key: string, changes: Partial<SavedCollage>) => {
-    set({ collages: get().collages.map((c) => (c.key === key ? { ...c, ...changes } : c)) });
-    save();
-  };
+  window.addEventListener("storage", (e) => {
+    if (e.key === LIST) set({ collages: read() });
+  });
+  const patch = (key: string, changes: Partial<SavedCollage>) =>
+    change((list) => list.map((c) => (c.key === key ? { ...c, ...changes } : c)));
   return {
     collages: read(),
     start: (pending) => {
       const key = `c-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
-      set({ collages: [{ key, pending, updatedAt: Date.now() }, ...get().collages] });
-      save();
+      change((list) => [{ key, pending, updatedAt: Date.now() }, ...list]);
       return key;
     },
     update: (key, picture) => patch(key, { picture, pending: undefined, updatedAt: Date.now() }),
     setThumb: (key, thumb) => patch(key, { thumb }),
-    remove: (key) => {
-      set({ collages: get().collages.filter((c) => c.key !== key) });
-      save();
-    },
+    remove: (key) => change((list) => list.filter((c) => c.key !== key)),
   };
 });
