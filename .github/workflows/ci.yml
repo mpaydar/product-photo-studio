@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Pull requests only run the jobs for the areas they touch.
+  # Pushes to main and manual runs always run everything.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.detect.outputs.frontend }}
+      backend: ${{ steps.detect.outputs.backend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          detect() {
+            local name=$1 status=0
+            shift
+            if [ "$EVENT_NAME" = pull_request ]; then
+              # HEAD is the PR merge commit, so HEAD^1 is the target branch.
+              git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml "$@" || status=$?
+            else
+              status=1
+            fi
+            case $status in
+              0) echo "$name=false" ;;
+              1) echo "$name=true" ;;
+              *) echo "::error::Change detection failed for $name" >&2; return 1 ;;
+            esac
+          }
+          frontend=$(detect frontend frontend)
+          backend=$(detect backend backend start.py)
+          printf '%s\n' "$frontend" "$backend" | tee -a "$GITHUB_OUTPUT"
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # Once installed, run every check so one failure does not hide the others.
+      - id: lint
+        run: npm run lint
+      - if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
+        run: npm run typecheck
+      - if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
+        run: npm test
+      - if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
+        run: npm run build
+
+  # Uses fake models: no AI libraries or model downloads.
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: python -m pip install --require-hashes -r requirements-dev.txt
+      - id: lint
+        run: ruff check .
+      - if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
+        run: pytest
+
+  # The only check to mark as required. Add every new job to `needs` and below.
+  ci-ok:
+    if: always()
+    needs: [changes, frontend, backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          BACKEND: ${{ needs.backend.result }}
+        run: |
+          failed=0
+          check() {
+            echo "$1: $2"
+            case $2 in
+              success) ;;
+              skipped) [ "$3" = optional ] || failed=1 ;;
+              *) failed=1 ;;
+            esac
+          }
+          check changes "$CHANGES" required
+          check frontend "$FRONTEND" optional
+          check backend "$BACKEND" optional
+          exit "$failed"
