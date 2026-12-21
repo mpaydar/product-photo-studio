@@ -33,7 +33,8 @@ export function StudioApp() {
     };
   }, [finished]);
 
-  if (route === "/classic") {
+  // Its pages were never made for phones, so an old bookmark opens the new app there
+  if (route === "/classic" && window.matchMedia("(min-width: 1024px)").matches) {
     return (
       <div className="classic">
         <Suspense fallback={null}>

@@ -70,10 +70,10 @@ export function StartScreen({ missing }: { missing: boolean }) {
   return (
     <div className="min-h-dvh safe-top safe-bottom">
       <main className="max-w-5xl mx-auto px-4 sm:px-8 py-6 lg:py-12 space-y-8">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 whitespace-nowrap">
           <p className="font-bold shrink-0">Product Photo Studio</p>
           {/* Only set for trial versions */}
-          {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted text-right">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
+          {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && <Notice onClose={clearProblem}>{problem}</Notice>}
@@ -125,7 +125,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </section>
         )}
 
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted hidden lg:block">
           Need to combine photos or export many at once?{" "}
           <a href="#/classic" className="underline underline-offset-2 inline-block py-3">Open the earlier version</a>
         </p>
