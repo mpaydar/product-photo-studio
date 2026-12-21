@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 # BiRefNet-lite was measured at up to 7.3 GB for one photo
 MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or 7500)
 TIMEOUT_SECONDS = float(os.environ.get("STUDIO_MODEL_TIMEOUT") or 600)
+MEMORY_SAMPLE_SECONDS = 0.5  # for the log at the end of each run
 MEMORY_WAIT_SECONDS = 120.0  # for a photo someone is looking at; batches wait as long as needed
 IDLE_SECONDS = 600.0  # then stop the process, to give back about 1 GB
 
@@ -33,6 +34,33 @@ class LowMemory(ApiError):
 class ModelFailed(ApiError):
     def __init__(self, code: str = "processing_failed", message: str = "Processing this photo failed. Try again."):
         super().__init__(500, code, message)
+
+
+class _MemoryWatch:
+    """Lowest available memory and most the model process held during one run, for the log."""
+
+    def __init__(self, pid: int) -> None:
+        self._pid, self._start, self._done = pid, time.monotonic(), threading.Event()
+        self.lowest: Optional[int] = None
+        self.held = 0
+        self._sample()
+        threading.Thread(target=self._loop, daemon=True, name="model-memory").start()
+
+    def _sample(self) -> None:
+        available = _read_mb("/proc/meminfo", "MemAvailable")
+        if available is not None:
+            self.lowest = available if self.lowest is None else min(self.lowest, available)
+        self.held = max(self.held, _read_mb(f"/proc/{self._pid}/status", "VmRSS") or 0)
+
+    def _loop(self) -> None:
+        while not self._done.wait(MEMORY_SAMPLE_SECONDS):
+            self._sample()
+
+    def finish(self, op: str, how: str) -> None:
+        self._done.set()
+        self._sample()
+        logger.info("Model run %s (%s) after %.1f s: lowest %s MB available, model process held at most %d MB",
+                    how, op, time.monotonic() - self._start, self.lowest if self.lowest is not None else "?", self.held)
 
 
 def _read_mb(path: str, field: str) -> Optional[int]:
@@ -104,6 +132,7 @@ class ModelProcess:
 
             timer = threading.Timer(TIMEOUT_SECONDS, give_up)
             timer.start()
+            watch = _MemoryWatch(process.pid)
             try:
                 send(process.stdin, {"op": op, "params": params}, list(arrays))
                 reply = receive(process.stdout)
@@ -111,6 +140,7 @@ class ModelProcess:
                 reply = None
             finally:
                 timer.cancel()
+                watch.finish(op, "ended" if reply else "stopped")
             if reply is None:
                 self._discard()
                 if timed_out.is_set():

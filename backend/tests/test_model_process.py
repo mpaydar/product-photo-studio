@@ -84,6 +84,15 @@ def test_runs_and_reuses_one_process(process):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
+def test_each_run_logs_its_time_and_memory(process, caplog):
+    caplog.set_level("INFO")
+    process.run("ok", {}, IMAGE)
+    ended = [r.getMessage() for r in caplog.records if "Model run ended" in r.getMessage()]
+    assert len(ended) == 1 and "(ok) after" in ended[0] and " MB available" in ended[0]
+    assert int(ended[0].split("held at most ")[1].split()[0]) > 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
 def test_the_kernel_would_stop_the_model_first(process):
     process.run("ok", {}, IMAGE)
     with open(f"/proc/{process.pid}/oom_score_adj") as f:
