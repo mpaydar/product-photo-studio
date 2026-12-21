@@ -34,7 +34,7 @@ _sessions: dict[str, object] = {}
 logger = logging.getLogger(__name__)
 
 
-def _checked(path: Path) -> str:
+def _checked(path: Path, expected: str = "") -> str:
     """Never load a model file other than the one that was measured."""
     digest = hashlib.sha256()
     if not path.is_file():
@@ -43,7 +43,7 @@ def _checked(path: Path) -> str:
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             digest.update(block)
-    if digest.hexdigest() != LITE_SHA256:
+    if digest.hexdigest() != (expected or LITE_SHA256):
         logger.error("%s is not the expected model file (sha256 %s), so it is not loaded", path, digest.hexdigest())
         raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
     return str(path)

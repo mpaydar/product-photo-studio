@@ -22,7 +22,21 @@ MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or (2800 if os.envi
 TIMEOUT_SECONDS = float(os.environ.get("STUDIO_MODEL_TIMEOUT") or 600)
 MEMORY_SAMPLE_SECONDS = 0.5  # for the log at the end of each run
 MEMORY_WAIT_SECONDS = 120.0  # for a photo someone is looking at; batches wait as long as needed
-IDLE_SECONDS = 600.0  # then stop the process, to give back about 1 GB
+IDLE_SECONDS = 600.0  # then a model is unloaded; with none left the process stops
+# Tap to choose (SAM 2.1 tiny): measured at 1.2 GB at most, preparing included
+TAP_MEMORY_MB = int(os.environ.get("STUDIO_TAP_MEMORY_MB") or 1500)
+TAP_IDLE_SECONDS = 300.0  # taps come in short sessions; the prepared features are kept outside the process
+
+# Which model each operation loads. Each is loaded, counted and unloaded on its own.
+OP_MODEL = {"mask": "cutout", "inpaint": "erase", "tap_encode": "tap", "tap_decode": "tap"}
+
+
+def memory_needed(model: str) -> int:
+    return TAP_MEMORY_MB if model == "tap" else MIN_MEMORY_MB
+
+
+def idle_seconds(model: str) -> float:
+    return TAP_IDLE_SECONDS if model == "tap" else IDLE_SECONDS
 
 ROOT = Path(__file__).parents[2]
 
@@ -83,6 +97,7 @@ class ModelProcess:
         self._process: Optional[subprocess.Popen] = None
         self._idle: Optional[threading.Timer] = None
         self._closing = threading.Event()
+        self._loaded: dict[str, float] = {}  # model: when it was last used (time.monotonic)
 
     @property
     def pid(self) -> Optional[int]:
@@ -101,34 +116,44 @@ class ModelProcess:
         """True while a photo is in the model."""
         return self._lock.locked()
 
-    def has_memory(self) -> bool:
+    def _needed(self, model: str) -> int:
+        """The model's own need, plus that of every other model that stays loaded beside it."""
+        return memory_needed(model) + sum(memory_needed(other) for other in self._loaded if other != model)
+
+    def has_memory(self, model: str = "cutout") -> bool:
         memory = self._memory()
-        return memory is None or sum(memory) >= MIN_MEMORY_MB
+        return memory is None or sum(memory) >= self._needed(model)
 
-    def log_memory(self, event: str) -> None:
+    def log_memory(self, event: str, model: str = "cutout") -> None:
         available, held = self._memory() or (-1, -1)
-        logger.info("%s: %d MB available, %d MB held by the model process, %d MB needed",
-                    event, available, held, MIN_MEMORY_MB)
+        logger.info("%s: %d MB available, %d MB held by the model process, %d MB needed for %s (loaded: %s)",
+                    event, available, held, self._needed(model), model, ", ".join(sorted(self._loaded)) or "none")
 
-    def wait_for_memory(self) -> None:
+    def wait_for_memory(self, model: str = "cutout") -> None:
         """Give other programs a moment to finish. Ends early at shutdown."""
         deadline = time.monotonic() + MEMORY_WAIT_SECONDS
-        while not self.has_memory() and time.monotonic() < deadline:
+        while not self.has_memory(model) and time.monotonic() < deadline:
             if self._closing.wait(1):
                 return
 
     def run(self, op: str, params: dict, *arrays: np.ndarray) -> np.ndarray:
+        return self.run_all(op, params, *arrays)[0]
+
+    def run_all(self, op: str, params: dict, *arrays: np.ndarray) -> list[np.ndarray]:
+        """Every array the operation returns."""
+        model = OP_MODEL.get(op, op)
         with self._lock:
             if self._idle:
                 self._idle.cancel()
-            if not self.has_memory():
-                self.log_memory("Model run refused")
+            if not self.has_memory(model):
+                self.log_memory("Model run refused", model)
                 self._schedule_stop()
                 raise LowMemory
             if self.pid is None:
                 self._discard()
                 self._process = subprocess.Popen(self._command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            self.log_memory("Model run started")
+            self.log_memory("Model run started", model)
+            self._loaded[model] = time.monotonic()
             process = self._process
             assert process and process.stdin and process.stdout
             timed_out = threading.Event()
@@ -155,27 +180,59 @@ class ModelProcess:
                 logger.error("The model process stopped with code %s. -9 usually means out of memory.",
                              process.returncode)
                 raise ModelFailed
+            self._loaded[model] = time.monotonic()
             self._schedule_stop()
         header, output = reply
         if header["ok"]:
-            return output[0]
+            return output
         if "code" in header:
             raise ApiError(header["status"], header["code"], header["message"])
         raise ModelFailed
 
     def _schedule_stop(self) -> None:
-        self._idle = threading.Timer(IDLE_SECONDS, self._stop_if_idle)
+        """Wake up when the next loaded model has been idle long enough."""
+        if self._loaded:
+            due = min(used + idle_seconds(model) for model, used in self._loaded.items())
+            delay = max(0.0, due - time.monotonic())
+        else:
+            delay = IDLE_SECONDS  # nothing loaded: only a stray process to stop
+        self._idle = threading.Timer(delay, self._stop_if_idle)
         self._idle.daemon = True
         self._idle.start()
 
     def _stop_if_idle(self) -> None:
-        if self._lock.acquire(blocking=False):  # otherwise it is in use again
-            try:
+        if not self._lock.acquire(blocking=False):  # in use again; the run schedules the next check
+            return
+        try:
+            now = time.monotonic()
+            idle = [m for m, used in self._loaded.items() if now - used >= idle_seconds(m) - 0.01]
+            if idle and len(idle) < len(self._loaded) and self.pid is not None:
+                self._unload(idle)
+            elif idle or not self._loaded:
                 self._discard()
-            finally:
-                self._lock.release()
+            if self._loaded:
+                self._schedule_stop()
+        finally:
+            self._lock.release()
+
+    def _unload(self, idle: list[str]) -> None:
+        """Unload some models and keep the others. Stopping the process is the fallback."""
+        process = self._process
+        assert process and process.stdin and process.stdout
+        try:
+            send(process.stdin, {"op": "unload", "params": {"models": idle}}, [])
+            reply = receive(process.stdout)
+        except OSError:
+            reply = None
+        if reply is None or not reply[0]["ok"]:
+            self._discard()
+            return
+        for model in idle:
+            self._loaded.pop(model, None)
+        self.log_memory("Unloaded " + ", ".join(idle))
 
     def _discard(self) -> None:
+        self._loaded.clear()
         process, self._process = self._process, None
         if process:
             process.kill()

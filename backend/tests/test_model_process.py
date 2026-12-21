@@ -167,11 +167,12 @@ def test_batch_waits_for_memory_and_says_why(client, library, process, monkeypat
     body = client.get(f"/api/batches/{batch}").json()
     assert body["waiting_reason"] == "low_memory" and body["counts"]["waiting"] == 1
     # Memory disappears between the check and the run: not counted as an attempt
-    monkeypatch.setattr(process, "has_memory", iter([True, False]).__next__)
+    answers = iter([True, False])
+    monkeypatch.setattr(process, "has_memory", lambda model="cutout": next(answers))
     assert batch_work.process_next_photo(library) is False
     row = library._one("SELECT state, attempts FROM photos")
     assert (row["state"], row["attempts"]) == ("waiting", 0)
-    monkeypatch.setattr(process, "has_memory", lambda: True)
+    monkeypatch.setattr(process, "has_memory", lambda model="cutout": True)
     assert batch_work.process_next_photo(library) is True
     body = client.get(f"/api/batches/{batch}").json()
     assert body["waiting_reason"] is None and body["counts"]["done"] == 1
@@ -241,3 +242,69 @@ def test_a_wrong_model_file_fails_the_photo_at_once_with_a_clear_error(client, l
     assert body["processing"] is False
     assert body["error"] == {"code": "model_unavailable", "retryable": True,
                              "message": "Background removal isn't set up correctly on this computer."}
+
+
+MODELS_STUB = """
+import numpy as np
+from backend.services.model_worker import serve
+
+loaded = set()
+
+def run(op, params, arrays):
+    if op == "unload":
+        loaded.difference_update(params["models"])
+        return []
+    loaded.add({"mask": "cutout", "tap_decode": "tap"}[op])
+    if op == "tap_decode":  # several arrays of other types travel too
+        return [arrays[0] * 2, np.array(sorted(loaded)).astype("S8").view(np.uint8)]
+    return np.array(sorted(loaded)).astype("S8").view(np.uint8)
+
+serve(run)
+"""
+
+
+def names(array):
+    return sorted(array.view("S8").astype(str))
+
+
+def test_each_model_is_counted_and_unloaded_on_its_own(monkeypatch):
+    monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 2800)
+    monkeypatch.setattr(model_process, "TAP_MEMORY_MB", 1500)
+    monkeypatch.setattr(model_process, "IDLE_SECONDS", 0.6)
+    monkeypatch.setattr(model_process, "TAP_IDLE_SECONDS", 30)
+    p = ModelProcess([sys.executable, "-c", MODELS_STUB])
+    memory = {"available": 5000, "held": 0}
+    monkeypatch.setattr(p, "_memory", lambda: (memory["available"], memory["held"]))
+    try:
+        assert names(p.run("mask", {}, IMAGE)) == ["cutout"]
+        features = np.linspace(0, 1, 6, dtype=np.float32).reshape(2, 3)
+        doubled, loaded = p.run_all("tap_decode", {}, features, np.array([[1, 2]], np.int32))
+        assert doubled.dtype == np.float32 and np.allclose(doubled, features * 2)
+        assert names(loaded) == ["cutout", "tap"]
+        pid = p.pid
+        # With both loaded, either needs room for both: 2800 + 1500, what the process holds included
+        memory.update(available=2200, held=2000)
+        assert not p.has_memory("cutout") and not p.has_memory("tap")
+        memory["available"] = 2300
+        assert p.has_memory("cutout") and p.has_memory("tap")
+        # The cutout model goes after its own idle time; the process and the tap model stay
+        time.sleep(1.5)
+        assert p.pid == pid and set(p._loaded) == {"tap"}
+        assert names(p.run_all("tap_decode", {}, features, np.array([[1, 2]], np.int32))[1]) == ["tap"]
+        memory.update(available=1000, held=500)  # the tap model alone needs 1500
+        assert p.has_memory("tap") and not p.has_memory("cutout")
+    finally:
+        p.stop()
+
+
+def test_the_process_stops_when_the_last_model_is_idle(monkeypatch):
+    monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 0)
+    monkeypatch.setattr(model_process, "IDLE_SECONDS", 0.3)
+    p = ModelProcess([sys.executable, "-c", MODELS_STUB])
+    try:
+        p.run("mask", {}, IMAGE)
+        assert p.pid is not None
+        time.sleep(1.2)
+        assert p.pid is None and p._loaded == {}
+    finally:
+        p.stop()

@@ -50,7 +50,7 @@ def fake_models(request, monkeypatch):
 
     monkeypatch.setattr(bg_removal, "_sessions", {})
     monkeypatch.setattr(model_process.models, "run", lambda op, params, *arrays: model_worker.execute(op, params, arrays))
-    monkeypatch.setattr(model_process.models, "has_memory", lambda: True)
+    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout": True)
 
 
 @pytest.fixture
