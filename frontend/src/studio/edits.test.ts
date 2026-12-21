@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { EditSaver, loadLocalEdit, restartEdit } from "./edits";
+import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS } from "./edits";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
 vi.mock("./server", () => server);
@@ -57,6 +57,25 @@ it("keeps edits while offline and sends them when the photo is opened again", as
   expect(await saver().newer()).toBeUndefined();
   await settle();
   expect(server.putEdit).toHaveBeenLastCalledWith("id", bright(0.4), 0);
+});
+
+it("sends edits again by itself when the server was briefly unreachable", async () => {
+  vi.useFakeTimers();
+  try {
+    server.putEdit.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(new ApiError("restarting", 502)).mockResolvedValue(1);
+    saver().save(bright(0.5));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(server.putEdit).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(server.putEdit).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+    expect(server.putEdit).toHaveBeenCalledTimes(3);
+    expect(problems).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("opens edits made on another device", async () => {

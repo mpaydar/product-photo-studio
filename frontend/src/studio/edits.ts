@@ -50,6 +50,9 @@ export function restartEdit(key: string) {
 }
 
 /** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
+/** How soon an edit that couldn't be saved is sent again. */
+export const RETRY_MS = 10_000;
+
 export class EditSaver {
   private sending = false;
   private blocked = false;
@@ -81,6 +84,15 @@ export class EditSaver {
     }
   }
 
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryLater() {
+    if (this.retryTimer !== undefined) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.send();
+    }, RETRY_MS);
+  }
+
   save(state: EditState) {
     const local = readLocal(this.key);
     if (local && JSON.stringify(local.state) === JSON.stringify(state)) return;
@@ -100,7 +112,11 @@ export class EditSaver {
         writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== sent });
       }
     } catch (err) {
-      if (!(err instanceof ApiError)) throw err;
+      if (!(err instanceof ApiError) || err.status >= 500 || err.status === 0) {
+        // Offline or the server restarting: tried again shortly, and with the next change
+        this.retryLater();
+        return;
+      }
       if (err.code === "edit_conflict") {
         this.blocked = true;
         this.onProblem("This photo was changed in another window. Reload the page to continue from there.");
@@ -108,7 +124,7 @@ export class EditSaver {
         this.blocked = true;
         this.onProblem(`These edits can't be saved on the server. ${err.message}`);
       }
-      // Anything else, such as being offline, is tried again with the next change
+      else this.retryLater();
     } finally {
       this.sending = false;
     }

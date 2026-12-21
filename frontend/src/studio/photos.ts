@@ -212,7 +212,8 @@ interface PhotosState {
   problem?: string;
   load: () => Promise<void>;
   /** Shows the photos at once and uploads them in the background. Returns their keys. */
-  add: (files: File[]) => string[];
+  /** With cutout false, as for a collage's Layout, the photo is sent to the AI only once asked with retry. */
+  add: (files: File[], options?: { cutout?: boolean }) => string[];
   /** The photo whose background was removed last, to announce it. */
   finished?: { key: string; at: number };
   /** Tries again after a failure, or removes the background after all. */
@@ -418,7 +419,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
     if (!file) return;
     patch(key, { status: "uploading", error: undefined });
     try {
-      const { images, problem } = await uploadFiles([file], { removeBackground: serverQueue !== false });
+      const wanted = !keepWhole.has(key);
+      const { images, problem } = await uploadFiles([file], { removeBackground: wanted && serverQueue !== false });
       if (images.length === 0) {
         // Unusable file: nothing to edit, so it leaves the list and the start screen explains why
         set({ photos: get().photos.filter((p) => p.key !== key), problem });
@@ -427,7 +429,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
       if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
       const image: ServerPhoto = images[0];
       patch(key, { imageId: image.image_id, width: image.width, height: image.height });
-      if (image.processing) {
+      if (!wanted) {
+        keepWhole.delete(key);
+        patch(key, { status: "ready", stopped: true });
+      } else if (image.processing) {
         // Already in the server's queue
         serverQueue = true;
         showWork(key, image);
@@ -449,6 +454,9 @@ export const usePhotos = create<PhotosState>((set, get) => {
     }
   };
   onWake(() => void recheckFailed());
+
+  /** Photos uploaded without asking for a cutout. */
+  const keepWhole = new Set<string>();
 
   let loading: Promise<void> | undefined;
   return {
@@ -485,10 +493,11 @@ export const usePhotos = create<PhotosState>((set, get) => {
         for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
       })()),
 
-    add: (files) => {
+    add: (files, { cutout = true } = {}) => {
       const added = files.map(
         (file): StudioPhoto => ({ key: crypto.getRandomValues(new Uint32Array(2)).join("-"), name: file.name, file, status: "uploading" }),
       );
+      if (!cutout) for (const { key } of added) keepWhole.add(key);
       set({ photos: [...added, ...get().photos], problem: undefined });
       void (async () => {
         for (const { key } of added) await upload(key);
