@@ -9,9 +9,10 @@ from pathlib import Path
 
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
-from backend.routers import images, background, batches, inpaint, export, compose, rules
+from backend.routers import images, background, batches, inpaint, export, compose, rules, collages
 from backend.services import batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
+from backend.services.collages import get_collages
 from backend.services.library import get_library
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -23,7 +24,7 @@ CLEANUP_INTERVAL = 600  # seconds
 
 async def _cleanup_loop():
     while True:
-        for cleanup in (cleanup_legacy_files, get_library().cleanup_expired):
+        for cleanup in (cleanup_legacy_files, get_library().cleanup_expired, get_collages().cleanup):
             try:
                 cleanup()
             except Exception:  # try again next round, or deletion would stop for good
@@ -65,6 +66,7 @@ app.include_router(inpaint.router)
 app.include_router(export.router)
 app.include_router(compose.router)
 app.include_router(rules.router)
+app.include_router(collages.router)
 
 
 @app.get("/api/health", tags=["health"])

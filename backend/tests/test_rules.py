@@ -1,6 +1,6 @@
 import re
 
-from backend.routers.rules import marketplace_rules
+from backend.services.rules import marketplace_rules
 
 RULES = marketplace_rules()
 

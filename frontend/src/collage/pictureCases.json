@@ -1597,6 +1597,126 @@
    ]
   },
   {
+   "name": "a screenshot may have covers",
+   "photos": {
+    "a": {
+     "width": 100,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       100,
+       100,
+       [
+        20,
+        40,
+        220,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 100,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": null,
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "a",
+       "batchId": null
+      },
+      "kind": "screenshot",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 2,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       },
+       "covers": [
+        {
+         "x": 0.1,
+         "y": 0.4,
+         "width": 0.8,
+         "height": 0.2,
+         "color": "#14161a"
+        }
+       ]
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 50,
+     "y": 50,
+     "rgba": [
+      20,
+      22,
+      26,
+      255
+     ]
+    },
+    {
+     "x": 10,
+     "y": 40,
+     "rgba": [
+      20,
+      22,
+      26,
+      255
+     ]
+    },
+    {
+     "x": 50,
+     "y": 30,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    },
+    {
+     "x": 5,
+     "y": 50,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    }
+   ]
+  },
+  {
    "name": "upright 3:4: two frames stacked",
    "photos": {
     "a": {
