@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Optional
 from annotated_types import Len
 from fastapi import APIRouter, File, Form, Response, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
@@ -13,7 +13,7 @@ from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit
 from backend.services import worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
-from backend.services.library import not_found
+from backend.services.library import MAX_PHOTOS, MAX_SKU, not_found
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
 
@@ -37,6 +37,22 @@ class CreateBatch(BaseModel):
 class UpdateBatch(BaseModel):
     marketplaces: Marketplaces = ["ebay"]
     look: Optional[Look] = None
+
+
+class Item(BaseModel):
+    id: Optional[str] = None  # null makes a new item
+    sku: Annotated[Optional[str], Len(0, MAX_SKU)] = None
+    photo_ids: Annotated[list[str], Len(0, MAX_PHOTOS)]
+
+    @field_validator("sku")
+    @classmethod
+    def _no_blank(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
+
+
+class SetItems(BaseModel):
+    grouping_revision: int
+    items: Annotated[list[Item], Len(0, MAX_PHOTOS)]
 
 
 class CreateExport(BaseModel):
@@ -66,6 +82,12 @@ async def get_batch(batch_id: str, owner: Owner, library: Lib, since: Optional[i
 async def update_batch(batch_id: str, req: UpdateBatch, owner: Owner, library: Lib):
     library.update_batch(owner, batch_id, req.model_dump(exclude_unset=True))
     return library.batch(owner, batch_id)
+
+
+@router.put("/{batch_id}/items")
+async def set_items(batch_id: str, req: SetItems, owner: Owner, library: Lib):
+    library.set_items(owner, batch_id, req.grouping_revision, [item.model_dump() for item in req.items])
+    return library.batch_with_photos(owner, batch_id)
 
 
 @router.delete("/{batch_id}", status_code=204)
@@ -103,6 +125,7 @@ async def add_photo(
     file: Annotated[UploadFile, File()],
     client_key: Annotated[str, Form(min_length=1, max_length=1000)],
     relative_path: Annotated[Optional[str], Form(max_length=1000)] = None,
+    replaces: Annotated[Optional[str], Form(max_length=100)] = None,
 ):
     data = await file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
@@ -110,11 +133,12 @@ async def add_photo(
     photo = library.existing_photo(owner, batch_id, client_key, len(data))
     is_new = False
     if photo is None:
-        library.check_room(owner, batch_id, len(data))
+        library.check_room(owner, batch_id, len(data), replacing=bool(replaces))
         name = (file.filename or "photo")[:255]
 
         def work():
-            return library.add_photo(owner, batch_id, client_key, len(data), name, relative_path, prepare_upload(data))
+            return library.add_photo(owner, batch_id, client_key, len(data), name, relative_path,
+                                     prepare_upload(data), replaces)
 
         photo, is_new = await worker.images.run(work)
     if not is_new:

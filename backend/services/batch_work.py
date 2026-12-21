@@ -17,7 +17,7 @@ from backend.services.bg_removal import remove_background
 from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.image_io import check_upload, flatten, load_image
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
-from backend.services.library import Library, get_library
+from backend.services.library import Library, get_library, safe_name
 from backend.services.render import Sources, encode, render
 
 logger = logging.getLogger(__name__)
@@ -203,9 +203,9 @@ def render_for_marketplace(path: Path, marketplace: str, look: Optional[dict], f
     return buf.getvalue()
 
 
-def unique_name(original: str, fmt: str, used: set[str]) -> str:
-    """A safe file name based on the uploaded one, numbered if it is taken."""
-    stem = re.sub(r"[^\w.-]+", "-", Path(original.replace("\\", "/")).stem).strip("-.")[:80] or "photo"
+def unique_name(stem: str, fmt: str, used: set[str]) -> str:
+    """A safe file name, numbered if it is taken."""
+    stem = safe_name(stem) or "photo"
     name, number = f"{stem}.{fmt}", 2
     while name.lower() in used:
         name, number = f"{stem}_{number}.{fmt}", number + 1

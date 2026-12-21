@@ -4,6 +4,7 @@ import threading
 import time
 import zipfile
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -395,9 +396,24 @@ def test_export_names_skips_and_snapshot(client, batch, add, library, break_mode
     assert zf.namelist() == ["My-Mug.webp", "my-mug_2.webp"]
 
 
-def test_names_never_escape_the_zip():
-    names = [batch_work.unique_name(n, "jpg", set()) for n in ("../../a.png", "C:\\x\\b.png", "/etc/c", "...", "")]
-    assert names == ["a.jpg", "b.jpg", "c.jpg", "photo.jpg", "photo.jpg"]
+def test_names_never_escape_the_zip(client, batch, add, library):
+    for n, name in enumerate(("../../a.png", "C:\\x\\b.png", "/etc/c", "...")):
+        assert add(batch, str(n), name=name).status_code == 201
+    run_all(library)
+    batch_row = library._one("SELECT * FROM batches")
+    photos = library._all("SELECT * FROM photos ORDER BY position")
+    used = set()
+    names = [batch_work.unique_name(n, "jpg", used) for n in library._zip_names(batch_row, photos).values()]
+    assert names == ["a.jpg", "b.jpg", "c.jpg", "photo.jpg"]
+    assert batch_work.unique_name("../../SKU/1", "jpg", used) == "SKU-1.jpg"
+
+
+def test_largest_ebay_jpg_is_under_their_12_mb_limit(tmp_path):
+    noise = np.random.default_rng(0).integers(0, 256, (1600, 1600, 3), np.uint8)
+    Image.fromarray(noise).save(tmp_path / "noise.png")
+    data = batch_work.render_for_marketplace(tmp_path / "noise.png", "ebay", {"padding": 0}, "jpg")
+    assert Image.open(io.BytesIO(data)).size == (1600, 1600)
+    assert len(data) < 12_000_000
 
 
 def test_look_changes_the_export_but_amazon_stays_white(client, add, library):

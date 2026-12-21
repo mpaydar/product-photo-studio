@@ -1,6 +1,6 @@
 # Batch API (draft 2)
 
-Status: slice A is implemented; slices B and C are agreed but not built.
+Status: slices A and B are implemented; slice C is agreed but not built.
 
 Errors are `{"error": {"code", "message"}}`; 429 and 503 also send `Retry-After`. IDs are
 unguessable strings. Times are ISO 8601 UTC. There are no accounts yet.
@@ -11,6 +11,8 @@ unguessable strings. Times are ISO 8601 UTC. There are no accounts yet.
 Batch = {
   "id", "status": "active|paused|done|cancelled", "created_at",
   "expires_at",                    // see Limits and expiry
+  "items": [{"id", "sku": null | "MUG-014", "photo_ids": []}],  // in order; only with "photos"
+  "grouping_revision": 3,          // rises when the items are saved
   "revision": 42,                  // rises on every change; stored, so it survives a restart
   "counts": {"waiting", "working", "done", "failed", "cancelled", "total"},
   "waiting_reason": null | "low_memory",  // photos stay waiting until memory is free
@@ -20,7 +22,7 @@ Batch = {
 }
 
 Photo = {
-  "id", "client_key", "name", "relative_path", "position",
+  "id", "client_key", "name", "relative_path", "position", "item_id": null | "...",
   "taken_at": null | "...",        // photo metadata only, never upload time; local time,
                                    // with an offset only if the camera recorded one
   "width", "height",               // stored size, after any scaling down
@@ -58,8 +60,9 @@ automatically; `processing_timeout` can be retried but is not retried automatica
 | `GET /api/batches/{id}` | Batch, `"photos"`, `"removed_ids": []`, `"full": true` |
 | `GET /api/batches/{id}?since=REV` | Batch, only photos changed after REV, ids removed after REV, `"full": false` |
 | `PATCH /api/batches/{id}` `{"marketplaces"?, "look"?}` | Batch |
+| `PUT /api/batches/{id}/items` `{"grouping_revision", "items": [{"id"?, "sku"?, "photo_ids"}]}` | Batch with all photos |
 | `DELETE /api/batches/{id}` | 204, deletes all files |
-| `POST /api/batches/{id}/photos` multipart `file`, `client_key`, `relative_path`? | 201 Photo, or 200 with the existing Photo |
+| `POST /api/batches/{id}/photos` multipart `file`, `client_key`, `relative_path`?, `replaces`? | 201 Photo, or 200 with the existing Photo |
 | `DELETE /api/batches/{id}/photos/{pid}` | 204 |
 | `POST /api/batches/{id}/photos/{pid}/retry` | Photo, or 409 `not_retryable` |
 | `POST /api/batches/{id}/retry-failed` | Batch. Retries only what can be retried |
@@ -81,11 +84,19 @@ automatically; `processing_timeout` can be retried but is not retried automatica
   409 `nothing_to_export` means no photo is ready. A photo removed while the ZIP is built is
   skipped as `left_out`. Removing a photo deletes ZIPs already built or being built (404), so
   build a new one.
+- **Items** are saved as a whole: the list replaces the previous one, and its order is the order
+  of the ZIP. Leave out `id` for a new item. Items without photos are dropped, and photos not
+  listed become ungrouped, at the end. SKUs have at most 50 characters and may repeat. Uploads
+  never cause a conflict; 409 `grouping_conflict` means the items were saved elsewhere.
+  422 `invalid_items`: a photo listed twice or from another batch, or an unknown item.
+- **Replacing a photo.** An upload with `replaces=<photo id>` takes that photo's place and item,
+  and removes it.
 - **Unknown IDs**, and IDs that belong to another owner, return 404 `not_found`.
 - **File names** in the ZIP are flat: `SKU_01.jpg`, or `20261221-001_01.jpg` (date and item
-  number) without a SKU. The first photo is the main one. With several marketplaces, each has
-  its own folder. Before items exist (slice A), names come from the uploaded files, with
-  duplicates numbered.
+  number) without a SKU. The first photo is the main one. Numbers follow the order in the item, so
+  a photo that is left out leaves a gap. Items with the same SKU share one count. Ungrouped photos
+  are named after the uploaded file, with duplicates numbered. With several marketplaces (slice C),
+  each has its own folder.
 
 ## Limits and expiry (proposed, configurable)
 
@@ -97,8 +108,5 @@ automatically; `processing_timeout` can be retried but is not retried automatica
 
 ## Later slices
 
-- **B:** `PUT /api/batches/{id}/items` with `{"grouping_revision", "items": [{"id"?, "sku", "photo_ids"}]}`.
-  Grouping has its own revision, so uploads never cause a conflict. Photos missing from the list
-  go to an ungrouped tail. Uploads accept `replaces=<photo id>` to take over a photo's place.
 - **C:** `PATCH /api/batches/{id}/photos` with `{"photo_ids", "review"}` for bulk review, and
   several marketplaces per export.
