@@ -11,8 +11,9 @@ export function UploadPage() {
     setError(null);
     setProcessing(true);
     try {
-      const uploaded = await uploadFiles(files);
+      const { images: uploaded, problem } = await uploadFiles(files);
       addImages(uploaded);
+      if (problem) setError(problem);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed. Please try again.");
     } finally {

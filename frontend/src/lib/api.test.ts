@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { exportImage, getImageUrl, removeBg } from "./api";
+import { exportImage, getImageUrl, removeBg, uploadFiles } from "./api";
 import { ApiError, errorMessage, parseRetryAfter, request } from "./http";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,5 +57,35 @@ describe("errorMessage", () => {
   it("reads the structured format and hides validation details", () => {
     expect(errorMessage(413, { error: { code: "file_too_large", message: "Max 25 MB" } })).toBe("Max 25 MB");
     expect(errorMessage(422, { detail: [{ loc: ["body"], msg: "int" }] })).toContain("error 422");
+  });
+});
+
+describe("uploadFiles", () => {
+  const file = (name: string, type: string) => new File(["x"], name, { type });
+
+  it("adds the good photos and explains the rest", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      expect((init.body as FormData).getAll("files")).toHaveLength(2);
+      return Response.json({ images: [{ image_id: "a" }], errors: [{ filename: "bad.jpg", message: "Can't be read." }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await uploadFiles([
+      file("IMG_1.HEIC", "image/jpeg"),
+      file("bad.jpg", "image/jpeg"),
+      file("IMG_2.HEIC", "image/heic"),
+      file("notes.pdf", "application/pdf"),
+    ]);
+    expect(result.images).toHaveLength(1);
+    expect(result.problem).toBe(
+      "Couldn't add 3 of 4 files. IMG_2.HEIC: HEIC photo. Export it as JPG, then add it again. " +
+        "notes.pdf: Not a JPG, PNG or WebP photo. bad.jpg: Can't be read.",
+    );
+  });
+
+  it("doesn't call the server when no file is usable", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await uploadFiles([file("a.pdf", "application/pdf")])).images).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
