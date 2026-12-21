@@ -74,6 +74,21 @@ def test_remove_bg_with_background_colour(client, upload, fetch):
     assert img.getpixel((5, 5)) == (0, 255, 0) and img.getpixel((100, 100)) == RED
 
 
+def test_cutout_keeps_soft_edges_and_solid_interior(client, upload, fetch, monkeypatch):
+    def remove(img, session=None, post_process_mask=False, **kwargs):
+        mask = Image.new("L", img.size, 3)  # faint background trace
+        mask.paste(254, (50, 50, 150, 150))  # what BiRefNet returns for solid areas
+        mask.paste(128, (48, 50, 50, 150))
+        return mask.point(lambda v: 255 if v > 126 else 0) if post_process_mask else mask
+
+    monkeypatch.setattr(sys.modules["rembg"], "remove", remove)
+    image_id = upload(png(product_photo()))
+    client.post("/api/remove-bg", json={"image_id": image_id})
+    alpha = pixels(fetch(image_id, "nobg"))[:, :, 3]
+    assert alpha[5, 5] == 0 and alpha[100, 100] == 255
+    assert 100 < alpha[100, 49] < 156
+
+
 # --- touch-up keeps transparency
 
 

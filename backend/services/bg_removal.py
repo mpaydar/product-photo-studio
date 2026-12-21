@@ -37,12 +37,23 @@ def get_session(model_name: str):
     return _sessions[model_name]
 
 
+def _stretch_levels(value: int) -> int:
+    """Make near-solid areas solid and near-empty areas empty, keeping soft edges between.
+
+    BiRefNet marks solid areas as about 254 and leaves faint traces in the background.
+    """
+    low, high = 8, 247
+    return max(0, min(255, round((value - low) * 255 / (high - low))))
+
+
 def _predict_mask(img: Image.Image, model: str) -> Image.Image:
     if fake_models.enabled():
         return fake_models.background_mask(img)
     from rembg import remove
 
-    return remove(img, session=get_session(model), only_mask=True, post_process_mask=True)
+    # Not post_process_mask: it thresholds the mask, leaving jagged edges and no fine hair
+    mask = remove(img, session=get_session(model), only_mask=True)
+    return mask.convert("L").point(_stretch_levels)
 
 
 def remove_background(
