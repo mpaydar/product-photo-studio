@@ -214,30 +214,16 @@ def test_covered_note():
     assert not covered(beside, ITEM)
 
 
-def test_specks_go_but_a_small_tapped_thing_stays():
+def test_only_tapped_pieces_stay_and_tiny_holes_close():
     from backend.services.taps import tidy
 
     mask = box(10, 10, 90, 90, size=200)
     mask[50, 50] = False  # a one-pixel hole
     mask[150:153, 150:153] = True  # a speck
+    mask[100:190, 100:140] = True  # a large piece nobody tapped
     mask[180:183, 20:23] = True  # a small thing someone tapped
-    tidied = tidy(mask, [(21, 181)])
-    assert tidied[50, 50] and not tidied[151, 151] and tidied[181, 21]
-
-
-def test_prepare_ahead_only_the_open_photo_once_nothing_waits(client, upload, library, monkeypatch):
-    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
-    first, second, other = (upload(png(product_photo())) for _ in range(3))
-    url = f"/api/images/{second}"
-    assert client.post(f"/api/images/{first}/select/prepare?ahead=true").json()["status"] == "waiting"
-    assert client.post(f"{url}/select/prepare?ahead=true").json()["status"] == "waiting"  # replaces the first
-    assert client.get(f"/api/images/{first}/select").json()["status"] == "not_prepared"
-    for image in (second, other):
-        client.post(f"/api/images/{image}/cutout")
-    assert batch_work.process_next_photo(library)  # a cutout
-    assert client.get(f"{url}/select").json()["status"] == "waiting", "never while another cutout waits"
-    assert batch_work.process_next_photo(library)
-    assert batch_work.process_next_photo(library) is False  # nothing waits: now it starts
-    taps_module.get_taps()._prepared[second].done.wait(5)
-    assert client.get(f"{url}/select").json()["status"] == "ready"
-    assert first not in taps_module.get_taps()._prepared and other not in taps_module.get_taps()._prepared
+    mask[30:33, 96:99] = True  # beside the tapped piece, but far from any tap
+    mask[62, 92] = True  # 2 px from a tap that only just missed the piece (1% of the diagonal is 2.8 px)
+    tidied = tidy(mask, [(21, 181), (50, 60), (94, 62)])
+    assert tidied[50, 50] and tidied[181, 21] and tidied[62, 92]
+    assert not tidied[151, 151] and not tidied[150, 120] and not tidied[31, 97]

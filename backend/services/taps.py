@@ -43,7 +43,8 @@ COVER_CONTACT = 0.01  # the covered note: share of the item's outline the area t
 COVER_INSIDE = 0.05  # ...and share of the area inside the item's outer shape
 NEAR_DUPLICATE = 0.95
 EDGES = os.environ.get("STUDIO_TAP_EDGES", "1") != "0"  # the accuracy work's combine step; 0 for plain edges
-SPECK = 0.001  # islands and holes smaller than this share of the photo are the model's noise
+SPECK = 0.001  # holes smaller than this share of the photo are the model's noise
+NEAR_TAP = 0.01  # pieces within this share of the photo's diagonal of a tap count as tapped
 
 
 @dataclass
@@ -85,12 +86,21 @@ def _resize(logits: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 
 
 def tidy(mask: np.ndarray, points: list[tuple[int, int]]) -> np.ndarray:
-    """Without the specks the model leaves on textured surfaces: tiny islands, unless tapped, and tiny holes."""
+    """Only the pieces that were tapped, and without the model's tiny holes.
+
+    A piece counts as tapped when it holds a tap or lies within 1% of the photo's diagonal of one. Every other
+    piece goes, however big: someone who wants a separate part taps it too.
+    """
+    count, labels = cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)
+    if count > 1 and points:
+        h, w = mask.shape
+        taps = np.ones((h, w), np.uint8)
+        for x, y in points:
+            taps[y, x] = 0
+        distance = cv2.distanceTransform(taps, cv2.DIST_L2, 3)
+        near = distance <= NEAR_TAP * float(np.hypot(w, h))
+        mask = np.isin(labels, np.unique(labels[near & (labels > 0)]))
     smallest = max(16, round(SPECK * mask.size))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    tapped = {labels[y, x] for x, y in points}
-    keep = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= smallest or i in tapped]
-    mask = np.isin(labels, keep)
     count, labels, stats, _ = cv2.connectedComponentsWithStats((~mask).astype(np.uint8), connectivity=4)
     holes = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] < smallest]
     return mask | np.isin(labels, holes)
