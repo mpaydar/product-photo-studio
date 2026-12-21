@@ -14,7 +14,8 @@ import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 
-export function EditorScreen({ photo }: { photo: StudioPhoto }) {
+/** `from` is the collage this photo was opened from, to go back to. */
+export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
   const { retry, keepBackground, setThumb } = usePhotos();
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
@@ -173,7 +174,7 @@ export function EditorScreen({ photo }: { photo: StudioPhoto }) {
   return (
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
-        <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
+        <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
         <p className="flex-1 min-w-0 truncate text-sm text-muted">{photo.name}</p>
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />

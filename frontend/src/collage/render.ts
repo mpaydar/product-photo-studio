@@ -43,6 +43,13 @@ export class CollageRenderer {
     for (const id of this.renderers.keys()) if (!picture.layers.some((l) => l.id === id)) this.renderers.delete(id);
   }
 
+  /** Where a layer's cropped photo sits, in pixels of an output of this size. */
+  placeOf(layer: Layer, pictures: Pictures, out: { width: number; height: number }) {
+    const frame = framePixels(layer.frame, out);
+    const place = this.renderer(layer.id).place(layer.edit, pictures, { width: frame.width, height: frame.height });
+    return { frame, place: { ...place, x: place.x + frame.x, y: place.y + frame.y } };
+  }
+
   private renderer(id: string): Renderer {
     let renderer = this.renderers.get(id);
     if (!renderer) this.renderers.set(id, (renderer = new Renderer()));

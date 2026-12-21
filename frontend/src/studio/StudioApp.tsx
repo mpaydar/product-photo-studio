@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { CollageRoute } from "../collage/CollageScreen";
 import { EditorScreen } from "./EditorScreen";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
@@ -43,9 +44,15 @@ export function StudioApp() {
       </div>
     );
   }
-  const key = route.startsWith("/photo/") ? route.slice("/photo/".length) : undefined;
+  if (route.startsWith("/collage/")) {
+    if (!loaded) return <p className="p-6 text-muted">Opening your collage…</p>;
+    return <CollageRoute key={route} collageKey={route.slice("/collage/".length)} />;
+  }
+  const [path, query = ""] = route.split("?");
+  const key = path.startsWith("/photo/") ? path.slice("/photo/".length) : undefined;
+  const from = new URLSearchParams(query).get("from") ?? undefined;
   const photo = photos.find((p) => p.key === key);
-  if (photo) return <EditorScreen key={photo.key} photo={photo} />;
+  if (photo) return <EditorScreen key={photo.key} photo={photo} from={from} />;
   if (key && !loaded) return <p className="p-6 text-muted">Opening your photo…</p>;
   return <StartScreen missing={key !== undefined} />;
 }
