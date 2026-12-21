@@ -20,6 +20,8 @@ class Select(BaseModel):
     revision: Annotated[int, Ge(1)]
     points: Annotated[list[Annotated[list[Fraction], Len(2, 2)]], Len(1, 32)]  # fractions of the unturned photo
     action: Literal["keep", "remove", "only"]
+    # Places tapped earlier to keep the item. A remove area holding one is never suggested
+    keep_points: Annotated[list[Annotated[list[Fraction], Len(2, 2)]], Len(0, 32)] = []
 
 
 class Apply(BaseModel):
@@ -43,7 +45,8 @@ async def preparation(image_id: str, owner: Owner, taps: Store):
 
 @router.post("/images/{image_id}/select")
 async def select(image_id: str, req: Select, owner: Owner, taps: Store):
-    return await worker.images.run(taps.select, owner, image_id, req.revision, req.points, req.action)
+    return await worker.images.run(taps.select, owner, image_id, req.revision, req.points, req.action,
+                                   keep_points=req.keep_points)
 
 
 @router.post("/images/{image_id}/select/apply")
@@ -65,7 +68,8 @@ async def preparation_in_batch(batch_id: str, photo_id: str, owner: Owner, taps:
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select")
 async def select_in_batch(batch_id: str, photo_id: str, req: Select, owner: Owner, taps: Store):
-    return await worker.images.run(taps.select, owner, photo_id, req.revision, req.points, req.action, batch_id)
+    return await worker.images.run(taps.select, owner, photo_id, req.revision, req.points, req.action, batch_id,
+                                   req.keep_points)
 
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select/apply")

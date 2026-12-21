@@ -38,12 +38,13 @@ WAIT_FOR_PREPARING = 40.0  # a tap before the photo is prepared waits this long 
 # The accuracy work's rules
 BORDER_SHARE = 0.15  # areas covering this much of the photo's border are the background
 SCORE_SHARE = 0.5  # removing: only areas scoring at least half the best
-MAX_TAKEN = 0.10  # removing never takes more than this share of the kept item
+MAX_TAKEN = 0.40  # removing never takes more than this share of the kept item, nor any place tapped to keep
 COVER_CONTACT = 0.01  # the covered note: share of the item's outline the area touches...
 COVER_INSIDE = 0.05  # ...and share of the area inside the item's outer shape
 NEAR_DUPLICATE = 0.95
 EDGES = os.environ.get("STUDIO_TAP_EDGES", "1") != "0"  # the accuracy work's combine step; 0 for plain edges
 SPECK = 0.001  # holes smaller than this share of the photo are the model's noise
+HALO_LOW, HALO_HIGH = 64, 191  # the edge ramp: below 64 becomes clear, above 191 solid
 NEAR_TAP = 0.01  # pieces within this share of the photo's diagonal of a tap count as tapped
 
 
@@ -127,7 +128,8 @@ def covered(area: np.ndarray, kept: np.ndarray) -> bool:
     return bool(contact >= COVER_CONTACT and inside >= COVER_INSIDE)
 
 
-def choose(masks: list[np.ndarray], scores: list[float], kept: np.ndarray, action: str) -> dict:
+def choose(masks: list[np.ndarray], scores: list[float], kept: np.ndarray, action: str,
+           keep_at: tuple[tuple[int, int], ...] = ()) -> dict:
     """Order the areas small to large without near duplicates, and pick the one to show first.
 
     Returns {"order": indexes into masks, "suggested": index into order or None, "note": None or a code}.
@@ -147,7 +149,7 @@ def choose(masks: list[np.ndarray], scores: list[float], kept: np.ndarray, actio
     candidates = sorted((i for i in candidates if scores[i] >= SCORE_SHARE * best_score), key=lambda i: -sizes[i])
     item = int(kept.sum())
     for i in candidates:
-        if item and (masks[i] & kept).sum() > MAX_TAKEN * item:
+        if any(masks[i][y, x] for x, y in keep_at) or (item and (masks[i] & kept).sum() > MAX_TAKEN * item):
             continue
         return {"order": order, "suggested": order.index(i), "note": "covered" if covered(masks[i], kept) else None}
     return {"order": order, "suggested": None, "note": "tap_closer"}
@@ -240,7 +242,7 @@ class Taps:
     # --- tapping
 
     def select(self, owner: str, photo_id: str, revision: int, points: list[list[float]], action: str,
-               batch_id: Optional[str] = None) -> dict:
+               batch_id: Optional[str] = None, keep_points: tuple = ()) -> dict:
         cutout = self._cutout_file(owner, photo_id, revision, batch_id)
         prep = self._ready(owner, photo_id, batch_id)
         w, h = prep.size
@@ -252,7 +254,8 @@ class Taps:
         masks = [tidy(_resize(m, (w, h)), at) for m in logits]
         kept_img = load_image(cutout)
         kept = np.asarray(kept_img.getchannel("A").resize((w, h), Image.Resampling.BILINEAR)) > 127
-        picked = choose(masks, [float(s) for s in scores], kept, action)
+        keep_at = tuple((min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in keep_points)
+        picked = choose(masks, [float(s) for s in scores], kept, action, keep_at)
         if not picked["order"]:
             raise ApiError(422, "nothing_found", "Nothing was found there. Tap on the thing itself.")
         item = max(int(kept.sum()), 1)
@@ -360,6 +363,9 @@ class Taps:
             band = max(2, round(0.004 * min(w, h)))  # only along the area's own edge
             edge = mask - cv2.erode(mask, np.ones((2 * band + 1, 2 * band + 1), np.uint8))
             new_alpha = np.where((edge > 0) & (alpha > 0) & (alpha < 255), alpha, soft)
+        if EDGES:  # the snapped edge is a little too soft and shows a faint halo: steepen it where a tap changed it
+            soft_edge = (new_alpha > 0) & (new_alpha < 255) & (np.abs(new_alpha - alpha) >= 1)
+            new_alpha = np.where(soft_edge, (new_alpha - HALO_LOW) * 255 / (HALO_HIGH - HALO_LOW), new_alpha)
         new_alpha = np.clip(new_alpha + 0.5, 0, 255).astype(np.uint8)
         revealed = (pixels[..., 3] == 0) & (new_alpha > 0)
         pixels[..., :3][revealed] = original[revealed]

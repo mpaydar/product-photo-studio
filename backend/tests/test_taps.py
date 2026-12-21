@@ -181,8 +181,17 @@ def test_remove_skips_a_high_scoring_area_that_is_the_item():
 
 
 def test_remove_with_nothing_safe_says_tap_closer():
-    picked = choose([box(30, 30, 50, 50), box(30, 30, 60, 60)], [0.9, 0.9], ITEM, "remove")
+    picked = choose([box(30, 30, 62, 62), box(30, 30, 70, 70)], [0.9, 0.9], ITEM, "remove")  # 64% and all of it
     assert picked["suggested"] is None and picked["note"] == "tap_closer"
+
+
+def test_remove_may_take_up_to_40_percent_but_never_a_kept_place():
+    earbud = box(30, 30, 55, 55)  # 39% of the item, which wrongly holds it
+    assert choose([earbud], [0.9], ITEM, "remove")["suggested"] == 0
+    assert choose([box(30, 30, 56, 56)], [0.9], ITEM, "remove")["note"] == "tap_closer"  # 42%
+    small = box(30, 30, 40, 40)
+    assert choose([small], [0.9], ITEM, "remove", keep_at=((35, 35),))["note"] == "tap_closer"
+    assert choose([small], [0.9], ITEM, "remove", keep_at=((50, 50),))["suggested"] == 0
 
 
 def test_score_floor_for_remove():

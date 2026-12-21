@@ -22,7 +22,8 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
 
 ```jsonc
 // select. Points are fractions of the photo before turning, as for brush strokes
-{"revision": 3, "points": [[0.41, 0.72]], "action": "remove"}   // or "keep", or "only" for Start over
+{"revision": 3, "points": [[0.41, 0.72]], "action": "remove",  // or "keep", or "only" for Start over
+ "keep_points": [[0.5, 0.4]]}                                  // optional: places tapped earlier to keep
 // response
 {
   "selection_id": "...",
@@ -46,12 +47,16 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
   on separate parts, as with several parts to bring back.
 - **`suggested`, the accuracy work's rule.** First drop areas covering 15% or more of the photo's border
   pixels (unless all three would go). `keep` and `only`: the largest remaining. `remove`: the largest
-  among areas scoring at least half the best score; then, if it would take more than 10% of the item now
-  kept, the next smaller one; if none is left, no area is suggested and `note` is `tap_closer` ("Tap closer
-  to the thing to remove"). Areas stay listed, so the person can still choose one.
+  among areas scoring at least half the best score; then, if it holds a place tapped to keep (`keep_points`)
+  or would take more than 40% of the item now kept, the next smaller one; if none is left, no area is
+  suggested and `note` is `tap_closer` ("Tap closer to the thing to remove"). Areas stay listed, so the
+  person can still choose one. (Decided 21 December from the accuracy work's 18 remove cases: 25% and 50%
+  both allowed all 18; the 10% guard wrongly blocked an earbud.)
+- **Only tapped pieces stay:** a piece of an area is dropped unless it holds a tap or lies within 1% of the
+  photo's diagonal of one. Holes under 0.1% of the photo are closed.
 - **`note: "covered"`** after a `remove` whose area touches at least 1% of the item's outline (within
-  3 px at 1024 px) and lies at least 5% inside the item's convex hull: UX's "When something covered the
-  item".
+  3 px at 1024 px) and lies at least 5% inside the item's convex hull. The app says "Something was in front
+  of or attached to the item here." (it can't tell a cable that only touches from a spoon in front).
 - **Cables and thin things:** taps find only parts of them. The app offers the brush or the loop.
 - **Less and More** apply another area of the same selection, so they start from the cutout before
   the tap. `instead_of` names the revision this replaces, which is then dropped, so that stepping
@@ -116,7 +121,8 @@ naming model first.
   about 17 s.
 - **Edges (built, from the accuracy work's combine step):** near the tapped area's outline, the cutout's
   own edge is used where it has one; elsewhere the coarse outline is snapped to the photo's edges with a
-  guided filter. Only in a box around the area. `STUDIO_TAP_EDGES=0` turns it off. The second, finer pass
+  guided filter. Only in a box around the area. Where a tap changed a soft edge, alpha 64..191 is stretched
+  to 0..255, which removes a faint halo. `STUDIO_TAP_EDGES=0` turns it off. The second, finer pass
   on a crop (about 13 s more per selection) is not built.
 - **Speed.** `select` returns only small masks, so it should fit the 1 to 2 s the design needs if the
   model does. `apply` reads and writes the full cutout, about 2 to 3 s at 20 MP here. The app can
