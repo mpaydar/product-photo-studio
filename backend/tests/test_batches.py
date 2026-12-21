@@ -1,4 +1,6 @@
 import io
+import sqlite3
+import threading
 import time
 import zipfile
 
@@ -239,6 +241,80 @@ def test_cleanup_removes_folders_without_a_record(client, batch, add, library):
     library.cleanup_expired()
     assert not (library.root / "leftover").exists()
     assert (library.root / batch).exists()
+
+
+def free_from_other_threads(library):
+    result = []
+
+    def try_lock():
+        if library._lock.acquire(timeout=1):
+            library._lock.release()
+            result.append(True)
+
+    thread = threading.Thread(target=try_lock)
+    thread.start()
+    thread.join()
+    return result == [True]
+
+
+def test_locked_database_does_not_hang_other_threads(library):
+    library._db.execute("PRAGMA busy_timeout = 10")
+    other = sqlite3.connect(library.root / "library.db", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        library.create_batch("local", "m", ["ebay"], None)
+    assert free_from_other_threads(library)
+    other.execute("ROLLBACK")
+    other.close()
+    library.batch("local", library.create_batch("local", "m", ["ebay"], None))
+
+
+def test_failed_commit_is_rolled_back_and_later_work_is_saved(library, monkeypatch):
+    real = library._db
+
+    class FailingCommit:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def execute(self, sql, *args):
+            if sql == "COMMIT":
+                raise sqlite3.OperationalError("disk I/O error")
+            return real.execute(sql, *args)
+
+    monkeypatch.setattr(library, "_db", FailingCommit())
+    with pytest.raises(sqlite3.OperationalError, match="disk"):
+        library.create_batch("local", "m", ["ebay"], None)
+    monkeypatch.setattr(library, "_db", real)
+    assert not real.in_transaction
+    saved = library.create_batch("local", "m", ["ebay"], None)
+    reader = sqlite3.connect(library.root / "library.db")
+    assert reader.execute("SELECT id FROM batches").fetchall() == [(saved,)]
+    reader.close()
+
+
+def test_removing_a_photo_deletes_zips_that_may_contain_it(client, batch, add, library, monkeypatch):
+    photos = [add(batch, key).json()["id"] for key in "abc"]
+    run_all(library)
+
+    def export():
+        return client.post(f"/api/batches/{batch}/exports", json={"marketplaces": ["ebay"]}).json()["id"]
+
+    built = export()
+    batch_work.build_next_export(library)
+    client.delete(f"/api/batches/{batch}/photos/{photos[0]}")
+    assert_error(client.get(f"/api/batches/{batch}/exports/{built}/download"), 404, "not_found")
+
+    running, real = export(), batch_work.render_for_marketplace
+
+    def remove_then_render(*args, **kwargs):
+        data = real(*args, **kwargs)
+        client.delete(f"/api/batches/{batch}/photos/{photos[1]}")
+        return data
+
+    monkeypatch.setattr(batch_work, "render_for_marketplace", remove_then_render)
+    batch_work.build_next_export(library)
+    assert_error(client.get(f"/api/batches/{batch}/exports/{running}"), 404, "not_found")
+    assert list((library.root / batch).glob("export-*")) == []
 
 
 def test_owner_is_checked_everywhere(client, batch, add, library):

@@ -100,6 +100,10 @@ def process_next_photo(library: Library) -> bool:
 # --- ZIP
 
 
+class ExportDeleted(Exception):
+    pass
+
+
 def build_next_export(library: Library) -> bool:
     claimed = library.claim_export()
     if claimed is None:
@@ -121,10 +125,13 @@ def build_next_export(library: Library) -> bool:
                 zf.writestr(unique_name(entry["name"], plan["format"], used), data)
                 done += 1
                 if not library.export_progress(export_id, done):
-                    raise FileNotFoundError("export was deleted")
+                    raise ExportDeleted
         size = temp.stat().st_size
         os.replace(temp, target)
-        library.finish_export(export_id, ok=True, stored_bytes=size)
+        if not library.finish_export(export_id, ok=True, stored_bytes=size):
+            target.unlink(missing_ok=True)
+    except ExportDeleted:
+        temp.unlink(missing_ok=True)
     except Exception:
         logger.exception("Building export %s failed", export_id)
         temp.unlink(missing_ok=True)

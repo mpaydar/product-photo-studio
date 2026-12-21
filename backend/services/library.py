@@ -11,9 +11,10 @@ import shutil
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 from backend.errors import ApiError
 
@@ -78,6 +79,7 @@ class Library:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._in_tx = False
         self._db = sqlite3.connect(root / "library.db", check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -89,8 +91,25 @@ class Library:
 
     # --- helpers
 
-    def _tx(self) -> "_Transaction":
-        return _Transaction(self._lock, self._db)
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        """Hold the lock and commit on success. Nested use joins the outer transaction."""
+        with self._lock:
+            if self._in_tx:
+                yield self._db
+                return
+            self._db.execute("BEGIN IMMEDIATE")
+            self._in_tx = True
+            try:
+                yield self._db
+                self._db.execute("COMMIT")
+            except BaseException:
+                # Also after a failed COMMIT, which can leave the transaction open
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
+            finally:
+                self._in_tx = False
 
     def _one(self, sql: str, *args: Any) -> Optional[sqlite3.Row]:
         with self._lock:
@@ -276,7 +295,12 @@ class Library:
             self._photo(owner, batch_id, photo_id)
             db.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
             db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)", (photo_id, batch_id, self._bump(batch_id)))
+            # Finished and half-built ZIPs may contain it. Waiting ones will skip it.
+            exports = self._all("SELECT id FROM exports WHERE batch_id = ? AND status != 'waiting'", batch_id)
+            db.execute("DELETE FROM exports WHERE batch_id = ? AND status != 'waiting'", (batch_id,))
         self._delete_photo_files(batch_id, photo_id)
+        for export in exports:
+            self._path(batch_id, f"export-{export['id']}.zip").unlink(missing_ok=True)
 
     def retry_photo(self, owner: str, batch_id: str, photo_id: str) -> dict:
         with self._tx() as db:
@@ -439,10 +463,11 @@ class Library:
                 db.execute("UPDATE exports SET skipped = ?, total = total - 1 WHERE id = ?",
                            (json.dumps(skipped), export_id))
 
-    def finish_export(self, export_id: str, ok: bool, stored_bytes: int = 0) -> None:
+    def finish_export(self, export_id: str, ok: bool, stored_bytes: int = 0) -> bool:
+        """Returns False if the export was deleted while it was being built."""
         with self._tx() as db:
-            db.execute("UPDATE exports SET status = ?, stored_bytes = ? WHERE id = ?",
-                       ("done" if ok else "failed", stored_bytes, export_id))
+            return db.execute("UPDATE exports SET status = ?, stored_bytes = ? WHERE id = ?",
+                       ("done" if ok else "failed", stored_bytes, export_id)).rowcount == 1
 
     # --- expiry
 
@@ -463,27 +488,6 @@ class Library:
             for folder in self.root.iterdir():
                 if folder.is_dir() and folder.name not in known:
                     self._delete_folder(folder)
-
-
-class _Transaction:
-    """Holds the lock and commits on success. Nested use joins the outer transaction."""
-
-    def __init__(self, lock: Any, db: sqlite3.Connection):
-        self._lock, self._db, self._outer = lock, db, False
-
-    def __enter__(self) -> sqlite3.Connection:
-        self._lock.acquire()
-        self._outer = not self._db.in_transaction
-        if self._outer:
-            self._db.execute("BEGIN IMMEDIATE")
-        return self._db
-
-    def __exit__(self, exc_type: Any, *_: Any) -> None:
-        try:
-            if self._outer:
-                self._db.execute("ROLLBACK" if exc_type else "COMMIT")
-        finally:
-            self._lock.release()
 
 
 def _status(mode: str, total: int, unfinished: int) -> str:

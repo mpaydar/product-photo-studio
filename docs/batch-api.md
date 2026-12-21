@@ -77,7 +77,8 @@ automatically; `source_unreadable` cannot. There is no processing timeout yet.
   The type is read from the content, never from the file name.
 - **Exports** are a snapshot of the batch at that moment. Slice A accepts one marketplace.
   409 `nothing_to_export` means no photo is ready. A photo removed while the ZIP is built is
-  skipped as `left_out`.
+  skipped as `left_out`. Removing a photo deletes ZIPs already built or being built (404), so
+  build a new one.
 - **Unknown IDs**, and IDs that belong to another owner, return 404 `not_found`.
 - **File names** in the ZIP are flat: `SKU_01.jpg`, or `20261221-001_01.jpg` (date and item
   number) without a SKU. The first photo is the main one. With several marketplaces, each has
