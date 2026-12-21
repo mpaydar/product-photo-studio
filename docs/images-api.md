@@ -44,7 +44,10 @@ it again while it is queued or running starts nothing; after a failure it starts
 
 - `processing` is true from acceptance until the result.
 - `waiting_reason`: null while running, `queue` behind other photos, `low_memory` while short of memory.
-- `ahead` counts the photos before this one: single photos sent earlier, and the one running now.
+- `ahead` counts the photos before this one: single photos sent earlier, and every photo running now,
+  which may be a batch photo. It shows that the queue moves; don't present it as an exact place.
+- After `DELETE`, or if a photo was never sent, `processing` is false and `error` null: show it as
+  stopped or not started, with a way to send it again.
   Single photos go before waiting batch photos.
 - `started_at` is when the running work began, else null.
 - While memory is short the photo stays queued, as long as it is kept. It is not an error.
