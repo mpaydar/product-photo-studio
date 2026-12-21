@@ -36,6 +36,9 @@ export interface StudioPhoto {
 const LIST = "studio.photos";
 /** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
 const REMOVAL_LIMIT_MS = 5 * 60_000;
+/** While the server says it is working, it is trusted for longer. It has its own limit and reports failures. */
+const WORKING_LIMIT_MS = 15 * 60_000;
+const BUSY_RETRY_MS = 60_000;
 const POLL_MS = 3000;
 /** Failed checks in a row before saying that the server has stopped. */
 const MAX_FAILED_POLLS = 10;
@@ -71,12 +74,12 @@ type OnNote = (note: string | undefined) => void;
  */
 async function waitForCutout(imageId: string, until: number, onNote: OnNote): Promise<number | undefined> {
   let failedPolls = 0;
-  while (Date.now() < until) {
+  let working = false;
+  while (Date.now() < (working ? until + WORKING_LIMIT_MS - REMOVAL_LIMIT_MS : until)) {
     let images: ServerPhoto[] | undefined;
     try {
       images = await listImages();
       failedPolls = 0;
-      onNote(undefined);
     } catch {
       failedPolls += 1;
       // One failed check is normal when a phone wakes up
@@ -87,8 +90,17 @@ async function waitForCutout(imageId: string, until: number, onNote: OnNote): Pr
       const image = images.find((i) => i.image_id === imageId);
       if (!image) throw new PhotoGoneError();
       if (image.version_revisions?.nobg) return image.version_revisions.nobg;
+      working = image.processing === true;
+      onNote(image.waiting_reason === "low_memory" ? "Waiting for free memory on the computer." : undefined);
       if (image.processing === false) {
-        if (image.error && image.error.code !== "interrupted") throw new Error(image.error.message);
+        const { error } = image;
+        if (error?.code === "low_memory" || error?.code === "overloaded") {
+          if (Date.now() + BUSY_RETRY_MS >= until) throw new Error(error.message);
+          onNote(error.message);
+          await sleep(BUSY_RETRY_MS);
+        } else if (error && error.code !== "interrupted") {
+          throw new Error(error.message);
+        }
         return undefined;
       }
     }
@@ -97,9 +109,19 @@ async function waitForCutout(imageId: string, until: number, onNote: OnNote): Pr
   throw new Error("This took too long. Your edits are kept.");
 }
 
+/** Asking again while the server works would do everything twice. */
+async function isProcessing(imageId: string): Promise<boolean> {
+  try {
+    const images: ServerPhoto[] = await listImages();
+    return images.some((i) => i.image_id === imageId && i.processing === true);
+  } catch {
+    return false; // The request itself will show what is wrong
+  }
+}
+
 async function makeCutout(imageId: string, startedAt: number, alreadyRunning: boolean, onNote: OnNote): Promise<number> {
   const until = startedAt + REMOVAL_LIMIT_MS;
-  let waiting = alreadyRunning;
+  let waiting = alreadyRunning || (await isProcessing(imageId));
   // The server can be interrupted more than once, but a photo that keeps stopping it must not go on forever
   for (let attempt = 0; attempt < MAX_ATTEMPTS; ) {
     if (waiting) {
@@ -115,9 +137,12 @@ async function makeCutout(imageId: string, startedAt: number, alreadyRunning: bo
         // Busy, or short of memory: the server says which
         onNote(err.message);
         await sleep(err.retryAfterMs ?? 10_000);
+        onNote(undefined);
         waiting = false;
       } else if (err.status === 0 || err.status === 502 || err.status === 504) {
         attempt += 1;
+        waiting = true;
+      } else if (err.code === "already_processing") {
         waiting = true;
       } else if (err.status === 404) throw new PhotoGoneError();
       else if (err.status === 503) throw err;

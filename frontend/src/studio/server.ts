@@ -7,7 +7,9 @@ import type { ImageEntry } from "../lib/types";
 export interface ServerPhoto extends ImageEntry {
   width?: number;
   height?: number;
+  /** True from the request until the result, also while it waits for memory or behind other photos. */
   processing?: boolean;
+  waiting_reason?: string | null;
   error?: { code: string; message: string; retryable: boolean } | null;
 }
 

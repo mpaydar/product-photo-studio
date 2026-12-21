@@ -222,4 +222,48 @@ describe("a server that reports its progress", () => {
     await vi.runAllTimersAsync();
     expect(photo()).toMatchObject({ status: "ready", note: undefined });
   });
+
+  it("treats already_processing as good news and waits", async () => {
+    api.listImages.mockResolvedValueOnce([image("id1")]).mockResolvedValueOnce([working]).mockResolvedValue([image("id1", 1)]);
+    api.removeBg.mockRejectedValue(new ApiError("Already running.", 409, { code: "already_processing" }));
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
+    expect(api.removeBg).toHaveBeenCalledTimes(1);
+  });
+
+  it("never asks twice for a photo the server is already working on", async () => {
+    api.listImages.mockResolvedValueOnce([working]).mockResolvedValueOnce([working]).mockResolvedValue([image("id1", 1)]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ status: "ready" });
+    expect(api.removeBg).not.toHaveBeenCalled();
+  });
+
+  it("keeps waiting past five minutes while the server says it is working", async () => {
+    api.listImages.mockResolvedValue([{ ...working, waiting_reason: "low_memory" }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(7 * 60_000);
+    expect(photo()).toMatchObject({ status: "removing", note: "Waiting for free memory on the computer." });
+    api.listImages.mockResolvedValue([image("id1", 1)]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(photo()).toMatchObject({ status: "ready", note: undefined });
+  });
+
+  it("gives up on memory after five minutes counted from the first request", async () => {
+    api.listImages.mockResolvedValue([image("id1")]);
+    // Each request is held for two minutes before it fails
+    api.removeBg.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 120_000));
+      throw new ApiError("Not enough memory.", 503, { code: "low_memory", retryAfterMs: 60_000 });
+    });
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+    expect(photo()).toMatchObject({ status: "failed", error: "Not enough memory." });
+    expect(api.removeBg).toHaveBeenCalledTimes(2);
+  });
 });
