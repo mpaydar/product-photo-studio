@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import uuid
@@ -6,6 +7,8 @@ from pathlib import Path
 from typing import Optional
 
 from backend.errors import ApiError
+
+logger = logging.getLogger(__name__)
 
 UPLOAD_DIR = Path(os.environ.get("STUDIO_UPLOAD_DIR") or Path(__file__).parent.parent / "uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -100,9 +103,15 @@ class ImageStore:
             self.delete(image_id)
         # Files left behind by an earlier run of the server
         for path in UPLOAD_DIR.iterdir():
-            known = path.name[:12] in self._meta
-            if not known and _STORED_NAME.fullmatch(path.name) and path.stat().st_mtime < cutoff:
-                path.unlink(missing_ok=True)
+            if path.name[:12] in self._meta or not _STORED_NAME.fullmatch(path.name):
+                continue
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:  # one stuck file must not keep the others
+                logger.exception("Could not delete %s", path.name)
 
 
 store = ImageStore()

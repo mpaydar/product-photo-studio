@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,12 +12,17 @@ from backend.limits import RequestSizeLimit
 from backend.routers import images, background, inpaint, export, compose
 from backend.services.image_store import store
 
+logger = logging.getLogger(__name__)
+
 CLEANUP_INTERVAL = 600  # seconds
 
 
 async def _cleanup_loop():
     while True:
-        store.cleanup_expired()
+        try:
+            store.cleanup_expired()
+        except Exception:  # try again next round, or deletion would stop for good
+            logger.exception("Cleanup failed")
         await asyncio.sleep(CLEANUP_INTERVAL)
 
 

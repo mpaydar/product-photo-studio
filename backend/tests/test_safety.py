@@ -166,6 +166,47 @@ def test_startup_removes_only_old_files_this_app_created(client, tmp_path):
     assert {p.name for p in tmp_path.iterdir()} == {"ba9876543210.jpg", "holiday.jpg"}
 
 
+def test_cleanup_keeps_running_after_a_failure(client, monkeypatch):
+    from backend import app as app_module
+    from backend.services.image_store import store
+
+    calls, ran_again = [], threading.Event()
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise PermissionError("disk problem")
+        ran_again.set()
+
+    monkeypatch.setattr(app_module, "CLEANUP_INTERVAL", 0.01)
+    monkeypatch.setattr(store, "cleanup_expired", flaky)
+    with client:
+        assert ran_again.wait(5)
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_one_stuck_file_does_not_block_the_others(client, tmp_path, monkeypatch, error):
+    from pathlib import Path
+
+    from backend.services.image_store import RETENTION_SECONDS, store
+
+    past = time.time() - RETENTION_SECONDS - 60
+    for name in ("aaaaaaaaaaaa.png", "bbbbbbbbbbbb.png", "cccccccccccc.png"):
+        (tmp_path / name).write_bytes(b"x")
+        os.utime(tmp_path / name, (past, past))
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name.startswith("b"):
+            raise error(self.name)
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    store.cleanup_expired()
+    monkeypatch.undo()
+    assert [p.name for p in tmp_path.iterdir()] == ["bbbbbbbbbbbb.png"]
+
+
 # --- worker
 
 
