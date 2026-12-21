@@ -106,7 +106,10 @@ automatically; `processing_timeout` can be retried but is not retried automatica
 ## Limits and expiry (proposed, configurable)
 
 - 25 MiB and 50 megapixels per photo. Photos above 25 megapixels are scaled down on arrival.
-- 300 photos and 5 GB per batch, counting originals, cutouts, thumbnails and ZIPs.
+- 300 photos and 5 GB per batch, counting originals, all kept cutouts, thumbnails, saved edits and
+  ZIPs. At the limit, uploads are refused with `batch_full`. A new cutout first drops old ones that
+  nothing needs, of the same photo and then of others, and is refused only if that is not enough.
+  Never dropped: the first and newest cutout, and those used by a saved edit or a waiting ZIP.
 - JPEG, PNG and WebP. HEIC is not accepted until its licensing is clear.
 - Finished and cancelled batches are kept for 7 days after the last activity, unfinished ones
   for 30 days. ZIPs expire after 24 hours and can be rebuilt.

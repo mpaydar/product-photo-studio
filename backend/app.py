@@ -32,6 +32,7 @@ async def _cleanup_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_library().recover()
+    model_process.models.open()
     tasks = [
         asyncio.create_task(_cleanup_loop()),
         asyncio.create_task(batch_work.run_forever(worker.models, batch_work.process_next_photo)),

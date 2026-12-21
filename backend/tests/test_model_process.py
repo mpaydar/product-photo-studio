@@ -171,6 +171,34 @@ def test_batch_waits_for_memory_and_says_why(client, library, process, monkeypat
 def test_single_photo_reports_low_memory(client, upload, process, monkeypatch):
     monkeypatch.setattr(model_process, "models", process)
     monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
+    monkeypatch.setattr(model_process, "MEMORY_WAIT_SECONDS", 0)
     res = client.post("/api/remove-bg", json={"image_id": upload(png(product_photo()))})
     assert_error(res, 503, "low_memory")
     assert res.headers["retry-after"] == "60"
+
+
+def test_single_photo_waits_for_memory(client, upload, process, monkeypatch):
+    monkeypatch.setattr(model_process, "models", process)
+    monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
+    i = upload(png(product_photo()))
+
+    def entry():
+        return client.get("/api/images").json()["images"][0]
+
+    result = start(lambda: client.post("/api/remove-bg", json={"image_id": i}))
+    wait_for(lambda: entry()["waiting_reason"] == "low_memory")
+    assert entry()["processing"] is True and process.pid is None
+    # A phone that lost its connection asks again: nothing is started twice
+    assert_error(client.post("/api/remove-bg", json={"image_id": i}), 409, "already_processing")
+    assert entry()["processing"] is True and entry()["waiting_reason"] == "low_memory"
+    monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 0)
+    assert result().status_code == 200
+    assert (entry()["processing"], entry()["waiting_reason"], entry()["error"]) == (False, None, None)
+
+
+def test_shutdown_does_not_wait_for_memory(process, monkeypatch):
+    monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
+    result = start(process.wait_for_memory)
+    started = time.time()
+    process.stop()
+    assert result() is None and time.time() - started < 5

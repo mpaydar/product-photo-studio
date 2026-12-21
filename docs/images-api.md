@@ -22,6 +22,7 @@ after they were last used (`STUDIO_RETENTION_HOURS`).
   "versions": ["nobg"], "version_revisions": {"nobg": 1},
   "width": 3840, "height": 5120,   // full size, whichever size is downloaded
   "processing": false,             // true while the background is being removed
+  "waiting_reason": null,          // "low_memory" while it waits for memory, at most 2 minutes
   "error": null,                   // or {"code", "message", "retryable"} from the last removal
   "edit_revision": 0,              // 0 until an edit is saved
   "needs_review": null, "doubt": null  // as in batch-api.md
@@ -29,7 +30,8 @@ after they were last used (`STUDIO_RETENTION_HOURS`).
 ```
 
 If a phone loses its connection during `/remove-bg`, the work continues: poll `GET /api/images`
-until `processing` is false. If the server restarted meanwhile, `error.code` is `interrupted`;
+until `processing` is false. Sending it again meanwhile gives 409 `already_processing` and starts
+nothing; keep polling. If the server restarted meanwhile, `error.code` is `interrupted`;
 send the request again.
 
 ## Saved edits

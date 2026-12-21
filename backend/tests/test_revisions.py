@@ -4,6 +4,7 @@ import zipfile
 import pytest
 from PIL import Image
 
+from backend.errors import ApiError
 from backend.services import library as library_module
 from backend.services.batch_work import build_next_export, process_next_photo
 from backend.services.library import Library
@@ -233,3 +234,51 @@ def test_review_hint_belongs_to_the_newest_cutout(client, batch_photo):
     assert hint() == ([], 0.1)
     save((0, 0, 3))
     assert hint() == (None, None)
+
+
+def test_full_batch_drops_old_cutouts_before_refusing_a_new_one(client, library, batch_photo, monkeypatch):
+    url, save = batch_photo
+    batch = url.split("/photos/")[0]
+    other = client.post(f"{batch}/photos", files={"file": ("b.png", png(product_photo()))},
+                        data={"client_key": "b"}).json()["id"]
+    assert process_next_photo(library)
+    img = png(Image.new("RGBA", (200, 200), (9, 9, 9, 255)))
+    for _ in range(3):
+        library.save_revision("local", other, "nobg", img, batch=batch.rsplit("/", 1)[1], thumb=img)
+    for n in (2, 3, 4):
+        save((0, 0, n))
+    put = client.put(f"{url}/edit", json={"state": {"version": 1, "source": {"cutoutRevision": 2}}, "base_revision": 0})
+    assert put.status_code == 200
+    used = library._used_bytes(batch.rsplit("/", 1)[1])
+    monkeypatch.setattr(library_module, "MAX_BATCH_BYTES", used + 16)  # PNGs of other colours differ by a few bytes
+
+    def left(photo):
+        return [r["number"] for r in library._all("SELECT number FROM revisions WHERE photo_id = ? ORDER BY number", photo)]
+
+    mine = url.rsplit("/", 1)[1]
+    assert (left(mine), left(other)) == ([1, 2, 3, 4], [1, 2, 3, 4])
+    assert save((0, 0, 5)) == 5
+    assert (left(mine), left(other)) == ([1, 2, 4, 5], [1, 2, 3, 4]), "its own first; 2 is in the saved edit"
+    save((0, 0, 6))
+    save((0, 0, 7))
+    # Uploads may not push out anything
+    res = client.post(f"{batch}/photos", files={"file": ("c.png", png(product_photo()))}, data={"client_key": "c"})
+    assert_error(res, 409, "batch_full")
+
+    # This photo has nothing left to give, so the oldest unneeded cutout of another goes
+    row = library._one("SELECT SUM(bytes) n FROM revisions WHERE photo_id = ? AND number IN (6, 7)", mine)
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 4)
+    before = left(other)
+    while left(other) == before:
+        monkeypatch.setattr(library_module, "MAX_BATCH_BYTES", library_module.MAX_BATCH_BYTES - row["n"] // 4)
+        save((0, 0, 8))
+    assert left(other)[0] == 1 and left(other)[-1] == 4 and len(left(other)) < 4
+
+    # Only needed ones remain: refuse, and lose nothing
+    monkeypatch.setattr(library_module, "MAX_BATCH_BYTES", 1000)
+    before, files = (left(mine), left(other)), set(library.root.glob("*/*"))
+    with pytest.raises(ApiError) as exc:
+        save((0, 0, 9))
+    assert exc.value.code == "batch_full"
+    assert (left(mine), left(other)) == before and set(library.root.glob("*/*")) == files
+    assert client.get(f"{url}/cutout").status_code == 200

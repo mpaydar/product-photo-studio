@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 # BiRefNet-lite was measured at up to 7.3 GB for one photo
 MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or 7500)
 TIMEOUT_SECONDS = float(os.environ.get("STUDIO_MODEL_TIMEOUT") or 600)
+MEMORY_WAIT_SECONDS = 120.0  # for a photo someone is looking at; batches wait as long as needed
 IDLE_SECONDS = 600.0  # then stop the process, to give back about 1 GB
 
 ROOT = Path(__file__).parents[2]
@@ -50,6 +52,7 @@ class ModelProcess:
         self._lock = threading.Lock()
         self._process: Optional[subprocess.Popen] = None
         self._idle: Optional[threading.Timer] = None
+        self._closing = threading.Event()
 
     @property
     def pid(self) -> Optional[int]:
@@ -62,6 +65,13 @@ class ModelProcess:
             return True
         held = _read_mb(f"/proc/{self.pid}/status", "VmRSS") if self.pid else None
         return available + (held or 0) >= MIN_MEMORY_MB
+
+    def wait_for_memory(self) -> None:
+        """Give other programs a moment to finish. Ends early at shutdown."""
+        deadline = time.monotonic() + MEMORY_WAIT_SECONDS
+        while not self.has_memory() and time.monotonic() < deadline:
+            if self._closing.wait(1):
+                return
 
     def run(self, op: str, params: dict, *arrays: np.ndarray) -> np.ndarray:
         with self._lock:
@@ -128,8 +138,12 @@ class ModelProcess:
                 except OSError:
                     pass
 
+    def open(self) -> None:
+        self._closing.clear()
+
     def stop(self) -> None:
-        """Stop at once, even during a run. The interrupted run fails."""
+        """Stop at once, even during a run or while waiting. The interrupted run fails."""
+        self._closing.set()
         process = self._process
         if self._idle:
             self._idle.cancel()

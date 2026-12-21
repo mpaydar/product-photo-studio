@@ -7,7 +7,7 @@ from typing import Annotated, Optional
 from backend.errors import ApiError
 from backend.limits import Colour, ImageIds
 from backend.routers.common import Lib, Owner, edit_response, save_edit
-from backend.services import worker
+from backend.services import fake_models, model_process, worker
 from backend.services.bg_removal import remove_background, AVAILABLE_MODELS, DEFAULT_MODEL
 from backend.services.library import MESSAGES, Library
 
@@ -47,8 +47,19 @@ async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgReq
     path = library.image_path(owner, image_id)
     bgcolor = tuple(req.bgcolor) if req.bgcolor else None
     library.set_processing(owner, image_id, True)
+
+    def cut_out(*args, **kwargs) -> bytes:
+        models = model_process.models
+        if not fake_models.enabled() and not models.has_memory():
+            library.short_of_memory.add(image_id)
+            try:
+                models.wait_for_memory()
+            finally:
+                library.short_of_memory.discard(image_id)
+        return remove_background(*args, **kwargs)
+
     try:
-        result = await save_edit(worker.models, library, owner, image_id, "nobg", remove_background, path,
+        result = await save_edit(worker.models, library, owner, image_id, "nobg", cut_out, path,
                                  model=req.model, bgcolor=bgcolor, always_queue=always_queue)
     except Exception as exc:
         code = exc.code if isinstance(exc, ApiError) and exc.code in MESSAGES else "processing_failed"

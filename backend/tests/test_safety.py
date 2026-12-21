@@ -222,7 +222,7 @@ def test_server_responds_while_a_model_runs_and_limits_the_queue(client, upload,
 
     monkeypatch.setattr(background, "remove_background", slow)
     monkeypatch.setattr(worker, "models", worker.Pool(workers=1, max_waiting=0, retry_after=30))
-    image_id = upload(png(product_photo()))
+    image_id, other = upload(png(product_photo())), upload(png(product_photo()))
     results = []
     with client:
         post = lambda: results.append(client.post("/api/remove-bg", json={"image_id": image_id}))  # noqa: E731
@@ -231,7 +231,8 @@ def test_server_responds_while_a_model_runs_and_limits_the_queue(client, upload,
         try:
             assert started.wait(5)
             assert client.get("/api/health").status_code == 200
-            busy = client.post("/api/remove-bg", json={"image_id": image_id})
+            assert_error(client.post("/api/remove-bg", json={"image_id": image_id}), 409, "already_processing")
+            busy = client.post("/api/remove-bg", json={"image_id": other})
             assert_error(busy, 503, "overloaded")
             assert busy.headers["retry-after"] == "30"
         finally:

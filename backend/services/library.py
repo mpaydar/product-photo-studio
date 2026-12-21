@@ -135,6 +135,7 @@ class Library:
         self._lock = threading.RLock()
         self._in_tx = False
         self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
+        self.short_of_memory: set[str] = set()  # single photos waiting for it
         self._db = sqlite3.connect(root / "library.db", check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -398,14 +399,18 @@ class Library:
         with self._lock:
             if self._batch(owner, batch_id)["mode"] == "cancelled":
                 raise ApiError(409, "batch_cancelled", "This batch was cancelled.")
-            photos = self._one(
-                "SELECT COUNT(*) n, COALESCE(SUM(stored_bytes), 0) b FROM photos WHERE batch_id = ?", batch_id)
-            exports = self._one("SELECT COALESCE(SUM(stored_bytes), 0) b FROM exports WHERE batch_id = ?", batch_id)
+            photos = self._one("SELECT COUNT(*) n FROM photos WHERE batch_id = ?", batch_id)
         if photos["n"] - replacing >= MAX_PHOTOS:
             raise ApiError(409, "batch_full", f"A batch can hold {MAX_PHOTOS} photos.")
-        if photos["b"] + exports["b"] + incoming > MAX_BATCH_BYTES:
+        if self._used_bytes(batch_id) + incoming > MAX_BATCH_BYTES:
             raise ApiError(409, "batch_full", "This batch has reached its storage limit.")
         self._check_disk(incoming)
+
+    def _used_bytes(self, batch_id: str) -> int:
+        row = self._one("SELECT (SELECT COALESCE(SUM(stored_bytes), 0) FROM photos WHERE batch_id = ?)"
+                        " + (SELECT COALESCE(SUM(stored_bytes), 0) FROM exports WHERE batch_id = ?) AS bytes",
+                        batch_id, batch_id)
+        return row["bytes"]
 
     def add_photo(self, owner: str, batch_id: str, client_key: str, upload_bytes: int, name: str,
                   relative_path: Optional[str], prepared: Any, replaces: Optional[str] = None) -> tuple[dict, bool]:
@@ -709,44 +714,71 @@ class Library:
                 photo = self._editable(owner, image_id, batch)  # it may have been deleted in the meantime
                 if batch and photo["state"] != "done":
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
+                dropped = self._make_room(batch_id, image_id, size)
+                self._drop(db, dropped)
                 number = self._add_revision(db, image_id, name, file, size)
                 revision = self._bump(batch_id)
                 if batch:
                     db.execute("UPDATE photos SET cutout = ?, revision = ? WHERE id = ?", (number, revision, image_id))
                 if name == "nobg":
                     self._set_review(db, image_id, review)
-                dropped = self._superseded(image_id, name)
-                for row in dropped:
-                    db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (image_id, row["number"]))
-                    db.execute("UPDATE photos SET stored_bytes = stored_bytes - ? WHERE id = ?", (row["bytes"], image_id))
+                superseded = self._superseded(image_id, name)
+                self._drop(db, superseded)
         except BaseException:
             self._discard(batch_id, *files)
             raise
-        for row in dropped:
+        for row in dropped + superseded:
             path = self._path(batch_id, row["file"])
             for old in (path, preview_path(path), path.with_name(_thumb_name(path.name))):
                 old.unlink(missing_ok=True)
         return number
 
     def _superseded(self, image_id: str, name: str) -> list[sqlite3.Row]:
-        """Revisions to drop after saving a new one, never the first cutout or what the saved edit uses."""
+        """Revisions to drop after saving a new one."""
         if name not in PIXEL_EDITS:
             return self._all("SELECT * FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC",
                              image_id, name)[1:]
+        count = self._one("SELECT COUNT(*) n FROM revisions WHERE photo_id = ? AND name IN (?, ?)", image_id, *PIXEL_EDITS)
+        return self._droppable(image_id)[:max(count["n"] - MAX_PIXEL_REVISIONS, 0)]
+
+    def _droppable(self, photo_id: str) -> list[sqlite3.Row]:
+        """Cutouts and touch-ups nobody needs, oldest first.
+
+        Never the first cutout, the newest edit, what the saved edit uses, or what a waiting ZIP was planned with.
+        """
         edits = self._all("SELECT * FROM revisions WHERE photo_id = ? AND name IN (?, ?) ORDER BY number",
-                          image_id, *PIXEL_EDITS)
-        saved = json.loads(self._edit(image_id)[1])
+                          photo_id, *PIXEL_EDITS)
+        if len(edits) < 3:
+            return []
+        saved = json.loads(self._edit(photo_id)[1])
         source = saved.get("source") if saved else None
         in_use = [n for key in ("cutoutRevision", "originalRevision")
                   if isinstance(source, dict) and type(n := source.get(key)) is int]
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
-        extra = max(len(edits) - MAX_PIXEL_REVISIONS, 0)
         keep = {first_cutout, edits[-1]["number"], *in_use}
-        # ZIPs that are still to be built use the files they were planned with
         plans = "".join(r["plan"] for r in self._all(
             "SELECT plan FROM exports WHERE status IN ('waiting', 'working')"
-            " AND batch_id = (SELECT batch_id FROM photos WHERE id = ?)", image_id))
-        return [r for r in edits if r["number"] not in keep and r["file"] not in plans][:extra]
+            " AND batch_id = (SELECT batch_id FROM photos WHERE id = ?)", photo_id))
+        return [r for r in edits if r["number"] not in keep and r["file"] not in plans]
+
+    def _drop(self, db: sqlite3.Connection, rows: list[sqlite3.Row]) -> None:
+        for row in rows:
+            db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (row["photo_id"], row["number"]))
+            db.execute("UPDATE photos SET stored_bytes = stored_bytes - ? WHERE id = ?", (row["bytes"], row["photo_id"]))
+
+    def _make_room(self, batch_id: str, photo_id: str, incoming: int) -> list[sqlite3.Row]:
+        """Old cutouts to drop so that a new one fits in a full batch: this photo's first, then the others'."""
+        missing = self._used_bytes(batch_id) + incoming - MAX_BATCH_BYTES
+        others = self._all("SELECT id FROM photos WHERE batch_id = ? AND id != ? ORDER BY position", batch_id, photo_id)
+        rows: list[sqlite3.Row] = []
+        for candidate in (photo_id, *(p["id"] for p in others)):
+            for row in self._droppable(candidate) if missing > 0 else []:
+                if missing > 0:
+                    rows.append(row)
+                    missing -= row["bytes"]
+        if missing > 0:
+            raise ApiError(409, "batch_full", "This batch has reached its storage limit.")
+        return rows
 
     def image_info(self, owner: str, image_id: str) -> dict:
         """The state of a photo in API responses, with versions oldest first."""
@@ -754,6 +786,7 @@ class Library:
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? GROUP BY name ORDER BY n", image_id)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], "processing": image["state"] == "working",
+                "waiting_reason": "low_memory" if image_id in self.short_of_memory else None,
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image)}
 
@@ -761,6 +794,8 @@ class Library:
         """Record background removal, so a client that lost its connection can see how it went."""
         with self._tx():
             image = self._image(owner, image_id)
+            if active and image["state"] == "working":  # a client that lost its connection may ask again
+                raise ApiError(409, "already_processing", "This photo is already being processed.")
             self._set_state(image, "working" if active else "failed" if error else "done", error)
 
     def latest_version(self, owner: str, image_id: str, among: Optional[tuple[str, ...]] = None) -> Optional[str]:
