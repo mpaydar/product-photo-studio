@@ -391,7 +391,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         const { frame, guides: caught } = moveWithSnap(g.frame, dx, dy, others, reach());
         if (caught.length > guides.length) navigator.vibrate?.(5);
         setGuides(caught);
-        setLayer(g.id, (l) => ({ ...l, frame }), `move-${g.id}`);
+        setLayer(g.id, (l) => ({ ...l, frame: keepInside(frame) }), `move-${g.id}`);
         return;
       }
       case "label": {
