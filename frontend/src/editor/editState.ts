@@ -6,26 +6,29 @@
  */
 export interface EditState {
   version: 1;
-  /** Which version of the photo's pixels to use. Erase and Repair create new cutout revisions on the server. */
+  /** Which version of the photo's pixels to use. Erase and Repair create new revisions on the server. */
   source: {
     /** False shows the original photo. The cutout is kept, so switching back loses nothing. */
     removeBackground: boolean;
+    /** Server revision of the photo with its background. null means the untouched upload. */
+    originalRevision: number | null;
     /** Server revision of the cutout. null until the background has been removed. */
     cutoutRevision: number | null;
   };
-  /** Kept part of the photo, as fractions of its width and height. */
+  /** Turned clockwise first, then mirrored left to right. Happens before the crop. */
+  orient: { rotate: 0 | 90 | 180 | 270; flip: boolean };
+  /** Kept part of the turned photo, as fractions of its width and height. */
   crop: Rect;
   /** What goes behind the cutout. */
   background: Background;
-  /** Center as fractions of the output. At scale 1 the cropped photo just fits inside the output. */
-  subject: { x: number; y: number; scale: number };
-  /** From -1 to 1. 0 leaves the photo as it is. */
+  subject: Placement;
+  /** From -1 to 1. 0 leaves the photo as it is. Affects the subject only. */
   adjust: { brightness: number; contrast: number };
   /** Lengths are fractions of the output's shorter side. null means no shadow. */
   shadow: Shadow | null;
   /** Drawn in order, the last one on top. */
   texts: TextLayer[];
-  /** Pixels. null means the size of the cropped photo. */
+  /** Pixels. null means the size of the cropped photo, scaled down if a side is over MAX_OUTPUT_SIDE. */
   output: { width: number; height: number } | null;
 }
 
@@ -35,6 +38,15 @@ export interface Rect {
   width: number;
   height: number;
 }
+
+export type Placement =
+  /** Center as fractions of the output. At scale 1 the cropped photo just fits inside the output. */
+  | { mode: "manual"; x: number; y: number; scale: number }
+  /**
+   * Centers the visible product inside the padding, whatever its size in the photo, so it can be copied
+   * to other photos. Padding is a fraction of the output's shorter side.
+   */
+  | { mode: "fit"; padding: number };
 
 /** Colors are "#rrggbb" in lower case. */
 export type Background =
@@ -54,11 +66,14 @@ export interface Shadow {
 
 export interface TextLayer {
   id: string;
+  /** As typed. */
   text: string;
-  /** Center as fractions of the output. */
+  /** The text as drawn. The browser decides where lines break, and the server never wraps. */
+  lines: string[];
+  /** Center of the block as fractions of the output. */
   x: number;
   y: number;
-  /** Text height and widest line, as fractions of the output's height and width. */
+  /** Font size and widest line, as fractions of the output's height and width. */
   size: number;
   maxWidth: number;
   color: string;
@@ -67,16 +82,19 @@ export interface TextLayer {
 }
 
 export const MAX_OUTPUT_SIDE = 5000;
+export const MAX_TEXTS = 20;
+export const MAX_TEXT_LENGTH = 500;
 const MIN_CROP = 0.01;
 
 export const DEFAULT_SHADOW: Shadow = { opacity: 0.3, blur: 0.04, offsetX: 0, offsetY: 0.02 };
 
 export const newEditState = (cutoutRevision: number | null = null): EditState => ({
   version: 1,
-  source: { removeBackground: cutoutRevision !== null, cutoutRevision },
+  source: { removeBackground: cutoutRevision !== null, originalRevision: null, cutoutRevision },
+  orient: { rotate: 0, flip: false },
   crop: { x: 0, y: 0, width: 1, height: 1 },
   background: { kind: "transparent" },
-  subject: { x: 0.5, y: 0.5, scale: 1 },
+  subject: { mode: "manual", x: 0.5, y: 0.5, scale: 1 },
   adjust: { brightness: 0, contrast: 0 },
   shadow: null,
   texts: [],
@@ -86,6 +104,7 @@ export const newEditState = (cutoutRevision: number | null = null): EditState =>
 export const newText = (text: string): TextLayer => ({
   id: `text-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
   text,
+  lines: text.split("\n"),
   x: 0.5,
   y: 0.12,
   size: 0.08,
@@ -110,7 +129,21 @@ export function editText(state: EditState, id: string, changes: Partial<Omit<Tex
 
 /** Uses the result of removing the background, erasing or repairing. */
 export const withCutout = (state: EditState, cutoutRevision: number): EditState =>
-  edit(state, { source: { removeBackground: true, cutoutRevision } });
+  edit(state, { source: { ...state.source, removeBackground: true, cutoutRevision } });
+
+/** Copies the look of one photo to another. The other photo keeps its own pixels, turning and crop. */
+export function copyLook(from: EditState, to: EditState, withTexts = false): EditState {
+  const { background, adjust, shadow, output } = from;
+  return edit(to, {
+    background,
+    adjust,
+    shadow,
+    output,
+    // A manual position only makes sense for the photo it was made on
+    ...(from.subject.mode === "fit" && { subject: from.subject }),
+    ...(withTexts && { texts: from.texts }),
+  });
+}
 
 /**
  * Reads a saved state. Missing or unusable values become defaults and numbers are kept in range,
@@ -119,30 +152,30 @@ export const withCutout = (state: EditState, cutoutRevision: number): EditState 
 export function readEditState(value: unknown): EditState {
   const v = asObject(value);
   if (v.version !== undefined && v.version !== 1) throw new Error("This photo was edited in a newer version of the app.");
-  const base = newEditState();
   const source = asObject(v.source);
-  const subject = asObject(v.subject);
+  const orient = asObject(v.orient);
   const adjust = asObject(v.adjust);
-  const cutoutRevision = Number.isInteger(source.cutoutRevision) ? (source.cutoutRevision as number) : null;
+  const cutoutRevision = revision(source.cutoutRevision);
   return {
     version: 1,
     source: {
       removeBackground: cutoutRevision !== null && source.removeBackground !== false,
+      originalRevision: revision(source.originalRevision),
       cutoutRevision,
+    },
+    orient: {
+      rotate: orient.rotate === 90 || orient.rotate === 180 || orient.rotate === 270 ? orient.rotate : 0,
+      flip: orient.flip === true,
     },
     crop: readCrop(v.crop),
     background: readBackground(v.background),
-    subject: {
-      x: number(subject.x, base.subject.x, -1, 2),
-      y: number(subject.y, base.subject.y, -1, 2),
-      scale: number(subject.scale, base.subject.scale, 0.05, 10),
-    },
+    subject: readPlacement(v.subject),
     adjust: {
       brightness: number(adjust.brightness, 0, -1, 1),
       contrast: number(adjust.contrast, 0, -1, 1),
     },
     shadow: readShadow(v.shadow),
-    texts: Array.isArray(v.texts) ? v.texts.flatMap(readText) : [],
+    texts: Array.isArray(v.texts) ? v.texts.flatMap(readText).slice(0, MAX_TEXTS) : [],
     output: readOutput(v.output),
   };
 }
@@ -160,6 +193,20 @@ function number(value: unknown, fallback: number, min: number, max: number): num
 
 const color = (value: unknown, fallback: string): string =>
   typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
+
+const revision = (value: unknown): number | null =>
+  Number.isInteger(value) && (value as number) >= 0 ? (value as number) : null;
+
+function readPlacement(value: unknown): Placement {
+  const v = asObject(value);
+  if (v.mode === "fit") return { mode: "fit", padding: number(v.padding, 0.1, 0, 0.45) };
+  return {
+    mode: "manual",
+    x: number(v.x, 0.5, -1, 2),
+    y: number(v.y, 0.5, -1, 2),
+    scale: number(v.scale, 1, 0.05, 10),
+  };
+}
 
 function readCrop(value: unknown): Rect {
   const v = asObject(value);
@@ -200,14 +247,20 @@ function readShadow(value: unknown): Shadow | null {
   };
 }
 
+const sameWords = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
+
 function readText(value: unknown): TextLayer[] {
   const v = asObject(value);
   if (typeof v.id !== "string" || typeof v.text !== "string") return [];
   const base = newText("");
+  const text = v.text.slice(0, MAX_TEXT_LENGTH);
+  const lines = Array.isArray(v.lines) ? v.lines.filter((line) => typeof line === "string") : [];
   return [
     {
       id: v.id,
-      text: v.text,
+      text,
+      // Lines must hold the same words as the text, or the picture would show something else
+      lines: sameWords(lines.join(" "), text) ? lines : text.split("\n"),
       x: number(v.x, base.x, -1, 2),
       y: number(v.y, base.y, -1, 2),
       size: number(v.size, base.size, 0.005, 1),

@@ -1,0 +1,854 @@
+{
+ "about": [
+  "Checks for anything that draws an edit state. Expected colors were worked out by hand from the rules in geometry.ts, not copied from a renderer.",
+  "photo and background: a transparent image of this size with rects [x, y, width, height, [r, g, b, a]] painted on it.",
+  "state: read it with readEditState first, which fills in what is missing.",
+  "probes: color of the pixel at x, y. Each channel may differ by tolerance, or by 3 when it isn't given.",
+  "ink: first and last row of black pixels (all channels below 128). It allows for different text smoothing."
+ ],
+ "cases": [
+  {
+   "name": "untouched photo keeps its size",
+   "photo": {
+    "width": 200,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      100,
+      100,
+      [200, 30, 30, 255]
+     ],
+     [
+      100,
+      0,
+      100,
+      100,
+      [20, 40, 220, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1
+   },
+   "size": [200, 100],
+   "probes": [
+    {
+     "x": 50,
+     "y": 50,
+     "rgba": [200, 30, 30, 255]
+    },
+    {
+     "x": 150,
+     "y": 50,
+     "rgba": [20, 40, 220, 255]
+    }
+   ]
+  },
+  {
+   "name": "turned 90 degrees clockwise",
+   "photo": {
+    "width": 200,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      100,
+      100,
+      [200, 30, 30, 255]
+     ],
+     [
+      100,
+      0,
+      100,
+      100,
+      [20, 40, 220, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "orient": {
+     "rotate": 90,
+     "flip": false
+    }
+   },
+   "size": [100, 200],
+   "probes": [
+    {
+     "x": 50,
+     "y": 50,
+     "rgba": [200, 30, 30, 255]
+    },
+    {
+     "x": 50,
+     "y": 150,
+     "rgba": [20, 40, 220, 255]
+    }
+   ]
+  },
+  {
+   "name": "turned first, then mirrored",
+   "photo": {
+    "width": 100,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      50,
+      50,
+      [200, 30, 30, 255]
+     ],
+     [
+      50,
+      0,
+      50,
+      50,
+      [0, 160, 0, 255]
+     ],
+     [
+      0,
+      50,
+      50,
+      50,
+      [20, 40, 220, 255]
+     ],
+     [
+      50,
+      50,
+      50,
+      50,
+      [255, 255, 255, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "orient": {
+     "rotate": 90,
+     "flip": true
+    }
+   },
+   "size": [100, 100],
+   "probes": [
+    {
+     "x": 25,
+     "y": 25,
+     "rgba": [200, 30, 30, 255]
+    },
+    {
+     "x": 75,
+     "y": 25,
+     "rgba": [20, 40, 220, 255]
+    },
+    {
+     "x": 75,
+     "y": 75,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 25,
+     "y": 75,
+     "rgba": [0, 160, 0, 255]
+    }
+   ]
+  },
+  {
+   "name": "crop is measured on the turned photo",
+   "photo": {
+    "width": 100,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      50,
+      50,
+      [200, 30, 30, 255]
+     ],
+     [
+      50,
+      0,
+      50,
+      50,
+      [0, 160, 0, 255]
+     ],
+     [
+      0,
+      50,
+      50,
+      50,
+      [20, 40, 220, 255]
+     ],
+     [
+      50,
+      50,
+      50,
+      50,
+      [255, 255, 255, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "orient": {
+     "rotate": 90,
+     "flip": false
+    },
+    "crop": {
+     "x": 0,
+     "y": 0,
+     "width": 0.5,
+     "height": 0.5
+    }
+   },
+   "size": [50, 50],
+   "probes": [
+    {
+     "x": 5,
+     "y": 5,
+     "rgba": [20, 40, 220, 255]
+    },
+    {
+     "x": 45,
+     "y": 45,
+     "rgba": [20, 40, 220, 255]
+    }
+   ]
+  },
+  {
+   "name": "manual placement on a color",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "output": {
+     "width": 400,
+     "height": 400
+    },
+    "subject": {
+     "mode": "manual",
+     "x": 0.5,
+     "y": 0.5,
+     "scale": 0.5
+    }
+   },
+   "size": [400, 400],
+   "probes": [
+    {
+     "x": 200,
+     "y": 200,
+     "rgba": [0, 160, 0, 255]
+    },
+    {
+     "x": 155,
+     "y": 180,
+     "rgba": [0, 160, 0, 255]
+    },
+    {
+     "x": 140,
+     "y": 200,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 200,
+     "y": 168,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 10,
+     "y": 10,
+     "rgba": [255, 255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "fit uses the visible product and padding",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "output": {
+     "width": 400,
+     "height": 400
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.1
+    }
+   },
+   "size": [400, 400],
+   "probes": [
+    {
+     "x": 50,
+     "y": 200,
+     "rgba": [0, 160, 0, 255]
+    },
+    {
+     "x": 30,
+     "y": 200,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 370,
+     "y": 200,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 200,
+     "y": 130,
+     "rgba": [0, 160, 0, 255]
+    },
+    {
+     "x": 200,
+     "y": 110,
+     "rgba": [255, 255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "fit uses the whole crop without a cutout",
+   "photo": {
+    "width": 200,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      100,
+      100,
+      [200, 30, 30, 255]
+     ],
+     [
+      100,
+      0,
+      100,
+      100,
+      [20, 40, 220, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "output": {
+     "width": 400,
+     "height": 400
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.1
+    }
+   },
+   "size": [400, 400],
+   "probes": [
+    {
+     "x": 50,
+     "y": 200,
+     "rgba": [200, 30, 30, 255]
+    },
+    {
+     "x": 350,
+     "y": 200,
+     "rgba": [20, 40, 220, 255]
+    },
+    {
+     "x": 30,
+     "y": 200,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 200,
+     "y": 110,
+     "rgba": [255, 255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "gradient from left to right",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "output": {
+     "width": 256,
+     "height": 100
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.45
+    },
+    "background": {
+     "kind": "gradient",
+     "from": "#000000",
+     "to": "#ffffff",
+     "angle": 90
+    }
+   },
+   "size": [256, 100],
+   "probes": [
+    {
+     "x": 0,
+     "y": 5,
+     "rgba": [0, 0, 0, 255]
+    },
+    {
+     "x": 64,
+     "y": 5,
+     "rgba": [64, 64, 64, 255]
+    },
+    {
+     "x": 192,
+     "y": 5,
+     "rgba": [192, 192, 192, 255]
+    },
+    {
+     "x": 255,
+     "y": 95,
+     "rgba": [255, 255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "gradient reaches the corners at an angle",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "output": {
+     "width": 300,
+     "height": 100
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.45
+    },
+    "background": {
+     "kind": "gradient",
+     "from": "#000000",
+     "to": "#ffffff",
+     "angle": 45
+    }
+   },
+   "size": [300, 100],
+   "probes": [
+    {
+     "x": 0,
+     "y": 99,
+     "rgba": [0, 0, 0, 255]
+    },
+    {
+     "x": 299,
+     "y": 0,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 0,
+     "y": 0,
+     "rgba": [64, 64, 64, 255]
+    }
+   ]
+  },
+  {
+   "name": "own background image covers the output",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "output": {
+     "width": 200,
+     "height": 100
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.45
+    },
+    "background": {
+     "kind": "image",
+     "imageId": "test"
+    }
+   },
+   "size": [200, 100],
+   "probes": [
+    {
+     "x": 50,
+     "y": 10,
+     "rgba": [200, 30, 30, 255]
+    },
+    {
+     "x": 150,
+     "y": 10,
+     "rgba": [0, 160, 0, 255]
+    },
+    {
+     "x": 50,
+     "y": 90,
+     "rgba": [20, 40, 220, 255]
+    },
+    {
+     "x": 150,
+     "y": 90,
+     "rgba": [255, 255, 255, 255]
+    }
+   ],
+   "background": {
+    "width": 100,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      50,
+      50,
+      [200, 30, 30, 255]
+     ],
+     [
+      50,
+      0,
+      50,
+      50,
+      [0, 160, 0, 255]
+     ],
+     [
+      0,
+      50,
+      50,
+      50,
+      [20, 40, 220, 255]
+     ],
+     [
+      50,
+      50,
+      50,
+      50,
+      [255, 255, 255, 255]
+     ]
+    ]
+   }
+  },
+  {
+   "name": "hard shadow below the product",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "output": {
+     "width": 400,
+     "height": 400
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.3
+    },
+    "shadow": {
+     "opacity": 0.5,
+     "blur": 0,
+     "offsetX": 0,
+     "offsetY": 0.1
+    }
+   },
+   "size": [400, 400],
+   "probes": [
+    {
+     "x": 200,
+     "y": 180,
+     "rgba": [0, 160, 0, 255]
+    },
+    {
+     "x": 200,
+     "y": 260,
+     "rgba": [128, 128, 128, 255]
+    },
+    {
+     "x": 200,
+     "y": 290,
+     "rgba": [255, 255, 255, 255]
+    },
+    {
+     "x": 100,
+     "y": 260,
+     "rgba": [255, 255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "soft shadow is half as strong at its edge",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "output": {
+     "width": 400,
+     "height": 400
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.3
+    },
+    "shadow": {
+     "opacity": 0.5,
+     "blur": 0.05,
+     "offsetX": 0,
+     "offsetY": 0.1
+    }
+   },
+   "size": [400, 400],
+   "probes": [
+    {
+     "x": 200,
+     "y": 280,
+     "rgba": [191, 191, 191, 255],
+     "tolerance": 6
+    },
+    {
+     "x": 200,
+     "y": 350,
+     "rgba": [255, 255, 255, 255]
+    }
+   ]
+  },
+  {
+   "name": "brightness and contrast ignore transparency",
+   "photo": {
+    "width": 100,
+    "height": 100,
+    "rects": [
+     [
+      0,
+      0,
+      50,
+      100,
+      [64, 90, 255, 255]
+     ],
+     [
+      50,
+      0,
+      50,
+      100,
+      [64, 90, 255, 128]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "adjust": {
+     "brightness": 1,
+     "contrast": -0.5
+    }
+   },
+   "size": [100, 100],
+   "probes": [
+    {
+     "x": 25,
+     "y": 50,
+     "rgba": [128, 144, 218, 255]
+    },
+    {
+     "x": 75,
+     "y": 50,
+     "rgba": [128, 144, 218, 128],
+     "tolerance": 4
+    }
+   ]
+  },
+  {
+   "name": "text sits around its center",
+   "photo": {
+    "width": 200,
+    "height": 200,
+    "rects": [
+     [
+      50,
+      75,
+      100,
+      50,
+      [0, 160, 0, 255]
+     ]
+    ]
+   },
+   "state": {
+    "version": 1,
+    "source": {
+     "removeBackground": true,
+     "originalRevision": null,
+     "cutoutRevision": 1
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "output": {
+     "width": 400,
+     "height": 400
+    },
+    "subject": {
+     "mode": "fit",
+     "padding": 0.45
+    },
+    "texts": [
+     {
+      "id": "t",
+      "text": "H",
+      "lines": [
+       "H"
+      ],
+      "x": 0.5,
+      "y": 0.5,
+      "size": 0.5,
+      "maxWidth": 0.9,
+      "color": "#000000",
+      "align": "center",
+      "bold": true
+     }
+    ]
+   },
+   "size": [400, 400],
+   "probes": [
+    {
+     "x": 5,
+     "y": 5,
+     "rgba": [255, 255, 255, 255]
+    }
+   ],
+   "ink": {
+    "top": 127.25,
+    "bottom": 272.75,
+    "tolerance": 2
+   }
+  }
+ ]
+}

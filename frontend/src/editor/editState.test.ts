@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { change, startHistory, undo } from "../lib/history";
-import { DEFAULT_SHADOW, edit, editText, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
+import { copyLook, DEFAULT_SHADOW, edit, editText, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
 
 const full: EditState = {
   version: 1,
-  source: { removeBackground: true, cutoutRevision: 3 },
+  source: { removeBackground: true, originalRevision: 2, cutoutRevision: 3 },
+  orient: { rotate: 90, flip: true },
   crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 },
   background: { kind: "gradient", from: "#ffffff", to: "#336699", angle: 45 },
-  subject: { x: 0.4, y: 0.6, scale: 0.8 },
+  subject: { mode: "manual", x: 0.4, y: 0.6, scale: 0.8 },
   adjust: { brightness: 0.2, contrast: -0.1 },
   shadow: DEFAULT_SHADOW,
   texts: [{ ...newText("Now $20"), id: "t1" }],
@@ -31,7 +32,7 @@ describe("saving and loading", () => {
     });
     expect(state.crop).toEqual({ x: 0.5, y: 0, width: 0.5, height: 0.01 });
     expect(state.background).toEqual({ kind: "color", color: "#ffffff" });
-    expect(state.subject).toEqual({ x: 2, y: 0.5, scale: 1 });
+    expect(state.subject).toEqual({ mode: "manual", x: 2, y: 0.5, scale: 1 });
     expect(state.adjust).toEqual({ brightness: 0, contrast: 1 });
     expect(state.texts).toHaveLength(1);
     expect(state.texts[0]).toMatchObject({ text: "Hi", size: 1 });
@@ -60,20 +61,52 @@ describe("editing", () => {
 
   it("switches background removal off and on without losing anything", () => {
     const off = edit(full, { source: { ...full.source, removeBackground: false } });
-    expect(off.source).toEqual({ removeBackground: false, cutoutRevision: 3 });
+    expect(off.source).toEqual({ removeBackground: false, originalRevision: 2, cutoutRevision: 3 });
     expect(off.background).toEqual(full.background);
     expect(edit(off, { source: { ...off.source, removeBackground: true } })).toEqual(full);
   });
 
   it("can't use a cutout before there is one", () => {
     const state = newEditState();
-    expect(edit(state, { source: { removeBackground: true, cutoutRevision: null } })).toBe(state);
-    expect(withCutout(state, 1).source).toEqual({ removeBackground: true, cutoutRevision: 1 });
+    expect(edit(state, { source: { removeBackground: true, originalRevision: null, cutoutRevision: null } })).toBe(state);
+    expect(withCutout(state, 1).source).toEqual({ removeBackground: true, originalRevision: null, cutoutRevision: 1 });
   });
 
   it("goes back to the earlier cutout when a repair is undone", () => {
     const h = change(startHistory(full), withCutout(full, 4));
     expect(h.present.source.cutoutRevision).toBe(4);
     expect(undo(h).present.source.cutoutRevision).toBe(3);
+  });
+});
+
+describe("texts", () => {
+  it("limits how many there are and how long", () => {
+    const texts = Array.from({ length: 30 }, (_, i) => ({ ...newText("x".repeat(900)), id: `${i}` }));
+    const state = edit(newEditState(), { texts });
+    expect(state.texts).toHaveLength(20);
+    expect(state.texts[0].text).toHaveLength(500);
+  });
+
+  it("keeps chosen line breaks, unless they no longer match the text", () => {
+    const wrapped = { ...newText("Big winter sale"), id: "t", lines: ["Big winter", "sale"] };
+    const state = edit(newEditState(), { texts: [wrapped] });
+    expect(state.texts[0].lines).toEqual(["Big winter", "sale"]);
+    expect(editText(state, "t", { text: "Sold" }).texts[0].lines).toEqual(["Sold"]);
+  });
+});
+
+describe("copyLook", () => {
+  const fit = edit(full, { subject: { mode: "fit", padding: 0.1 } });
+  const other = edit(newEditState(7), { orient: { rotate: 180, flip: false }, crop: { x: 0, y: 0, width: 0.5, height: 1 } });
+
+  it("copies the look but not the photo's own pixels, turning or crop", () => {
+    const copy = copyLook(fit, other);
+    expect(copy).toMatchObject({ background: full.background, shadow: full.shadow, output: full.output, subject: fit.subject });
+    expect(copy).toMatchObject({ source: other.source, orient: other.orient, crop: other.crop, texts: [] });
+    expect(copyLook(fit, other, true).texts).toEqual(full.texts);
+  });
+
+  it("leaves a manual position behind", () => {
+    expect(copyLook(full, other).subject).toEqual(other.subject);
   });
 });
