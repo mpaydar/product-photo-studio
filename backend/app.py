@@ -9,7 +9,7 @@ from pathlib import Path
 
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
-from backend.routers import images, background, batches, inpaint, export, compose
+from backend.routers import images, background, batches, inpaint, export, compose, rules
 from backend.services import batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
 from backend.services.library import get_library
@@ -64,6 +64,7 @@ app.include_router(batches.router)
 app.include_router(inpaint.router)
 app.include_router(export.router)
 app.include_router(compose.router)
+app.include_router(rules.router)
 
 
 @app.get("/api/health", tags=["health"])

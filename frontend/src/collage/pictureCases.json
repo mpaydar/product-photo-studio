@@ -1595,6 +1595,656 @@
      ]
     }
    ]
+  },
+  {
+   "name": "upright 3:4: two frames stacked",
+   "photos": {
+    "a": {
+     "width": 75,
+     "height": 50,
+     "rects": [
+      [
+       0,
+       0,
+       75,
+       50,
+       [
+        200,
+        30,
+        30,
+        255
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "width": 75,
+     "height": 50,
+     "rects": [
+      [
+       0,
+       0,
+       75,
+       50,
+       [
+        20,
+        40,
+        220,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "note": "75 x 100. Each 75 x 50 photo fills its 75 x 50 frame exactly.",
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 75,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": null,
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "a",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 0.5
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     },
+     {
+      "id": "layer-2",
+      "photo": {
+       "imageId": "b",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0.5,
+       "width": 1,
+       "height": 0.5
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 37,
+     "y": 25,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 0,
+     "y": 49,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 74,
+     "y": 50,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    },
+    {
+     "x": 37,
+     "y": 99,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    }
+   ]
+  },
+  {
+   "name": "wide 1.9:1: two frames side by side",
+   "photos": {
+    "a": {
+     "width": 95,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       95,
+       100,
+       [
+        200,
+        30,
+        30,
+        255
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "width": 95,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       95,
+       100,
+       [
+        20,
+        40,
+        220,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "note": "190 x 100; the frames meet at 0.5 x 190 = 95.",
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 190,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": null,
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "a",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 0.5,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     },
+     {
+      "id": "layer-2",
+      "photo": {
+       "imageId": "b",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0.5,
+       "y": 0,
+       "width": 0.5,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 94,
+     "y": 50,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 95,
+     "y": 50,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    },
+    {
+     "x": 189,
+     "y": 0,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    },
+    {
+     "x": 0,
+     "y": 99,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a cover follows the photo when it is turned and cropped",
+   "photos": {
+    "a": {
+     "width": 100,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       100,
+       100,
+       [
+        200,
+        30,
+        30,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "note": "The cover is the top-left quarter of the unturned photo; turned 90 degrees clockwise it is the top-right quarter (x 50..100, y 0..50). The crop keeps the right half, 50 x 100, drawn at x 25..75. So the cover is x 25..75, y 0..50.",
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 100,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": null,
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "a",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 1,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 2,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       },
+       "orient": {
+        "rotate": 90,
+        "flip": false
+       },
+       "crop": {
+        "x": 0.5,
+        "y": 0,
+        "width": 0.5,
+        "height": 1
+       },
+       "covers": [
+        {
+         "x": 0,
+         "y": 0,
+         "width": 0.5,
+         "height": 0.5,
+         "color": "#14161a"
+        }
+       ]
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 50,
+     "y": 25,
+     "rgba": [
+      20,
+      22,
+      26,
+      255
+     ]
+    },
+    {
+     "x": 25,
+     "y": 0,
+     "rgba": [
+      20,
+      22,
+      26,
+      255
+     ]
+    },
+    {
+     "x": 74,
+     "y": 49,
+     "rgba": [
+      20,
+      22,
+      26,
+      255
+     ]
+    },
+    {
+     "x": 74,
+     "y": 50,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 50,
+     "y": 75,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 10,
+     "y": 50,
+     "rgba": [
+      255,
+      255,
+      255,
+      255
+     ]
+    },
+    {
+     "x": 90,
+     "y": 25,
+     "rgba": [
+      255,
+      255,
+      255,
+      255
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a screenshot beside a cutout: only the cutout gets the collage's shadow",
+   "photos": {
+    "c": {
+     "width": 100,
+     "height": 100,
+     "rects": [
+      [
+       25,
+       25,
+       50,
+       50,
+       [
+        200,
+        30,
+        30,
+        255
+       ]
+      ]
+     ]
+    },
+    "s": {
+     "width": 100,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       100,
+       100,
+       [
+        20,
+        40,
+        220,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "note": "200 x 100. Shadow offset 0.1 x 100 = 10 px, opacity 0.5, no blur: the cutout's shadow is x 75..85. The screenshot fills x 100..200 and casts none.",
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 200,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": {
+     "opacity": 0.5,
+     "blur": 0,
+     "offsetX": 0.1,
+     "offsetY": 0
+    },
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "c",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 0.5,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       },
+       "source": {
+        "removeBackground": true,
+        "originalRevision": null,
+        "cutoutRevision": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     },
+     {
+      "id": "layer-2",
+      "photo": {
+       "imageId": "s",
+       "batchId": null
+      },
+      "kind": "screenshot",
+      "frame": {
+       "x": 0.5,
+       "y": 0,
+       "width": 0.5,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 50,
+     "y": 50,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 80,
+     "y": 50,
+     "rgba": [
+      128,
+      128,
+      128,
+      255
+     ],
+     "tolerance": 4
+    },
+    {
+     "x": 90,
+     "y": 50,
+     "rgba": [
+      255,
+      255,
+      255,
+      255
+     ]
+    },
+    {
+     "x": 100,
+     "y": 50,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    },
+    {
+     "x": 199,
+     "y": 99,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    }
+   ]
   }
  ]
 }

@@ -1,4 +1,4 @@
-"""The editor's saved state, version 1. The browser's side is frontend/src/editor/editState.ts.
+"""The editor's saved state, versions 1 and 2 (1 plus covers). The browser's side is frontend/src/editor/editState.ts.
 
 Anything this server does not know is refused, never ignored: a picture must not silently lose an edit.
 """
@@ -125,13 +125,22 @@ class Text(_Part):
     bold: bool = True
 
 
+class Cover(_Part):
+    """A solid box over private details, in fractions of the photo before turning."""
+    x: Position
+    y: Position
+    width: Annotated[Number, Ge(0.0001), Le(3)]
+    height: Annotated[Number, Ge(0.0001), Le(3)]
+    color: Literal["#14161a", "#ffffff"] = "#14161a"
+
+
 class Output(_Part):
     width: Side
     height: Side
 
 
 class EditState(_Part):
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 1
     source: Source = Source()
     orient: Orient = Orient()
     crop: Crop = Crop()
@@ -142,6 +151,18 @@ class EditState(_Part):
     shadow: Optional[Shadow] = None
     texts: Annotated[list[Text], Len(0, 20)] = []
     output: Optional[Output] = None
+    covers: Annotated[list[Cover], Len(0, 20)] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _covers_need_version_2(cls, value: Any) -> Any:
+        """Version 2 always has covers, so an app that doesn't know them can't open it and save over them."""
+        if isinstance(value, dict):
+            if value.get("version", 1) == 1 and "covers" in value:
+                raise ValueError("covers need version 2")
+            if value.get("version") == 2 and "covers" not in value:
+                raise ValueError("version 2 needs covers")
+        return value
 
     @property
     def strokes(self) -> list[Stroke]:
