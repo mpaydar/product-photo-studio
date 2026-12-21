@@ -6,7 +6,7 @@ import os
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 
 def enabled() -> bool:
@@ -14,10 +14,13 @@ def enabled() -> bool:
 
 
 def background_mask(img: Image.Image) -> Image.Image:
-    """Keeps an ellipse in the middle of the image."""
+    """Keeps an ellipse with SIMULATED cut out of it, so nobody takes it for the real AI."""
     w, h = img.size
     mask = Image.new("L", img.size, 0)
-    ImageDraw.Draw(mask).ellipse((w // 8, h // 8, w - w // 8, h - h // 8), fill=255)
+    draw = ImageDraw.Draw(mask)
+    draw.ellipse((w // 8, h // 8, w - w // 8, h - h // 8), fill=255)
+    font = ImageFont.load_default(max(w * 0.11, 4))
+    draw.text((w / 2, h / 2), "SIMULATED", fill=0, font=font, anchor="mm", stroke_width=round(w / 250), stroke_fill=0)
     return mask
 
 

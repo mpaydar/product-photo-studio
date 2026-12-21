@@ -368,6 +368,16 @@ def test_model_name_is_always_passed_to_rembg(client, upload, monkeypatch):
 # --- app
 
 
+def test_fake_cutout_is_visibly_simulated():
+    from backend.services import fake_models
+
+    for size in ((1200, 900), (300, 900), (200, 200)):
+        mask = pixels(fake_models.background_mask(Image.new("RGB", size)))
+        w, h = size
+        middle = mask[h * 2 // 5 : h * 3 // 5, w // 5 : w * 4 // 5]
+        assert 0.05 < (middle < 128).mean() < 0.8, "the word is cut out of the middle"
+
+
 def test_fake_models_switch(client, upload, fetch, monkeypatch):
     monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
     monkeypatch.setitem(sys.modules, "rembg", None)  # importing it would now fail
