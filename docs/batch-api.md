@@ -1,6 +1,6 @@
 # Batch API (draft 2)
 
-Status: agreed for mocking. Nothing here is implemented yet.
+Status: slice A is implemented; slices B and C are agreed but not built.
 
 Errors are `{"error": {"code", "message"}}`; 429 and 503 also send `Retry-After`. IDs are
 unguessable strings. Times are ISO 8601 UTC. There are no accounts yet.
@@ -20,7 +20,8 @@ Batch = {
 
 Photo = {
   "id", "client_key", "name", "relative_path", "position",
-  "taken_at": null | "...",        // photo metadata only, never upload time
+  "taken_at": null | "...",        // photo metadata only, never upload time; local time,
+                                   // with an offset only if the camera recorded one
   "width", "height",               // stored size, after any scaling down
   "state": "waiting|working|done|failed|cancelled",
   "error": null | {"code", "message", "retryable"},
@@ -43,8 +44,8 @@ A batch is `done` when no photo is waiting or working. Adding or retrying a phot
 active again, unless it is cancelled. Thumbnails are WebP, 320 px on the longest side, with
 orientation applied and transparency kept for cutouts. Image URLs change when content changes.
 
-Photo error codes: `processing_failed` and `processing_timeout` can be retried;
-`source_unreadable` cannot.
+Photo error codes: `processing_failed` can be retried and has already been retried once
+automatically; `source_unreadable` cannot. There is no processing timeout yet.
 
 ## Slice A
 
@@ -75,6 +76,9 @@ Photo error codes: `processing_failed` and `processing_timeout` can be retried;
   415 `unsupported_type`, 409 `batch_full`, 409 `batch_cancelled`, 507 `storage_full`.
   The type is read from the content, never from the file name.
 - **Exports** are a snapshot of the batch at that moment. Slice A accepts one marketplace.
+  409 `nothing_to_export` means no photo is ready. A photo removed while the ZIP is built is
+  skipped as `left_out`.
+- **Unknown IDs**, and IDs that belong to another owner, return 404 `not_found`.
 - **File names** in the ZIP are flat: `SKU_01.jpg`, or `20261221-001_01.jpg` (date and item
   number) without a SKU. The first photo is the main one. With several marketplaces, each has
   its own folder. Before items exist (slice A), names come from the uploaded files, with

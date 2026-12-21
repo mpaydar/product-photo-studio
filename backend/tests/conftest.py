@@ -54,7 +54,17 @@ def fake_models(request, monkeypatch):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def library(tmp_path_factory, monkeypatch):
+    from backend.services import library as module
+
+    lib = module.Library(tmp_path_factory.mktemp("library"))
+    monkeypatch.setattr(module, "_library", lib)
+    yield lib
+    lib.close()
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, library):
     from backend.app import app
     from backend.services import image_store
 

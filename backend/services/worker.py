@@ -23,8 +23,14 @@ class Pool:
         future = self._executor.submit(fn, *args, **kwargs)
         # Count until the work really ends, even if the client disconnects first
         loop = asyncio.get_running_loop()
-        future.add_done_callback(lambda _: loop.call_soon_threadsafe(self._finished))
+        future.add_done_callback(lambda _: self._notify(loop))
         return await asyncio.wrap_future(future)
+
+    def _notify(self, loop: asyncio.AbstractEventLoop) -> None:
+        try:
+            loop.call_soon_threadsafe(self._finished)
+        except RuntimeError:  # the server shut down while this was running
+            pass
 
     def _finished(self) -> None:
         self._pending -= 1

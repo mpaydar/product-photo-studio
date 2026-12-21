@@ -5,6 +5,7 @@ and unusual colour modes are treated the same way everywhere.
 """
 import io
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -44,7 +45,7 @@ def check_upload(data: bytes) -> str:
 _TOO_MANY_PIXELS = f"The image is larger than {MAX_IMAGE_PIXELS // 1_000_000} megapixels."
 
 
-def load_image(image_path: Path) -> Image.Image:
+def load_image(image_path: Path | BinaryIO) -> Image.Image:
     """Load an image upright, as RGBA if it has transparency and RGB otherwise."""
     with Image.open(image_path) as source:
         img = ImageOps.exif_transpose(source)

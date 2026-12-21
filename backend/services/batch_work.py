@@ -1,0 +1,174 @@
+"""Background work for batches: preparing uploads, removing backgrounds and building ZIPs."""
+import asyncio
+import io
+import logging
+import os
+import re
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+from PIL import Image, ImageOps
+
+from backend.services import worker
+from backend.services.bg_removal import remove_background
+from backend.services.image_io import check_upload, flatten, load_image
+from backend.services.image_utils import PLATFORM_PRESETS, frame_product
+from backend.services.library import Library, get_library
+
+logger = logging.getLogger(__name__)
+
+WORKING_PIXELS = 25_000_000  # larger photos are scaled down on arrival
+THUMB_SIDE = 320
+IDLE_SECONDS = 0.5
+
+
+@dataclass
+class PreparedPhoto:
+    data: bytes
+    ext: str
+    thumb: bytes
+    width: int
+    height: int
+    taken_at: Optional[str]
+
+
+def prepare_upload(data: bytes) -> PreparedPhoto:
+    ext = check_upload(data)
+    taken_at = _taken_at(data)
+    img = load_image(io.BytesIO(data))
+    if img.width * img.height > WORKING_PIXELS:
+        ratio = (WORKING_PIXELS / (img.width * img.height)) ** 0.5
+        img = img.resize((int(img.width * ratio), int(img.height * ratio)), Image.LANCZOS)
+        buf = io.BytesIO()
+        if img.mode == "RGBA":
+            img.save(buf, format="PNG")
+            ext = ".png"
+        else:
+            img.save(buf, format="JPEG", quality=95, subsampling=0)
+            ext = ".jpg"
+        data = buf.getvalue()
+    return PreparedPhoto(data, ext, _thumb(img), img.width, img.height, taken_at)
+
+
+def _thumb(img: Image.Image) -> bytes:
+    img = img.copy()
+    img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="WEBP", quality=80)
+    return buf.getvalue()
+
+
+def _taken_at(data: bytes) -> Optional[str]:
+    """When the camera says the photo was taken. The time zone is added only if it is recorded."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            exif = img.getexif().get_ifd(0x8769)
+        match = re.fullmatch(r"(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)", str(exif.get(0x9003, "")).strip("\0 "))
+        if not match or match[1] == "0000":
+            return None
+        zone = str(exif.get(0x9011, "")).strip("\0 ")
+        return f"{match[1]}-{match[2]}-{match[3]}T{match[4]}" + (zone if re.fullmatch(r"[+-]\d\d:\d\d", zone) else "")
+    except Exception:  # damaged metadata must not reject a good photo
+        return None
+
+
+def process_next_photo(library: Library) -> bool:
+    """Process one waiting photo. Returns False if there was nothing to do."""
+    job = library.claim()
+    if job is None:
+        return False
+    started = time.monotonic()
+    try:
+        load_image(job.source).close()
+    except Exception:
+        logger.exception("Cannot read photo %s", job.photo_id)
+        library.fail(job, "source_unreadable")
+        return True
+    try:
+        cutout = remove_background(job.source, model=job.model)
+        thumb = _thumb(load_image(io.BytesIO(cutout)))
+        library.submit(job, cutout, thumb, time.monotonic() - started)
+    except Exception:
+        logger.exception("Processing photo %s failed", job.photo_id)
+        library.fail(job, "processing_failed")
+    return True
+
+
+# --- ZIP
+
+
+def build_next_export(library: Library) -> bool:
+    claimed = library.claim_export()
+    if claimed is None:
+        return False
+    export_id, batch_id, plan = claimed
+    folder, target = library.export_paths(batch_id, export_id)
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        used: set[str] = set()
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_STORED) as zf:  # images are already compressed
+            done = 0
+            for entry in plan["files"]:
+                try:
+                    data = render_for_marketplace(folder / entry["file"], plan["marketplaces"][0],
+                                                  plan["look"], plan["format"])
+                except FileNotFoundError:
+                    library.add_skipped(export_id, entry["photo_id"])
+                    continue
+                zf.writestr(unique_name(entry["name"], plan["format"], used), data)
+                done += 1
+                if not library.export_progress(export_id, done):
+                    raise FileNotFoundError("export was deleted")
+        size = temp.stat().st_size
+        os.replace(temp, target)
+        library.finish_export(export_id, ok=True, stored_bytes=size)
+    except Exception:
+        logger.exception("Building export %s failed", export_id)
+        temp.unlink(missing_ok=True)
+        library.finish_export(export_id, ok=False)
+    return True
+
+
+def render_for_marketplace(path: Path, marketplace: str, look: Optional[dict], fmt: str) -> bytes:
+    preset, look = PLATFORM_PRESETS[marketplace], look or {}
+    bgcolor = (255, 255, 255)
+    if look.get("background") and marketplace != "amazon":  # Amazon's main image must be pure white
+        colour = look["background"]
+        bgcolor = (int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16))
+    padding, shadow = look.get("padding"), look.get("shadow")
+    size = preset["output_size"]
+    img = load_image(path)
+    framed = frame_product(
+        img, output_size=size, bgcolor=bgcolor,
+        padding_pct=preset["padding_pct"] if padding is None else padding,
+        shadow=preset["shadow"] if shadow is None else shadow,
+    )
+    if framed is None:  # an empty cutout
+        framed = ImageOps.pad(flatten(img, bgcolor), (size, size), Image.LANCZOS, color=bgcolor)
+    buf = io.BytesIO()
+    framed.save(buf, format={"jpg": "JPEG", "png": "PNG", "webp": "WEBP"}[fmt], quality=95)
+    return buf.getvalue()
+
+
+def unique_name(original: str, fmt: str, used: set[str]) -> str:
+    """A safe file name based on the uploaded one, numbered if it is taken."""
+    stem = re.sub(r"[^\w.-]+", "-", Path(original.replace("\\", "/")).stem).strip("-.")[:80] or "photo"
+    name, number = f"{stem}.{fmt}", 2
+    while name.lower() in used:
+        name, number = f"{stem}_{number}.{fmt}", number + 1
+    used.add(name.lower())
+    return name
+
+
+async def run_forever(pool: worker.Pool, step: Callable[[Library], bool]) -> None:
+    while True:
+        try:
+            busy = await pool.run(step, get_library(), always_queue=True)
+        except Exception:
+            logger.exception("Batch work failed")
+            busy = False
+        if not busy:
+            await asyncio.sleep(IDLE_SECONDS)

@@ -63,7 +63,8 @@ STUDIO_FAKE_MODELS=1 uvicorn backend.app:app --port 8000 --reload
 |---|---|
 | `STUDIO_FAKE_MODELS` | Set to `1` to replace the AI models with fakes |
 | `STUDIO_UPLOAD_DIR` | Where images are stored (default `backend/uploads`) |
-| `STUDIO_RETENTION_HOURS` | Images are deleted this long after they were last used (default 24) |
+| `STUDIO_LIST_BATCHES` | Set to `0` to turn off the list of batches |
+| `STUDIO_RETENTION_HOURS` | Single images are deleted this long after they were last used (default 24) |
 
 Install the locked development dependencies and run the checks with Python 3.12:
 

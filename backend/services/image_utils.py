@@ -13,6 +13,13 @@ from backend.services.image_io import clear_hidden_pixels, flatten, load_image, 
 
 SHADOW_OPACITY = 40  # out of 255, before blurring
 
+PLATFORM_PRESETS = {
+    "ebay": {"output_size": 1600, "padding_pct": 0.10, "shadow": True},
+    "facebook": {"output_size": 1200, "padding_pct": 0.08, "shadow": True},
+    "square": {"output_size": 1080, "padding_pct": 0.12, "shadow": True},
+    "amazon": {"output_size": 2000, "padding_pct": 0.05, "shadow": False},
+}
+
 
 def crop_and_resize(
     image_path: Path,
@@ -64,13 +71,26 @@ def marketplace_enhance(
     bgcolor: tuple[int, int, int] = (255, 255, 255),
     shadow: bool = True,
 ) -> bytes:
+    """Frame a stored image as PNG. Without a visible product it is returned as it is."""
+    img = load_image(image_path)
+    framed = frame_product(img, output_size, padding_pct, bgcolor, shadow)
+    return to_png(framed or img)
+
+
+def frame_product(
+    img: Image.Image,
+    output_size: int,
+    padding_pct: float,
+    bgcolor: tuple[int, int, int],
+    shadow: bool,
+) -> Optional[Image.Image]:
     """
-    Create a marketplace-ready product photo:
+    Create a marketplace-ready product photo, or None if there is no visible product:
     - Auto-crop to the product bounding box (trims transparent/bg edges)
     - Center the product in a square canvas with padding
     - Add a subtle drop shadow for a professional floating effect
     """
-    img = load_image(image_path).convert("RGBA")
+    img = img.convert("RGBA")
 
     # Find the product bounding box (non-background area)
     arr = np.array(img)
@@ -89,8 +109,7 @@ def marketplace_enhance(
     rows = np.any(mask, axis=1)
     cols = np.any(mask, axis=0)
     if not rows.any() or not cols.any():
-        # No product found, return as-is
-        return to_png(img)
+        return None
 
     rmin, rmax = np.where(rows)[0][[0, -1]]
     cmin, cmax = np.where(cols)[0][[0, -1]]
@@ -138,7 +157,7 @@ def marketplace_enhance(
 
     # Paste product onto canvas
     canvas = paste_layer(canvas, product, x_offset, y_offset)
-    return to_png(canvas.convert("RGB"))
+    return canvas.convert("RGB")
 
 
 def export_zip(

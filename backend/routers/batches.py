@@ -1,0 +1,162 @@
+import os
+from typing import Annotated, Literal, Optional
+
+from annotated_types import Len
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from backend.errors import ApiError
+from backend.limits import MAX_FILE_BYTES
+from backend.routers.background import BgModel
+from backend.services import worker
+from backend.services.batch_work import prepare_upload
+from backend.services.bg_removal import DEFAULT_MODEL
+from backend.services.library import Library, get_library, not_found
+
+router = APIRouter(prefix="/api/batches", tags=["batches"])
+
+Marketplace = Literal["ebay", "facebook", "amazon", "square"]
+Marketplaces = Annotated[list[Marketplace], Len(1, 4)]
+
+
+def current_owner() -> str:
+    """Everyone is the same local user until there are accounts."""
+    return "local"
+
+
+Owner = Annotated[str, Depends(current_owner)]
+Lib = Annotated[Library, Depends(get_library)]
+
+
+class Look(BaseModel):
+    """What is left out uses the marketplace's default."""
+    background: Optional[str] = Field(None, pattern="^#[0-9a-fA-F]{6}$")
+    padding: Optional[float] = Field(None, ge=0, le=0.45)
+    shadow: Optional[bool] = None
+
+
+class CreateBatch(BaseModel):
+    model: BgModel = DEFAULT_MODEL
+    marketplaces: Marketplaces = ["ebay"]
+    look: Optional[Look] = None
+
+
+class UpdateBatch(BaseModel):
+    marketplaces: Marketplaces = ["ebay"]
+    look: Optional[Look] = None
+
+
+class CreateExport(BaseModel):
+    marketplaces: Annotated[list[Marketplace], Len(1, 1)]  # several at once come later
+    format: Literal["jpg", "png", "webp"] = "jpg"
+
+
+@router.post("", status_code=201)
+async def create_batch(req: CreateBatch, owner: Owner, library: Lib):
+    look = req.look.model_dump() if req.look else None
+    return library.batch(owner, library.create_batch(owner, req.model, list(req.marketplaces), look))
+
+
+@router.get("")
+async def list_batches(owner: Owner, library: Lib):
+    if os.environ.get("STUDIO_LIST_BATCHES") == "0":
+        raise not_found("Page")
+    return {"batches": library.list_batches(owner)}
+
+
+@router.get("/{batch_id}")
+async def get_batch(batch_id: str, owner: Owner, library: Lib, since: Optional[int] = None):
+    return library.batch_with_photos(owner, batch_id, since)
+
+
+@router.patch("/{batch_id}")
+async def update_batch(batch_id: str, req: UpdateBatch, owner: Owner, library: Lib):
+    library.update_batch(owner, batch_id, req.model_dump(exclude_unset=True))
+    return library.batch(owner, batch_id)
+
+
+@router.delete("/{batch_id}", status_code=204)
+async def delete_batch(batch_id: str, owner: Owner, library: Lib):
+    library.delete_batch(owner, batch_id)
+
+
+@router.post("/{batch_id}/pause")
+async def pause(batch_id: str, owner: Owner, library: Lib):
+    library.set_mode(owner, batch_id, "paused")
+    return library.batch(owner, batch_id)
+
+
+@router.post("/{batch_id}/resume")
+async def resume(batch_id: str, owner: Owner, library: Lib):
+    library.set_mode(owner, batch_id, "active")
+    return library.batch(owner, batch_id)
+
+
+@router.post("/{batch_id}/cancel")
+async def cancel(batch_id: str, owner: Owner, library: Lib):
+    library.set_mode(owner, batch_id, "cancelled")
+    return library.batch(owner, batch_id)
+
+
+@router.post("/{batch_id}/retry-failed")
+async def retry_failed(batch_id: str, owner: Owner, library: Lib):
+    library.retry_failed(owner, batch_id)
+    return library.batch(owner, batch_id)
+
+
+@router.post("/{batch_id}/photos", status_code=201)
+async def add_photo(
+    batch_id: str, response: Response, owner: Owner, library: Lib,
+    file: Annotated[UploadFile, File()],
+    client_key: Annotated[str, Form(min_length=1, max_length=1000)],
+    relative_path: Annotated[Optional[str], Form(max_length=1000)] = None,
+):
+    data = await file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ApiError(413, "file_too_large", f"The file is larger than {MAX_FILE_BYTES >> 20} MB.")
+    photo = library.existing_photo(owner, batch_id, client_key, len(data))
+    is_new = False
+    if photo is None:
+        library.check_room(owner, batch_id, len(data))
+        prepared = await worker.images.run(prepare_upload, data)
+        name = (file.filename or "photo")[:255]
+        photo, is_new = library.add_photo(owner, batch_id, client_key, len(data), name, relative_path, prepared)
+    if not is_new:
+        response.status_code = 200
+    return photo
+
+
+@router.delete("/{batch_id}/photos/{photo_id}", status_code=204)
+async def remove_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib):
+    library.remove_photo(owner, batch_id, photo_id)
+
+
+@router.post("/{batch_id}/photos/{photo_id}/retry")
+async def retry_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib):
+    return library.retry_photo(owner, batch_id, photo_id)
+
+
+@router.get("/{batch_id}/photos/{photo_id}/{kind}")
+async def photo_file(
+    batch_id: str, photo_id: str, kind: Literal["original", "thumb", "cutout", "cutout-thumb"],
+    owner: Owner, library: Lib,
+):
+    headers = {"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"}
+    return FileResponse(library.photo_file(owner, batch_id, photo_id, kind), headers=headers)
+
+
+@router.post("/{batch_id}/exports", status_code=202)
+async def create_export(batch_id: str, req: CreateExport, owner: Owner, library: Lib):
+    return library.create_export(owner, batch_id, req.model_dump())
+
+
+@router.get("/{batch_id}/exports/{export_id}")
+async def get_export(batch_id: str, export_id: str, owner: Owner, library: Lib):
+    return library.export(owner, batch_id, export_id)
+
+
+@router.get("/{batch_id}/exports/{export_id}/download")
+async def download_export(batch_id: str, export_id: str, owner: Owner, library: Lib):
+    path = library.export_file(owner, batch_id, export_id)
+    return FileResponse(path, media_type="application/zip", filename="product-photos.zip")

@@ -5,7 +5,7 @@ from typing import Literal, Optional
 
 from backend.limits import Colour, ImageIds, Offset, Side
 from backend.services import worker
-from backend.services.image_utils import crop_and_resize, export_image, export_zip, marketplace_enhance
+from backend.services.image_utils import PLATFORM_PRESETS, crop_and_resize, export_image, export_zip, marketplace_enhance
 from backend.services.image_store import store
 
 router = APIRouter(prefix="/api", tags=["export"])
@@ -62,14 +62,6 @@ class EnhanceRequest(BaseModel):
     bgcolor: Colour = [255, 255, 255]
     shadow: bool = True
     platform: Optional[str] = None  # "ebay", "facebook", "square"
-
-
-PLATFORM_PRESETS = {
-    "ebay": {"output_size": 1600, "padding_pct": 0.10, "shadow": True},
-    "facebook": {"output_size": 1200, "padding_pct": 0.08, "shadow": True},
-    "square": {"output_size": 1080, "padding_pct": 0.12, "shadow": True},
-    "amazon": {"output_size": 2000, "padding_pct": 0.05, "shadow": False},
-}
 
 
 @router.post("/enhance")

@@ -9,8 +9,10 @@ from pathlib import Path
 
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
-from backend.routers import images, background, inpaint, export, compose
+from backend.routers import images, background, batches, inpaint, export, compose
+from backend.services import batch_work, worker
 from backend.services.image_store import store
+from backend.services.library import get_library
 
 logger = logging.getLogger(__name__)
 
@@ -19,18 +21,25 @@ CLEANUP_INTERVAL = 600  # seconds
 
 async def _cleanup_loop():
     while True:
-        try:
-            store.cleanup_expired()
-        except Exception:  # try again next round, or deletion would stop for good
-            logger.exception("Cleanup failed")
+        for cleanup in (store.cleanup_expired, get_library().cleanup_expired):
+            try:
+                cleanup()
+            except Exception:  # try again next round, or deletion would stop for good
+                logger.exception("Cleanup failed")
         await asyncio.sleep(CLEANUP_INTERVAL)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    cleanup = asyncio.create_task(_cleanup_loop())
+    get_library().recover()
+    tasks = [
+        asyncio.create_task(_cleanup_loop()),
+        asyncio.create_task(batch_work.run_forever(worker.models, batch_work.process_next_photo)),
+        asyncio.create_task(batch_work.run_forever(worker.images, batch_work.build_next_export)),
+    ]
     yield
-    cleanup.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title="Product Photo Studio", lifespan=lifespan)
@@ -47,6 +56,7 @@ app.add_middleware(
 
 app.include_router(images.router)
 app.include_router(background.router)
+app.include_router(batches.router)
 app.include_router(inpaint.router)
 app.include_router(export.router)
 app.include_router(compose.router)
