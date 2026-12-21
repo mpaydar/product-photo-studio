@@ -3,7 +3,7 @@ import {
   findSameSku, groupPhotos, guessMethod, makeItem, mergeWithAbove, movePhotos, nameLabels, removePhotos, setSku, splitAt,
   type GroupPhoto, type Item,
 } from "./grouping";
-import { change, redo, startHistory, undo } from "./history";
+import { change, redo, startHistory, undo } from "../lib/history";
 
 const names = (...list: string[]): GroupPhoto[] => list.map((name) => ({ id: name, name }));
 const paths = (...list: string[]): GroupPhoto[] =>

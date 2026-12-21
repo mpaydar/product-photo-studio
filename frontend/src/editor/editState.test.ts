@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { change, startHistory, undo } from "../lib/history";
+import { DEFAULT_SHADOW, edit, editText, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
+
+const full: EditState = {
+  version: 1,
+  source: { removeBackground: true, cutoutRevision: 3 },
+  crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 },
+  background: { kind: "gradient", from: "#ffffff", to: "#336699", angle: 45 },
+  subject: { x: 0.4, y: 0.6, scale: 0.8 },
+  adjust: { brightness: 0.2, contrast: -0.1 },
+  shadow: DEFAULT_SHADOW,
+  texts: [{ ...newText("Now $20"), id: "t1" }],
+  output: { width: 1600, height: 1600 },
+};
+
+describe("saving and loading", () => {
+  it("keeps every value", () => {
+    expect(readEditState(JSON.parse(JSON.stringify(full)))).toEqual(full);
+    for (const state of [newEditState(), newEditState(2)]) expect(readEditState(state)).toEqual(state);
+  });
+
+  it("turns damaged values into usable ones", () => {
+    const state = readEditState({
+      crop: { x: 0.9, width: 0.5, height: -3 },
+      background: { kind: "color", color: "red; }" },
+      subject: { scale: NaN, x: 99 },
+      adjust: { brightness: "high", contrast: 7 },
+      texts: [{ id: "a" }, null, { id: "b", text: "Hi", size: 40 }],
+      output: { width: 1e9, height: 0 },
+    });
+    expect(state.crop).toEqual({ x: 0.5, y: 0, width: 0.5, height: 0.01 });
+    expect(state.background).toEqual({ kind: "color", color: "#ffffff" });
+    expect(state.subject).toEqual({ x: 2, y: 0.5, scale: 1 });
+    expect(state.adjust).toEqual({ brightness: 0, contrast: 1 });
+    expect(state.texts).toHaveLength(1);
+    expect(state.texts[0]).toMatchObject({ text: "Hi", size: 1 });
+    expect(state.output).toEqual({ width: 5000, height: 1 });
+    for (const nonsense of [null, 5, "x", []]) expect(readEditState(nonsense)).toEqual(newEditState());
+  });
+
+  it("refuses a state from a newer version instead of losing edits", () => {
+    expect(() => readEditState({ ...full, version: 2 })).toThrow("newer version");
+  });
+});
+
+describe("editing", () => {
+  it("never changes the state it was given", () => {
+    const before = JSON.stringify(full);
+    edit(full, { shadow: null, background: { kind: "image", imageId: "abc" } });
+    editText(full, "t1", { text: "Sold" });
+    expect(JSON.stringify(full)).toBe(before);
+  });
+
+  it("returns the same state when nothing changed", () => {
+    expect(edit(full, { subject: { ...full.subject } })).toBe(full);
+    expect(edit(full, { background: { kind: "gradient", from: "#FFFFFF", to: "#336699", angle: 405 } })).toBe(full);
+    expect(editText(full, "missing", { text: "x" })).toBe(full);
+  });
+
+  it("switches background removal off and on without losing anything", () => {
+    const off = edit(full, { source: { ...full.source, removeBackground: false } });
+    expect(off.source).toEqual({ removeBackground: false, cutoutRevision: 3 });
+    expect(off.background).toEqual(full.background);
+    expect(edit(off, { source: { ...off.source, removeBackground: true } })).toEqual(full);
+  });
+
+  it("can't use a cutout before there is one", () => {
+    const state = newEditState();
+    expect(edit(state, { source: { removeBackground: true, cutoutRevision: null } })).toBe(state);
+    expect(withCutout(state, 1).source).toEqual({ removeBackground: true, cutoutRevision: 1 });
+  });
+
+  it("goes back to the earlier cutout when a repair is undone", () => {
+    const h = change(startHistory(full), withCutout(full, 4));
+    expect(h.present.source.cutoutRevision).toBe(4);
+    expect(undo(h).present.source.cutoutRevision).toBe(3);
+  });
+});
