@@ -252,7 +252,7 @@ describe("a server that reports its progress", () => {
     const { store, photo } = await openApp();
     store.getState().add([file()]);
     await vi.advanceTimersByTimeAsync(7 * 60_000);
-    expect(photo()).toMatchObject({ status: "removing", note: "Waiting for free memory on the computer." });
+    expect(photo()).toMatchObject({ status: "removing", note: "Waiting for free memory on the computer. Closing other programs there helps." });
     api.listImages.mockResolvedValue([image("id1", 1)]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(photo()).toMatchObject({ status: "ready", note: undefined });
@@ -290,7 +290,7 @@ describe("a server that reports its progress", () => {
     const { store, photo } = await openApp();
     store.getState().add([file()]);
     await vi.advanceTimersByTimeAsync(6000);
-    expect(photo()).toMatchObject({ safe: false, note: "Waiting for free memory on the computer." });
+    expect(photo()).toMatchObject({ safe: false, note: "Waiting for free memory on the computer. Closing other programs there helps." });
   });
 
   it("checks once more after the phone slept past the time limit", async () => {
@@ -354,7 +354,7 @@ describe("with the server's queue", () => {
     const { store, photo } = await openApp();
     store.getState().add([file()]);
     await vi.advanceTimersByTimeAsync(10);
-    expect(photo()).toMatchObject({ status: "waiting", note: "Waiting for free memory on the computer.", safe: true });
+    expect(photo()).toMatchObject({ status: "waiting", note: "Waiting for free memory on the computer. Closing other programs there helps.", safe: true });
     await vi.runAllTimersAsync();
     expect(photo()).toMatchObject({ status: "ready", note: undefined });
     expect(api.removeBg).not.toHaveBeenCalled();

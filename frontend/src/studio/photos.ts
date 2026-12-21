@@ -45,6 +45,7 @@ const REMOVAL_LIMIT_MS = 5 * 60_000;
 const WORKING_LIMIT_MS = 15 * 60_000;
 const BUSY_RETRY_MS = 60_000;
 const POLL_MS = 3000;
+export const MEMORY_NOTE = "Waiting for free memory on the computer. Closing other programs there helps.";
 const WATCH_MS = 5000;
 /** Failed checks in a row before saying that the server has stopped. */
 const MAX_FAILED_POLLS = 10;
@@ -116,7 +117,7 @@ async function waitForCutout(imageId: string, until: number, onNote: OnNote): Pr
 }
 
 const memoryNote = (image: ServerPhoto) =>
-  image.waiting_reason === "low_memory" ? "Waiting for free memory on the computer." : undefined;
+  image.waiting_reason === "low_memory" ? MEMORY_NOTE : undefined;
 const isSafe = (image: ServerPhoto) => image.processing === true && !image.waiting_reason;
 
 async function findOnServer(imageId: string): Promise<ServerPhoto | undefined> {
@@ -294,7 +295,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
     const running = !image.waiting_reason;
     const changes: Partial<StudioPhoto> = {
       status: running ? "removing" : "waiting",
-      note: image.waiting_reason === "low_memory" ? "Waiting for free memory on the computer." : undefined,
+      note: image.waiting_reason === "low_memory" ? MEMORY_NOTE : undefined,
       safe: true,
       ahead: running ? undefined : (image.ahead ?? undefined),
     };

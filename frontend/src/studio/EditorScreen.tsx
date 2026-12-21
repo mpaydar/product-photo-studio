@@ -293,7 +293,7 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
           </span>
           {!failed && <span role="status" className="sr-only">{announce || text}</span>}
           {(status === "waiting" || status === "removing") && !problem && (
-            <Button kind="quiet" className="text-sm! text-inherit! underline underline-offset-4" onClick={() => keepBackground(key)}>Stop waiting</Button>
+            <Button kind="quiet" className="text-sm! text-inherit! border border-current/60 mx-2 my-1.5 shrink-0 whitespace-nowrap" onClick={() => keepBackground(key)}>Stop waiting</Button>
           )}
           {status === "failed" && !problem && (
             <span className="flex flex-col sm:flex-row">
