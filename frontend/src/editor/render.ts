@@ -1,6 +1,6 @@
 import interBold from "./fonts/Inter-Bold.ttf?url";
 import interRegular from "./fonts/Inter-Regular.ttf?url";
-import { edit, type EditState, type Rect, type Stroke, type TextLayer } from "./editState";
+import { edit, type Cover, type EditState, type Rect, type Shadow, type Stroke, type TextLayer } from "./editState";
 import {
   adjustTable, coverRect, croppedSize, FONT_ASCENT, FONT_DESCENT, gradientLine, LINE_HEIGHT, outputSize, placeSubject,
   textRect, turnedSize, visibleBox, wrapText, type Size,
@@ -111,9 +111,44 @@ function drawCropped(state: EditState, { photo, original }: Pictures, size: Size
   return { canvas, ctx };
 }
 
+/** A solid box, widened to whole pixels so that no part of what it hides shows at its edges. */
+function paintCover(ctx: CanvasRenderingContext2D, cover: Cover, { width, height }: Size) {
+  const m = ctx.getTransform();
+  // Quarter turns and mirroring keep the box straight, so its corners give its place on the canvas
+  const corners = [
+    [cover.x, cover.y],
+    [cover.x + cover.width, cover.y + cover.height],
+  ].map(([fx, fy]) => m.transformPoint(new DOMPoint((fx - 0.5) * width, (fy - 0.5) * height)));
+  const left = Math.floor(Math.min(corners[0].x, corners[1].x));
+  const top = Math.floor(Math.min(corners[0].y, corners[1].y));
+  const right = Math.ceil(Math.max(corners[0].x, corners[1].x));
+  const bottom = Math.ceil(Math.max(corners[0].y, corners[1].y));
+  ctx.save();
+  ctx.resetTransform();
+  ctx.fillStyle = cover.color;
+  ctx.fillRect(left, top, right - left, bottom - top);
+  ctx.restore();
+}
+
 /** What a cached picture was made from. */
 type Inputs = readonly unknown[];
 const sameInputs = (a: Inputs | undefined, b: Inputs) => a !== undefined && a.every((v, i) => v === b[i]);
+
+/** A shadow in pixels of the canvas it is drawn on. */
+export interface PixelShadow {
+  color: string;
+  blur: number;
+  x: number;
+  y: number;
+}
+
+/** A shadow whose lengths are fractions of `side`, in pixels. */
+export const pixelShadow = (shadow: Shadow, side: number): PixelShadow => ({
+  color: `rgba(0, 0, 0, ${shadow.opacity})`,
+  blur: shadow.blur * side * 2, // Canvas blurs with a sigma of half this value
+  x: shadow.offsetX * side,
+  y: shadow.offsetY * side,
+});
 
 export interface RenderOptions {
   /** Longest side in pixels, for a preview smaller than the output. */
@@ -154,7 +189,33 @@ export class Renderer {
     for (const text of state.texts) drawText(ctx, text, out);
   }
 
-  private drawSubject(ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean) {
+  /**
+   * Draws the edit as an output of the area's size, at the area's place on a larger canvas, as a collage does.
+   * `shadow` replaces the edit's own: null for none, undefined to use the edit's, measured from the area.
+   */
+  drawInto(
+    ctx: CanvasRenderingContext2D, state: EditState, pictures: Pictures, area: Rect,
+    { clip = true, shadow }: { clip?: boolean; shadow?: PixelShadow | null } = {},
+  ): void {
+    const out = { width: area.width, height: area.height };
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(area.x, area.y, area.width, area.height);
+    // The layer's own background always stays in its frame; the photo only when clipped
+    ctx.save();
+    ctx.clip();
+    ctx.translate(area.x, area.y);
+    drawBackground(ctx, state, out, pictures.background);
+    ctx.restore();
+    if (clip) ctx.clip();
+    ctx.translate(area.x, area.y);
+    this.drawSubject(ctx, state, out, pictures, false, shadow);
+    ctx.restore();
+  }
+
+  private drawSubject(
+    ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean, shadowOverride?: PixelShadow | null,
+  ) {
     const place = this.place(state, pictures, out);
     if (ghost && pictures.original) {
       const original = { ...state, brush: [] };
@@ -165,14 +226,14 @@ export class Renderer {
       ctx.restore();
     }
     const canvas = this.preparedSubject(state, pictures, place);
-    const shadow = state.source.removeBackground ? state.shadow : null;
+    const own = state.source.removeBackground && state.shadow ? pixelShadow(state.shadow, Math.min(out.width, out.height)) : null;
+    const shadow = shadowOverride === undefined ? own : shadowOverride;
     ctx.save();
     if (shadow) {
-      const side = Math.min(out.width, out.height);
-      ctx.shadowColor = `rgba(0, 0, 0, ${shadow.opacity})`;
-      ctx.shadowBlur = shadow.blur * side * 2; // Canvas blurs with a sigma of half this value
-      ctx.shadowOffsetX = shadow.offsetX * side;
-      ctx.shadowOffsetY = shadow.offsetY * side;
+      ctx.shadowColor = shadow.color;
+      ctx.shadowBlur = shadow.blur;
+      ctx.shadowOffsetX = shadow.x;
+      ctx.shadowOffsetY = shadow.y;
     }
     ctx.drawImage(canvas, place.x, place.y, place.width, place.height);
     ctx.restore();
@@ -200,9 +261,9 @@ export class Renderer {
       Math.sqrt(MAX_CANVAS_PIXELS / (cropped.width * cropped.height)),
     );
     const size = { width: Math.round(cropped.width * scale), height: Math.round(cropped.height * scale) };
-    const { crop, orient, adjust, source } = state;
+    const { crop, orient, adjust, source, covers } = state;
     const inputs = [
-      JSON.stringify([crop, orient, adjust, size, source.removeBackground]), state.brush, pictures.photo.image,
+      JSON.stringify([crop, orient, adjust, size, source.removeBackground, covers]), state.brush, pictures.photo.image,
       pictures.original?.image,
     ];
     if (!this.subject || !sameInputs(this.subject.inputs, inputs)) {
@@ -218,13 +279,19 @@ export class Renderer {
         }
         ctx.putImageData(pixels, 0, 0);
       }
+      // After light, so the ink stays solid. They don't count for the product's box
+      if (covers?.length) {
+        usePhotoSpace(ctx, state, pictures.photo);
+        for (const cover of covers) paintCover(ctx, cover, pictures.photo);
+        ctx.resetTransform();
+      }
       this.subject = { inputs, canvas };
     }
     return this.subject.canvas;
   }
 }
 
-function drawBackground(ctx: CanvasRenderingContext2D, state: EditState, out: Size, image?: Picture) {
+export function drawBackground(ctx: CanvasRenderingContext2D, state: Pick<EditState, "background">, out: Size, image?: Picture) {
   const { background } = state;
   switch (background.kind) {
     case "transparent":
@@ -250,9 +317,10 @@ function drawBackground(ctx: CanvasRenderingContext2D, state: EditState, out: Si
   ctx.fillRect(0, 0, out.width, out.height);
 }
 
-const fontFor = (text: TextLayer, size: number) => `${text.bold ? 700 : 400} ${size}px "${FONT}"`;
+export const FONT_FAMILY = FONT;
+const fontFor = (text: Pick<TextLayer, "bold">, size: number) => `${text.bold ? 700 : 400} ${size}px "${FONT}"`;
 
-function drawText(ctx: CanvasRenderingContext2D, text: TextLayer, out: Size) {
+export function drawText(ctx: CanvasRenderingContext2D, text: TextLayer, out: Size) {
   const size = text.size * out.height;
   const width = text.maxWidth * out.width;
   const lineHeight = size * LINE_HEIGHT;

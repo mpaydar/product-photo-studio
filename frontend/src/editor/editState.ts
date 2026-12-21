@@ -5,7 +5,8 @@
  * Positions and lengths are fractions, so one state fits every output size.
  */
 export interface EditState {
-  version: 1;
+  /** 2 when it has covers, or had them: older apps and servers then refuse it rather than lose them. */
+  version: 1 | 2;
   /** Which version of the photo's pixels to use. Erase and Repair create new revisions on the server. */
   source: {
     /** False shows the original photo. The cutout is kept, so switching back loses nothing. */
@@ -32,7 +33,17 @@ export interface EditState {
   texts: TextLayer[];
   /** Pixels. null means the size of the cropped photo, scaled down if a side is over MAX_OUTPUT_SIDE. */
   output: { width: number; height: number } | null;
+  /** Solid boxes over private details. Only in version 2. */
+  covers?: Cover[];
 }
+
+/** Fractions of the photo before turning, like brush strokes. Drawn solid, whatever is shown. */
+export interface Cover extends Rect {
+  color: (typeof COVER_INKS)[number];
+}
+
+export const COVER_INKS = ["#14161a", "#ffffff"] as const;
+export const MAX_COVERS = 20;
 
 export interface Stroke {
   /** Erase makes the cutout transparent. Restore brings back the photo with its background. */
@@ -172,13 +183,16 @@ export function copyLook(from: EditState, to: EditState, withTexts = false): Edi
  */
 export function readEditState(value: unknown): EditState {
   const v = asObject(value);
-  if (v.version !== undefined && v.version !== 1) throw new Error("This photo was edited in a newer version of the app.");
+  if (v.version !== undefined && v.version !== 1 && v.version !== 2) throw new Error("This photo was edited in a newer version of the app.");
+  const covers = Array.isArray(v.covers) ? v.covers.flatMap(readCover).slice(0, MAX_COVERS) : [];
+  // Once it had covers it stays version 2, so the server can refuse a save that would lose them
+  const withCovers = v.version === 2 || covers.length > 0;
   const source = asObject(v.source);
   const orient = asObject(v.orient);
   const adjust = asObject(v.adjust);
   const cutoutRevision = revision(source.cutoutRevision);
   return {
-    version: 1,
+    version: withCovers ? 2 : 1,
     source: {
       removeBackground: cutoutRevision !== null && source.removeBackground !== false,
       originalRevision: revision(source.originalRevision),
@@ -199,15 +213,28 @@ export function readEditState(value: unknown): EditState {
     shadow: readShadow(v.shadow),
     texts: Array.isArray(v.texts) ? v.texts.flatMap(readText).slice(0, MAX_TEXTS) : [],
     output: readOutput(v.output),
+    ...(withCovers && { covers }),
   };
+}
+
+function readCover(value: unknown): Cover[] {
+  const c = asObject(value);
+  const x = number(c.x, 0, 0, 1);
+  const y = number(c.y, 0, 0, 1);
+  // Cut at the photo's edge, and dropped when nothing is left
+  const width = number(Math.min(Number(c.width), 1 - x), 0, 0, 1);
+  const height = number(Math.min(Number(c.height), 1 - y), 0, 0, 1);
+  if (width <= 0 || height <= 0) return [];
+  const color = COVER_INKS.find((ink) => ink === c.color) ?? COVER_INKS[0];
+  return [{ x, y, width, height, color }];
 }
 
 type Json = Record<string, unknown>;
 
-const asObject = (value: unknown): Json =>
+export const asObject = (value: unknown): Json =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 
-function number(value: unknown, fallback: number, min: number, max: number): number {
+export function number(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   // Rounded, so the browser and the server read exactly the same number
   return Math.round(Math.max(min, Math.min(max, value)) * 1e6) / 1e6;
@@ -257,7 +284,7 @@ function withinLimit(brush: Stroke[]): Stroke[] {
   return brush.slice(0, MAX_STROKES).filter((stroke) => (points += stroke.points.length / 2) <= MAX_BRUSH_POINTS);
 }
 
-function readBackground(value: unknown): Background {
+export function readBackground(value: unknown): Background {
   const v = asObject(value);
   switch (v.kind) {
     case "color":
@@ -278,7 +305,7 @@ function readBackground(value: unknown): Background {
   }
 }
 
-function readShadow(value: unknown): Shadow | null {
+export function readShadow(value: unknown): Shadow | null {
   if (value === null || typeof value !== "object") return null;
   const v = asObject(value);
   return {
@@ -291,7 +318,7 @@ function readShadow(value: unknown): Shadow | null {
 
 const sameWords = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
 
-function readText(value: unknown): TextLayer[] {
+export function readText(value: unknown): TextLayer[] {
   const v = asObject(value);
   if (typeof v.id !== "string" || typeof v.text !== "string") return [];
   const base = newText("");

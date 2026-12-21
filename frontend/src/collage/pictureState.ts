@@ -3,7 +3,10 @@
  * rules in multi-photo-technical-2026-12-21.md ("Frozen format"). Any change here needs the same change on
  * the server and in pictureCases.json.
  */
-import type { Background, EditState, Rect, Shadow, TextLayer } from "../editor/editState";
+import {
+  asObject, MAX_OUTPUT_SIDE, number, readBackground, readEditState, readShadow, readText,
+  type Background, type EditState, type Rect, type Shadow, type TextLayer,
+} from "../editor/editState";
 
 export interface PictureState {
   version: 1;
@@ -57,9 +60,7 @@ export const MAX_LAYERS = 20;
 /** What the first version offers. The format allows more. */
 export const OFFERED_PHOTOS = 4;
 export const MAX_LABEL_LENGTH = 80;
-export const MAX_COVERS = 20;
 export const OFFERED_COVERS = 10;
-export const COVER_COLORS = ["#14161a", "#ffffff"] as const;
 export const LABEL_STYLES: Record<LabelStyle, { fill: string; ink: string; radius: number }> = {
   plain: { fill: "#ffffff", ink: "#14161a", radius: 0.25 },
   highlight: { fill: "#c62828", ink: "#ffffff", radius: 0.5 },
@@ -75,4 +76,68 @@ export function framePixels(frame: Rect, out: { width: number; height: number })
   const right = toPixel((frame.x + frame.width) * out.width);
   const bottom = toPixel((frame.y + frame.height) * out.height);
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** Reads a saved collage. Missing or unusable values become defaults, so a damaged one can't break the app. */
+export function readPictureState(value: unknown): PictureState {
+  const v = asObject(value);
+  if (v.version !== undefined && v.version !== 1) throw new Error("This collage was made in a newer version of the app.");
+  const output = asObject(v.output);
+  const seen = new Set<string>();
+  const layers = (Array.isArray(v.layers) ? v.layers : []).flatMap((raw): Layer[] => {
+    const l = asObject(raw);
+    const photo = asObject(l.photo);
+    const id = typeof l.id === "string" && l.id && l.id.length <= 64 ? l.id : `layer-${seen.size + 1}`;
+    if (typeof photo.imageId !== "string" || seen.has(id)) return [];
+    seen.add(id);
+    const kind: LayerKind = l.kind === "screenshot" ? "screenshot" : "photo";
+    let edit = readEditState(l.edit);
+    edit = { ...edit, texts: [], output: null };
+    // A screenshot is shown exactly as it is
+    if (kind === "screenshot") edit = { ...edit, source: { ...edit.source, removeBackground: false }, brush: [], adjust: { brightness: 0, contrast: 0 }, shadow: null };
+    return [{
+      id,
+      photo: { imageId: photo.imageId, batchId: typeof photo.batchId === "string" ? photo.batchId : null },
+      kind,
+      frame: readFrame(l.frame),
+      clip: l.clip !== false,
+      edit,
+      copiedFrom: Math.round(number(l.copiedFrom, 0, 0, Number.MAX_SAFE_INTEGER)),
+      label: readLabel(l.label),
+    }];
+  }).slice(0, MAX_LAYERS);
+  return {
+    version: 1,
+    kind: v.kind === "group" ? "group" : "layout",
+    output: { width: Math.round(number(output.width, 1200, 16, MAX_OUTPUT_SIDE)), height: Math.round(number(output.height, 1200, 16, MAX_OUTPUT_SIDE)) },
+    background: readBackground(v.background),
+    shadow: readShadow(v.shadow),
+    labels: { style: asObject(v.labels).style === "highlight" ? "highlight" : "plain" },
+    layers,
+    texts: Array.isArray(v.texts) ? v.texts.flatMap(readText) : [],
+    design: v.design ?? null,
+  };
+}
+
+/** Inside the output, and never empty. */
+function readFrame(value: unknown): Rect {
+  const f = asObject(value);
+  const x = number(f.x, 0, 0, 0.999);
+  const y = number(f.y, 0, 0, 0.999);
+  return { x, y, width: number(f.width, 1, 0.001, 1 - x), height: number(f.height, 1, 0.001, 1 - y) };
+}
+
+const CORNERS: LabelCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right", "below", "free"];
+
+function readLabel(value: unknown): Label | null {
+  const l = asObject(value);
+  if (typeof l.text !== "string" || !l.text.trim()) return null;
+  const text = l.text.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL_LENGTH);
+  return {
+    text,
+    lines: [text],
+    corner: CORNERS.find((c) => c === l.corner) ?? "free",
+    box: readFrame(l.box),
+    size: number(l.size, 0.034, 0.01, 0.2),
+  };
 }

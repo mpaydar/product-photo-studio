@@ -2,6 +2,9 @@
 import { edit, newEditState, newText, readEditState } from "./editState";
 import { exportFile, layOutTexts, loadFonts, Renderer, type Picture } from "./render";
 import renderCases from "./renderCases.json";
+import pictureCases from "../collage/pictureCases.json";
+import { readPictureState } from "../collage/pictureState";
+import { CollageRenderer, exportCollage, type CollagePictures } from "../collage/render";
 
 interface TestImage {
   width: number;
@@ -83,9 +86,47 @@ async function previewMatchesExport(): Promise<string[]> {
   return problems;
 }
 
+function probe(canvas: HTMLCanvasElement, probes: { x: number; y: number; rgba: number[]; tolerance?: number }[]): string[] {
+  const { data, width } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+  return probes.flatMap((p) => {
+    const got = [...data.slice((p.y * width + p.x) * 4, (p.y * width + p.x) * 4 + 4)];
+    return got.some((v, i) => Math.abs(v - p.rgba[i]) > (p.tolerance ?? 3)) ? [`at ${p.x},${p.y} got ${got}, expected ${p.rgba}`] : [];
+  });
+}
+
+function collagePictures(c: (typeof pictureCases.cases)[number]): { picture: ReturnType<typeof readPictureState>; pictures: CollagePictures } {
+  const picture = readPictureState(c.picture);
+  const photos = c.photos as unknown as Record<string, TestImage>;
+  const layers = Object.fromEntries(picture.layers.map((l) => [l.id, { photo: paint(photos[l.photo.imageId]) }]));
+  return { picture, pictures: { layers } };
+}
+
+function checkCollage(c: (typeof pictureCases.cases)[number]): string[] {
+  const { picture, pictures } = collagePictures(c);
+  const canvas = document.createElement("canvas");
+  new CollageRenderer().render(canvas, picture, pictures);
+  const { width, height } = c.picture.output;
+  const problems = canvas.width !== width || canvas.height !== height ? [`size ${canvas.width}x${canvas.height}`] : [];
+  return [...problems, ...probe(canvas, c.probes)];
+}
+
+/** The file must be the drawing itself: same pixels as the screen, nothing added, covers included. */
+async function collageFileMatches(): Promise<string[]> {
+  const c = pictureCases.cases.find((x) => x.name.startsWith("a cover follows"))!;
+  const { picture, pictures } = collagePictures(c);
+  const file = await createImageBitmap(await exportCollage(picture, pictures, "png"));
+  const canvas = document.createElement("canvas");
+  canvas.width = file.width;
+  canvas.height = file.height;
+  canvas.getContext("2d")!.drawImage(file, 0, 0);
+  return probe(canvas, c.probes);
+}
+
 async function run() {
   await loadFonts();
   const results: [string, string[]][] = renderCases.cases.map((c) => [c.name, check(c)]);
+  for (const c of pictureCases.cases) results.push([`collage: ${c.name}`, checkCollage(c)]);
+  results.push(["collage: the saved file has the covers", await collageFileMatches()]);
   results.push(["preview matches the exported file", await previewMatchesExport()]);
   const failed = results.filter(([, problems]) => problems.length > 0).length;
   document.querySelector("#results")!.textContent = [
