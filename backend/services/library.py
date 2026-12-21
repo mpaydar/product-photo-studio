@@ -37,9 +37,11 @@ SCHEMA_VERSION = 1
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
 MAX_PIXEL_REVISIONS = 20
-RETRYABLE = {"processing_failed"}
+RETRYABLE = {"processing_failed", "processing_timeout"}  # by the user
+AUTO_RETRY = {"processing_failed"}
 MESSAGES = {
     "processing_failed": "Processing this photo failed.",
+    "processing_timeout": "Processing this photo took too long.",
     "source_unreadable": "The stored photo could not be read. Upload it again.",
 }
 
@@ -94,6 +96,7 @@ class Library:
         root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._in_tx = False
+        self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
         self._db = sqlite3.connect(root / "library.db", check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -217,6 +220,7 @@ class Library:
             "expires_at": _iso(row["last_activity"] + FINISHED_RETENTION) if finished else None,
             "revision": row["revision"],
             "counts": {**counts, "total": total},
+            "waiting_reason": self.waiting_reason if status == "active" and counts["waiting"] else None,
             "seconds_per_photo": round(sum(seconds) / len(seconds), 1) if len(seconds) >= 5 else None,
             "model": row["model"],
             "marketplaces": json.loads(row["marketplaces"]),
@@ -424,6 +428,22 @@ class Library:
         db.execute("INSERT INTO revisions VALUES (?, ?, ?, ?, ?)", (photo_id, number, name, file, size))
         return number
 
+    def release(self, job: Job) -> None:
+        """Put a claimed photo back, without counting it as an attempt."""
+        with self._tx() as db:
+            photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
+            if photo is not None:
+                db.execute("UPDATE photos SET attempts = attempts - 1 WHERE id = ?", (job.photo_id,))
+                self._set_state(photo, self._waiting_state(job.batch_id), None)
+
+    def _waiting_state(self, batch_id: str) -> str:
+        batch = self._one("SELECT mode FROM batches WHERE id = ?", batch_id)
+        return "cancelled" if batch and batch["mode"] == "cancelled" else "waiting"
+
+    def _set_state(self, photo: sqlite3.Row, state: str, error: Optional[str]) -> None:
+        self._db.execute("UPDATE photos SET state = ?, error = ?, revision = ? WHERE id = ?",
+                         (state, error, self._bump(photo["batch_id"]), photo["id"]))
+
     def fail(self, job: Job, error: str) -> None:
         with self._tx():
             photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
@@ -431,13 +451,10 @@ class Library:
                 self._retry_or_fail(photo, error)
 
     def _retry_or_fail(self, photo: sqlite3.Row, error: str) -> None:
-        mode = self._one("SELECT mode FROM batches WHERE id = ?", photo["batch_id"])["mode"]  # type: ignore[index]
-        if error in RETRYABLE and photo["attempts"] < MAX_ATTEMPTS:
-            state, stored_error = ("cancelled" if mode == "cancelled" else "waiting"), None
+        if error in AUTO_RETRY and photo["attempts"] < MAX_ATTEMPTS:
+            self._set_state(photo, self._waiting_state(photo["batch_id"]), None)
         else:
-            state, stored_error = "failed", error
-        self._db.execute("UPDATE photos SET state = ?, error = ?, revision = ? WHERE id = ?",
-                         (state, stored_error, self._bump(photo["batch_id"]), photo["id"]))
+            self._set_state(photo, "failed", error)
 
     def _file_name(self, photo: sqlite3.Row, kind: str) -> str:
         if kind == "original":

@@ -13,6 +13,7 @@ Batch = {
   "expires_at",                    // see Limits and expiry
   "revision": 42,                  // rises on every change; stored, so it survives a restart
   "counts": {"waiting", "working", "done", "failed", "cancelled", "total"},
+  "waiting_reason": null | "low_memory",  // photos stay waiting until memory is free
   "seconds_per_photo": null | 47.5,  // recent average; null until 5 photos are done
   "marketplaces": ["ebay"],        // ebay | facebook | amazon | square; editable at any time
   "look": {"background", "padding", "shadow"} | null   // null = marketplace defaults
@@ -45,7 +46,7 @@ active again, unless it is cancelled. Thumbnails are WebP, 320 px on the longest
 orientation applied and transparency kept for cutouts. Image URLs change when content changes.
 
 Photo error codes: `processing_failed` can be retried and has already been retried once
-automatically; `source_unreadable` cannot. There is no processing timeout yet.
+automatically; `processing_timeout` can be retried but is not retried automatically; `source_unreadable` cannot.
 
 ## Slice A
 

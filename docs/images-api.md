@@ -22,6 +22,9 @@ return `width` and `height`.
 number of the result. `/inpaint`, `/crop`, `/enhance`, `/export` and compose layers accept
 `revision` to start from an exact earlier edit; it wins over `version`.
 
+Background removal and touch-up can also fail with 503 `low_memory` or `overloaded` (try again
+after `Retry-After` seconds), or 500 `processing_failed` or `processing_timeout`.
+
 - The last 20 cutouts and touch-ups are kept, and the original and first cutout always are.
 - Only the latest cropped, enhanced and composed result is kept.
 - A dropped revision returns 404 `revision_expired`; one that never existed, 404 `not_found`.

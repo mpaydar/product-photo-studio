@@ -1,0 +1,140 @@
+"""Starts the model process when needed, and survives losing it."""
+import logging
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from backend.errors import ApiError
+from backend.services.model_worker import receive, send
+
+logger = logging.getLogger(__name__)
+
+# BiRefNet-lite was measured at up to 7.3 GB for one photo
+MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or 7500)
+TIMEOUT_SECONDS = float(os.environ.get("STUDIO_MODEL_TIMEOUT") or 600)
+IDLE_SECONDS = 600.0  # then stop the process, to give back about 1 GB
+
+ROOT = Path(__file__).parents[2]
+
+
+class LowMemory(ApiError):
+    def __init__(self) -> None:
+        super().__init__(503, "low_memory", "There is not enough free memory to process photos right now. "
+                         "Close other programs or try again later.", retry_after=60)
+
+
+class ModelFailed(ApiError):
+    def __init__(self, code: str = "processing_failed", message: str = "Processing this photo failed. Try again."):
+        super().__init__(500, code, message)
+
+
+def _read_mb(path: str, field: str) -> Optional[int]:
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith(field + ":"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+class ModelProcess:
+    def __init__(self, command: Optional[list[str]] = None):
+        self._command = command or [sys.executable, "-m", "backend.services.model_worker"]
+        self._lock = threading.Lock()
+        self._process: Optional[subprocess.Popen] = None
+        self._idle: Optional[threading.Timer] = None
+
+    @property
+    def pid(self) -> Optional[int]:
+        process = self._process
+        return process.pid if process and process.poll() is None else None
+
+    def has_memory(self) -> bool:
+        available = _read_mb("/proc/meminfo", "MemAvailable")
+        if available is None:  # not Linux
+            return True
+        held = _read_mb(f"/proc/{self.pid}/status", "VmRSS") if self.pid else None
+        return available + (held or 0) >= MIN_MEMORY_MB
+
+    def run(self, op: str, params: dict, *arrays: np.ndarray) -> np.ndarray:
+        with self._lock:
+            if self._idle:
+                self._idle.cancel()
+            if not self.has_memory():
+                self._schedule_stop()
+                raise LowMemory
+            if self.pid is None:
+                self._discard()
+                self._process = subprocess.Popen(self._command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            process = self._process
+            assert process and process.stdin and process.stdout
+            timed_out = threading.Event()
+
+            def give_up() -> None:
+                timed_out.set()
+                process.kill()
+
+            timer = threading.Timer(TIMEOUT_SECONDS, give_up)
+            timer.start()
+            try:
+                send(process.stdin, {"op": op, "params": params}, list(arrays))
+                reply = receive(process.stdout)
+            except OSError:  # it died while we were writing
+                reply = None
+            finally:
+                timer.cancel()
+            if reply is None:
+                self._discard()
+                if timed_out.is_set():
+                    raise ModelFailed("processing_timeout", "Processing this photo took too long.")
+                logger.error("The model process stopped with code %s. -9 usually means out of memory.",
+                             process.returncode)
+                raise ModelFailed
+            self._schedule_stop()
+        header, output = reply
+        if header["ok"]:
+            return output[0]
+        if "code" in header:
+            raise ApiError(header["status"], header["code"], header["message"])
+        raise ModelFailed
+
+    def _schedule_stop(self) -> None:
+        self._idle = threading.Timer(IDLE_SECONDS, self._stop_if_idle)
+        self._idle.daemon = True
+        self._idle.start()
+
+    def _stop_if_idle(self) -> None:
+        if self._lock.acquire(blocking=False):  # otherwise it is in use again
+            try:
+                self._discard()
+            finally:
+                self._lock.release()
+
+    def _discard(self) -> None:
+        process, self._process = self._process, None
+        if process:
+            process.kill()
+            process.wait()
+            for pipe in (process.stdin, process.stdout):
+                try:
+                    pipe.close()  # type: ignore[union-attr]
+                except OSError:
+                    pass
+
+    def stop(self) -> None:
+        """Stop at once, even during a run. The interrupted run fails."""
+        process = self._process
+        if self._idle:
+            self._idle.cancel()
+        if process:
+            process.kill()
+
+
+models = ModelProcess()

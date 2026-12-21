@@ -10,7 +10,7 @@ from pathlib import Path
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
 from backend.routers import images, background, batches, inpaint, export, compose
-from backend.services import batch_work, worker
+from backend.services import batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
 from backend.services.library import get_library
 
@@ -40,6 +40,7 @@ async def lifespan(app: FastAPI):
     yield
     for task in tasks:
         task.cancel()
+    model_process.models.stop()
 
 
 app = FastAPI(title="Product Photo Studio", lifespan=lifespan)

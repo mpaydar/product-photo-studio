@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from backend.errors import ApiError
-from backend.services import fake_models
+from backend.services import fake_models, model_process
 from backend.services.image_io import check_upload, clear_hidden_pixels, flatten, load_image, to_png
 
 _model_manager: Any = None
@@ -113,6 +113,11 @@ def _is_background_stroke(matches_background: np.ndarray, mask_np: np.ndarray) -
 def _inpaint_with_lama(img_np: np.ndarray, mask_np: np.ndarray) -> np.ndarray:
     if fake_models.enabled():
         return fake_models.inpaint(img_np, mask_np)
+    return model_process.models.run("inpaint", {}, img_np, mask_np)
+
+
+def run_lama(img_np: np.ndarray, mask_np: np.ndarray) -> np.ndarray:
+    """Runs in the model process."""
     try:
         from iopaint.schema import HDStrategy, InpaintRequest
     except ImportError:

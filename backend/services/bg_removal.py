@@ -1,9 +1,10 @@
 from pathlib import Path
 from typing import Optional, Tuple
 
+import numpy as np
 from PIL import Image, ImageChops
 
-from backend.services import fake_models
+from backend.services import fake_models, model_process
 from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
 
 # Only models whose weights are published under a license that allows commercial use.
@@ -46,14 +47,20 @@ def _stretch_levels(value: int) -> int:
     return max(0, min(255, round((value - low) * 255 / (high - low))))
 
 
-def _predict_mask(img: Image.Image, model: str) -> Image.Image:
-    if fake_models.enabled():
-        return fake_models.background_mask(img)
+def run_model(rgb: np.ndarray, model: str) -> np.ndarray:
+    """The raw mask. Runs in the model process."""
     from rembg import remove
 
     # Not post_process_mask: it thresholds the mask, leaving jagged edges and no fine hair
-    mask = remove(img, session=get_session(model), only_mask=True)
-    return mask.convert("L").point(_stretch_levels)
+    mask = remove(Image.fromarray(rgb), session=get_session(model), only_mask=True)
+    return np.array(mask.convert("L"))
+
+
+def _predict_mask(img: Image.Image, model: str) -> Image.Image:
+    if fake_models.enabled():
+        return fake_models.background_mask(img)
+    mask = model_process.models.run("mask", {"model": model}, np.array(img))
+    return Image.fromarray(mask).point(_stretch_levels)
 
 
 def remove_background(
