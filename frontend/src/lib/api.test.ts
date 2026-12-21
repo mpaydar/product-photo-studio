@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportImage, getImageUrl, removeBg } from "./api";
-import { ApiError, errorMessage } from "./http";
+import { ApiError, errorMessage, parseRetryAfter, request } from "./http";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -34,6 +34,22 @@ describe("failed requests", () => {
     await expect(removeBg("a", "m", null)).rejects.toThrow("error 500");
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     await expect(removeBg("a", "m", null)).rejects.toThrow("Can't reach the server");
+  });
+});
+
+describe("error details", () => {
+  it("keeps the server's code and waiting time", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      Response.json({ error: { code: "overloaded", message: "Busy" } }, { status: 503, headers: { "Retry-After": "20" } }),
+    ));
+    await expect(request("/x")).rejects.toMatchObject({ status: 503, code: "overloaded", retryAfterMs: 20_000 });
+  });
+
+  it("reads Retry-After dates and ignores nonsense", () => {
+    const now = Date.parse("2026-12-21T10:00:00Z");
+    expect(parseRetryAfter("Mon, 21 Dec 2026 10:00:30 GMT", now)).toBe(30_000);
+    expect(parseRetryAfter("soon", now)).toBeUndefined();
+    expect(parseRetryAfter(null, now)).toBeUndefined();
   });
 });
 

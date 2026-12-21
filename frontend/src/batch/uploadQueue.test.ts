@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
-import { isSupported, UploadQueue, uploadKey } from "./uploadQueue";
+import { isSupported, UploadQueue } from "./uploadQueue";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -30,13 +30,50 @@ it("uploads 200 files with at most three at once", async () => {
   expect(q.active).toBe(false);
 });
 
-it("skips repeated and unsupported files, including those already in the batch", () => {
-  const known = file("old.jpg");
-  const q = new UploadQueue<string>({ upload: () => new Promise(() => {}), existingKeys: [uploadKey(known.file, "old.jpg")] });
-  const result = q.add([known, file("a.jpg"), file("a.jpg"), file("a.jpg", 2), file("notes.pdf"), file("B.JPEG")]);
+it("skips files it can't use and says why", () => {
+  const q = new UploadQueue<string>({ upload: () => new Promise(() => {}) });
+  const big = file("big.jpg");
+  Object.defineProperty(big.file, "size", { value: 26 * 1024 * 1024 });
+  const result = q.add([file("a.jpg"), file("a.jpg"), file("a.jpg", 2), file("notes.pdf"), file("IMG_1.HEIC"), big, file("B.JPEG")]);
   expect(result.added).toBe(3);
-  expect(result.duplicates).toHaveLength(2);
-  expect(result.unsupported.map((f) => f.name)).toEqual(["notes.pdf"]);
+  expect(result.skipped.map((s) => [s.file.name, s.reason])).toEqual([
+    ["a.jpg", "duplicate"],
+    ["notes.pdf", "type"],
+    ["IMG_1.HEIC", "heic"],
+    ["big.jpg", "size"],
+  ]);
+});
+
+it("stops everything once when the server is full, then continues on request", async () => {
+  let full = true;
+  const upload = vi.fn(async () => {
+    if (full) throw new ApiError("No space left.", 507, { code: "storage_full" });
+    return "ok";
+  });
+  const q = new UploadQueue<string>({ upload });
+  q.add(files(50));
+  await settle();
+  expect(upload).toHaveBeenCalledTimes(3);
+  expect(q.getSnapshot().stopped).toEqual({ code: "storage_full", message: "No space left." });
+  expect(new Set(states(q))).toEqual(new Set(["waiting"]));
+  expect(q.active).toBe(false);
+  full = false;
+  q.resume();
+  await settle();
+  expect(new Set(states(q))).toEqual(new Set(["uploaded"]));
+});
+
+it("holds the whole queue for as long as the server asks", async () => {
+  const upload = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError("busy", 503, { retryAfterMs: 20_000 }))
+    .mockResolvedValue("ok");
+  const q = new UploadQueue<string>({ upload, concurrency: 1 });
+  q.add(files(5));
+  await vi.advanceTimersByTimeAsync(19_000);
+  expect(upload).toHaveBeenCalledTimes(1);
+  await settle();
+  expect(new Set(states(q))).toEqual(new Set(["uploaded"]));
 });
 
 it("trusts the file type over the name", () => {

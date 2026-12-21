@@ -1,9 +1,15 @@
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** The server's stable error code, such as "storage_full". */
+  code?: string;
+  /** How long the server asked us to wait before trying again. */
+  retryAfterMs?: number;
+  constructor(message: string, status: number, details: { code?: string; retryAfterMs?: number } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = details.code;
+    this.retryAfterMs = details.retryAfterMs;
   }
 }
 
@@ -27,6 +33,13 @@ export function errorMessage(status: number, body: unknown): string {
   return fallbackMessage(status);
 }
 
+/** Retry-After holds either seconds or a date. */
+export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const ms = /^\d+$/.test(value.trim()) ? Number(value) * 1000 : Date.parse(value) - now;
+  return Number.isNaN(ms) ? undefined : Math.max(0, ms);
+}
+
 /** fetch that throws an ApiError for failed responses instead of returning them. */
 export async function request(url: string, init?: RequestInit): Promise<Response> {
   let res: Response;
@@ -37,7 +50,11 @@ export async function request(url: string, init?: RequestInit): Promise<Response
   }
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new ApiError(errorMessage(res.status, body), res.status);
+    const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+    throw new ApiError(errorMessage(res.status, body), res.status, {
+      code: typeof code === "string" ? code : undefined,
+      retryAfterMs: parseRetryAfter(res.headers.get("Retry-After")),
+    });
   }
   return res;
 }

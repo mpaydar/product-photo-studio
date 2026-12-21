@@ -11,7 +11,7 @@ export interface GroupPhoto {
 
 export interface Item {
   id: string;
-  /** Name found in the folder or file names. */
+  /** Name found in the folder or file names. It also fills in the SKU, unless it is a generic name. */
   label?: string;
   sku: string;
   photoIds: string[];
@@ -25,11 +25,14 @@ const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 const byName = (a: GroupPhoto, b: GroupPhoto) =>
   collator.compare(a.relativePath ?? a.name, b.relativePath ?? b.name);
 
+// Folder names that say nothing about the item, so they make poor SKUs
+const GENERIC_NAME = /^(new folder|untitled|dcim|camera|photos?|images|pictures|downloads|\d{3}[a-z_]{5})(\s*\(?\d*\)?)$/i;
+
 let nextId = 0;
 const newItem = (photoIds: string[], label?: string): Item => ({
   id: `item-${Date.now().toString(36)}-${nextId++}`,
   label,
-  sku: "",
+  sku: label && !GENERIC_NAME.test(label) ? label : "",
   photoIds,
 });
 
@@ -42,12 +45,34 @@ function folderOf(photo: GroupPhoto): string | undefined {
 const CAMERA_NAME =
   /^(img|dsc[fn]?|dcim|pxl|mvimg|gopr|p\d{7}|\d{8}[_-]?\d{4,6}|whatsapp image|screenshot|image|photo|picture)([\s_\-(.\d]|$)/i;
 
-/** "MUG-014_2.jpg" gives "MUG-014". undefined for camera names. */
-export function filePrefix(name: string): string | undefined {
+function splitName(name: string): { stem: string; base?: string; number?: number } | undefined {
   const stem = name.replace(/\.[^.]+$/, "").trim();
   if (!stem || CAMERA_NAME.test(stem) || /^\d+$/.test(stem)) return undefined;
-  // One or two digits only, so SKUs such as MUG-014 and MUG-015 stay separate
-  return stem.match(/^(.+?)[\s_\-.]*[\s_\-.(]\d{1,2}\)?$/)?.[1] ?? stem;
+  const match = stem.match(/^(.+?)[\s_\-.]*[\s_\-.(](\d{1,2})\)?$/);
+  return match ? { stem, base: match[1], number: Number(match[2]) } : { stem };
+}
+
+/**
+ * The item name in each photo's file name: "MUG-014_1" and "MUG-014_2" both give "MUG-014".
+ * A number counts photos only if several files share the rest of the name and the numbers run from
+ * about 1. Otherwise it is part of the name, as in "Air Max 90" or in "MUG-14" next to "MUG-15".
+ */
+export function nameLabels(photos: GroupPhoto[]): Map<string, string> {
+  const parts = photos.flatMap((p) => {
+    const split = splitName(p.name);
+    return split ? [{ id: p.id, ...split }] : [];
+  });
+  const stems = new Set(parts.map((p) => p.stem.toLowerCase()));
+  const numbers = new Map<string, number[]>();
+  for (const { base, number } of parts) {
+    if (base) numbers.set(base.toLowerCase(), [...(numbers.get(base.toLowerCase()) ?? []), number!]);
+  }
+  const isCounted = (base: string) => {
+    const found = numbers.get(base.toLowerCase())!;
+    const size = found.length + (stems.has(base.toLowerCase()) ? 1 : 0);
+    return size > 1 && Math.min(...found) <= 2 && Math.max(...found) <= size + 2;
+  };
+  return new Map(parts.map((p) => [p.id, p.base && isCounted(p.base) ? p.base : p.stem]));
 }
 
 /** Groups by a key, keeping name order. Photos without a key go into one item at the end. */
@@ -86,9 +111,8 @@ export function guessMethod(photos: GroupPhoto[], gapMs = TIME_GAP_MS): GroupMet
   if (new Set(photos.map(folderOf).filter(Boolean)).size > 1) return "folder";
 
   const counts = new Map<string, number>();
-  for (const p of photos) {
-    const prefix = filePrefix(p.name)?.toLowerCase();
-    if (prefix) counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+  for (const label of nameLabels(photos).values()) {
+    counts.set(label.toLowerCase(), (counts.get(label.toLowerCase()) ?? 0) + 1);
   }
   const shared = [...counts.values()].filter((n) => n > 1).reduce((a, b) => a + b, 0);
   if (shared > 0 && shared >= photos.length / 2) return "filename";
@@ -103,12 +127,14 @@ export function groupPhotos(photos: GroupPhoto[], method: GroupMethod, gapMs = T
   switch (method) {
     case "folder":
       return groupByKey(photos, folderOf);
-    case "filename":
-      return groupByKey(photos, (p) => filePrefix(p.name));
+    case "filename": {
+      const labels = nameLabels(photos);
+      return groupByKey(photos, (p) => labels.get(p.id));
+    }
     case "time":
       return groupByTime(photos, gapMs);
     case "none":
-      return groupByKey(photos, () => undefined);
+      return [newItem(photos.map((p) => p.id))]; // In the order they were added
   }
 }
 

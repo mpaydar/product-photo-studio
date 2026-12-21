@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  filePrefix, findSameSku, groupPhotos, guessMethod, makeItem, mergeWithAbove, movePhotos, removePhotos, setSku, splitAt,
+  findSameSku, groupPhotos, guessMethod, makeItem, mergeWithAbove, movePhotos, nameLabels, removePhotos, setSku, splitAt,
   type GroupPhoto, type Item,
 } from "./grouping";
 import { change, redo, startHistory, undo } from "./history";
@@ -10,20 +10,27 @@ const paths = (...list: string[]): GroupPhoto[] =>
   list.map((p) => ({ id: p, name: p.split("/").at(-1)!, relativePath: p }));
 const ids = (items: Item[]) => items.map((i) => i.photoIds);
 
-describe("filePrefix", () => {
-  it.each([
-    ["MUG-014_1.jpg", "MUG-014"],
-    ["MUG-014.jpg", "MUG-014"],
-    ["blue shoe (2).png", "blue shoe"],
-    ["bag-10.webp", "bag"],
-    ["IMG_1234.jpg", undefined],
-    ["IMG_12.jpg", undefined],
-    ["PXL_20261221_101500.jpg", undefined],
-    ["20261221_101500.jpg", undefined],
-    ["WhatsApp Image 2026-12-21 at 10.15.jpeg", undefined],
-    ["12.jpg", undefined],
-    ["imgur-mug_1.jpg", "imgur-mug"],
-  ])("%s gives %s", (name, prefix) => expect(filePrefix(name)).toBe(prefix));
+describe("nameLabels", () => {
+  const labels = (...list: string[]) => [...nameLabels(names(...list)).values()];
+
+  it("finds the name shared by numbered photos", () => {
+    expect(labels("MUG-014_1.jpg", "MUG-014_2.jpg")).toEqual(["MUG-014", "MUG-014"]);
+    expect(labels("blue shoe.png", "blue shoe (2).png")).toEqual(["blue shoe", "blue shoe"]);
+    expect(labels("Air Max 90.jpg", "Air Max 90 (2).jpg")).toEqual(["Air Max 90", "Air Max 90"]);
+  });
+
+  it("keeps numbers that belong to the name", () => {
+    expect(labels("Nike Air Max 90.jpg")).toEqual(["Nike Air Max 90"]);
+    expect(labels("MUG-14.jpg", "MUG-15.jpg")).toEqual(["MUG-14", "MUG-15"]);
+    expect(labels("MUG-1.jpg", "MUG-60.jpg")).toEqual(["MUG-1", "MUG-60"]);
+  });
+
+  it("ignores names given by cameras and apps", () => {
+    expect(
+      labels("IMG_1.jpg", "IMG_1234.jpg", "PXL_20261221_101500.jpg", "20261221_101500.jpg", "WhatsApp Image 2026-12-21 at 10.15.jpeg", "12.jpg"),
+    ).toEqual([]);
+    expect(labels("imgur-mug.jpg")).toEqual(["imgur-mug"]);
+  });
 });
 
 describe("guessing how to group", () => {
@@ -49,7 +56,16 @@ describe("groupPhotos", () => {
   it("groups by folder in number order and keeps loose photos together", () => {
     const items = groupPhotos(paths("mugs/10.jpg", "mugs/2.jpg", "bags/1.jpg", "loose.jpg"), "folder");
     expect(ids(items)).toEqual([["bags/1.jpg"], ["mugs/2.jpg", "mugs/10.jpg"], ["loose.jpg"]]);
-    expect(items.map((i) => i.label)).toEqual(["bags", "mugs", undefined]);
+    expect(items.map((i) => i.sku)).toEqual(["bags", "mugs", ""]);
+  });
+
+  it("doesn't use generic folder names as SKUs", () => {
+    const items = groupPhotos(paths("100APPLE/1.jpg", "New folder (2)/1.jpg", "MUG-014/1.jpg"), "folder");
+    expect(items.map((i) => i.sku)).toEqual(["", "MUG-014", ""]);
+  });
+
+  it("keeps the order photos were added in when nothing fits", () => {
+    expect(ids(groupPhotos(names("b.jpg", "a.jpg"), "none"))).toEqual([["b.jpg", "a.jpg"]]);
   });
 
   it("starts a new item after a pause of more than 60 seconds", () => {
