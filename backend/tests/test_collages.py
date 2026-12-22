@@ -49,7 +49,7 @@ def test_save_reopen_and_conflicts(client, photos):
     assert put.json()["revision"] == 2
     assert_error(client.put(url, json={"state": state(photos[0]), "base_revision": 1}), 409, "edit_conflict")
     assert client.get(f"{url}/files/{photos[0]}/0?size=preview").status_code == 200
-    assert client.delete(url).status_code == 204
+    assert client.delete(url).json()["status"] == "deleted"
     assert_error(client.get(url), 404, "not_found")
 
 
@@ -79,9 +79,10 @@ def test_a_collage_keeps_its_own_copies(client, library, photos):
     client.put(f"/api/images/{photos[0]}/edit", json={"state": {"version": 1, "adjust": {"brightness": 0.5}},
                                                       "base_revision": 0})
     assert client.get(f"/api/collages/{collage}").json()["layers"]["l0"]["edit_revision"] == 1
-    # Expired: still drawn the same
+    # Expired (a collage unused for its whole time no longer holds it): still drawn the same
     library._db.execute("UPDATE batches SET last_activity = last_activity - ? WHERE kind = 'single'",
                         (library_module.SINGLE_RETENTION + 1,))
+    _age(library, "collage", collages_module.COLLAGE_RETENTION + 60)
     library.cleanup_expired()
     assert_error(client.get(f"/api/images/{photos[0]}"), 404, "not_found")
     assert draw(store, collage).tobytes() == before
@@ -170,14 +171,15 @@ def test_the_file_is_made_in_the_background(client, library, photos):
     collage = client.post("/api/collages", json={"state": labelled(photos[0]), "title": "iMac kit"}).json()["id"]
     body = make_file(client, library, collage, format="png", marketplace="ebay")
     assert body["status"] == "done" and body["revision"] == 1
-    assert body["warnings"] == [{"rule": "ebay-added-text", "count": 1}, {"rule": "ebay-contact", "count": 1}]
+    assert body["warnings"] == [{"rule": "ebay-added-text", "count": 1}, {"rule": "ebay-contact", "count": 1},
+                                {"rule": "ebay-min-size", "count": 1}]  # a 200 x 100 collage
     res = client.get(body["download_url"])
     assert res.status_code == 200 and 'filename="iMac-kit.png"' in res.headers["content-disposition"]
     with_label = Image.open(__import__("io").BytesIO(res.content))
     assert with_label.size == (200, 100)
 
     safe = make_file(client, library, collage, format="png", marketplace="ebay", safe=True)
-    assert safe["warnings"] == [] and safe["safe"] is True
+    assert safe["warnings"] == [{"rule": "ebay-min-size", "count": 1}] and safe["safe"] is True  # size stays
     res = client.get(safe["download_url"])
     assert 'filename="iMac-kit-ebay.png"' in res.headers["content-disposition"]
     without = Image.open(__import__("io").BytesIO(res.content))
@@ -284,3 +286,40 @@ def test_deleting_a_retaken_photo_takes_the_old_pixels_out_of_collages(client, l
     assert kept, "the retake kept the collage's old copy, for Undo"
     client.delete(f"/api/images/{b}", params={"collages": "keep"})
     assert [name for name in _files(library, collage, b) if "-was" in name] == []
+
+
+def _age(library, kind, seconds):
+    library._db.execute("UPDATE batches SET last_activity = last_activity - ? WHERE kind = ?", (seconds, kind))
+
+
+def test_a_saved_collage_keeps_its_photos_as_long_as_it_lasts(client, library, photos):
+    a, b = photos
+    collage = client.post("/api/collages", json={"state": state(a, b)}).json()
+    _age(library, "single", library_module.SINGLE_RETENTION + 60)
+    library.cleanup_expired()
+    assert client.get(f"/api/images/{a}").status_code == 200, "kept: a saved collage uses it"
+    status = client.get(f"/api/images/{a}/status").json()
+    assert status["expires_at"] == collage["expires_at"], "kept until the collage goes"
+    # Taken out of the collage: it expires as usual again
+    client.put(f"/api/collages/{collage['id']}", json={"state": state(a), "base_revision": 1})
+    _age(library, "single", library_module.SINGLE_RETENTION + 60)
+    library.cleanup_expired()
+    assert client.get(f"/api/images/{a}").status_code == 200
+    assert_error(client.get(f"/api/images/{b}"), 404, "not_found")
+    # The collage itself unused for its whole time: then its photos go too
+    _age(library, "collage", collages_module.COLLAGE_RETENTION + 60)
+    _age(library, "single", library_module.SINGLE_RETENTION + 60)
+    library.cleanup_expired()
+    assert_error(client.get(f"/api/images/{a}"), 404, "not_found")
+
+
+def test_a_batch_used_in_a_collage_is_kept_too(client, library):
+    batch = client.post("/api/batches", json={"marketplaces": ["ebay"]}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    assert batch_work.process_next_photo(library)
+    collage = client.post("/api/collages", json={"state": state(photo)}).json()
+    _age(library, "batch", library_module.UNFINISHED_RETENTION + 60)
+    library.cleanup_expired()
+    body = client.get(f"/api/batches/{batch}").json()
+    assert body["expires_at"] == collage["expires_at"]

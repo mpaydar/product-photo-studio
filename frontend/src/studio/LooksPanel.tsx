@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { applyLook, currentLook, LOOKS } from "../editor/looks";
 import { Renderer, type Pictures } from "../editor/render";
+import { sizeOf } from "./saving";
+import { EbaySizeTip } from "./EbaySizeTip";
 
 /** Ready-made looks, each shown on the person's own photo. */
 export function LooksPanel({ state, pictures, pending, onEdit }: {
@@ -49,6 +51,11 @@ export function LooksPanel({ state, pictures, pending, onEdit }: {
           );
         })}
       </ul>
+      {(current?.id === "ebay" || sizeOf(state)?.slug === "ebay") && (
+        <div className="px-4 lg:px-0 pb-2">
+          <EbaySizeTip />
+        </div>
+      )}
       {pending && <p className="px-4 lg:px-0 pb-1 text-sm text-muted">Choose now. It appears when the background is gone.</p>}
     </div>
   );

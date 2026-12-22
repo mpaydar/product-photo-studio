@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { RuleWhy } from "./RuleBox";
 import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import { FONT_FAMILY, loadFonts, type Picture } from "../editor/render";
@@ -1097,7 +1098,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         )}
         {!question && note && (
           <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
-            <p>{ruleLine(note)} {note.what}</p>
+            <p>{ruleLine(note)} {note.what}<RuleWhy rule={note.rule} /></p>
             <div className="flex items-center gap-x-3 whitespace-nowrap">
               <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
               <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>

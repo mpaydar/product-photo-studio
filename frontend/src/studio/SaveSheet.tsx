@@ -135,8 +135,8 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
               <IconButton icon="close" label="Close" onClick={onClose} />
             </div>
             {/* With a rule note the preview is smaller on phones, so both save buttons stay in view */}
-            <div className={`grid place-items-center ${broken.length > 0 ? "h-[15dvh]" : "h-[30dvh]"} sm:h-[38dvh] rounded-control bg-paper overflow-hidden`}>
-              {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh]" : "max-h-[30dvh]"} sm:max-h-[38dvh] checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
+            <div className={`grid place-items-center ${broken.length > 0 ? "h-[15dvh] sm:h-[26dvh]" : "h-[30dvh] sm:h-[38dvh]"} rounded-control bg-paper overflow-hidden`}>
+              {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh] sm:max-h-[26dvh]" : "max-h-[30dvh] sm:max-h-[38dvh]"} checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
             <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">

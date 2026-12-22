@@ -71,9 +71,13 @@ function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, { width, hei
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
+  if (points.length === 2) {
+    // A single tap is a dot. Browsers drop a line of no length before drawing it, so it's a filled circle
+    ctx.arc((points[0] - 0.5) * width, (points[1] - 0.5) * height, ctx.lineWidth / 2, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
   ctx.moveTo((points[0] - 0.5) * width, (points[1] - 0.5) * height);
-  // A line back to the start also draws a dot for a single tap
-  if (points.length === 2) ctx.lineTo((points[0] - 0.5) * width, (points[1] - 0.5) * height);
   for (let i = 2; i < points.length; i += 2) ctx.lineTo((points[i] - 0.5) * width, (points[i + 1] - 0.5) * height);
   ctx.stroke();
 }
@@ -154,7 +158,8 @@ export interface RenderOptions {
   /** Longest side in pixels, for a preview smaller than the output. */
   maxSide?: number;
   /** Shows the photo with its background faintly, to see what a restore stroke would bring back. */
-  ghost?: boolean;
+  /** The original drawn faintly behind the cutout, at this opacity (true: 0.35, for Bring back). */
+  ghost?: boolean | number;
 }
 
 /**
@@ -218,14 +223,14 @@ export class Renderer {
   }
 
   private drawSubject(
-    ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean, shadowOverride?: PixelShadow | null,
+    ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean | number, shadowOverride?: PixelShadow | null,
   ) {
     const place = this.place(state, pictures, out);
     if (ghost && pictures.original) {
       const original = { ...state, brush: [] };
       const faint = drawCropped(original, { photo: { ...pictures.photo, image: pictures.original.image } }, place);
       ctx.save();
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = ghost === true ? 0.35 : ghost;
       ctx.drawImage(faint.canvas, place.x, place.y, place.width, place.height);
       ctx.restore();
     }

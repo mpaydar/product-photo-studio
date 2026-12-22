@@ -39,6 +39,9 @@ interface StageProps {
   children?: ReactNode;
   /** Fix cutout's Tap mode: a tap chooses an object instead of painting. */
   tapping?: boolean;
+  /** A tap's question is open; cancels counts its Cancels. */
+  asking?: boolean;
+  cancels?: number;
   onTap?: (tap: Tap) => void;
   /** Start over: the whole photo, slightly dimmed, in its own colours. */
   wholePhoto?: boolean;
@@ -123,6 +126,17 @@ export function Stage(props: StageProps) {
   const [probeRenderer] = useState(() => new Renderer());
   const [area, setArea] = useState({ width: 0, height: 0 });
   const [view, setView] = useState(WHOLE);
+  // Cancel on a tap's question goes back to the view from when it was asked. Runs before the effect below,
+  // which forgets that view once the question is answered
+  const asked = useRef<View | null>(null);
+  useEffect(() => {
+    if (props.cancels && asked.current) setView(asked.current);
+    asked.current = null;
+  }, [props.cancels]);
+  useEffect(() => {
+    if (props.asking) asked.current ??= view;
+    else asked.current = null;
+  }, [props.asking, view]);
   const [guides, setGuides] = useState({ x: false, y: false });
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture | null>(null);
@@ -174,7 +188,8 @@ export function Stage(props: StageProps) {
     const maxSide = Math.min(PREVIEW_SIDE, Math.max(rect.width, rect.height) * Math.min(window.devicePixelRatio, 3));
     renderer.render(canvas.current, fontsReady ? current : { ...current, texts: [] }, pictures, {
       maxSide,
-      ghost: (painting && brush.mode === "restore") || (tapping && !wholePhoto),
+      // Tapping keeps the cutout in front, the original only just visible behind it
+      ghost: painting && brush.mode === "restore" ? true : tapping && !wholePhoto ? 0.15 : false,
     });
     drawLoupe(paint);
   };

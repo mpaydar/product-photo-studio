@@ -24,6 +24,16 @@ logger = logging.getLogger(__name__)
 CLEANUP_INTERVAL = 600  # seconds
 
 
+async def _purge_loop():
+    """Deleted photos and collages go for good once their few seconds of undo are over."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            await worker.images.run(get_library().purge_deleted)
+        except Exception:
+            logger.exception("Deleting failed")
+
+
 async def _cleanup_loop():
     while True:
         for cleanup in (cleanup_legacy_files, get_library().cleanup_expired, get_collages().cleanup):
@@ -37,6 +47,7 @@ async def _cleanup_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_library().recover()
+    get_library().purge_deleted(everything=True)  # undo never outlives a restart
     if get_library().made_before_colours:
         batch_work.repair_colours(get_library())
     from backend.services import bg_removal, inpainter
@@ -46,6 +57,7 @@ async def lifespan(app: FastAPI):
     model_process.models.open()
     tasks = [
         asyncio.create_task(_cleanup_loop()),
+        asyncio.create_task(_purge_loop()),
         asyncio.create_task(batch_work.run_forever(worker.models, batch_work.process_next_photo)),
         asyncio.create_task(batch_work.run_forever(worker.images, batch_work.build_next_export)),
     ]

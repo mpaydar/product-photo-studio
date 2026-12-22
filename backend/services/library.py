@@ -37,6 +37,12 @@ UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
 # 7 days: sellers often list over several days, and a listing draft lives with its photo
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
+COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
+UNDO_DELETE_SECONDS = 8  # the app shows Undo for 5 s; the rest is for a slow connection
+_SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
+# A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
+_HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
+         " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
 SCHEMA_VERSION = 7
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
@@ -101,6 +107,10 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+-- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
+CREATE TABLE IF NOT EXISTS deleting (
+    batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, until REAL NOT NULL, collages TEXT
+);
 CREATE TABLE IF NOT EXISTS listings (
     batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, key TEXT NOT NULL, revision INTEGER NOT NULL,
     state TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (batch_id, key)
@@ -309,7 +319,8 @@ class Library:
             "id": batch_id,
             "status": status,
             "created_at": _iso(row["created"]),
-            "expires_at": _iso(row["last_activity"] + FINISHED_RETENTION) if finished else None,
+            "expires_at": _iso(max(row["last_activity"] + FINISHED_RETENTION, self.held_until(batch_id)))
+            if finished else None,
             "revision": row["revision"],
             "grouping_revision": row["grouping_revision"],
             "counts": {**counts, "total": total},
@@ -832,8 +843,8 @@ class Library:
 
     def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",), used: bool = True) -> sqlite3.Row:
         row = self._one(
-            "SELECT p.*, b.kind, b.mode, b.last_claim, b.last_activity FROM photos p JOIN batches b ON b.id = p.batch_id"
-            " WHERE p.id = ? AND b.owner = ?", image_id, owner)
+            "SELECT p.*, b.kind, b.mode, b.last_claim, b.last_activity, b.created FROM photos p"
+            f" JOIN batches b ON b.id = p.batch_id WHERE p.id = ? AND b.owner = ? AND {_SHOWN}", image_id, owner)
         if row is None or row["kind"] not in kinds:
             raise not_found("Image")
         if used and row["last_activity"] < time.time() - 60:  # using an image keeps it
@@ -917,7 +928,7 @@ class Library:
             new_files = [f"{photo_id}{prepared.ext}", f"{photo_id}-thumb.webp"]
             try:
                 # A cached phone preview of the original would show the old pixels: made again when asked for
-                preview_path(self._path(folder, self._file_name(photo, "original"))).unlink(missing_ok=True)
+                preview_path(self._path(folder, self._file_name(photo, "original"))).unlink(missing_ok=True)  # thumb: new
                 for kind, name in (("original", kept["original"]), ("thumb", kept["thumb"])):
                     source = self._path(folder, self._file_name(photo, kind))
                     os.replace(source, self._path(folder, name))
@@ -1017,7 +1028,7 @@ class Library:
             cid = copy["collage_id"]
             old_path = self._path(cid, copy["file"])
             kept = f"{photo_id}-0-{stamp}-was{old_path.suffix}"
-            preview_path(old_path).unlink(missing_ok=True)
+            drop_small_copies(old_path)
             os.replace(old_path, self._path(cid, kept))
             moved.append((self._path(cid, kept), old_path))
             new_name = f"{photo_id}-0{prepared.ext}"
@@ -1053,7 +1064,7 @@ class Library:
                 continue  # the collage or its copy is gone
             self._path(cid, saved["new"]).unlink(missing_ok=True)
             for name in (saved["new"], saved["file"]):
-                preview_path(self._path(cid, name)).unlink(missing_ok=True)
+                drop_small_copies(self._path(cid, name))
             os.replace(self._path(cid, saved["kept"]), self._path(cid, saved["file"]))
             db.execute("UPDATE collage_files SET file = ? WHERE collage_id = ? AND image_id = ? AND number = 0",
                        (saved["file"], cid, photo_id))
@@ -1154,9 +1165,10 @@ class Library:
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? GROUP BY name"
                          " ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
-                "width": image["width"], "height": image["height"], **self._progress(image),
+                "width": image["width"], "height": image["height"], "created_at": _iso(image["created"]),
+                **self._progress(image),
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
-                "expires_at": _iso(_last_use(image, used) + SINGLE_RETENTION),
+                "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image)}
 
@@ -1221,22 +1233,64 @@ class Library:
     def list_images(self, owner: str) -> list[tuple[str, str]]:
         """Pairs of image id and file name, oldest first."""
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         " WHERE b.owner = ? AND b.kind = 'single' ORDER BY b.created", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created", owner)
         return [(r["id"], r["name"]) for r in rows]
 
-    def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> None:
+    def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:
+        """Hidden at once, deleted for good after a few seconds (purge_deleted). Returns until when restore()
+        can bring it back."""
         image = self._image(owner, image_id, ("single", "background"), used=False)
-        self._check_collages(image_id, collages)
-        self._delete_batch(image["batch_id"])
+        self._check_collages(image_id, collages, act=False)
+        return self.delete_later(image["batch_id"], collages)
 
-    def _check_collages(self, image_id: str, collages: Optional[str]) -> None:
+    def delete_later(self, batch_id: str, collages: Optional[str] = None) -> float:
+        """For a single photo's or a collage's own batch."""
+        until = time.time() + UNDO_DELETE_SECONDS
+        with self._tx() as db:
+            db.execute("INSERT OR REPLACE INTO deleting VALUES (?, ?, ?)", (batch_id, until, collages))
+        if UNDO_DELETE_SECONDS <= 0:  # no undo: gone now
+            self.purge_deleted(everything=True)
+        return until
+
+    def restore(self, owner: str, batch_id: str) -> None:
+        """Undo a delete_later. 410 once it is too late (or never was), 409 if it isn't being deleted."""
+        with self._tx() as db:
+            row = self._one("SELECT d.until FROM deleting d JOIN batches b ON b.id = d.batch_id"
+                            " WHERE d.batch_id = ? AND b.owner = ?", batch_id, owner)
+            if row is None or row["until"] < time.time():
+                if row is None and self._one("SELECT 1 FROM batches WHERE id = ? AND owner = ?", batch_id, owner):
+                    raise ApiError(409, "not_deleted", "This was not deleted.")
+                raise ApiError(410, "undo_expired", "This was already deleted.")
+            db.execute("DELETE FROM deleting WHERE batch_id = ?", (batch_id,))
+
+    def single_batch(self, owner: str, image_id: str) -> str:
+        """The batch of a single photo, whether shown or being deleted. 410 if there is none."""
+        row = self._one("SELECT b.id FROM photos p JOIN batches b ON b.id = p.batch_id WHERE p.id = ? AND"
+                        " b.owner = ? AND b.kind IN ('single', 'background')", image_id, owner)
+        if row is None:
+            raise ApiError(410, "undo_expired", "This was already deleted.")
+        return row["id"]
+
+    def purge_deleted(self, everything: bool = False) -> None:
+        """Deletes for good what was deleted and not restored in time. On start, everything: undo never
+        outlives a restart."""
+        rows = self._all("SELECT d.*, b.kind, (SELECT id FROM photos WHERE batch_id = d.batch_id) photo_id"
+                         " FROM deleting d JOIN batches b ON b.id = d.batch_id WHERE ? OR d.until < ?",
+                         everything, time.time())
+        for row in rows:
+            if row["photo_id"] and row["kind"] in ("single", "background"):
+                # Collages that started using it since keep their copy: nobody was asked about them
+                self._check_collages(row["photo_id"], row["collages"] or "keep")
+            self._delete_batch(row["batch_id"])
+
+    def _check_collages(self, image_id: str, collages: Optional[str], act: bool = True) -> None:
         """Deleting a photo a collage uses asks first: keep it in the collages, or delete them too."""
         using = [r["collage_id"] for r in self._all(
             "SELECT DISTINCT collage_id FROM collage_files WHERE image_id = ?", image_id)]
         if not using:
             return
         if collages == "delete":
-            for collage_id in using:
+            for collage_id in using if act else []:
                 self._delete_batch(collage_id)
         elif collages != "keep":
             raise ApiError(409, "used_in_collage", f"This photo is in {len(using)} collage"
@@ -1357,6 +1411,11 @@ class Library:
 
     # --- expiry
 
+    def held_until(self, batch_id: str) -> float:
+        """Until when saved collages keep this batch's photos (0 if none uses them)."""
+        last = self._one(_HELD.format(batch="?"), batch_id)[0]
+        return last + COLLAGE_RETENTION if last else 0
+
     def cleanup_expired(self) -> None:
         now = time.time()
         for row in self._all("SELECT r.*, p.batch_id FROM revisions r JOIN photos p ON p.id = r.photo_id"
@@ -1376,13 +1435,17 @@ class Library:
             with self._tx() as db:
                 db.execute("DELETE FROM exports WHERE id = ?", (row["id"],))
         for row in self._all(
-                "SELECT id FROM batches b WHERE kind = 'background' AND last_activity < ? OR kind = 'single'"
+                "SELECT id FROM batches b WHERE (kind = 'background' AND last_activity < ? OR kind = 'single'"
                 " AND last_activity < ? AND NOT EXISTS (SELECT 1 FROM photos WHERE batch_id = b.id"
-                " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active'))", now - UNFINISHED_RETENTION, now - SINGLE_RETENTION):
+                " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active')))"
+                f" AND COALESCE(({_HELD.format(batch='b.id')}), 0) < ?",
+                now - UNFINISHED_RETENTION, now - SINGLE_RETENTION, now - COLLAGE_RETENTION):
             self._delete_batch(row["id"])
         for row in self._all("SELECT id, owner, last_activity FROM batches WHERE kind = 'batch' AND last_activity < ?",
                              now - FINISHED_RETENTION):
             finished = self.batch(row["owner"], row["id"])["status"] in ("done", "cancelled")
+            if self.held_until(row["id"]) > now:
+                continue
             if finished or row["last_activity"] < now - UNFINISHED_RETENTION:
                 self.delete_batch(row["owner"], row["id"])
         with self._lock:  # so no batch can be created during the scan
@@ -1410,6 +1473,17 @@ def safe_name(text: str) -> str:
 def preview_path(path: Path) -> Path:
     """Where the smaller copy of an image is kept. It is made when first asked for."""
     return path.with_name(path.stem + "-preview.webp")
+
+
+def thumb_path(path: Path) -> Path:
+    """Where its thumbnail is kept: made at upload for an original and with a cutout, otherwise when asked for."""
+    return path.with_name(path.stem + "-thumb.webp")
+
+
+def drop_small_copies(path: Path) -> None:
+    """After the file at `path` changed: its preview and thumbnail are made again when asked for."""
+    preview_path(path).unlink(missing_ok=True)
+    thumb_path(path).unlink(missing_ok=True)
 
 
 def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:

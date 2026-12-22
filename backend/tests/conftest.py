@@ -59,6 +59,14 @@ def fake_models(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def delete_at_once(monkeypatch):
+    """Deleting is immediate in tests, as it was before undo; test_undo_delete sets the real window."""
+    from backend.services import library as library_module
+
+    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
 def roomy_disk(monkeypatch):
     """Tests never depend on the machine's free space: /tmp is often a small memory disk. The test that
     checks the free-space refusal sets its own limit."""

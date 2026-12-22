@@ -1,15 +1,23 @@
-import { ruleLine, ruleLink, type Broken } from "./rules";
+import { ruleLine, ruleLink, whyLine, type Broken, type Rule } from "./rules";
 
-const BOX = "rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm";
+const BOX = "rounded-control bg-warn-soft text-warn p-3 text-sm";
+
+/** The rule's "why this matters" line, on its own line under the rule sentence. Nothing when it has none. */
+export function RuleWhy({ rule }: { rule: Rule }) {
+  const why = whyLine(rule);
+  if (!why) return null;
+  return <span className="block mt-1 font-normal">{why.label && <span className="font-semibold">{why.label} </span>}{why.text}</span>;
+}
 
 /** "No contact details: it has a phone number." The rule in its own words, and for contact rules what was found. */
 function bullet(b: Broken): string {
   // Short in a list: "No contact details", as the heading already says these are picture rules
   const words = b.rule.rule.replace(/ in pictures$/, "");
   const rule = words.charAt(0).toUpperCase() + words.slice(1);
-  if (!b.rule.applies_to.includes("contact")) return `${rule}.`;
+  const why = whyLine(b.rule)?.text;
+  if (!b.rule.applies_to.includes("contact")) return why ? `${rule}: ${why}` : `${rule}.`;
   const found = b.what.replace(/^This \w+ /, "it ").replace(/\.$/, "");
-  return `${rule}: ${found.charAt(0).toLowerCase()}${found.slice(1)}.`;
+  return `${rule}: ${found.charAt(0).toLowerCase()}${found.slice(1)}.${why ? ` ${why}` : ""}`;
 }
 
 /**
@@ -22,7 +30,8 @@ export function RuleBox({ broken, subject }: { broken: Broken[]; subject: string
     const b = broken[0];
     return (
       <p className={BOX}>
-        {ruleLine(b)} {b.what}{" "}
+        {ruleLine(b)} {b.what}
+        <RuleWhy rule={b.rule} />{" "}
         <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
       </p>
     );

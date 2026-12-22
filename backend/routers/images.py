@@ -1,3 +1,5 @@
+import hashlib
+import json
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
@@ -6,11 +8,11 @@ from pydantic import BaseModel
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
-from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
+from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, Size, render_edit, send_image
 from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
-from backend.services.library import Library
+from backend.services.library import Library, _iso
 from backend.services.taps import get_taps
 
 router = APIRouter(prefix="/api", tags=["images"])
@@ -80,13 +82,13 @@ async def upload_background(owner: Owner, library: Lib, file: Annotated[UploadFi
 
 @router.get("/images/{image_id}")
 async def get_image(image_id: str, owner: Owner, library: Lib, request: Request, version: Optional[str] = None,
-                    revision: Optional[int] = None, size: Literal["full", "preview"] = "full"):
+                    revision: Optional[int] = None, size: Size = "full"):
     """size=preview is a WebP of at most 1600 px a side, for editing on a phone."""
     path = library.image_path(owner, image_id, version, revision)
     # A numbered revision never changes. A version keeps its URL when it is edited, and the original when the
     # photo is retaken: those are checked each time (cheap, by ETag)
     cache = "private, max-age=3600" if revision is not None else "private, no-cache"
-    return await send_image(path, size == "preview", cache, request)
+    return await send_image(path, size, cache, request)
 
 
 @router.get("/images/{image_id}/status")
@@ -130,10 +132,31 @@ async def render_image(image_id: str, req: RenderEdit, owner: Owner, library: Li
 @router.delete("/images/{image_id}")
 async def delete_image(image_id: str, owner: Owner, library: Lib, collages: Optional[Literal["keep", "delete"]] = None):
     """A photo used in a collage needs collages=keep (the collages keep their copy) or collages=delete."""
-    library.delete_image(owner, image_id, collages)
-    return {"status": "deleted"}
+    until = library.delete_image(owner, image_id, collages)
+    return {"status": "deleted", "undo_until": _iso(until)}
+
+
+@router.post("/images/{image_id}/restore")
+async def restore_image(image_id: str, owner: Owner, library: Lib):
+    """Undo a delete within its undo_until. 410 undo_expired once it's gone for good."""
+    library.restore(owner, library.single_batch(owner, image_id))
+    return _entry(library, owner, image_id, library.image_name(owner, image_id), used=True)
+
+
+@router.post("/images/{image_id}/keep")
+async def keep_image(image_id: str, owner: Owner, library: Lib):
+    """Keep it as long as if it had just been opened."""
+    return {"expires_at": library.image_info(owner, image_id, used=True)["expires_at"]}
 
 
 @router.get("/images")
-async def list_images(owner: Owner, library: Lib):
-    return {"images": [_entry(library, owner, image_id, name, used=False) for image_id, name in library.list_images(owner)]}
+async def list_images(owner: Owner, library: Lib, request: Request):
+    """Oldest first. With If-None-Match, an unchanged list is 304 Not Modified: cheap to check often."""
+    body = {"images": [_entry(library, owner, image_id, name, used=False)
+                       for image_id, name in library.list_images(owner)]}
+    text = json.dumps(body, separators=(",", ":"))
+    etag = f'"{hashlib.sha256(text.encode()).hexdigest()[:32]}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if etag in [tag.strip() for tag in (request.headers.get("if-none-match") or "").split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(text, media_type="application/json", headers=headers)

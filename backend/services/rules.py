@@ -73,8 +73,12 @@ def warnings(state: dict, marketplace: str, collage: bool = False) -> list[dict]
         for what in rule["applies_to"]:
             if what == "contact":
                 count += sum(found["contact:" + kind] for kind in rule.get("matches", []))
-            elif what != "main":
+            elif what not in ("main", "small", "listed"):  # "listed": nothing in a picture shows it
                 count += found[what]
+            elif what == "small":  # the saved size, when the picture has one (else the photo's own, unknown here)
+                output = state.get("output") or {}
+                longest = max(output.get("width") or 0, output.get("height") or 0)
+                count += bool(longest) and longest < rule["min_side"]
         if count:
             result.append({"rule": rule["id"], "count": count})
     return result

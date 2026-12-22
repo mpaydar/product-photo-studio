@@ -28,6 +28,7 @@ import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/ru
 import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 import { SwitchingStage, usePhotoSwitch, type PhotoSwitch } from "./PhotoSwitch";
+import { RuleWhy } from "../collage/RuleBox";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
 function startState(): EditState {
@@ -198,7 +199,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
   const notice = ruleNote && (
     <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
-      <p>{ruleLine(ruleNote)} {ruleNote.what}</p>
+      <p>{ruleLine(ruleNote)} {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
         <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
         <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
@@ -269,10 +270,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // Taps only where the server can tap; otherwise Fix is the brush, as before
   const tapping = wantsTaps && taps.canTap;
   const onFixMode = (mode: FixMode) => {
+    if (mode !== "tap") taps.dropQuestion();
     setFixMode(mode);
     if (mode !== "tap") setBrush((b) => ({ ...b, mode }));
   };
   const retake = useRef<HTMLInputElement>(null);
+  // The panel's height on a phone, so messages can sit just above it, over the photo
+  const panelRef = useRef<HTMLElement>(null);
+  const [panelHeight, setPanelHeight] = useState(0);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const measure = new ResizeObserver(() => setPanelHeight(panel.offsetHeight));
+    measure.observe(panel);
+    return () => measure.disconnect();
+  }, [tool, original]);
   // On a phone there's no room beside a gap without covering the item: the note goes under the photo
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
   useEffect(() => {
@@ -330,8 +342,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           {/* Questions still unanswered: the quiet way back after Not now */}
           {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
         </span>
-        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
-        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
+        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />
+        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
@@ -345,7 +357,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : tool === "touchup" ? "h-[min(21rem,46dvh)] lg:h-auto" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
@@ -364,7 +376,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <SwitchingStage switcher={switcher} active={tool === "looks" && !saving && !draftOpen && !askDelete && !comparing}>{(swipe) => pictures ? (
             <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
-              tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
+              tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
@@ -375,7 +387,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}</SwitchingStage>
         </main>
         {/* One message place, right above the panel */}
-        <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
+        <div className={tool === "touchup" && !wide
+          // Fixing on a phone: over the bottom of the photo, so the photo never moves under the next tap
+          ? "absolute inset-x-0 z-20 pointer-events-none"
+          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
+          style={tool === "touchup" && !wide ? { bottom: panelHeight } : undefined}>
           <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} />
           <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
           {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
