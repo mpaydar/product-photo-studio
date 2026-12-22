@@ -1,0 +1,328 @@
+"""Draws an edit state at full size. The browser's side is frontend/src/editor/geometry.ts and render.ts.
+
+Both are checked against the same cases (tests/render_cases.json).
+"""
+import io
+import math
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import NamedTuple, Optional
+
+import cv2
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+from backend.errors import ApiError
+from backend.limits import MAX_SIDE
+from backend.services.edit_state import Adjust, EditState, Gradient, Picture, PlainColour, Shadow, Stroke, Text
+from backend.services.image_io import flatten, load_image
+
+FONTS = Path(__file__).parents[1] / "assets" / "fonts"
+FONT_ASCENT, FONT_DESCENT = 1984 / 2048, 494 / 2048
+LINE_HEIGHT = 1.2
+VISIBLE_ALPHA = 20
+# The product's box is found on a small copy, as in the browser, so specks don't count in one and not the other
+BOX_SCAN_SIDE = 1024
+# Soft shadows are blurred at a size where the blur is this wide. More pixels would not be visible
+SHADOW_SIGMA = 8.0
+
+Size = tuple[int, int]
+
+
+class Rect(NamedTuple):
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass
+class Sources:
+    """Files an edit is drawn from."""
+    photo: Path  # the cutout, or the photo with its background
+    original: Optional[Path] = None  # for restore strokes
+    background: Optional[Path] = None
+
+
+def _round(value: float) -> int:
+    return math.floor(value + 0.5)  # as in JavaScript
+
+
+def _whole(width: float, height: float) -> Size:
+    return max(1, _round(width)), max(1, _round(height))
+
+
+def output_size(state: EditState, cropped: Size, longest_side: Optional[int] = None) -> Size:
+    width, height = (state.output.width, state.output.height) if state.output else cropped
+    if longest_side:
+        scale = longest_side / max(width, height)
+    else:
+        scale = min(1.0, MAX_SIDE / max(width, height))
+    return _whole(width * scale, height * scale)
+
+
+def render(state: EditState, sources: Sources, longest_side: Optional[int] = None) -> Image.Image:
+    """RGBA. longest_side draws the same picture at another size."""
+    check_texts(state.texts)
+    photo = load_image(sources.photo).convert("RGBA")
+    if state.strokes:
+        photo = _brush(photo, state.strokes, sources.original)
+    if state.orient.rotate:
+        turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+        photo = photo.transpose(turn[state.orient.rotate])  # Pillow turns counterclockwise
+    if state.orient.flip:
+        photo = photo.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+    width, height = photo.size
+    crop = Rect(state.crop.x * width, state.crop.y * height, state.crop.width * width, state.crop.height * height)
+    cropped = _whole(crop.width, crop.height)
+    out = output_size(state, cropped, longest_side)
+    place = _place(state, photo, crop, cropped, out)
+
+    canvas = _background(state, out, sources.background)
+    if state.shadow and state.source.removeBackground:
+        canvas.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out))
+    subject = _view(photo, crop, place, Rect(0, 0, *out), out)
+    canvas.alpha_composite(_adjusted(subject, state.adjust))
+    for text in state.texts:
+        _draw_text(canvas, text)
+    return canvas
+
+
+def encode(img: Image.Image, fmt: str, quality: int) -> tuple[bytes, str]:
+    """Returns the file and its media type. JPG has no transparency, so it gets a white background."""
+    buf = io.BytesIO()
+    if fmt == "jpg":
+        flatten(img).save(buf, format="JPEG", quality=quality)
+        return buf.getvalue(), "image/jpeg"
+    if img.getextrema()[3][0] == 255:
+        img = img.convert("RGB")
+    if fmt == "webp":
+        img.save(buf, format="WEBP", quality=quality)
+        return buf.getvalue(), "image/webp"
+    img.save(buf, format="PNG")
+    return buf.getvalue(), "image/png"
+
+
+# --- placing
+
+
+def _place(state: EditState, photo: Image.Image, crop: Rect, cropped: Size, out: Size) -> Rect:
+    """Where the cropped photo goes, in output pixels."""
+    subject = state.subject
+    if subject.mode == "manual":
+        scale = min(out[0] / cropped[0], out[1] / cropped[1]) * subject.scale
+        width, height = cropped[0] * scale, cropped[1] * scale
+        return Rect(out[0] * subject.x - width / 2, out[1] * subject.y - height / 2, width, height)
+    box = Rect(0, 0, 1, 1)
+    if state.source.removeBackground:
+        box = _visible_box(photo.getchannel("A"), crop, cropped) or box
+    padding = subject.padding * min(out)
+    scale = min((out[0] - 2 * padding) / (box.width * cropped[0]), (out[1] - 2 * padding) / (box.height * cropped[1]))
+    width, height = cropped[0] * scale, cropped[1] * scale
+    return Rect(out[0] / 2 - (box.x + box.width / 2) * width, out[1] / 2 - (box.y + box.height / 2) * height,
+                width, height)
+
+
+def _visible_box(alpha: Image.Image, crop: Rect, cropped: Size) -> Optional[Rect]:
+    scale = min(1.0, BOX_SCAN_SIDE / max(cropped))
+    size = _whole(cropped[0] * scale, cropped[1] * scale)
+    small = _view(alpha, crop, Rect(0, 0, *size), Rect(0, 0, *size), size)
+    box = small.point(lambda a: 255 if a > VISIBLE_ALPHA else 0).getbbox()
+    if box is None:
+        return None
+    left, top, right, bottom = box
+    return Rect(left / size[0], top / size[1], (right - left) / size[0], (bottom - top) / size[1])
+
+
+def _view(img: Image.Image, crop: Rect, place: Rect, view: Rect, size: Size) -> Image.Image:
+    """What is seen through `view` when the crop is drawn at `place`, as an image of `size` pixels.
+
+    Only the visible part is scaled, so a product placed far larger than the output needs no more memory.
+    """
+    result = Image.new(img.mode, size)
+    spans, box = [], []
+    for start, length, origin, extent, pixels, view_start, view_length in (
+        (place.x, place.width, crop.x, crop.width, size[0], view.x, view.width),
+        (place.y, place.height, crop.y, crop.height, size[1], view.y, view.height),
+    ):
+        ratio = pixels / view_length
+        start, length = (start - view_start) * ratio, length * ratio
+        first, last = max(0, _round(start)), min(pixels, max(_round(start + length), _round(start) + 1))
+        if first >= last:
+            return result  # out of sight
+        spans.append((first, last))
+        box.append([min(max(origin + (edge - start) / length * extent, origin), origin + extent) for edge in (first, last)])
+    (left, right), (top, bottom) = spans
+    (x0, x1), (y0, y1) = box
+    target = (right - left, bottom - top)
+    # Rounding errors must not push the box outside the image, nor blur an unscaled photo
+    source = (max(0, round(x0, 6)), max(0, round(y0, 6)), min(img.width, round(x1, 6)), min(img.height, round(y1, 6)))
+    if source[2] <= source[0] or source[3] <= source[1]:
+        return result
+    shrinking = target[0] < source[2] - source[0]
+    method = Image.Resampling.LANCZOS if shrinking else Image.Resampling.BICUBIC
+    result.paste(img.resize(target, method, box=source), (left, top))
+    return result
+
+
+# --- layers
+
+
+def _rgb(colour: str) -> tuple[int, int, int]:
+    return int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
+
+
+def _background(state: EditState, out: Size, picture: Optional[Path]) -> Image.Image:
+    background = state.background
+    if isinstance(background, PlainColour):
+        return Image.new("RGBA", out, (*_rgb(background.color), 255))
+    if isinstance(background, Gradient):
+        return _gradient(background, out)
+    if isinstance(background, Picture):
+        if picture is None:
+            raise FileNotFoundError("background")
+        img = load_image(picture).convert("RGBA")
+        scale = max(out[0] / img.width, out[1] / img.height)
+        width, height = img.width * scale, img.height * scale
+        place = Rect((out[0] - width) / 2, (out[1] - height) / 2, width, height)
+        return _view(img, Rect(0, 0, *img.size), place, Rect(0, 0, *out), out)
+    return Image.new("RGBA", out)
+
+
+def _gradient(gradient: Gradient, out: Size) -> Image.Image:
+    width, height = out
+    angle = math.radians(gradient.angle)
+    dx, dy = math.sin(angle), -math.cos(angle)
+    length = abs(width * dx) + abs(height * dy)
+    start, end = np.array(_rgb(gradient.start), np.float32), np.array(_rgb(gradient.end), np.float32)
+    across = (np.arange(width, dtype=np.float32) + 0.5 - width / 2) * dx
+    pixels = np.full((height, width, 4), 255, np.uint8)
+    for y in range(height):
+        t = np.clip((across + (y + 0.5 - height / 2) * dy) / length + 0.5, 0, 1)
+        pixels[y, :, :3] = start + (end - start) * t[:, None] + 0.5
+    return Image.fromarray(pixels)
+
+
+def _shadow(shadow: Shadow, alpha: Image.Image, crop: Rect, place: Rect, out: Size) -> Image.Image:
+    side = min(out)
+    sigma = shadow.blur * side
+    shrink = max(1.0, sigma / SHADOW_SIGMA)
+    margin = math.ceil(3 * sigma / shrink) * shrink
+    # The shadow can come from a part of the product that is outside the picture
+    view = Rect(-shadow.offsetX * side - margin, -shadow.offsetY * side - margin,
+                out[0] + 2 * margin, out[1] + 2 * margin)
+    size = _whole(view.width / shrink, view.height / shrink)
+    soft = _view(alpha, crop, place, view, size)
+    if sigma > 0:
+        soft = soft.filter(ImageFilter.GaussianBlur(sigma / shrink))
+    if margin:
+        sx, sy = size[0] / view.width, size[1] / view.height
+        box = (margin * sx, margin * sy, (margin + out[0]) * sx, (margin + out[1]) * sy)
+        soft = soft.resize(out, Image.Resampling.BICUBIC, box=box)
+    layer = Image.new("RGBA", out)
+    layer.putalpha(soft.point([_round(a * shadow.opacity) for a in range(256)]))
+    return layer
+
+
+def _adjusted(img: Image.Image, adjust: Adjust) -> Image.Image:
+    if adjust.brightness == 0 and adjust.contrast == 0:
+        return img
+    gamma, slope = 2**-adjust.brightness, 2**adjust.contrast
+    table = [_round(min(max(((v / 255) ** gamma - 0.5) * slope + 0.5, 0), 1) * 255) for v in range(256)]
+    return img.point(table * 3 + list(range(256)))
+
+
+# --- brush
+
+
+def _brush(photo: Image.Image, strokes: list[Stroke], original_path: Optional[Path]) -> Image.Image:
+    original = None
+    if any(stroke.mode == "restore" for stroke in strokes):
+        if original_path is None:
+            raise FileNotFoundError("original")
+        original = load_image(original_path).convert("RGBA")
+        if original.size != photo.size:
+            original = original.resize(photo.size, Image.Resampling.LANCZOS)
+    for stroke in strokes:
+        mask, corner = _stroke_mask(stroke, photo.size)
+        if mask is None:
+            continue
+        area = (*corner, corner[0] + mask.width, corner[1] + mask.height)
+        part = photo.crop(area)
+        if stroke.mode == "erase":
+            part.putalpha(ImageChops.multiply(part.getchannel("A"), ImageChops.invert(mask)))
+        else:
+            assert original is not None
+            patch = original.crop(area)
+            patch.putalpha(ImageChops.multiply(patch.getchannel("A"), mask))
+            part.alpha_composite(patch)
+        photo.paste(part, corner)
+    return photo
+
+
+def _stroke_mask(stroke: Stroke, size: Size) -> tuple[Optional[Image.Image], Size]:
+    """The painted area inside the photo and its top left corner."""
+    points = np.array(stroke.points, np.float64).reshape(-1, 2) * size
+    line = max(1.0, stroke.size * min(size))
+    reach = line / 2 + 2
+    left, top = (max(0, math.floor(v - reach)) for v in points.min(axis=0))
+    right, bottom = (min(limit, math.ceil(v + reach)) for limit, v in zip(size, points.max(axis=0)))
+    if left >= right or top >= bottom:
+        return None, (0, 0)
+    width, height = right - left, bottom - top
+    # Draw larger and scale down for smooth edges. OpenCV's own smoothing makes lines a pixel too wide
+    factor = 4 if width * height < 2_000_000 else 2
+    mask = np.zeros((height * factor, width * factor), np.uint8)
+    # OpenCV counts from the middle of a pixel and takes positions in 1/16 pixel
+    fixed = np.round(((points - (left, top)) * factor - 0.5) * 16).astype(np.int32)
+    if len(fixed) > 1:
+        cv2.polylines(mask, [fixed.reshape(-1, 1, 2)], False, 255, _round(line * factor), cv2.LINE_8, 4)
+    for end in (fixed[0], fixed[-1]):
+        cv2.circle(mask, (int(end[0]), int(end[1])), round(line * factor / 2 * 16), 255, -1, cv2.LINE_8, 4)
+    return Image.fromarray(mask).reduce(factor), (left, top)
+
+
+# --- text
+
+
+@lru_cache(maxsize=8)
+def _font(bold: bool, size: float) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(FONTS / ("Inter-Bold.ttf" if bold else "Inter-Regular.ttf"), size)
+
+
+@lru_cache(maxsize=4096)
+def _has_letter(letter: str, bold: bool) -> bool:
+    font = _font(bold, 32)
+    drawn, missing = font.getmask(letter), font.getmask("\uffff")
+    return (drawn.size, bytes(drawn)) != (missing.size, bytes(missing))
+
+
+def check_texts(texts: list[Text]) -> None:
+    """The browser borrows letters from other fonts, which the server does not have."""
+    for text in texts:
+        for letter in "".join(text.lines):
+            if not _has_letter(letter, text.bold):
+                raise ApiError(422, "unsupported_text", f"The server can't draw the character “{letter}”.")
+
+
+def _draw_text(canvas: Image.Image, text: Text) -> None:
+    width, height = canvas.size
+    size = text.size * height
+    line_height = size * LINE_HEIGHT
+    top = text.y * height - line_height * len(text.lines) / 2
+    x = text.x * width + {"left": -0.5, "center": 0, "right": 0.5}[text.align] * text.maxWidth * width
+    baseline = (line_height - size * (FONT_ASCENT + FONT_DESCENT)) / 2 + size * FONT_ASCENT
+    font = _font(text.bold, size)
+    anchor = {"left": "ls", "center": "ms", "right": "rs"}[text.align]
+    for i, line in enumerate(text.lines):
+        y = top + i * line_height + baseline
+        first, last = max(0, math.floor(y - size * 1.5)), min(height, math.ceil(y + size))
+        if first >= last or not line.strip():
+            continue
+        mask = Image.new("L", (width, last - first))
+        ImageDraw.Draw(mask).text((x, y - first), line, fill=255, font=font, anchor=anchor)
+        layer = Image.new("RGBA", mask.size, (*_rgb(text.color), 0))
+        layer.putalpha(mask)
+        canvas.alpha_composite(layer, (0, first))

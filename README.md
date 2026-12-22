@@ -50,3 +50,31 @@ cd frontend && npm run dev
 ```
 
 Then open http://localhost:5173.
+
+### Backend development
+
+Run the backend without any AI libraries, using crude instant stand-ins for the models:
+
+```bash
+STUDIO_FAKE_MODELS=1 uvicorn backend.app:app --port 8000 --reload
+```
+
+| Variable | Purpose |
+|---|---|
+| `STUDIO_FAKE_MODELS` | Set to `1` to replace the AI models with fakes |
+| `STUDIO_UPLOAD_DIR` | Where images are stored (default `backend/uploads`) |
+| `STUDIO_MODEL_MEMORY_MB` | Free memory needed before an AI model runs (default 7500, measured for the default model) |
+| `STUDIO_MODEL_TIMEOUT` | Seconds before a model run is stopped (default 600) |
+| `STUDIO_LIST_BATCHES` | Set to `0` to turn off the list of batches |
+| `STUDIO_RETENTION_HOURS` | Single images are deleted this long after they were last used (default 24) |
+
+Install the locked development dependencies and run the checks with Python 3.12:
+
+```bash
+cd backend
+pip install --require-hashes -r requirements-dev.txt
+ruff check .
+pytest
+```
+
+The tests need no AI libraries or downloads. `pytest -m model` runs the real default model, which downloads about 220 MB and needs about 8 GB of free memory.

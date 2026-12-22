@@ -1,0 +1,6 @@
+# Backend without the AI libraries, plus test tools. Compile to requirements-dev.txt with:
+#   uv pip compile requirements-dev.in -o requirements-dev.txt --python-version 3.12 --universal --generate-hashes
+-r requirements.txt
+pytest
+httpx
+ruff
