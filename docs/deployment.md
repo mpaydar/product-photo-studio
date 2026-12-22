@@ -45,4 +45,6 @@ the disk is nearly full rather than failing midway.
 
 `library.db` is upgraded on the first start of a newer version (`PRAGMA user_version`). An older version
 refuses a newer database, so copy the library folder before upgrading. Schema 5 (collages) only adds tables:
-after a rollback to schema 4 code, `PRAGMA user_version = 4` with the server stopped is enough.
+after a rollback to schema 4 code, `PRAGMA user_version = 4` with the server stopped is enough. Schema 6 (waiting
+time: progress steps, the first guess, listing drafts) only adds columns and a table: `PRAGMA user_version = 5`
+for schema 5 code.
