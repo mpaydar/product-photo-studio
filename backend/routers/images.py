@@ -11,6 +11,7 @@ from backend.services import worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import Library
+from backend.services.taps import get_taps
 
 router = APIRouter(prefix="/api", tags=["images"])
 
@@ -94,6 +95,9 @@ async def get_status(image_id: str, owner: Owner, library: Lib):
 async def queue_cutout(image_id: str, owner: Owner, library: Lib, response: Response, req: Optional[Cutout] = None):
     """Remove the background without waiting for it: 202 while queued or running, 200 if it was done before."""
     queued = library.queue_cutout(owner, image_id, (req or Cutout()).model)
+    # The editor asks for the cutout of the photo it shows: tap preparation follows the cutout at once, so
+    # "Is this your item?" doesn't wait for the app's own prepare call
+    get_taps().prepare(owner, image_id, ahead=True)
     response.status_code = 202 if queued else 200
     return await get_status(image_id, owner, library)
 

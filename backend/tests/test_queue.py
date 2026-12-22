@@ -83,7 +83,7 @@ def test_photo_stays_queued_while_memory_is_short(client, library, photo, monkey
     caplog.set_level("INFO")
     memory = [False]
     monkeypatch.setattr(batch_work.fake_models, "enabled", lambda: False)
-    monkeypatch.setattr(model_process.models, "has_memory", lambda: memory[0])
+    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout": memory[0])
     assert run(library) is False and "wait for memory" not in caplog.text, "nothing is waiting"
     client.post(f"{photo}/cutout")
     for _ in range(3):

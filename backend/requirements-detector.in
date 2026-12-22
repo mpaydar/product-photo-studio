@@ -1,0 +1,8 @@
+# The dev set plus the optional clutter detector (smart camera names). Compile to requirements-detector.txt with:
+#   uv pip compile requirements-detector.in -o requirements-detector.txt --python-version 3.12 --universal --generate-hashes \
+#     --override requirements-detector-overrides.txt
+# Install it with pip's --no-deps (the lock is complete): ai-edge-litert asks for backports.strenum even on 3.12.
+# Licences: ai-edge-litert, flatbuffers and ml-dtypes Apache-2.0; protobuf BSD-3-Clause; backports-strenum MIT;
+# tqdm MPL-2.0 AND MIT. The model file is not a package: STUDIO_DETECTOR_FILE, see README.
+-r requirements-dev.in
+ai-edge-litert

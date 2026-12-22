@@ -102,10 +102,52 @@ jobs:
       - if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
         run: pytest
 
+  # Tests that need the real object detector: ai-edge-litert and Google's
+  # MediaPipe EfficientDet-Lite2 model (Apache-2.0), downloaded and checked
+  # by sha256, never stored in git.
+  backend-detector:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DETECTOR_URL: https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/latest/efficientdet_lite2.tflite
+      DETECTOR_SHA256: b3f50554cb0ea559e90328845f7d9ba4d13c8bff372914d24e06bc8bb72fa896
+      STUDIO_DETECTOR_FILE: ${{ github.workspace }}/.detector/efficientdet_lite2.tflite
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-detector.txt
+      # --no-deps: ai-edge-litert declares backports.strenum on every Python, but no
+      # release of it installs on 3.11+, and it is only imported below 3.11. The lock
+      # pins every package it needs, with hashes.
+      - run: python -m pip install --require-hashes --no-deps -r requirements-detector.txt
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .detector
+          key: detector-model-b3f50554cb0ea559e90328845f7d9ba4d13c8bff372914d24e06bc8bb72fa896
+      - name: Get and verify the detector model
+        run: |
+          mkdir -p "$(dirname "$STUDIO_DETECTOR_FILE")"
+          if [ ! -f "$STUDIO_DETECTOR_FILE" ]; then
+            curl -fsSL --retry 3 -o "$STUDIO_DETECTOR_FILE" "$DETECTOR_URL"
+          fi
+          # The URL says "latest": if Google replaces the file, this fails loudly.
+          echo "${DETECTOR_SHA256}  ${STUDIO_DETECTOR_FILE}" | sha256sum -c -
+      - run: pytest -m detector
+
   # The only check to mark as required. Add every new job to `needs` and below.
   ci-ok:
     if: always()
-    needs: [changes, frontend, backend]
+    needs: [changes, frontend, backend, backend-detector]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -114,6 +156,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           FRONTEND: ${{ needs.frontend.result }}
           BACKEND: ${{ needs.backend.result }}
+          BACKEND_DETECTOR: ${{ needs.backend-detector.result }}
         run: |
           failed=0
           check() {
@@ -127,4 +170,5 @@ jobs:
           check changes "$CHANGES" required
           check frontend "$FRONTEND" optional
           check backend "$BACKEND" optional
+          check backend-detector "$BACKEND_DETECTOR" optional
           exit "$failed"

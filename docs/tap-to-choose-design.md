@@ -1,7 +1,11 @@
-# Tap to choose (design, not built)
+# Tap to choose (being built)
 
 The user taps a part the cutout lost, to bring it back, or a part it wrongly kept, to remove it.
-Waiting for proof that a small point-based model works on our hardware, and for its licence.
+
+**Model (decided):** SAM 2.1 hiera tiny, Apache-2.0 weights, exported to ONNX by the accuracy work:
+the folder named by `STUDIO_TAP_MODEL_DIR` (`encoder.onnx`, `decoder.onnx`, checked by sha256; never in
+git). Unset, taps answer 503 model_unavailable. Preparing a photo takes 10-16 s here, each tap 0.2-0.3 s,
+1.2 GB at most. It runs in the same model process as background removal, so the two take turns by themselves.
 
 Follows the UX design "Fix cutout: tap to choose" of 21 December 2026.
 
@@ -11,21 +15,25 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
 
 | Request | Response |
 |---|---|
-| `POST /api/images/{id}/select/prepare` | 202. Starts the slow work once per photo, when the tool opens |
+| `POST /api/images/{id}/select/prepare` | 202 with the preparation's state. Starts the slow work once per photo, when the tool opens. Sending it again is harmless |
+| `GET /api/images/{id}/select` | The preparation's state: `{"status": "waiting" \| "working" \| "ready" \| "failed", "checks": null}` |
 | `POST /api/images/{id}/select` | The areas at the given points. Changes nothing |
 | `POST /api/images/{id}/select/apply` | A new cutout revision |
 
 ```jsonc
 // select. Points are fractions of the photo before turning, as for brush strokes
-{"revision": 3, "points": [[0.41, 0.72]], "action": "remove"}   // or "keep", or "only" for Start over
+{"revision": 3, "points": [[0.41, 0.72]], "action": "remove",  // or "keep", or "only" for Start over
+ "keep_points": [[0.5, 0.4]]}                                  // optional: places tapped earlier to keep
 // response
 {
   "selection_id": "...",
   "areas": [{                      // one to three, small to large, without near duplicates
     "mask": "data:image/png;base64,...",  // whole photo, at most 1024 px a side, for the highlight
-    "share": 0.12                  // of the item now visible; the app asks before removing over 0.5
-  }],
-  "suggested": 1                   // index of the area to show first
+    "share": 0.12,                 // of the item now visible; the app asks before removing over 0.5
+    "box": {"x": 0.3, "y": 0.6, "width": 0.2, "height": 0.25}  // fractions of the unturned photo
+  }],                              // always small to large, so the same points give the same order
+  "suggested": 1,                  // index of the area to show first, or null
+  "note": null                     // "tap_closer": nothing safe to remove; "covered": see below
 }
 
 // apply
@@ -37,8 +45,19 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
   the start of that time. Bringing back always asks first ("Add 2 parts?").
 - **`points` is a list for every action.** The areas cover all points together, also when they are
   on separate parts, as with several parts to bring back.
-- **`suggested` never comes from the model's own score**, which proved unreliable. The accuracy work
-  will supply the rule. Until then it is the middle area by size.
+- **`suggested`, the accuracy work's rule.** First drop areas covering 15% or more of the photo's border
+  pixels (unless all three would go). `keep` and `only`: the largest remaining. `remove`: the largest
+  among areas scoring at least half the best score; then, if it holds a place tapped to keep (`keep_points`)
+  or would take more than 40% of the item now kept, the next smaller one; if none is left, no area is
+  suggested and `note` is `tap_closer` ("Tap closer to the thing to remove"). Areas stay listed, so the
+  person can still choose one. (Decided 21 December from the accuracy work's 18 remove cases: 25% and 50%
+  both allowed all 18; the 10% guard wrongly blocked an earbud.)
+- **Only tapped pieces stay:** a piece of an area is dropped unless it holds a tap or lies within 1% of the
+  photo's diagonal of one. Holes under 0.1% of the photo are closed.
+- **`note: "covered"`** after a `remove` whose area touches at least 1% of the item's outline (within
+  3 px at 1024 px) and lies at least 5% inside the item's convex hull. The app says "Something was in front
+  of or attached to the item here." (it can't tell a cable that only touches from a spoon in front).
+- **Cables and thin things:** taps find only parts of them. The app offers the brush or the loop.
 - **Less and More** apply another area of the same selection, so they start from the cutout before
   the tap. `instead_of` names the revision this replaces, which is then dropped, so that stepping
   through sizes doesn't use up the 20 kept revisions.
@@ -68,6 +87,58 @@ stepping to Less would lose them. The app keeps them with the undo step.
 This needs tests that undo brings back the old cutout together with its strokes, and that Less and More
 keep them.
 
+## Checks around the item (smart camera, stage 1)
+
+**On by default (`STUDIO_CHECKS=0` turns it off).** The check runs on the item the seller chose, after their
+first keep or start-over tap, or when they confirm the cutout ("Yes, that's my item"); it matches the live
+camera, which also starts with "Tap your item". Guessing the item without a tap found only part of items
+made of parts (an iMac's screen without its stand) and was dropped.
+
+`POST .../select/check` with `{"revision": n, "points": [[x, y], ...]}` (the keep taps, fractions of the
+unturned photo) or `{"revision": n}` (the cutout is the item) answers `{"checks": [...]}` in 1-3 s; `GET
+.../select` then returns the same `checks`. It is `null` before any check and `[]` when there is nothing to
+say (the app then says nothing). An unprepared photo is prepared first, as for taps (503 `still_preparing`
+after 40 s). UX's smart camera spec, stage 1.
+
+```jsonc
+"checks": [{                       // at most two, most important first
+  "kind": "in_front",              // in_front, touching, near (within 5% of the photo's width) or also
+  "name": "spoon",                 // or null: the app says "Something here". "hand" means "Your hand"
+  "box":  {"x": 0.4, "y": 0.6, "width": 0.1, "height": 0.2},   // fractions of the unturned photo
+  "point": [0.45, 0.7],            // a tap there selects it: Tap to erase sends it as a remove point
+  "mask": "data:image/png;base64,..."  // at the prepared size, for the ring
+}]
+```
+
+- **Also in the photo:** a sure (0.4), allow-listed thing anywhere else is `also`, always named (never a
+  person, a surface or an unnamed piece). eBay buyers read anything shown as included; the app says "There's
+  also a phone in the photo. Buyers may think it's included."
+- **Order:** in front, then touching, then near, then also; named before unnamed, then larger first.
+- **Names** come from EfficientDet-Lite2 (int8) at a score of 0.4 or more, from an allow-list of 23 COCO
+  classes, each with the word shown (cup, bowl, spoon, phone, papers, ...). What things stand on (table,
+  bed, couch, chair, bench, toilet; `backend/rules/surfaces.json`, served as `surfaces` in `GET /api/rules` so the
+  live camera uses the same list) is never mentioned: at a score of 0.3 or more, a piece shaped like
+  its box (IoU 0.5) is left out, as the tap model finds only bits of wicker or legs.
+- **The item is never named:** a detection lying mostly on the item is the item misnamed ("tv" for an
+  iMac, "mouse" for an earbud case) and is dropped. No person is ever named: a person's box at the item
+  is "hand"; elsewhere it isn't mentioned.
+- **The item's own parts:** a piece lying mostly (70%) inside the detector's box around the item, widened
+  by 10%, is an edge the item's area missed, not clutter.
+- **Unnamed things** are pieces the background removal kept that aren't the item: cables, tissues and
+  whatever the detector has no class for.
+- **A named thing's area** is the tap model's area at its box centre; where that is only a patch of the
+  box (under 25%, as inside a bowl), what the cutout kept in the box.
+- **Measured** (real cutouts, the tap model and the detector on this computer, Accuracy's item taps):
+  on 8 public photos, 1 right name ("hand"), 0 wrong names, 0 false alarms; found the console's cable, a
+  loose earbud, a plugged cable and the hand. On two private iMac photos, bowl and spoon named on both.
+  Missed: an earbud the tap's area took into the item, a loose USB plug, and things farther away than
+  "near" (a phone behind, a second handheld 6% of the width away). Only two are ever shown, so the iMac
+  photos' tissue, bag and keyboard wait for the next check.
+- **Cost:** one detector run (0.2-0.3 s) and one tap-model call per thing, after the preparation.
+- **The detector** needs Google's `ai-edge-litert` (Apache-2.0), STUDIO_DETECTOR_FILE pointing to
+  `efficientdet_lite2_int8.tflite` (checked by sha256). Without them nothing is named, and unnamed
+  things are still found.
+
 ## How it works
 
 1. The model gives up to three masks for the points; they are sorted by size and near duplicates
@@ -81,17 +152,23 @@ keep them.
 
 ## Decisions needed
 
-- **Decided: a process of its own, taking turns.** The background model needs about 78 s for a 20 MP
-  photo, so taps get a second `ModelProcess` with its own queue. On this computer both must never
-  run at once: their peaks add up to about 8 GB. One shared gate makes them take turns. During a
-  cutout, `prepare` and `select` answer 503 `busy_with_photo` at once, and the app says "Available
-  when the current photo is done". A cutout waits for a running tap. A setting allows both at once
-  on a larger server.
+- **Changed: the same model process, taking turns.** Earlier this said a process of its own. With the smaller
+  background model (2.2 GB) both models fit in one process, about 3.4 GB at most, and its lock makes them take
+  turns by themselves. During a cutout, `prepare` waits in line, and `select` answers 503 `busy_with_photo`
+  at once; the app says "Available when the current photo is done". A cutout waits for a running tap, at
+  most a few tenths of a second, or 16 s for preparing.
 - **During a batch the gate is almost always taken.** The batch worker should let a waiting tap go
   first between two photos, or taps would never get a turn until the batch ends.
-- **Decided: prepare single photos ahead.** Right after its cutout, a single photo is prepared for
-  taps if nothing is waiting and memory allows. It stops as soon as a new photo arrives, by ending
-  the small process. Never for batches. A setting, because it costs about 12 s per photo.
+- **Prepare ahead (built):** `POST .../select/prepare?ahead=true` when the editor opens. Only that photo,
+  and only one at a time: a newer one replaces it. It starts once the photo's cutout is done, no other
+  photo waits for a cutout, and memory allows. Never for every photo in a library or batch, as each costs
+  about 1.5 GB and 15 s. Until then its status is `waiting`. A cutout arriving meanwhile waits for it, up to
+  about 17 s.
+- **Edges (built, from the accuracy work's combine step):** near the tapped area's outline, the cutout's
+  own edge is used where it has one; elsewhere the coarse outline is snapped to the photo's edges with a
+  guided filter. Only in a box around the area. Where a tap changed a soft edge, alpha 64..191 is stretched
+  to 0..255, which removes a faint halo. `STUDIO_TAP_EDGES=0` turns it off. The second, finer pass
+  on a crop (about 13 s more per selection) is not built.
 - **Speed.** `select` returns only small masks, so it should fit the 1 to 2 s the design needs if the
   model does. `apply` reads and writes the full cutout, about 2 to 3 s at 20 MP here. The app can
   show the change from the mask meanwhile. Over 4 s per tap, the UX design prefers drawing a loop.
@@ -100,10 +177,16 @@ keep them.
 
 ## Measured so far
 
-By the accuracy session, one photo, EfficientSAM ViT-T on this computer: 11.9 s to prepare, 0.21 to
-0.46 s per tap, 726 MB peak for the whole test process. About 4 MB to keep per photo (calculated).
-So the first tap can take 12 s unless the photo is prepared when the tool opens, and the 1 to 2 s of
-the UX design only holds after that.
+SAM 2.1 tiny through the server, on a public 1280x853 photo (headphones on a table), this computer:
+- Preparing: 14-17 s. A tap: 0.3-0.6 s. Applying a full-size cutout, edge colours included: 1.6-2.4 s.
+- The model process held 626 MB with the tap model; unloading it gave back about 520 MB.
+- "Start over" with three taps (headband, both ear cups) turned a poor oval cutout into the whole headphones.
+  A tap on the table in a corner chose that patch of table; a tap inside the old oval said "Tap closer".
+- Found and fixed on the way: a tap to remove must still be a positive point (a negative point alone chose
+  an ear cup), and the model leaves specks on textured surfaces, so islands and holes under 0.1% of the
+  photo are dropped, unless tapped.
+- What remains: a thin rim of background along edges the first cutout didn't have, as the tap model works
+  at 256 px. See Open.
 
 ## Open
 

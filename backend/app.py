@@ -9,7 +9,7 @@ from pathlib import Path
 
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
-from backend.routers import images, background, batches, inpaint, export, compose, rules, collages
+from backend.routers import images, background, batches, inpaint, export, compose, rules, collages, replace, taps
 from backend.services import batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
 from backend.services.collages import get_collages
@@ -63,6 +63,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(replace.router)
+app.include_router(taps.router)  # before batches, whose /photos/{photo_id}/{kind} would catch /select
 app.include_router(images.router)
 app.include_router(background.router)
 app.include_router(batches.router)

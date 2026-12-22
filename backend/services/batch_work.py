@@ -99,8 +99,13 @@ def process_next_photo(library: Library) -> bool:
         library.waiting_reason = "low_memory" if waiting else None
         return False
     library.waiting_reason = None
+    if model_process.models.taps_waiting:  # someone is tapping: a second's wait for them, not 35 s
+        return False
     job = library.claim()
     if job is None:
+        from backend.services.taps import get_taps
+
+        get_taps().prepare_ahead()  # the photo open in the editor, now that nothing waits
         return False
     started = time.monotonic()
     try:
