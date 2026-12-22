@@ -25,10 +25,14 @@ describe("swipe", () => {
     expect(swipeStep({ dx: -120, dy: 10, time: 200 })).toBe(1);
     expect(swipeStep({ dx: 120, dy: -10, time: 200 })).toBe(-1);
   });
-  it("ignores short, slow and mostly-vertical moves", () => {
-    expect(swipeStep({ dx: -30, dy: 0, time: 100 })).toBeUndefined();
-    expect(swipeStep({ dx: -200, dy: 0, time: 900 })).toBeUndefined();
-    expect(swipeStep({ dx: -100, dy: 80, time: 200 })).toBeUndefined();
+  it("counts 60 px at any speed, or a fast flick", () => {
+    expect(swipeStep({ dx: -200, dy: 0, time: 900 })).toBe(1);
+    expect(swipeStep({ dx: 30, dy: 0, time: 40 })).toBe(-1);
+  });
+  it("ignores short slow moves and mostly-vertical ones", () => {
+    expect(swipeStep({ dx: -30, dy: 0, time: 300 })).toBeUndefined();
+    expect(swipeStep({ dx: -10, dy: 0, time: 5 })).toBeUndefined();
+    expect(swipeStep({ dx: -100, dy: 120, time: 200 })).toBeUndefined();
   });
 });
 
@@ -95,5 +99,15 @@ describe("Save all names", () => {
   it("keeps names safe", () => {
     expect(slug("Café / Ünïcode: 12\"")).toBe("cafe-unicode-12");
     expect(itemStem(undefined, "....")).toBe("photo");
+  });
+});
+
+describe("item names", () => {
+  const name = (c: string) => ({ laptop: "Laptop" })[c] ?? c;
+  it("brand and model, else brand and item, else the photo's name", async () => {
+    const { itemName } = await import("./photoOrder");
+    expect(itemName({ brand: "Dell", model: "Latitude 7490", category: "laptop", category_other: null }, "x.jpg", name)).toBe("Dell Latitude 7490");
+    expect(itemName({ brand: null, model: null, category: "laptop", category_other: null }, "x.jpg", name)).toBe("Laptop");
+    expect(itemName(undefined, "headphones.jpg", name)).toBe("headphones");
   });
 });

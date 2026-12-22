@@ -1,0 +1,132 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { categoryName, type Category } from "../listing/listing";
+import { useListings } from "../listing/listings";
+import { itemName, neighbour, placeLine } from "./photoOrder";
+import { usePhotos, type StudioPhoto } from "./photos";
+import type { StageSwipe } from "./Stage";
+import { busyTarget } from "./shortcuts";
+import { swipeStep } from "./swipe";
+import { photoUrl } from "./server";
+import { Icon } from "./ui";
+
+const SETTLE_MS = 200;
+const BOUNCE_PX = 24;
+const BOUNCE_MS = 160;
+
+/** Its saved look; before it was ever opened, the server's small cutout (or photo). */
+const peekUrl = (p: StudioPhoto) => p.thumb ?? (p.imageId ? photoUrl(p.imageId, { revision: p.cutoutRevision, preview: true }) : undefined);
+
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** The photo before and after this one, in home's order, and a way to open them. Edits are saved first. */
+export function usePhotoSwitch(photo: StudioPhoto, from: string | undefined, saveNow: () => void) {
+  const photos = usePhotos((s) => s.photos);
+  const entries = useListings((s) => s.entries);
+  const nameOf = (p: StudioPhoto | undefined) => p && itemName(entries[p.key]?.listing, p.name, (c) => categoryName(c as Category));
+  const prev = neighbour(photos, photo.key, -1);
+  const next = neighbour(photos, photo.key, 1);
+  const go = (step: -1 | 1) => {
+    const to = step === 1 ? next : prev;
+    if (!to) return false;
+    // Written on this device at once, and sent from there, so switching never drops an edit
+    saveNow();
+    window.location.replace(`#/photo/${to.key}${from ? `?from=${encodeURIComponent(from)}` : ""}`);
+    return true;
+  };
+  return { prev, next, prevName: nameOf(prev), nextName: nameOf(next), place: placeLine(photos, photo.key), go };
+}
+
+export type PhotoSwitch = ReturnType<typeof usePhotoSwitch>;
+
+/**
+ * The stage, which follows a sideways swipe with the neighbour's saved look beside it, and the chevrons at its
+ * edges. `active`: no tool but Looks is open and nothing covers the stage. Logic and layout only.
+ */
+export function SwitchingStage({ switcher, active, children }: {
+  switcher: PhotoSwitch;
+  active: boolean;
+  children: (swipe: StageSwipe | undefined) => ReactNode;
+}) {
+  const { prev, next, prevName, nextName, go } = switcher;
+  const [offset, setOffset] = useState(0);
+  const [moving, setMoving] = useState<number>();
+  const box = useRef<HTMLDivElement>(null);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const settle = (to: number, ms: number, then?: () => void) => {
+    if (reducedMotion()) {
+      setMoving(undefined);
+      setOffset(0);
+      then?.();
+      return;
+    }
+    setMoving(ms);
+    setOffset(to);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      if (then) then();
+      else setMoving(undefined);
+    }, ms);
+  };
+  const bounce = (step: -1 | 1) => settle(-step * BOUNCE_PX, BOUNCE_MS / 2, () => settle(0, BOUNCE_MS / 2));
+
+  const swipe: StageSwipe | undefined = active
+    ? {
+        onMove: (dx) => {
+          setMoving(undefined);
+          // At an end the photo only gives a little
+          setOffset((dx > 0 && !prev) || (dx < 0 && !next) ? Math.sign(dx) * Math.min(Math.abs(dx) / 3, BOUNCE_PX) : dx);
+        },
+        onEnd: (track) => {
+          const step = track && swipeStep(track);
+          const width = box.current?.clientWidth ?? 0;
+          if (!step) return settle(0, SETTLE_MS);
+          if (!(step === 1 ? next : prev)) return bounce(step);
+          settle(-step * width, SETTLE_MS, () => go(step));
+        },
+      }
+    : undefined;
+
+  // ← → with no tool open; PageUp and PageDown always. Never in a text field.
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || busyTarget(e.target)) return;
+      const step = e.key === "PageDown" || (active && e.key === "ArrowRight") ? 1 : e.key === "PageUp" || (active && e.key === "ArrowLeft") ? -1 : undefined;
+      if (!step) return;
+      e.preventDefault();
+      if (!go(step)) bounce(step);
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  });
+
+  const peek = (p: StudioPhoto | undefined, side: -1 | 1) =>
+    p && offset * side < 0 && (
+      <div aria-hidden className="absolute inset-y-0 w-full grid place-items-center bg-paper" style={{ left: `${side * 100}%` }}>
+        {peekUrl(p) && <img src={peekUrl(p)} alt="" className="max-w-[90%] max-h-[90%] object-contain" />}
+      </div>
+    );
+  const chevron = (side: -1 | 1) => {
+    const to = side === 1 ? next : prev;
+    const name = side === 1 ? nextName : prevName;
+    const label = to ? `${side === 1 ? "Next" : "Previous"} photo: ${name}` : side === 1 ? "Last photo" : "First photo";
+    return (
+      <button type="button" aria-label={label} title={label} disabled={!to} onClick={() => go(side)}
+        className={`absolute top-1/2 -translate-y-1/2 ${side === 1 ? "right-1" : "left-1"} z-20 grid place-items-center size-11 rounded-full bg-panel/90 shadow-float text-ink outline-none focus-visible:ring-2 ring-accent disabled:opacity-40 pointer-fine:opacity-0 pointer-fine:group-hover/switch:opacity-100 pointer-fine:focus-visible:opacity-100 transition-opacity`}>
+        <span className={side === 1 ? "rotate-180" : ""}><Icon name="back" /></span>
+      </button>
+    );
+  };
+  return (
+    <div ref={box} className="group/switch relative flex-1 min-w-0 min-h-0 flex overflow-hidden">
+      <div className="relative flex-1 min-w-0 min-h-0 flex" style={{ transform: offset ? `translateX(${offset}px)` : undefined, transition: moving ? `transform ${moving}ms ease-out` : undefined }}>
+        {children(swipe)}
+        {peek(prev, -1)}
+        {peek(next, 1)}
+      </div>
+      {active && (prev || next) && chevron(-1)}
+      {active && (prev || next) && chevron(1)}
+    </div>
+  );
+}

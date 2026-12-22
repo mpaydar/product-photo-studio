@@ -49,6 +49,15 @@ interface StageProps {
   /** A note beside a place on the photo, with a dashed ring around the place. */
   /** Without content only the ring is drawn; the note is then shown elsewhere. */
   callout?: { box: Box; content?: ReactNode };
+  /** Next/previous photo: a one-finger touch that isn't on a text swipes instead of moving the item. */
+  swipe?: StageSwipe;
+}
+
+export interface StageSwipe {
+  /** Sideways distance so far, in CSS pixels; 0 when it stops being a swipe. */
+  onMove: (dx: number) => void;
+  /** The finger lifted; nothing when the gesture turned into something else. */
+  onEnd: (track?: { dx: number; dy: number; time: number }) => void;
 }
 
 type Gesture =
@@ -58,7 +67,8 @@ type Gesture =
   | { kind: "paint"; stroke: Stroke; from: EditState; touch: boolean; last: Point }
   | { kind: "scale"; distance: number; from: EditState; textId?: string; group: string }
   | { kind: "view"; distance: number; middle: Point; from: View }
-  | { kind: "tap"; start: Point; time: number };
+  | { kind: "tap"; start: Point; time: number }
+  | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean };
 
 interface View {
   zoom: number;
@@ -93,7 +103,7 @@ let gestureCount = 0;
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
   const { state: given, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
-  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout } = props;
+  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe } = props;
   // Fix cutout shows the item on white, with what was removed faintly behind it
   const state: EditState = tapping
     ? { ...given, background: { kind: "color", color: "#ffffff" }, shadow: null, ...(wholePhoto && { source: { ...given.source, removeBackground: false } }) }
@@ -281,6 +291,7 @@ export function Stage(props: StageProps) {
   const startPinch = () => {
     const [a, b] = [...pointers.current.values()];
     const active = gesture.current;
+    if (active?.kind === "swipe") swipe?.onEnd();
     // A second finger that comes a moment later means zooming, not painting
     if (active?.kind === "paint" && active.stroke.points.length > 16) commitPaint(active);
     gesture.current = null;
@@ -337,6 +348,8 @@ export function Stage(props: StageProps) {
     onSelectText(text?.id);
     if (text) {
       gesture.current = { kind: "text", id: text.id, start: p, from: state, group };
+    } else if (swipe && e.pointerType !== "mouse") {
+      gesture.current = { kind: "swipe", start: p, time: performance.now(), dx: 0, dy: 0, decided: false, vertical: false };
     } else if (state.source.removeBackground || state.output) {
       const from = withManualPlace(state);
       if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, group };
@@ -379,6 +392,18 @@ export function Stage(props: StageProps) {
       return;
     }
     if (active.kind === "tap") return;
+    if (active.kind === "swipe") {
+      active.dx = p.x - active.start.x;
+      active.dy = p.y - active.start.y;
+      // Its first 10 px decide: a gesture that starts more up-and-down than sideways is never a swipe
+      if (!active.decided) {
+        if (Math.hypot(active.dx, active.dy) < 10) return;
+        active.decided = true;
+        active.vertical = Math.abs(active.dy) > Math.abs(active.dx);
+      }
+      if (!active.vertical) swipe?.onMove(active.dx);
+      return;
+    }
     if (active.kind === "paint") {
       if (distance(p, active.last) < 2) return;
       addPoint(active, p);
@@ -418,6 +443,9 @@ export function Stage(props: StageProps) {
     gesture.current = null;
     setGuides({ x: false, y: false });
     if (active?.kind === "paint" && e.type !== "pointercancel") commitPaint(active);
+    if (active?.kind === "swipe") {
+      swipe?.onEnd(active.vertical || e.type === "pointercancel" ? undefined : { dx: active.dx, dy: active.dy, time: performance.now() - active.time });
+    }
     if (active?.kind === "tap" && e.type !== "pointercancel") {
       const p = local(e);
       if (distance(p, active.start) < TAP_MOVE_PX && performance.now() - active.time < TAP_MS) tapAt(active.start);

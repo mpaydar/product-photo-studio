@@ -27,6 +27,7 @@ import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
 import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
+import { SwitchingStage, usePhotoSwitch, type PhotoSwitch } from "./PhotoSwitch";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
 function startState(): EditState {
@@ -233,6 +234,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     thumbRenderer.current.render(canvas, fontsReady ? shown : { ...shown, texts: [] }, pictures, { maxSide: 320 });
     setThumb(key, canvas.toDataURL("image/webp", 0.8));
   };
+  const switcher = usePhotoSwitch(photo, from, () => saveNow.current());
   const pending = !state.source.cutoutRevision && ["uploading", "waiting", "removing"].includes(photo.status);
   const canSave = Boolean(imageId && pictures);
   useEffect(() => {
@@ -310,7 +312,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
       <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
-        <PhotoMenu photo={photo} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
+        <PhotoMenu photo={photo} switcher={switcher} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
           setAskDelete(true);
         }} />
         {original && usesCutout && tool !== "crop" && (
@@ -358,8 +360,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
-          {pictures ? (
-            <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+          {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
+          <SwitchingStage switcher={switcher} active={tool === "looks" && !saving && !draftOpen && !askDelete && !comparing}>{(swipe) => pictures ? (
+            <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
@@ -369,7 +372,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
-          )}
+          )}</SwitchingStage>
         </main>
         {/* One message place, right above the panel */}
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
@@ -476,7 +479,7 @@ function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto;
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+function PhotoMenu({ photo, switcher, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -507,6 +510,9 @@ function PhotoMenu({ photo, onRetake, onBringBack, onDelete }: { photo: StudioPh
       </button>
       {open && (
         <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
+          {switcher.place && <p className="px-4 pt-2 pb-1 text-sm text-muted">{switcher.place}</p>}
+          {switcher.next && item("Next photo", () => switcher.go(1))}
+          {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}
           {canBringBack && item("Bring back the earlier photo", onBringBack)}
           {item("Delete photo", onDelete, true)}
