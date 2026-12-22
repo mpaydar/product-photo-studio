@@ -1,13 +1,155 @@
 @import "tailwindcss";
+/* Served with the app, so no other company sees who visits */
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/archivo/wdth.css";
+
+/*
+ * The whole look of the new app is set here. Components only use these names, never colors of their own.
+ */
+@theme {
+  --color-paper: #eef0f3; /* behind the photo in the editor */
+  --color-panel: #ffffff; /* bars, sheets, cards, start screen */
+  --color-ink: #14161a;
+  --color-muted: #565c66;
+  --color-line: #d9dde3; /* dividers and card edges */
+  --color-control: #878e99; /* edges of buttons and inputs, 3.3:1 on white */
+  --color-accent: #1f4fe0;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #e6edff;
+  --color-warn: #8a3b12;
+  --color-warn-soft: #fff1c7;
+  --color-toast: #14161a; /* messages, with accent-ink text */
+
+  --font-sans: "Figtree Variable", Figtree, system-ui, sans-serif;
+  --font-display: "Archivo Variable", Archivo, system-ui, sans-serif; /* start headline only */
+
+  --radius-control: 0.75rem;
+  --radius-sheet: 1.375rem;
+
+  --shadow-float: 0 1px 6px rgb(0 0 0 / 0.19);
+  --shadow-sheet: 0 -4px 18px rgb(0 0 0 / 0.12);
+  --shadow-photo: 0 1px 4px rgb(0 0 0 / 0.19);
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --animate-sweep: sweep 1.3s ease-in-out infinite;
+
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+}
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-100 font-sans m-0;
+  @apply bg-panel text-ink font-sans m-0;
 }
 
-* {
-  @apply border-zinc-700;
+/* In the base layer so utilities can override these */
+@layer base {
+  * {
+    @apply border-line;
+  }
+  /* The earlier five-step app, until batches replace it */
+  .classic {
+    @apply bg-zinc-950 text-zinc-100;
+    color-scheme: dark;
+  }
+  .classic * {
+    @apply border-zinc-700;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@utility checkerboard {
+  background: repeating-conic-gradient(#d9dad5 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px;
+}
+
+@utility rise-in {
+  animation: rise 160ms var(--ease-out);
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+/* For messages that are removed after five seconds */
+@utility fade-late {
+  animation: fade-late 250ms var(--ease-out) 4s both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes fade-late {
+  to {
+    opacity: 0;
+  }
+}
+
+@utility safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@utility safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Sliders: a thin track, but a 44 px tall touch area and a 28 px handle */
+input[type="range"].slider {
+  appearance: none;
+  background: transparent;
+  height: 44px;
+  cursor: pointer;
+}
+input[type="range"].slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--color-accent) var(--fill), #d5d9e0 var(--fill));
+}
+input[type="range"].slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #d5d9e0;
+}
+input[type="range"].slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-accent);
+}
+input[type="range"].slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -12px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+}
+input[type="range"].slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-accent);
+}
+input[type="range"].slider:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 8px;
 }

@@ -1,97 +1,68 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 interface BeforeAfterSliderProps {
   beforeSrc: string;
   afterSrc: string;
 }
 
+const CHECKERBOARD = "repeating-conic-gradient(#52525b 0% 25%, #3f3f46 0% 50%) 0 0 / 20px 20px";
+
 export function BeforeAfterSlider({ beforeSrc, afterSrc }: BeforeAfterSliderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState(50); // percentage
-  const dragging = useRef(false);
 
-  const updatePosition = useCallback((clientX: number) => {
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const pct = Math.max(0, Math.min(100, (x / rect.width) * 100));
-    setPosition(pct);
-  }, []);
-
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    dragging.current = true;
-  }, []);
-
-  const onTouchStart = useCallback((e: React.TouchEvent) => {
-    dragging.current = true;
-    updatePosition(e.touches[0].clientX);
-  }, [updatePosition]);
-
-  useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!dragging.current) return;
-      updatePosition(e.clientX);
-    };
-    const onMouseUp = () => { dragging.current = false; };
-    const onTouchMove = (e: TouchEvent) => {
-      if (!dragging.current) return;
-      updatePosition(e.touches[0].clientX);
-    };
-    const onTouchEnd = () => { dragging.current = false; };
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-    window.addEventListener("touchmove", onTouchMove, { passive: true });
-    window.addEventListener("touchend", onTouchEnd);
-    return () => {
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-      window.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("touchend", onTouchEnd);
-    };
-  }, [updatePosition]);
+  function moveTo(clientX: number) {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect?.width) return;
+    setPosition(Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)));
+  }
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full overflow-hidden rounded-xl select-none cursor-col-resize"
-      onMouseDown={(e) => { dragging.current = true; updatePosition(e.clientX); }}
+      className="relative w-full h-full overflow-hidden rounded-xl select-none cursor-col-resize touch-pan-y"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        moveTo(e.clientX);
+      }}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) moveTo(e.clientX);
+      }}
     >
-      {/* Before image (right side, full width) */}
+      {/* Each side is clipped at the divider, so the original never shows through a transparent cutout */}
       <img
         src={beforeSrc}
         alt="Before"
         className="absolute inset-0 w-full h-full object-contain"
+        style={{ clipPath: `inset(0 0 0 ${position}%)` }}
+        draggable={false}
+      />
+      <img
+        src={afterSrc}
+        alt="After"
+        className="absolute inset-0 w-full h-full object-contain"
+        style={{ clipPath: `inset(0 ${100 - position}% 0 0)`, background: CHECKERBOARD }}
         draggable={false}
       />
 
-      {/* After image (left side, clipped) */}
-      <div
-        className="absolute inset-0 overflow-hidden"
-        style={{ width: `${position}%` }}
-      >
-        <img
-          src={afterSrc}
-          alt="After"
-          className="absolute inset-0 w-full h-full object-contain"
-          style={{ width: containerRef.current ? `${containerRef.current.clientWidth}px` : "100%" }}
-          draggable={false}
-        />
-      </div>
+      {/* Keyboard and screen reader control for the divider */}
+      <input
+        type="range"
+        aria-label="Compare before and after"
+        aria-valuetext={`${Math.round(position)}% after`}
+        min={0}
+        max={100}
+        value={Math.round(position)}
+        onChange={(e) => setPosition(Number(e.target.value))}
+        className="peer sr-only"
+      />
 
-      {/* Divider line */}
+      {/* Divider line and handle */}
       <div
-        className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)]"
-        style={{ left: `${position}%`, transform: "translateX(-50%)" }}
+        className="absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)] pointer-events-none peer-focus-visible:*:ring-4 peer-focus-visible:*:ring-blue-500"
+        style={{ left: `${position}%` }}
       >
-        {/* Handle */}
-        <div
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white shadow-lg flex items-center justify-center cursor-col-resize"
-          onMouseDown={onMouseDown}
-          onTouchStart={onTouchStart}
-        >
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white shadow-lg flex items-center justify-center">
           <svg className="w-5 h-5 text-zinc-600" fill="none" viewBox="0 0 24 24" aria-hidden="true">
             <path
               stroke="currentColor"

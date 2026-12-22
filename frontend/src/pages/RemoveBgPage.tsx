@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAppStore } from "../stores/appStore";
-import { fetchBgModels, removeBg, removeBgBatch, getImageUrl } from "../lib/api";
+import { removeBg, removeBgBatch, getImageUrl } from "../lib/api";
 import { BackgroundPicker } from "../components/BackgroundPicker";
 
 export function RemoveBgPage() {
@@ -10,32 +10,20 @@ export function RemoveBgPage() {
     setActiveImage,
     bgSettings,
     setBgSettings,
+    bgModels,
+    bgModelsStatus,
+    loadBgModels,
     processing,
     setProcessing,
     updateImageVersions,
     setStep,
   } = useAppStore();
 
-  const [models, setModels] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
   const hasBgRemoved = activeImage?.versions.includes("nobg") ?? false;
-
-  // Fetch available models on mount
-  useEffect(() => {
-    fetchBgModels()
-      .then(({ models: m, default: def }) => {
-        setModels(m);
-        if (!bgSettings.model && def) {
-          setBgSettings({ model: def });
-        }
-      })
-      .catch(() => {
-        // Fall back gracefully — keep whatever model is in store
-      });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleRemoveBg() {
     if (!activeImage) return;
@@ -44,7 +32,7 @@ export function RemoveBgPage() {
     try {
       const result = await removeBg(activeImage.image_id, bgSettings.model, bgSettings.bgcolor);
       if (result.versions) {
-        updateImageVersions(activeImage.image_id, result.versions);
+        updateImageVersions(activeImage.image_id, result);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Background removal failed.");
@@ -64,9 +52,17 @@ export function RemoveBgPage() {
         bgSettings.bgcolor,
       );
       if (Array.isArray(result.results)) {
-        for (const r of result.results as { image_id: string; versions: string[] }[]) {
+        const results = result.results as {
+          image_id: string;
+          versions?: string[];
+          version_revisions?: Record<string, number>;
+          error?: string;
+        }[];
+        const failed = results.filter((r) => r.error).length;
+        if (failed > 0) setError(`${failed} of ${results.length} images couldn't be processed.`);
+        for (const r of results) {
           if (r.versions) {
-            updateImageVersions(r.image_id, r.versions);
+            updateImageVersions(r.image_id, { versions: r.versions, version_revisions: r.version_revisions });
           }
         }
       }
@@ -99,7 +95,7 @@ export function RemoveBgPage() {
                 ].join(" ")}
               >
                 <img
-                  src={getImageUrl(img.image_id)}
+                  src={getImageUrl(img)}
                   alt={img.filename}
                   className="w-full h-full object-cover"
                 />
@@ -115,8 +111,8 @@ export function RemoveBgPage() {
               <img
                 src={
                   hasBgRemoved && !showOriginal
-                    ? getImageUrl(activeImage.image_id, "nobg")
-                    : getImageUrl(activeImage.image_id)
+                    ? getImageUrl(activeImage, "nobg")
+                    : getImageUrl(activeImage)
                 }
                 alt={activeImage.filename}
                 className="max-w-full max-h-full object-contain"
@@ -157,21 +153,29 @@ export function RemoveBgPage() {
             </label>
             <select
               id="bg-model"
-              value={bgSettings.model}
+              value={bgSettings.model ?? ""}
               onChange={(e) => setBgSettings({ model: e.target.value })}
-              disabled={processing}
+              disabled={processing || bgModels.length === 0}
               className="w-full bg-zinc-800 border border-zinc-700 text-zinc-100 text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
             >
-              {models.length > 0 ? (
-                models.map((m) => (
+              {bgModels.length > 0 ? (
+                bgModels.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
                 ))
               ) : (
-                <option value={bgSettings.model}>{bgSettings.model || "Loading…"}</option>
+                <option value="">{bgModelsStatus === "loading" ? "Loading…" : "Server default"}</option>
               )}
             </select>
+            {bgModelsStatus === "error" && (
+              <p className="text-xs text-zinc-400 mt-1">
+                Couldn't load the model list.{" "}
+                <button type="button" onClick={() => void loadBgModels()} className="text-blue-400 hover:underline">
+                  Retry
+                </button>
+              </p>
+            )}
           </div>
 
           {/* Background color picker */}

@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { edit, newEditState, type EditState } from "../editor/editState";
+import { ApiError } from "../lib/http";
+import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS } from "./edits";
+
+const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
+vi.mock("./server", () => server);
+
+const bright = (brightness: number): EditState => edit(newEditState(1), { adjust: { brightness, contrast: 0 } });
+const settle = () => new Promise((r) => setTimeout(r));
+let problems: string[];
+const saver = () => new EditSaver("k", "id", (p) => problems.push(p));
+
+beforeEach(() => {
+  problems = [];
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => storage.set(k, v),
+    removeItem: (k: string) => storage.delete(k),
+  });
+  server.getEdit.mockReset();
+  server.putEdit.mockReset();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("sends one save at a time, and then only the latest edits", async () => {
+  let finish = (_: number) => {};
+  server.putEdit.mockImplementationOnce(() => new Promise((r) => (finish = r))).mockResolvedValue(2);
+  const s = saver();
+  s.save(bright(0.1));
+  s.save(bright(0.2));
+  s.save(bright(0.3));
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  finish(1);
+  await settle();
+  expect(server.putEdit.mock.calls.map(([, state, base]) => [state.adjust.brightness, base])).toEqual([[0.1, 0], [0.3, 1]]);
+});
+
+it("doesn't send the same edits again", async () => {
+  server.putEdit.mockResolvedValue(1);
+  const s = saver();
+  s.save(bright(0.1));
+  await settle();
+  s.save(bright(0.1));
+  await settle();
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+});
+
+it("keeps edits while offline and sends them when the photo is opened again", async () => {
+  server.putEdit.mockRejectedValueOnce(new ApiError("offline", 0)).mockResolvedValue(1);
+  saver().save(bright(0.4));
+  await settle();
+  expect(problems).toEqual([]);
+  expect(loadLocalEdit("k")).toEqual(bright(0.4));
+  server.getEdit.mockResolvedValue({ revision: 0, state: null });
+  expect(await saver().newer()).toBeUndefined();
+  await settle();
+  expect(server.putEdit).toHaveBeenLastCalledWith("id", bright(0.4), 0);
+});
+
+it("sends edits again by itself when the server was briefly unreachable", async () => {
+  vi.useFakeTimers();
+  try {
+    server.putEdit.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(new ApiError("restarting", 502)).mockResolvedValue(1);
+    saver().save(bright(0.5));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(server.putEdit).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(server.putEdit).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+    expect(server.putEdit).toHaveBeenCalledTimes(3);
+    expect(problems).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("opens edits made on another device", async () => {
+  server.getEdit.mockResolvedValue({ revision: 5, state: bright(0.7) });
+  expect(await saver().newer()).toEqual(bright(0.7));
+  expect(loadLocalEdit("k")).toEqual(bright(0.7));
+});
+
+it("never overwrites edits from another window", async () => {
+  server.putEdit.mockRejectedValue(new ApiError("conflict", 409, { code: "edit_conflict" }));
+  const s = saver();
+  s.save(bright(0.1));
+  await settle();
+  s.save(bright(0.2));
+  await settle();
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  expect(problems[0]).toContain("another window");
+});
+
+it("saves everything again after a photo was uploaded anew", async () => {
+  server.putEdit.mockResolvedValue(3);
+  saver().save(bright(0.1));
+  await settle();
+  restartEdit("k");
+  server.getEdit.mockResolvedValue({ revision: 0, state: null });
+  await saver().newer();
+  await settle();
+  expect(server.putEdit).toHaveBeenLastCalledWith("id", bright(0.1), 0);
+});

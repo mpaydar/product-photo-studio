@@ -1,0 +1,564 @@
+import { create } from "zustand";
+import { deleteImage, listImages, removeBg, uploadFiles } from "../lib/api";
+import { ApiError } from "../lib/http";
+import { forgetEdit, restartEdit } from "./edits";
+import { queueCutout, stopCutout, type ServerPhoto } from "./server";
+import { onWake, pause, waitUntil } from "./wake";
+
+export interface StudioPhoto {
+  /** Stays the same from the moment the photo is picked, before the server has given it an id. */
+  key: string;
+  name: string;
+  imageId?: string;
+  /** The picked file, so the photo shows before it is uploaded. Gone after a reload. */
+  file?: File;
+  status: "uploading" | "waiting" | "removing" | "ready" | "failed";
+  error?: string;
+  /** Server revision of the cutout. */
+  cutoutRevision?: number;
+  /** When background removal began, in ms. */
+  startedAt?: number;
+  /** Place in the line for background removal. */
+  queued?: number;
+  /** Photos ahead in the server's queue, when the server has one. */
+  ahead?: number;
+  /** Full size in pixels, known once uploaded. */
+  width?: number;
+  height?: number;
+  /** Why it is taking longer, such as a lost connection. */
+  note?: string;
+  /** The server confirmed that it is working, so this page isn't needed until it is done. */
+  safe?: boolean;
+  /** The person chose to keep the background, so a cutout that still arrives is only held. */
+  stopped?: boolean;
+  heldCutout?: number;
+  /** Shared or downloaded at least once. */
+  saved?: boolean;
+  /** Small picture of the edited photo. */
+  thumb?: string;
+}
+
+const LIST = "studio.photos";
+/** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
+const REMOVAL_LIMIT_MS = 5 * 60_000;
+/** While the server says it is working, it is trusted for longer. It has its own limit and reports failures. */
+const WORKING_LIMIT_MS = 15 * 60_000;
+const BUSY_RETRY_MS = 60_000;
+export const UNREADABLE = "This file can't be opened. It may not be a photo.";
+
+const POLL_MS = 3000;
+export const MEMORY_NOTE = "Waiting for free memory on the computer. Closing other programs there helps.";
+const WATCH_MS = 5000;
+/** Failed checks in a row before saying that the server has stopped. */
+const MAX_FAILED_POLLS = 10;
+const MAX_ATTEMPTS = 3;
+
+/** Storage can be full or switched off. The app still works then, but forgets the edits on reload. */
+function save(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // See above
+  }
+}
+function read(key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong.");
+
+/** The server lost the photo, for example because it restarted. */
+class PhotoGoneError extends Error {}
+
+type OnNote = (note: string | undefined, safe?: boolean) => void;
+
+/**
+ * Phones drop requests when the screen locks, but the server carries on. This waits for its result.
+ * Returns undefined when the server isn't working on the photo, so it has to be asked again.
+ */
+async function waitForCutout(imageId: string, until: number, onNote: OnNote): Promise<number | undefined> {
+  let failedPolls = 0;
+  let working = false;
+  // Checks at least once: a phone may have slept past the limit while the server finished
+  do {
+    let images: ServerPhoto[] | undefined;
+    try {
+      images = await listImages();
+      failedPolls = 0;
+    } catch {
+      failedPolls += 1;
+      // One failed check is normal when a phone wakes up
+      if (failedPolls >= 2) onNote("Connection lost. Checking again…");
+      if (failedPolls >= MAX_FAILED_POLLS) throw new Error("The server stopped responding. Your edits are kept.");
+    }
+    if (images) {
+      const image = images.find((i) => i.image_id === imageId);
+      if (!image) throw new PhotoGoneError();
+      if (image.version_revisions?.nobg) return image.version_revisions.nobg;
+      working = image.processing === true;
+      onNote(memoryNote(image), isSafe(image));
+      if (image.processing === false) {
+        const { error } = image;
+        if (error?.code === "low_memory" || error?.code === "overloaded") {
+          if (Date.now() + BUSY_RETRY_MS >= until) throw new Error(error.message);
+          onNote(error.message);
+          await waitUntil(Date.now() + BUSY_RETRY_MS);
+        } else if (error && error.code !== "interrupted") {
+          throw new Error(error.message);
+        }
+        return undefined;
+      }
+    }
+    await pause(POLL_MS);
+  } while (Date.now() < (working ? until + WORKING_LIMIT_MS - REMOVAL_LIMIT_MS : until));
+  throw new Error("This took too long. Your edits are kept.");
+}
+
+const memoryNote = (image: ServerPhoto) =>
+  image.waiting_reason === "low_memory" ? MEMORY_NOTE : undefined;
+const isSafe = (image: ServerPhoto) => image.processing === true && !image.waiting_reason;
+
+async function findOnServer(imageId: string): Promise<ServerPhoto | undefined> {
+  try {
+    return (await listImages()).find((i) => i.image_id === imageId);
+  } catch {
+    return undefined; // The next request will show what is wrong
+  }
+}
+
+/**
+ * Asks for the cutout and watches the photo's state meanwhile. A phone can lose the answer without ever
+ * hearing about it, and only the state tells whether the server is waiting for memory.
+ * Returns undefined when the server stopped working without an answer.
+ */
+async function askForCutout(imageId: string, onNote: OnNote): Promise<number | undefined> {
+  let answered = false;
+  const request = removeBg(imageId, null, null)
+    .then((result: ServerPhoto) => result.version_revisions?.nobg ?? 1)
+    .finally(() => {
+      answered = true;
+    });
+  const watch = async (): Promise<number | undefined> => {
+    let started = false;
+    const limit = Date.now() + WORKING_LIMIT_MS;
+    while (Date.now() < limit) {
+      await pause(WATCH_MS);
+      if (answered) return request;
+      const image = await findOnServer(imageId);
+      if (answered) return request;
+      if (!image) continue;
+      if (image.processing) {
+        started = true;
+        onNote(memoryNote(image), isSafe(image));
+      } else if (started || image.version_revisions?.nobg) {
+        // Finished, but the answer may still be on its way
+        await pause(POLL_MS);
+        return answered ? request : image.version_revisions?.nobg;
+      }
+    }
+    return undefined;
+  };
+  return Promise.race([request, watch()]);
+}
+
+async function makeCutout(imageId: string, startedAt: number, alreadyRunning: boolean, onNote: OnNote): Promise<number> {
+  const until = startedAt + REMOVAL_LIMIT_MS;
+  const known = await findOnServer(imageId);
+  // Asking again while the server works, or after it finished, would do everything twice
+  if (known?.version_revisions?.nobg) return known.version_revisions.nobg;
+  let waiting = alreadyRunning || known?.processing === true;
+  // The server can be interrupted more than once, but a photo that keeps stopping it must not go on forever
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; ) {
+    if (waiting) {
+      const revision = await waitForCutout(imageId, until, onNote);
+      if (revision) return revision;
+    }
+    try {
+      const revision = await askForCutout(imageId, onNote);
+      if (revision) return revision;
+      waiting = true;
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      if (err.status === 503 && Date.now() < until) {
+        // Busy, or short of memory: the server says which
+        onNote(err.message);
+        await waitUntil(Date.now() + (err.retryAfterMs ?? 10_000));
+        onNote(undefined);
+        waiting = false;
+      } else if (err.status === 0 || err.status === 502 || err.status === 504) {
+        attempt += 1;
+        waiting = true;
+      } else if (err.code === "already_processing") {
+        waiting = true;
+      } else if (err.status === 404) throw new PhotoGoneError();
+      else if (err.status === 503) throw err;
+      else if (err.status >= 500) throw new Error("The background couldn't be removed. Your photo is unchanged.");
+      else throw err;
+    }
+  }
+  throw new Error("The server keeps stopping while it works on this photo. Your edits are kept.");
+}
+
+/** How many photos have their background removed before this one. */
+export const photosAhead = (photos: StudioPhoto[], { queued = 0, ahead }: StudioPhoto) =>
+  ahead ?? photos.filter((p) => (p.status === "waiting" || p.status === "removing") && (p.queued ?? 0) < queued).length;
+
+interface PhotosState {
+  photos: StudioPhoto[];
+  loaded: boolean;
+  /** About adding photos, such as files that can't be used. */
+  problem?: string;
+  load: () => Promise<void>;
+  /** Shows the photos at once and uploads them in the background. Returns their keys. */
+  /** With cutout false, as for a collage's Layout, the photo is sent to the AI only once asked with retry. */
+  add: (files: File[], options?: { cutout?: boolean }) => string[];
+  /** The photo whose background was removed last, to announce it. */
+  finished?: { key: string; at: number };
+  /** Tries again after a failure, or removes the background after all. */
+  retry: (key: string) => void;
+  /** A picked file that can't be opened as a picture. */
+  unreadable: (key: string) => void;
+  /** Keeps the background: stops waiting, or settles a failed photo. */
+  keepBackground: (key: string) => void;
+  markSaved: (key: string) => void;
+  remove: (key: string) => Promise<void>;
+  setThumb: (key: string, thumb: string) => void;
+  clearProblem: () => void;
+}
+
+export const usePhotos = create<PhotosState>((set, get) => {
+  const patch = (key: string, changes: Partial<StudioPhoto>) => {
+    set({ photos: get().photos.map((p) => (p.key === key ? { ...p, ...changes } : p)) });
+    remember();
+  };
+  const remember = () =>
+    save(
+      LIST,
+      get()
+        .photos.filter((p) => p.imageId)
+        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved }) => ({
+          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved,
+        })),
+    );
+  const find = (key: string) => get().photos.find((p) => p.key === key);
+
+  const finish = (key: string, cutoutRevision: number) => {
+    const done = { startedAt: undefined, note: undefined, safe: undefined, ahead: undefined };
+    if (find(key)?.stopped) {
+      patch(key, { ...done, heldCutout: cutoutRevision });
+    } else if (find(key)) {
+      patch(key, { ...done, status: "ready", cutoutRevision });
+      set({ finished: { key, at: Date.now() } });
+    }
+  };
+  const fail = (key: string, error: string) =>
+    patch(key, { status: "failed", error, startedAt: undefined, note: undefined, safe: undefined, ahead: undefined });
+  /** The server no longer has the photo, for example because it restarted. */
+  const lost = (key: string) => {
+    if (find(key)?.file) {
+      // Without an id, trying again uploads the photo once more
+      restartEdit(key);
+      fail(key, "The server restarted before your photo was finished. Your edits are kept.");
+      patch(key, { imageId: undefined, cutoutRevision: undefined });
+    } else {
+      fail(key, "The server no longer has this photo. Please add it again.");
+    }
+  };
+
+  // ---- Servers with a queue: the photo is sent once and finished there, whatever the phone does ----
+
+  /** undefined until the server has shown whether it has a queue. */
+  let serverQueue: boolean | undefined;
+  /** Photos in the server's queue, with how often they were sent. */
+  const followed = new Map<string, number>();
+  let failedChecks = 0;
+  let checking: Promise<void> | undefined;
+
+  const follow = (key: string, sent: number) => {
+    followed.set(key, sent);
+    checking ??= (async () => {
+      try {
+        while (followed.size > 0) {
+          // Slower while the server is away, but never giving up: it keeps working without us
+          await pause(failedChecks >= MAX_FAILED_POLLS ? 15_000 : POLL_MS);
+          await checkQueue();
+        }
+      } finally {
+        checking = undefined;
+      }
+    })();
+  };
+
+  /** Shows what the server says about a photo it is working on. */
+  const showWork = (key: string, image: ServerPhoto) => {
+    const photo = find(key);
+    if (!photo || photo.stopped) return;
+    const running = !image.waiting_reason;
+    const changes: Partial<StudioPhoto> = {
+      status: running ? "removing" : "waiting",
+      note: image.waiting_reason === "low_memory" ? MEMORY_NOTE : undefined,
+      safe: true,
+      ahead: running ? undefined : (image.ahead ?? undefined),
+    };
+    if (running && (photo.status !== "removing" || !photo.startedAt)) {
+      // The server's clock may differ from the phone's, so the clock never starts in the future
+      const started = Date.parse(image.started_at ?? "");
+      changes.startedAt = Number.isNaN(started) ? Date.now() : Math.min(Date.now(), started);
+    }
+    if (Object.entries(changes).some(([name, value]) => photo[name as keyof StudioPhoto] !== value)) patch(key, changes);
+  };
+
+  /** Sends the photo to the server's queue. Falls back to the older way on servers without one. */
+  const send = async (key: string, sent: number) => {
+    const imageId = find(key)?.imageId;
+    if (!imageId) return;
+    try {
+      const image = await queueCutout(imageId);
+      serverQueue = true;
+      const cutout = image.version_revisions?.nobg;
+      if (cutout && !image.processing) return finish(key, cutout);
+      showWork(key, image);
+      follow(key, sent);
+    } catch (err) {
+      if (err instanceof ApiError && serverQueue !== true && (err.status === 404 || err.status === 405)) {
+        // An older server: a missing photo gives 404 there too, and the older way says so
+        serverQueue = false;
+        return queueRemoval(key);
+      }
+      if (err instanceof ApiError && err.status === 404) return lost(key);
+      if (err instanceof ApiError && err.status > 0 && err.status < 500) return fail(key, err.message);
+      // Lost on the way: the photo's state tells whether it arrived
+      follow(key, sent);
+    }
+  };
+
+  const checkQueue = async () => {
+    let images: ServerPhoto[];
+    try {
+      images = await listImages();
+      failedChecks = 0;
+    } catch {
+      failedChecks += 1;
+      // One failed check is normal when a phone wakes up
+      if (failedChecks >= 2) {
+        for (const key of followed.keys()) {
+          if (!find(key)?.stopped) patch(key, { note: "Connection lost. Checking again…" });
+        }
+      }
+      return;
+    }
+    for (const [key, sent] of [...followed]) {
+      const photo = find(key);
+      const image = photo?.imageId ? images.find((i) => i.image_id === photo.imageId) : undefined;
+      if (!photo?.imageId) {
+        followed.delete(key);
+      } else if (!image) {
+        followed.delete(key);
+        lost(key);
+      } else if (image.processing) {
+        showWork(key, image);
+      } else {
+        followed.delete(key);
+        const cutout = image.version_revisions?.nobg;
+        if (cutout) finish(key, cutout);
+        else if (photo.stopped) patch(key, { startedAt: undefined, note: undefined, safe: undefined, ahead: undefined });
+        else if (image.error) fail(key, image.error.message);
+        else if (sent < MAX_ATTEMPTS) void send(key, sent + 1);
+        else fail(key, "The background couldn't be removed. Your photo is unchanged.");
+      }
+    }
+  };
+
+  /** Removes the background, through the server's queue where there is one. */
+  const startRemoval = (key: string) => {
+    if (serverQueue === false) return queueRemoval(key);
+    patch(key, { status: "waiting", error: undefined, stopped: false, note: undefined });
+    void send(key, 1);
+  };
+
+  // ---- Older servers: one photo at a time from here, and the page has to stay open ----
+
+  // The server runs one model at a time, so photos wait here in the order they were added
+  let removals: Promise<unknown> = Promise.resolve();
+  let lastPlace = 0;
+  /** Photos the server is working on, including ones the person stopped waiting for. */
+  const working = new Set<string>();
+  const queueRemoval = (key: string) => {
+    patch(key, { status: "waiting", queued: ++lastPlace, error: undefined, stopped: false });
+    removals = removals.then(async () => {
+      const photo = find(key);
+      // Stopped, deleted, or already done through an earlier place in the line
+      if (!photo?.imageId || photo.status !== "waiting") return;
+      working.add(key);
+      const running = photo.startedAt !== undefined && Date.now() - photo.startedAt < REMOVAL_LIMIT_MS;
+      const startedAt = running ? photo.startedAt! : Date.now();
+      patch(key, { status: "removing", startedAt, error: undefined });
+      try {
+        const cutoutRevision = await makeCutout(photo.imageId, startedAt, running, (note, safe = false) => {
+          const now = find(key);
+          if (now && (now.note !== note || (now.safe ?? false) !== safe)) patch(key, { note, safe });
+        });
+        finish(key, cutoutRevision);
+      } catch (err) {
+        if (find(key)?.stopped) {
+          patch(key, { startedAt: undefined });
+        } else if (!(err instanceof PhotoGoneError)) {
+          patch(key, { status: "failed", error: messageOf(err), startedAt: undefined });
+        } else {
+          lost(key);
+        }
+      } finally {
+        working.delete(key);
+        if (find(key)?.note || find(key)?.safe) patch(key, { note: undefined, safe: undefined });
+      }
+    });
+  };
+
+  const upload = async (key: string) => {
+    const file = find(key)?.file;
+    if (!file) return;
+    patch(key, { status: "uploading", error: undefined });
+    try {
+      const wanted = !keepWhole.has(key);
+      const { images, problem } = await uploadFiles([file], { removeBackground: wanted && serverQueue !== false });
+      if (images.length === 0) {
+        // Unusable file: nothing to edit, so it leaves the list and the start screen explains why
+        set({ photos: get().photos.filter((p) => p.key !== key), problem });
+        return;
+      }
+      if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
+      const image: ServerPhoto = images[0];
+      patch(key, { imageId: image.image_id, width: image.width, height: image.height });
+      if (!wanted) {
+        keepWhole.delete(key);
+        patch(key, { status: "ready", stopped: true });
+      } else if (image.processing) {
+        // Already in the server's queue
+        serverQueue = true;
+        showWork(key, image);
+        follow(key, 1);
+      } else {
+        startRemoval(key);
+      }
+    } catch (err) {
+      patch(key, { status: "failed", error: messageOf(err) });
+    }
+  };
+
+  /** A photo that failed while the phone was away may have been finished by the server since. */
+  const recheckFailed = async () => {
+    for (const { key, imageId, status } of get().photos) {
+      if (status !== "failed" || !imageId) continue;
+      const image = await findOnServer(imageId);
+      if ((image?.version_revisions?.nobg || image?.processing) && find(key)?.status === "failed") startRemoval(key);
+    }
+  };
+  onWake(() => void recheckFailed());
+
+  /** Photos uploaded without asking for a cutout. */
+  const keepWhole = new Set<string>();
+
+  let loading: Promise<void> | undefined;
+  return {
+    photos: [],
+    loaded: false,
+
+    load: () =>
+      (loading ??= (async () => {
+        const saved = read(LIST);
+        let known = (Array.isArray(saved) ? saved : []) as Omit<StudioPhoto, "status">[];
+        try {
+          const images: ServerPhoto[] = known.length > 0 ? await listImages() : [];
+          const before = known.length;
+          known = known.flatMap((photo) => {
+            const image = images.find((i) => i.image_id === photo.imageId);
+            if (!image) {
+              forgetEdit(photo.key);
+              return [];
+            }
+            const cutout = image.version_revisions?.nobg;
+            return [photo.stopped ? { ...photo, heldCutout: cutout } : { ...photo, cutoutRevision: cutout ?? photo.cutoutRevision }];
+          });
+          const lost = before - known.length;
+          if (lost > 0) {
+            set({ problem: `The server no longer has ${lost === 1 ? "1 of your photos" : `${lost} of your photos`}. Please add ${lost === 1 ? "it" : "them"} again.` });
+          }
+        } catch (err) {
+          set({ problem: messageOf(err) });
+        }
+        const photos = known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
+        // Photos may have been added while the list was loading
+        set({ photos: [...get().photos, ...photos], loaded: true });
+        remember();
+        for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
+      })()),
+
+    add: (files, { cutout = true } = {}) => {
+      const added = files.map(
+        (file): StudioPhoto => ({ key: crypto.getRandomValues(new Uint32Array(2)).join("-"), name: file.name, file, status: "uploading" }),
+      );
+      if (!cutout) for (const { key } of added) keepWhole.add(key);
+      set({ photos: [...added, ...get().photos], problem: undefined });
+      void (async () => {
+        for (const { key } of added) await upload(key);
+      })();
+      return added.map((p) => p.key);
+    },
+
+    retry: (key) => {
+      const photo = find(key);
+      if (!photo) return;
+      if (!photo.imageId) return void upload(key);
+      if (photo.heldCutout) {
+        patch(key, { status: "ready", cutoutRevision: photo.heldCutout, heldCutout: undefined, stopped: false });
+      } else if (working.has(key)) {
+        patch(key, { status: "removing", stopped: false });
+      } else if (followed.has(key)) {
+        // Still in the server's queue, perhaps after Stop came too late. The next check shows where
+        patch(key, { status: "waiting", stopped: false });
+      } else {
+        startRemoval(key);
+      }
+    },
+
+    keepBackground: (key) => {
+      const imageId = find(key)?.imageId;
+      patch(key, { status: "ready", stopped: true, error: undefined, note: undefined, safe: undefined, ahead: undefined });
+      // A photo still waiting leaves the queue. One that already runs is finished and its cutout kept aside
+      if (imageId && followed.has(key)) void stopCutout(imageId).catch(() => undefined);
+    },
+    markSaved: (key) => patch(key, { saved: true }),
+
+    remove: async (key) => {
+      const photo = find(key);
+      if (!photo) return;
+      try {
+        if (photo.imageId) {
+          await deleteImage(photo.imageId);
+        }
+        forgetEdit(key);
+        followed.delete(key);
+        set({ photos: get().photos.filter((p) => p.key !== key) });
+        remember();
+      } catch (err) {
+        set({ problem: messageOf(err) });
+      }
+    },
+
+    setThumb: (key, thumb) => patch(key, { thumb }),
+    clearProblem: () => set({ problem: undefined }),
+
+    unreadable: (key) => {
+      // Nothing to edit: the photo leaves the list, and the start screen says why with a way on
+      const photo = find(key);
+      if (photo?.imageId) void deleteImage(photo.imageId).catch(() => undefined);
+      keepWhole.delete(key);
+      set({ photos: get().photos.filter((p) => p.key !== key), problem: UNREADABLE });
+      remember();
+    },
+  };
+});

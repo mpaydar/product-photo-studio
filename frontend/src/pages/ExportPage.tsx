@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAppStore } from "../stores/appStore";
 import { cropImage, exportImage, exportBatch, enhanceForMarketplace, getImageUrl } from "../lib/api";
+import { latestVersion } from "../lib/versions";
 import { BeforeAfterSlider } from "../components/BeforeAfterSlider";
 import { CropOverlay } from "../components/CropOverlay";
 
@@ -28,16 +29,6 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-/** Returns the latest version string for an image (last in the versions array), or undefined */
-function getLatestVersion(versions: string[]): string | undefined {
-  return versions.length > 0 ? versions[versions.length - 1] : undefined;
-}
-
-/** Returns the original version (first in array) or undefined */
-function getOriginalVersion(_versions: string[]): string | undefined {
-  return undefined; // no version param = original
-}
-
 export function ExportPage() {
   const {
     images,
@@ -55,25 +46,25 @@ export function ExportPage() {
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
 
-  const latestVersion = activeImage ? getLatestVersion(activeImage.versions) : undefined;
-  const originalSrc = activeImage ? getImageUrl(activeImage.image_id, getOriginalVersion(activeImage.versions ?? [])) : null;
-  const latestSrc = activeImage ? getImageUrl(activeImage.image_id, latestVersion) : null;
+  const latest = activeImage ? latestVersion(activeImage) : undefined;
+  const originalSrc = activeImage ? getImageUrl(activeImage) : null;
+  const latestSrc = activeImage ? getImageUrl(activeImage, latest) : null;
+
+  const outputSize =
+    exportSettings.width > 0 ? { width: exportSettings.width, height: exportSettings.height } : null;
 
   async function handleCrop(x: number, y: number, w: number, h: number) {
     if (!activeImage) return;
     setError(null);
     setProcessing(true);
     try {
-      const outputWidth = exportSettings.width > 0 ? exportSettings.width : undefined;
-      const outputHeight = exportSettings.height > 0 ? exportSettings.height : undefined;
       const result = await cropImage(
         activeImage.image_id,
         x, y, w, h,
-        outputWidth, outputHeight,
-        latestVersion
+        latest
       );
       if (result.versions) {
-        updateImageVersions(activeImage.image_id, result.versions);
+        updateImageVersions(activeImage.image_id, result);
       }
       setShowCrop(false);
     } catch (err) {
@@ -92,7 +83,8 @@ export function ExportPage() {
         activeImage.image_id,
         exportSettings.format,
         exportSettings.quality,
-        latestVersion
+        outputSize,
+        latest
       );
       const ext = exportSettings.format === "jpg" ? "jpg" : exportSettings.format;
       const baseName = activeImage.filename.replace(/\.[^.]+$/, "");
@@ -113,7 +105,8 @@ export function ExportPage() {
       const blob = await exportBatch(
         ids,
         exportSettings.format,
-        exportSettings.quality
+        exportSettings.quality,
+        outputSize
       );
       downloadBlob(blob, `product-photos.zip`);
     } catch (err) {
@@ -194,7 +187,7 @@ export function ExportPage() {
                     }`}
                   >
                     <img
-                      src={getImageUrl(img.image_id, getLatestVersion(img.versions))}
+                      src={getImageUrl(img, latestVersion(img))}
                       alt={img.filename}
                       className="w-full h-full object-cover"
                     />
@@ -229,7 +222,7 @@ export function ExportPage() {
                   try {
                     const res = await enhanceForMarketplace(activeImage.image_id, p.key);
                     if (res.versions) {
-                      updateImageVersions(activeImage.image_id, res.versions);
+                      updateImageVersions(activeImage.image_id, res);
                     }
                   } catch (err) {
                     setError(err instanceof Error ? err.message : "Enhance failed.");
