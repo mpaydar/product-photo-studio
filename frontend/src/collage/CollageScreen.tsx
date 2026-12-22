@@ -14,7 +14,8 @@ import { useCollages } from "./collages";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, type CollagePictures } from "./render";
-import { SaveCollageSheet } from "./SaveCollageSheet";
+import { readRules, SaveCollageSheet } from "./SaveCollageSheet";
+import { brokenRules, lastMarket, rememberMarket, ruleLine, type Broken, type Market, type RulesList } from "./rules";
 
 /** The layout once the seller has moved or resized a frame by hand. */
 export const CUSTOM = "custom";
@@ -858,7 +859,39 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   }, [saveWhenReady, allLoaded, waitingAny]);
   const wanting = picture.layers.filter((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo"));
 
-  const [sheet, setSheet] = useState(false);
+  // Opened from "Your collage is ready" on the start screen: the sheet, with the file, after that tap
+  const [sheet, setSheet] = useState(() => {
+    const open = sessionStorage.getItem("studio.openSave") === collageKey;
+    if (open) sessionStorage.removeItem("studio.openSave");
+    return open;
+  });
+
+  // ---- Marketplace notes while editing (ux-marketplace-rules §1, §2A, §5) ----
+  const [market, setMarketState] = useState<Market | undefined>(() => lastMarket());
+  const [rules, setRules] = useState<RulesList>();
+  useEffect(() => void readRules().then(setRules), []);
+  const chooseMarket = (m: Market) => { rememberMarket(m); setMarketState(m); setAsking(false); };
+  const askedKey = "studio.marketAsked";
+  const [asking, setAsking] = useState(false);
+  const [skipped, setSkipped] = useState(() => localStorage.getItem(askedKey) === "1");
+  // Only once a label is finished, never on each keystroke
+  const settled = mode !== "label";
+  const breaks = settled ? brokenRules(picture, rules, market === "ebay" ? "ebay" : "other").filter((b) => b.rule.source === "official") : [];
+  const hasAdded = picture.layers.some((l) => l.label) || picture.texts.length > 0 || brokenRules(picture, rules, "ebay").some((b) => b.rule.id === "ebay-borders");
+  const question = settled && (asking || (!market && !skipped && hasAdded));
+  // Each rule's full note once per collage; after that only the marker, which shows it again
+  const seenKey = `studio.ruleNotes.${collageKey}`;
+  const [seen] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
+  const [open, setOpen] = useState<string>();
+  const firstNew = breaks.find((b) => !seen.has(b.rule.id));
+  useEffect(() => {
+    if (!firstNew) return;
+    seen.add(firstNew.rule.id);
+    try { localStorage.setItem(seenKey, JSON.stringify([...seen])); } catch { /* only the note's memory is lost */ }
+    setOpen(firstNew.rule.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstNew?.rule.id]);
+  const note: Broken | undefined = breaks.find((b) => b.rule.id === open);
   /** Opens the Save sheet; after Wait, it opens again by itself once the photos are in (or after 2 minutes). */
   const save = (_force = false) => {
     setSaveWhenReady(false);
@@ -1049,6 +1082,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control"><Icon name="back" /></a>
         <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
+        {market && market !== "other" && (
+          <button type="button" className="min-h-11 px-3 rounded-full border text-sm font-semibold whitespace-nowrap" aria-label={`For ${market === "ebay" ? "eBay" : "Facebook"}. Change where you sell`} onClick={() => setAsking(true)}>
+            For {market === "ebay" ? "eBay" : "Facebook"}
+          </button>
+        )}
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
         <Button kind="primary" className="ml-1" onClick={() => save()}>Save</Button>
@@ -1102,9 +1140,49 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                   <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
                 </div>
               ))}
+              {market === "ebay" && settled && breaks.flatMap((b) => {
+                const at: { id: string; x: number; y: number }[] = b.rule.id === "ebay-added-text" || b.rule.id === "ebay-contact"
+                  ? picture.layers.flatMap((l) => (l.label ? [{ id: l.id, x: l.label.box.x, y: l.label.box.y }] : []))
+                  : b.rule.id === "ebay-borders"
+                    ? picture.layers.filter((l) => l.edit.source.removeBackground && l.edit.background.kind !== "transparent" && JSON.stringify(l.edit.background) !== JSON.stringify(picture.background)).map((l) => ({ id: l.id, x: l.frame.x, y: l.frame.y }))
+                    : [];
+                return at.map((m) => (
+                  <button key={`${b.rule.id}-${m.id}`} type="button" data-rule-marker={b.rule.id} aria-label={`eBay: ${b.rule.rule}. Show the note`}
+                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-[#fff1c7] text-[#8a3b12] text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+                    style={{ left: Math.max(0, m.x * shown.width), top: Math.max(18, m.y * shown.height) }} onClick={() => setOpen(b.rule.id)}>
+                    <span aria-hidden className="size-1.5 rounded-full bg-[#8a3b12]" />eBay
+                  </button>
+                ));
+              })}
               {ghost && (
                 <div aria-hidden className="absolute pointer-events-none bg-ink/80"
                   style={{ left: ghost.x * shown.width, top: ghost.y * shown.height, width: ghost.width * shown.width, height: ghost.height * shown.height }} />
+              )}
+            </div>
+            {/* Floats over the picture's area, so the photo never moves (§5) */}
+            <div className="absolute inset-x-3 bottom-2 z-40 pointer-events-none lg:max-w-lg lg:mx-auto">
+              {question && (
+                <div role="group" aria-label="Where will you sell this?" className="flex flex-wrap items-center gap-2 rounded-control bg-panel shadow-float px-3 py-1 pointer-events-auto">
+                  <p className="text-sm font-semibold basis-full pt-1">Where will you sell this?</p>
+                  {(["ebay", "facebook", "other"] as const).map((m) => (
+                    <Chip key={m} active={market === m} className="min-h-11 px-3" onClick={() => chooseMarket(m)}>{m === "ebay" ? "eBay" : m === "facebook" ? "Facebook" : "Other"}</Chip>
+                  ))}
+                  <IconButton icon="close" label="Not now" onClick={() => {
+                    setAsking(false);
+                    setSkipped(true);
+                    try { localStorage.setItem(askedKey, "1"); } catch { /* asked again next time */ }
+                  }} />
+                </div>
+              )}
+              {!question && note && (
+                <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] shadow-float px-3 py-2 text-sm space-y-1 pointer-events-auto">
+                  <p>{ruleLine(note)} {note.what}</p>
+                  <div className="flex items-center gap-x-3 whitespace-nowrap">
+                    <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
+                    <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
+                    <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpen(undefined)}>Got it</button>
+                  </div>
+                </div>
               )}
             </div>
           </div>

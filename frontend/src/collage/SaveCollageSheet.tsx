@@ -53,6 +53,11 @@ interface Made {
   safe: boolean;
 }
 
+export interface FileJob {
+  serverId: string;
+  file: ServerFile;
+}
+
 interface ServerFile {
   id: string;
   status: "waiting" | "working" | "done" | "failed";
@@ -61,7 +66,7 @@ interface ServerFile {
 }
 
 /** A file the computer is making, kept so it carries on after the seller leaves the page. */
-const JOB = (key: string) => `studio.collageFile.${key}`;
+export const JOB = (key: string) => `studio.collageFile.${key}`;
 
 export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, onResize, onWait, onSaved, onClose }: {
   collageKey: string;
@@ -78,7 +83,8 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   onClose: () => void;
 }) {
   const { collages, sync } = useCollages();
-  const number = Math.max(1, collages.findIndex((c) => c.key === collageKey) + 1);
+  // The same number as its tile under "Your collages" (newest first there)
+  const number = Math.max(1, collages.length - collages.findIndex((c) => c.key === collageKey));
   const [market, setMarket] = useState<Market>(() => lastMarket() ?? "facebook");
   const [format, setFormat] = useState<Format>("jpg");
   const [rules, setRules] = useState<RulesList>();
@@ -86,7 +92,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState<string>();
   const [anyway, setAnyway] = useState(false);
-  const [job, setJob] = useState<{ serverId: string; file: ServerFile } | undefined>(() => {
+  const [job, setJob] = useState<FileJob | undefined>(() => {
     try {
       return JSON.parse(localStorage.getItem(JOB(collageKey)) ?? "null") ?? undefined;
     } catch {
@@ -143,7 +149,8 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   const keepJob = (next: typeof job) => {
     setJob(next);
     try {
-      if (next && next.file.status !== "done" && next.file.status !== "failed") localStorage.setItem(JOB(collageKey), JSON.stringify(next));
+      // Kept once done too, until saved, so "Your collages" can say it's ready
+      if (next && next.file.status !== "failed") localStorage.setItem(JOB(collageKey), JSON.stringify(next));
       else localStorage.removeItem(JOB(collageKey));
     } catch {
       // Storage full: it's still followed while the page is open
