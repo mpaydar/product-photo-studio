@@ -5,6 +5,8 @@ import type { Mark } from "./useTaps";
 /** Removing: red stripes. Bringing back: solid blue. The message says it in words too. */
 const REMOVE = "#c62828";
 const KEEP = "rgba(31, 79, 224, 0.5)";
+/** For the legend under a question: the same colours as on the photo. */
+export const MARK_COLOURS = { keep: KEEP, remove: REMOVE } as const;
 
 const tinted = new Map<string, HTMLCanvasElement>();
 const loading = new Map<string, Promise<void>>();
