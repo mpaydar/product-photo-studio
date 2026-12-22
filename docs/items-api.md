@@ -8,8 +8,10 @@ An **item** is one thing for sale: its photos in order (the first is the main ph
   as before, for every photo of every item. `GET /api/images` lists every photo, item by item.
 - **The listing is the item's.** `GET`/`PATCH /api/images/{id}/listing` reads and writes the listing of the photo's
   item (schema 9 moved each photo's draft there).
-- **Only the main photo is cut out by default.** Photos added to an item stay as they are (`idle`) until they become
-  the main photo or are queued with `POST /api/images/{id}/cutout`.
+- **Every photo is cut out, main photos first.** With `remove_bg=true` every photo of the item is queued. The worker
+  takes every item's main photo first, one item after another, then the other photos in turns, so one item's 20
+  shots never hold up the next item's main photo. Photos uploaded without `remove_bg` wait (`idle`) until they
+  become the main photo or are queued with `POST /api/images/{id}/cutout`.
 - **Kept as one.** An item is kept 7 days after it was last used (opening any of its photos counts) and a saved
   collage using any of its photos keeps all of it.
 - Status of a photo (`/api/images/{id}/status`) also has `item_id`, `shot_id` and `shot_index`.
@@ -18,7 +20,7 @@ An **item** is one thing for sale: its photos in order (the first is the main ph
 |---|---|
 | `GET /api/items` | `{"items": [item]}`, oldest first (home sorts by `last_used_at`). ETag: 304 when unchanged |
 | `GET /api/items/{id}` | `item` |
-| `POST /api/upload` with `one_item=true` | One new item holding every file, in order. With `remove_bg=true` only the first is cut out |
+| `POST /api/upload` with `one_item=true` | One new item holding every file, in order. `remove_bg=true` queues them all |
 | `POST /api/upload` with `item_id` | The files join that item at the end. 404 if it's gone |
 | `POST /api/upload` with `shot_id` (and `shot_index`) | Which shot of the shot list the files are |
 | `PATCH /api/items/{id}` `{"base_revision", "title"?, "category"?, "photo_ids"?}` | `item`. `photo_ids` is the whole new order: each photo once (422 `invalid_items`). A new main photo is cut out if it has no cutout. 409 `edit_conflict` on an old revision |

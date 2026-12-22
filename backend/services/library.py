@@ -646,16 +646,27 @@ class Library:
             db.execute("UPDATE exports SET status = 'waiting', done = 0 WHERE status = 'working'")
 
     def claim(self) -> Optional[Job]:
-        """Take the next photo: single ones first, then batches in turns, so a small one never waits for a big one."""
+        """Take the next photo: items' main photos first, in turns, then the rest of the items' photos, then batches
+        in turns, so a small one never waits for a big one and an item's 20 shots never hold up the next item."""
         with self._tx() as db:
-            batch = self._one(
-                "SELECT * FROM batches b WHERE mode = 'active' AND EXISTS"
-                " (SELECT 1 FROM photos WHERE batch_id = b.id AND state = 'waiting')"
-                " ORDER BY kind = 'single' DESC, last_claim, created LIMIT 1")
+            main = self._one(
+                "SELECT p.id, p.batch_id FROM photos p JOIN batches b ON b.id = p.batch_id"
+                f" WHERE b.kind = 'single' AND b.mode = 'active' AND p.state = 'waiting' AND {_SHOWN} AND {_PHOTO_SHOWN}"
+                " AND p.position = (SELECT MIN(q.position) FROM photos q WHERE q.batch_id = p.batch_id"
+                "  AND NOT EXISTS (SELECT 1 FROM deleting_photos dq WHERE dq.photo_id = q.id))"
+                " ORDER BY b.last_claim, b.created LIMIT 1")
+            if main is not None:
+                batch = self._one("SELECT * FROM batches WHERE id = ?", main["batch_id"])
+            else:
+                batch = self._one(
+                    "SELECT * FROM batches b WHERE mode = 'active' AND EXISTS"
+                    " (SELECT 1 FROM photos WHERE batch_id = b.id AND state = 'waiting')"
+                    " ORDER BY kind = 'single' DESC, last_claim, created LIMIT 1")
             if batch is None:
                 return None
-            photo = self._one("SELECT * FROM photos WHERE batch_id = ? AND state = 'waiting'"
-                              " ORDER BY attempts, position LIMIT 1", batch["id"])
+            photo = self._one("SELECT * FROM photos WHERE id = ?", main["id"]) if main else self._one(
+                "SELECT * FROM photos WHERE batch_id = ? AND state = 'waiting' ORDER BY attempts, position LIMIT 1",
+                batch["id"])
             assert photo is not None
             db.execute("UPDATE batches SET last_claim = ? WHERE id = ?", (time.time(), batch["id"]))
             now = time.time()
@@ -875,8 +886,8 @@ class Library:
         if item_id is not None:
             with self._tx() as db:
                 item = self._item(owner, item_id)
-                # In an item only a queued photo waits: the worker takes every waiting photo of an active batch,
-                # and only the main photo is cut out by default (UX Items §8.2). The others are idle.
+                # In an item only a queued photo waits (the worker takes every waiting photo of an active batch):
+                # the others are idle until queued (remove_bg on upload, POST .../cutout, becoming the main photo)
                 if item["mode"] != "active":
                     db.execute("UPDATE photos SET state = 'idle' WHERE batch_id = ? AND state = 'waiting'", (item_id,))
                 photo_id = self._insert_photo(db, item_id, secrets.token_urlsafe(8), upload_bytes, name, None, prepared)

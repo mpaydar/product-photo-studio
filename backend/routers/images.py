@@ -59,7 +59,7 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
 
     remove_bg also queues each photo for background removal, as POST .../cutout does. With Items on
     (STUDIO_ITEMS=1): item_id adds the photos to that item; one_item makes one new item of them all; shot_id
-    (and shot_index) say which shot of the shot list they are. In an item only the main photo is cut out.
+    (and shot_index) say which shot of the shot list they are.
     """
     if item_id is not None or one_item or shot_id is not None:
         items_on()
@@ -78,10 +78,7 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
             continue
         if one_item and item_id is None:
             item_id = library.single_batch(owner, image_id)
-            main = True
-        else:
-            main = item_id is None or library.item_info(owner, item_id, used=False)["photo_ids"][0] == image_id
-        if remove_bg and main:
+        if remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
             library.queue_cutout(owner, image_id, DEFAULT_MODEL)
         results.append(_entry(library, owner, image_id, f.filename))
     if failure and not results:

@@ -50,13 +50,13 @@ def test_off_unless_turned_on(client, monkeypatch):
     assert client.post("/api/upload", files=files(1)).status_code == 200, "plain uploads as before"
 
 
-def test_one_item_of_several_photos_and_only_the_main_one_is_cut_out(client, library):
+def test_one_item_of_several_photos_all_cut_out(client, library):
     item_id, ids = new_item(client, 3, remove_bg="true")
     body = item(client, item_id)
     assert body["photo_ids"] == ids and body["title"] == "" and body["revision"] > 0
     assert body["last_used_at"] and body["expires_at"]
     run(library)
-    assert cutouts(client, ids) == [True, False, False]
+    assert cutouts(client, ids) == [True, True, True]
     # Every photo keeps its own URLs
     for i in ids:
         assert client.get(f"/api/images/{i}").status_code == 200
@@ -70,7 +70,10 @@ def test_adding_to_an_item_and_plain_uploads(client, library):
     more = [i["image_id"] for i in res.json()["images"]]
     assert item(client, item_id)["photo_ids"] == ids + more
     run(library)
-    assert cutouts(client, ids + more) == [True, False, False], "added photos aren't the main photo"
+    assert cutouts(client, ids + more) == [True, True, True]
+    client.post("/api/upload", files=files(1), data={"item_id": item_id})
+    run(library)
+    assert cutouts(client, item(client, item_id)["photo_ids"])[-1] is False, "without remove_bg it waits, idle"
     other = client.post("/api/upload", files=files(1)).json()["images"][0]["image_id"]
     assert client.get(f"/api/images/{other}/status").json()["item_id"] not in (None, item_id), "its own item"
     assert len(client.get("/api/items").json()["items"]) == 2
@@ -197,3 +200,15 @@ def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_pat
         assert [i["photo_ids"] for i in lib.single_items("me")] == [[photo]] and lib.single_items("me")[0]["id"] == batch
         assert lib.listing("me", image_id=photo)["brand"] == "Mug Co" == lib.listing("me", single=batch)["brand"]
         lib.close()
+
+
+def test_main_photos_first_in_turns_so_a_big_item_never_holds_up_the_next(client, library):
+    big, big_ids = new_item(client, 4, remove_bg="true")
+    small, small_ids = new_item(client, 2, remove_bg="true")
+    order = []
+    while (job := library.claim()) is not None:
+        order.append(job.photo_id)
+        library._db.execute("UPDATE photos SET state = 'done' WHERE id = ?", (job.photo_id,))  # as if finished
+    assert order[:2] == [big_ids[0], small_ids[0]], "both main photos first"
+    assert sorted(order[2:]) == sorted(big_ids[1:] + small_ids[1:])
+    assert order.index(small_ids[1]) < order.index(big_ids[3]), "then the rest in turns"
