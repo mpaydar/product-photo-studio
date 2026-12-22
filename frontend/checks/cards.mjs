@@ -1,0 +1,112 @@
+// node cards.mjs <base url> <WxH...>: the quick listing cards and the draft
+import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
+const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
+// Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
+const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
+fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-c",{recursive:true,force:true});
+const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port=9349","--user-data-dir="+D+"/prof-c","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
+process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
+for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
+process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
+setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9349/json/version")).json()}catch{}}
+const open=async()=>{const t=await(await fetch("http://127.0.0.1:9349/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
+ const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
+ const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
+ return{c,ev,bad,close:()=>ws.close()}};
+let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),problems=[];const ok=(name,x)=>{if(!x)problems.push(name)};
+ for(const d of["Page","DOM","Runtime"])await c(d+".enable");
+ await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:touch?2:1,mobile:touch});if(touch)await c("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});if(process.env.THROTTLE)await c("Emulation.setCPUThrottlingRate",{rate:+process.env.THROTTLE});
+ const shot=async s=>fs.writeFileSync(`${D}/cards-${W}x${H}-${s}.png`,Buffer.from((await c("Page.captureScreenshot")).data,"base64"));
+ const click=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`);ok("no button "+s,r>0);await sleep(250)};
+ const overflow=()=>ev("document.documentElement.scrollWidth>innerWidth");
+ const small=()=>ev("[...document.querySelectorAll('button,a[href]')].filter(b=>b.offsetParent).filter(b=>{const r=b.getBoundingClientRect();return r.width<43.5||r.height<43.5}).map(b=>b.textContent.trim()||b.ariaLabel).join('|')");
+ const canvas=()=>ev("(()=>{const r=document.querySelector('[data-collage]').getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
+ const tap=async(x,y)=>{if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})}else{await c("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x,y});await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x,y})}await sleep(250)};
+ const drag=async(pts,second)=>{const at=p=>[{x:p[0],y:p[1],id:0},...(second?[{x:second(p)[0],y:second(p)[1],id:1}]:[])];
+  if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:at(pts[0])});for(const p of pts.slice(1)){await c("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:at(p)});await sleep(16)}await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await sleep(200);return}
+  await c("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:pts[0][0],y:pts[0][1]});for(const p of pts.slice(1)){await c("Input.dispatchMouseEvent",{type:"mouseMoved",button:"left",buttons:1,x:p[0],y:p[1]});await sleep(16)}const l=pts.at(-1);await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:l[0],y:l[1]});await sleep(200)};
+ const line=(a,b)=>Array.from({length:9},(_,i)=>[a[0]+(b[0]-a[0])*i/8,a[1]+(b[1]-a[1])*i/8]);
+ const key=async(k,mods=0)=>{await c("Input.dispatchKeyEvent",{type:"keyDown",key:k,code:k.length===1?"Key"+k.toUpperCase():k,modifiers:mods});await c("Input.dispatchKeyEvent",{type:"keyUp",key:k,code:k.length===1?"Key"+k.toUpperCase():k,modifiers:mods});await sleep(150)};
+ const selectedId=()=>ev("document.querySelector('[aria-label=\"Photos in this collage\"] [aria-pressed=true]')?.ariaLabel||''");
+ const until=async(f,ms=2000)=>{let q;for(let t=0;t<ms;t+=100){q=await picture();if(q&&f(q))return q;await sleep(100)}return q};
+ const picture=()=>ev("JSON.stringify(JSON.parse(localStorage['studio.collages']||'[]').find(c=>location.hash.endsWith(c.key))?.picture)").then(s=>s&&JSON.parse(s));
+ const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>P+f+".jpg")})};
+ await c("Network.enable");
+ const clickStart=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>b.textContent.trim().startsWith(${JSON.stringify(s)})&&b.offsetParent&&!b.disabled);b[0]?.click();return b.length})()`);ok("no button starting "+s,r>0);await sleep(300)};
+ const type=async(sel,val)=>{await ev(`(()=>{const i=document.querySelector(${JSON.stringify(sel)});Object.getOwnPropertyDescriptor(i.constructor.prototype,'value').set.call(i,${JSON.stringify(val)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(150)};
+ const text=()=>ev("document.body.innerText");
+ const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
+ const server=async()=>ev(`(async()=>{const id=JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId;if(!id)return null;return await (await fetch('/api/images/'+id+'/listing')).json()})()`);
+ await c("Browser.grantPermissions",{permissions:["clipboardReadWrite","clipboardSanitizedWrite"]}).catch(()=>{});
+ await c("Page.navigate",{url:U+"/"});await sleep(900);
+ await c("Network.emulateNetworkConditions",{offline:false,latency:20,downloadThroughput:-1,uploadThroughput:60*1024});
+ await files(["laptop"]);
+ const card1=async(ms)=>{for(let t=0;t<ms;t+=100){const x=await text();if(x.includes("What are you selling?")||/Is this an? \w+\?/.test(x))return true;await sleep(100)}return false};
+ ok("card 1 shows at once",await card1(2500));
+ await sleep(400);await shot("1-what");
+ await c("Network.emulateNetworkConditions",{offline:false,latency:20,downloadThroughput:-1,uploadThroughput:-1});
+ if(!process.env.REAL)ok("a later guess tags its chip",await has("Looks like it",5000));
+ else{let seen="";for(let t=0;t<15000&&!seen;t+=200){const x=await text();seen=(/Is this an? \w+\?/.exec(x)||[])[0]||(x.includes("Looks like it")?"chip tagged: "+(/(\w+)\s*Looks like it/.exec(x)||[])[1]:"");if(!seen)await sleep(200)}console.log(W,"REALGUESS",seen||"no guess shown in 15 s")}
+ ok("no page overflow",!(await overflow()));
+ await shot("1-what-guess");
+ const tiny=await small();ok("small targets: "+tiny,!tiny.split("|").some(x=>/^(Laptop|Phone|Skip|Not now|‹ Back)/.test(x)));
+ if(/Is this a laptop\?/.test(await text()))await click("Yes");else await clickStart("Laptop");
+ ok("brand card",await has("What brand?"));
+ await click("Lenovo");
+ await type("#listing-model","ThinkPad T480");await shot("2-brand");
+ await click("Next");
+ ok("condition card",await has("What condition?"));await shot("3-condition");
+ await click("Used, good");
+ ok("tested card",await has("Tested and working?"));
+ await click("Yes, fully");
+ ok("included card",await has("What's included?"));
+ await click("Charger");await shot("5-included");
+ const meter=await ev("[...document.querySelectorAll('span')].map(s=>s.textContent).find(t=>/^Listing (\\d+% ready|ready to copy)$/.test(t))||''");
+ console.log(W,"meter before Done:",meter);
+ await click("Done");
+ ok("draft opens",await has("Listing draft"));
+ await sleep(400);
+ const title=await ev("document.querySelector('#draft-title')?.value");
+ ok("title "+title,title==="Lenovo ThinkPad T480 Laptop – Tested, Works – With Charger");
+ await shot("6-draft");
+ const kept=await text();ok("kept and more lines",/Kept with this photo until \w{3}, \w{3} \d+\./.test(kept)&&/Opening the photo again keeps it \d+ more (days|hours)\./.test(kept));
+ ok("no cut values",!(await ev("[...document.querySelectorAll('dd')].some(d=>d.scrollWidth>d.clientWidth+1)")));
+ await click("Copy");const toast=await ev("[...document.querySelectorAll('[role=status]')].map(e=>e.textContent).find(t=>/copied|copy/.test(t))||''");console.log(W,"toast:",toast);ok("copied toast",/copied|Couldn't copy/.test(toast));
+ // what the server keeps
+ let srv;for(let i=0;i<30;i++){srv=await server();if(srv?.included?.length)break;await sleep(300)}
+ console.log(W,"server:",JSON.stringify({category:srv?.category,brand:srv?.brand,model:srv?.model,condition:srv?.condition,tested:srv?.tested,included:srv?.included,cards_done:srv?.cards_done,guess_label:srv?.guess_label,guess_confirmed:srv?.guess_confirmed}));
+ ok("server has the answers",srv?.brand==="Lenovo"&&srv?.model==="ThinkPad T480"&&srv?.condition==="used_good"&&srv?.tested==="yes"&&srv?.included?.[0]==="Charger"&&srv?.category==="laptop");
+ await click("Facebook");await sleep(200);ok("facebook condition",(await text()).includes("Used – Good"));await shot("7-facebook");
+ await click("eBay");
+ // edit, then rebuild
+ await type("#draft-title","My own title");ok("rebuild offered",await has("Rebuild from answers"));
+ await click("Rebuild from answers");ok("rebuilt",(await ev("document.querySelector('#draft-title').value"))===title);
+ await click("Delete now");ok("delete asks",await has("This can't be undone."));await shot("8-delete");
+ ok("focus starts on Keep",await ev("document.activeElement?.textContent.trim()==='Keep'"));
+ ok("Delete and Keep 44 px",await ev("[...document.querySelectorAll('[role=alertdialog] button')].every(b=>b.getBoundingClientRect().height>=43.5)"));
+ await key("Escape");await sleep(300);ok("Escape means Keep",!(await has("This can't be undone.",300))&&await ev("!!document.querySelector('[aria-label=\"Listing draft\"][role=dialog]')"));
+ await click("Close");await sleep(300);
+ const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after the draft",after);
+ // Not now, three photos in a row: asked once
+ let asked=false;
+ for(let n=0;n<3;n++){
+  await c("Page.navigate",{url:U+"/"});await sleep(700);
+  await files(["headphones"]);
+  ok("cards for photo "+(n+2),await card1(2500));
+  if(n===1&&!process.env.REAL){await click("Skip ›");ok("skip goes on",await has("What brand?"));await click("‹ Back");ok("back",await has("What are you selling?"))}
+  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
+  await click("Not now ×");
+  if(await has("Stop asking about the item",800)){asked=n===2;await shot("9-stop-asking");await click("Keep asking")}
+  else console.log("NOTNOWDBG",n,JSON.stringify(await ev("localStorage['studio.notNowInARow']")));
+ }
+ ok("asked once, on the third Not now",asked);
+ console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));
+ ok("no page errors",bad.length===0);
+ close();
+ if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
+ return problems.length};
+let fails=0;for(const s of widths){const[W,H]=s.split("x").map(Number);fails+=await run(W,H)}
+end(fails?1:0);

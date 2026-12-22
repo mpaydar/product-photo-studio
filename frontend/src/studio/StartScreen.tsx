@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { keptInCollages, useCollages } from "../collage/collages";
+import { useCollages } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
+import { DeleteDialog } from "./DeleteDialog";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
@@ -58,6 +59,8 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, clearProblem } = usePhotos();
   const [dragging, setDragging] = useState(false);
+  const [askDelete, setAskDelete] = useState<string>();
+  const deleting = photos.find((p) => p.key === askDelete);
   const library = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const collagePicker = useRef<HTMLInputElement>(null);
@@ -287,7 +290,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void remove(photo.key);
+                    setAskDelete(photo.key);
                   }} />
                 </li>
               ))}
@@ -304,6 +307,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>
+      {deleting && <DeleteDialog name={deleting.name} imageId={deleting.imageId} onDelete={() => { setAskDelete(undefined); void remove(deleting.key); }} onClose={() => setAskDelete(undefined)} />}
     </div>
   );
 }
@@ -351,7 +355,8 @@ function useCollageFiles(keys: string[]): Record<string, "making" | "done"> {
         } catch {
           job = null;
         }
-        if (!job) continue;
+        // Left by another version of the app: not ours to read
+        if (!job?.serverId || !job.file?.id) continue;
         if (job.file.status !== "done") {
           try {
             const file = (await (await request(`/api/collages/${job.serverId}/exports/${job.file.id}`)).json()) as FileJob["file"];
