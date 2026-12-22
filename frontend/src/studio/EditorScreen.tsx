@@ -341,9 +341,10 @@ function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto;
           {line.bar.kind === "dots" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />}
           {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
           <span aria-hidden={!line.warn} role={line.warn ? "alert" : undefined} className="flex-1 min-w-40 py-2 tabular-nums">
-            <span className="font-semibold">{line.text}</span>
-            {hint && <span className="text-muted"> {hint}</span>}
+            <span className="block font-semibold">{line.text}</span>
             <ProgressBar bar={line.bar} className="mt-1.5" />
+            {/* Its own line, so the step name never wraps around it */}
+            {hint && <span className="block mt-1 text-[13px] text-muted">{hint}</span>}
           </span>
           {!line.warn && <span role="status" className="sr-only">{line.announce}</span>}
           {line.actions.length > 0 && !problem && (

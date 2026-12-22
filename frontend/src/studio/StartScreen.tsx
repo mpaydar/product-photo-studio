@@ -37,14 +37,16 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
     for (const p of members) if (p.status === "waiting") keepBackground(p.key);
   };
   return (
-    <div className="mb-3 rounded-control border bg-panel px-3 py-2 space-y-2">
-      <div className="flex items-center gap-2 flex-wrap">
-        <p role="status" className={`flex-1 min-w-40 text-sm font-semibold`}>
+    // A compact row under the header, above the fold on any phone; tapping it goes to the photos
+    <div className="flex items-center gap-2 min-h-14 rounded-control border bg-panel pl-3 pr-1">
+      <button type="button" className="flex-1 min-w-0 min-h-11 py-1.5 text-left space-y-1.5 outline-none focus-visible:ring-2 ring-accent rounded-control"
+        onClick={() => document.getElementById("your-photos")?.scrollIntoView({ behavior: "smooth" })}>
+        <span role="status" className="block text-sm font-semibold truncate">
           {line.text.split(" · ").map((part, i) => <span key={i} className={i > 0 ? "text-warn" : ""}>{i > 0 ? " · " : ""}{part}</span>)}
-        </p>
-        {line.waiting > 0 && <Button kind="quiet" className="text-sm!" onClick={stop}>Stop</Button>}
-      </div>
-      <Segments segments={line.segments} />
+        </span>
+        <Segments segments={line.segments} />
+      </button>
+      {line.waiting > 0 && <Button kind="quiet" className="text-sm! shrink-0" onClick={stop}>Stop</Button>}
     </div>
   );
 }
@@ -147,6 +149,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {/* Only set for trial versions */}
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
+        <BatchProgress photos={photos} />
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
@@ -222,7 +225,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         )}
 
         {photos.length > 0 && (
-          <section>
+          <section id="your-photos" className="scroll-mt-4">
             <div className="flex items-center justify-between mb-3 gap-2">
               <h2 className="text-lg font-semibold">Your photos</h2>
               {photos.length > 1 && (selecting ? (
@@ -236,7 +239,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
                 <Button kind="quiet" onClick={() => setSelecting(true)}>Select</Button>
               ))}
             </div>
-            <BatchProgress photos={photos} />
             <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
               {photos.map((photo) => (
                 <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
