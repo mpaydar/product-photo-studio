@@ -41,7 +41,8 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const stored=()=>ev("JSON.parse(localStorage['studio.photos']||'[]').map(p=>p.key+'|'+(p.imageId||''))");
  const here=()=>ev("location.hash.replace('#/photo/','').split('?')[0]");
  const label=s=>ev(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent&&(b.ariaLabel||'').match(${s})).map(b=>b.ariaLabel+(b.disabled?' (off)':'')).join('|')`);
- const stage=()=>ev("(()=>{const r=document.querySelector('main').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*0.75,w:r.width}})()");
+ // y: high on the stage, above the item (the empty stage); mid: the middle, on the item
+ const stage=()=>ev("(()=>{const r=document.querySelector('main').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*0.12,mid:r.y+r.height/2,w:r.width}})()");
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
  await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg",P+"headphones.jpg",P+"watch.jpg"]});
@@ -67,6 +68,10 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await ev("document.activeElement.blur()");await key("PageUp");await sleep(1500);ok("back on photo 1",await here()===order[0]);
  }else{
   const s=await stage();
+  // a drag that starts on the item moves the item, as always
+  const picture=()=>ev("[...document.querySelectorAll('main canvas')].map(c=>c.toDataURL().length+':'+c.toDataURL().slice(-200)).join('|')");const before=await picture();
+  await drag(line([s.x,s.mid],[s.x-120,s.mid]));await sleep(900);ok("drag on the item stays",await here()===order[0]);ok("drag on the item moves it",before!==await picture());await shot("2a-drag-item");
+  await click("Undo");await sleep(400);
   // up and down never changes photo
   await drag(line([s.x,s.y],[s.x+20,s.y-160]));await sleep(800);ok("vertical drag stays",await here()===order[0]);
   // a swipe to the right at the first photo bounces

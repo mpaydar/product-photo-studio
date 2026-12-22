@@ -243,8 +243,20 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** Where the item itself is drawn, in output pixels: the cutout's visible box, or the whole photo without a cutout. */
+  itemRect(state: EditState, pictures: Pictures, out: Size): Rect {
+    const place = this.place(state, pictures, out);
+    const box = state.source.removeBackground ? this.visibleOf(state, pictures) : undefined;
+    if (!box) return place;
+    return { x: place.x + box.x * place.width, y: place.y + box.y * place.height, width: box.width * place.width, height: box.height * place.height };
+  }
+
   private productBox(state: EditState, pictures: Pictures): Rect | undefined {
     if (state.subject.mode !== "fit" || !state.source.removeBackground) return undefined;
+    return this.visibleOf(state, pictures);
+  }
+
+  private visibleOf(state: EditState, pictures: Pictures): Rect | undefined {
     const inputs = [JSON.stringify([state.crop, state.orient]), state.brush, pictures.photo.image, pictures.original?.image];
     if (!this.box || !sameInputs(this.box.inputs, inputs)) {
       const size = croppedSize(state, pictures.photo);

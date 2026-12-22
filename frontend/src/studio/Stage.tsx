@@ -60,6 +60,9 @@ export interface StageSwipe {
   onEnd: (track?: { dx: number; dy: number; time: number }) => void;
 }
 
+/** Wider than this share of the stage, the item leaves no room to swipe. */
+const SWIPE_MAX_ITEM = 0.85;
+
 type Gesture =
   | { kind: "subject"; start: Point; from: EditState; manual: { x: number; y: number }; group: string }
   | { kind: "text"; id: string; start: Point; from: EditState; group: string }
@@ -304,6 +307,16 @@ export function Stage(props: StageProps) {
     }
   };
 
+  /**
+   * A swipe starts off the item (its box plus 12 px) and the texts, so a drag on the item still moves it.
+   * When the item is nearly as wide as the stage there is no room to swipe: the chevrons and menu remain.
+   */
+  const swipesFrom = (at: Point) => {
+    const item = renderer.itemRect(state, pictures, out);
+    if ((item.width / out.width) * rect.width > SWIPE_MAX_ITEM * area.width) return false;
+    return !inside(at, item, (12 / rect.width) * out.width);
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || pointers.current.size >= 2) return;
     if ((e.target as Element).closest("button")) return;
@@ -348,7 +361,7 @@ export function Stage(props: StageProps) {
     onSelectText(text?.id);
     if (text) {
       gesture.current = { kind: "text", id: text.id, start: p, from: state, group };
-    } else if (swipe && e.pointerType !== "mouse") {
+    } else if (swipe && e.pointerType !== "mouse" && swipesFrom(at)) {
       gesture.current = { kind: "swipe", start: p, time: performance.now(), dx: 0, dy: 0, decided: false, vertical: false };
     } else if (state.source.removeBackground || state.output) {
       const from = withManualPlace(state);
