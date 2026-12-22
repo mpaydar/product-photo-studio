@@ -43,9 +43,11 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
         onClick={() => document.getElementById("your-photos")?.scrollIntoView({ behavior: "smooth" })}>
         <span role="status" className="block text-sm font-semibold truncate">
           {line.text.split(" · ").map((part, i) => <span key={i} className={i > 0 ? "text-warn" : ""}>{i > 0 ? " · " : ""}{part}</span>)}
+          {line.text.includes("failed") && <span className="text-warn"> · See it</span>}
         </span>
         <Segments segments={line.segments} />
       </button>
+      <span aria-hidden className="text-muted text-lg shrink-0 pr-2">›</span>
       {line.waiting > 0 && <Button kind="quiet" className="text-sm! shrink-0" onClick={stop}>Stop</Button>}
     </div>
   );
