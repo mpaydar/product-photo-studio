@@ -15,7 +15,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from backend.errors import ApiError
 from backend.limits import MAX_SIDE
-from backend.services.edit_state import Adjust, EditState, Gradient, Picture, PlainColour, Shadow, Stroke, Text
+from backend.services.edit_state import Adjust, Cover, EditState, Gradient, Picture, PlainColour, Shadow, Stroke, Text
 from backend.services.image_io import flatten, load_image
 
 FONTS = Path(__file__).parents[1] / "assets" / "fonts"
@@ -65,18 +65,7 @@ def output_size(state: EditState, cropped: Size, longest_side: Optional[int] = N
 def render(state: EditState, sources: Sources, longest_side: Optional[int] = None) -> Image.Image:
     """RGBA. longest_side draws the same picture at another size."""
     check_texts(state.texts)
-    photo = load_image(sources.photo).convert("RGBA")
-    if state.strokes:
-        photo = _brush(photo, state.strokes, sources.original)
-    if state.orient.rotate:
-        turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
-        photo = photo.transpose(turn[state.orient.rotate])  # Pillow turns counterclockwise
-    if state.orient.flip:
-        photo = photo.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-
-    width, height = photo.size
-    crop = Rect(state.crop.x * width, state.crop.y * height, state.crop.width * width, state.crop.height * height)
-    cropped = _whole(crop.width, crop.height)
+    photo, crop, cropped = _prepare(state, sources)
     out = output_size(state, cropped, longest_side)
     place = _place(state, photo, crop, cropped, out)
 
@@ -85,9 +74,150 @@ def render(state: EditState, sources: Sources, longest_side: Optional[int] = Non
         canvas.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out))
     subject = _view(photo, crop, place, Rect(0, 0, *out), out)
     canvas.alpha_composite(_adjusted(subject, state.adjust))
+    _draw_covers(canvas, state, photo.size, crop, place)
     for text in state.texts:
         _draw_text(canvas, text)
     return canvas
+
+
+def _prepare(state: EditState, sources: Sources) -> tuple[Image.Image, Rect, Size]:
+    """The photo brushed and turned, and its crop in its pixels."""
+    photo = load_image(sources.photo).convert("RGBA")
+    if state.strokes:
+        photo = _brush(photo, state.strokes, sources.original)
+    if state.orient.rotate:
+        turn = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+        photo = photo.transpose(turn[state.orient.rotate])  # Pillow turns counterclockwise
+    if state.orient.flip:
+        photo = photo.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    width, height = photo.size
+    crop = Rect(state.crop.x * width, state.crop.y * height, state.crop.width * width, state.crop.height * height)
+    return photo, crop, _whole(crop.width, crop.height)
+
+
+# --- collages
+
+
+LABEL_STYLES = {"plain": ((255, 255, 255), (20, 22, 26), 0.25), "highlight": ((198, 40, 40), (255, 255, 255), 0.5)}
+LABEL_SUPERSAMPLE = 4
+
+
+def frame_pixels(frame, out: Size) -> tuple[int, int, int, int]:
+    """Each edge rounded on its own, so neighbours never leave a gap."""
+    return (_round(frame.x * out[0]), _round(frame.y * out[1]),
+            _round((frame.x + frame.width) * out[0]), _round((frame.y + frame.height) * out[1]))
+
+
+def render_picture(picture, sources: dict[str, Sources], background: Optional[Path] = None) -> Image.Image:
+    """A collage, RGBA. `sources` gives each layer's files by layer id. Photos are loaded one at a time."""
+    check_texts(picture.texts)
+    for layer in picture.layers:
+        if layer.label:
+            check_texts([Text(id="label", text=layer.label.text, lines=layer.label.lines, bold=True)])
+    out = (picture.output.width, picture.output.height)
+    canvas = _background(picture, out, background)
+    for layer in picture.layers:
+        _draw_layer(canvas, picture, layer, sources[layer.id])
+    for layer in picture.layers:
+        if layer.label:
+            _draw_label(canvas, layer.label, picture.labels.style)
+    for text in picture.texts:
+        _draw_text(canvas, text)
+    return canvas
+
+
+def _draw_layer(canvas: Image.Image, picture, layer, sources: Sources) -> None:
+    state = layer.edit
+    left, top, right, bottom = frame_pixels(layer.frame, canvas.size)
+    if right <= left or bottom <= top:
+        return
+    size = (right - left, bottom - top)
+    photo, crop, cropped = _prepare(state, sources)
+    local = _place(state, photo, crop, cropped, size)
+    # Everything of a clipped layer is drawn on an image of the frame; otherwise on one of the whole collage
+    region = Rect(left, top, *size) if layer.clip else Rect(0, 0, *canvas.size)
+    place = Rect(local.x + left - region.x, local.y + top - region.y, local.width, local.height)
+    out = (int(region.width), int(region.height))
+    drawn = Image.new("RGBA", out)
+    drawn.paste(_background(state, size, sources.background), (int(left - region.x), int(top - region.y)))
+    transparent = state.background.kind == "transparent"
+    if layer.rotate:
+        _draw_turned(canvas, picture, layer, state, photo, crop, place, region, drawn, (left, top, right, bottom))
+        return
+    if picture.shadow and layer.is_cutout and transparent:
+        drawn.alpha_composite(_shadow(picture.shadow, photo.getchannel("A"), crop, place, out, min(canvas.size)))
+    elif state.shadow and layer.is_cutout:
+        drawn.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out, min(size)))
+    subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size
+    del photo  # one photo in memory at a time
+    drawn.alpha_composite(_adjusted(subject, state.adjust))
+    _draw_covers(drawn, state, turned, crop, place)
+    canvas.alpha_composite(drawn, (int(region.x), int(region.y)))
+
+
+def _turn(img: Image.Image, degrees: float, centre: tuple[float, float]) -> Image.Image:
+    """Clockwise on screen, about a point. Premultiplied, so edges don't darken."""
+    return img.convert("RGBa").rotate(-degrees, Image.Resampling.BICUBIC, center=centre).convert("RGBA")
+
+
+def _draw_turned(canvas: Image.Image, picture, layer, state, photo: Image.Image, crop: Rect, place: Rect, region: Rect,
+                 drawn: Image.Image, frame: tuple[int, int, int, int]) -> None:
+    """A group item turned about its frame's centre: drawn as usual, then turned, then its shadow cast below it,
+    in the collage's directions (one light)."""
+    left, top, right, bottom = frame
+    centre = ((left + right) / 2, (top + bottom) / 2)
+    out = (int(region.width), int(region.height))
+    subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size
+    del photo
+    drawn.alpha_composite(_adjusted(subject, state.adjust))
+    _draw_covers(drawn, state, turned, crop, place)
+    whole = Image.new("RGBA", canvas.size)
+    whole.alpha_composite(drawn, (int(region.x), int(region.y)))
+    whole = _turn(whole, layer.rotate, centre)
+    shadow = picture.shadow if picture.shadow and state.background.kind == "transparent" else state.shadow
+    if shadow and layer.is_cutout:
+        item = Image.new("L", canvas.size)
+        item.paste(subject.getchannel("A"), (int(region.x), int(region.y)))
+        item = item.rotate(-layer.rotate, Image.Resampling.BICUBIC, center=centre)
+        side = min(canvas.size) if shadow is picture.shadow else min(right - left, bottom - top)
+        whole_rect = Rect(0, 0, *canvas.size)
+        cast = _shadow(shadow, item, whole_rect, whole_rect, canvas.size, side)
+        if layer.clip:  # cut at the turned frame, as an unturned frame cuts it
+            inside = Image.new("L", canvas.size)
+            inside.paste(255, frame)
+            inside = inside.rotate(-layer.rotate, Image.Resampling.BICUBIC, center=centre)
+            cast.putalpha(ImageChops.multiply(cast.getchannel("A"), inside))
+        canvas.alpha_composite(cast)
+    canvas.alpha_composite(whole)
+
+
+def _draw_label(canvas: Image.Image, label, style: str) -> None:
+    fill, ink, radius = LABEL_STYLES[style]
+    width, height = canvas.size
+    left, top, right, bottom = frame_pixels(label.box, canvas.size)
+    if right <= left or bottom <= top:
+        return
+    # A rounded box, smoothed by drawing it larger and scaling it down
+    k = LABEL_SUPERSAMPLE
+    mask = Image.new("L", ((right - left) * k, (bottom - top) * k))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1),
+                                           radius=radius * label.box.height * height * k, fill=255)
+    box = Image.new("RGBA", (right - left, bottom - top), (*fill, 0))
+    box.putalpha(mask.resize(box.size, Image.Resampling.BOX))
+    canvas.alpha_composite(box, (left, top))
+    size = label.size * height
+    middle = (label.box.y + label.box.height / 2) * height
+    baseline = middle + size * (FONT_ASCENT - FONT_DESCENT) / 2
+    centre = (label.box.x + label.box.width / 2) * width
+    first, last = max(0, math.floor(baseline - size * 1.5)), min(height, math.ceil(baseline + size))
+    if first >= last or not label.lines[0].strip():
+        return
+    text_mask = Image.new("L", (width, last - first))
+    ImageDraw.Draw(text_mask).text((centre, baseline - first), label.lines[0], fill=255, font=_font(True, size),
+                                   anchor="ms")
+    layer = Image.new("RGBA", text_mask.size, (*ink, 0))
+    layer.putalpha(text_mask)
+    canvas.alpha_composite(layer, (0, first))
 
 
 def encode(img: Image.Image, fmt: str, quality: int) -> tuple[bytes, str]:
@@ -174,7 +304,7 @@ def _rgb(colour: str) -> tuple[int, int, int]:
     return int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
 
 
-def _background(state: EditState, out: Size, picture: Optional[Path]) -> Image.Image:
+def _background(state, out: Size, picture: Optional[Path]) -> Image.Image:
     background = state.background
     if isinstance(background, PlainColour):
         return Image.new("RGBA", out, (*_rgb(background.color), 255))
@@ -205,8 +335,10 @@ def _gradient(gradient: Gradient, out: Size) -> Image.Image:
     return Image.fromarray(pixels)
 
 
-def _shadow(shadow: Shadow, alpha: Image.Image, crop: Rect, place: Rect, out: Size) -> Image.Image:
-    side = min(out)
+def _shadow(shadow: Shadow, alpha: Image.Image, crop: Rect, place: Rect, out: Size,
+            side: Optional[float] = None) -> Image.Image:
+    """`side` is what lengths are measured from: the output's shorter side, or a collage's."""
+    side = side or min(out)
     sigma = shadow.blur * side
     shrink = max(1.0, sigma / SHADOW_SIGMA)
     margin = math.ceil(3 * sigma / shrink) * shrink
@@ -224,6 +356,38 @@ def _shadow(shadow: Shadow, alpha: Image.Image, crop: Rect, place: Rect, out: Si
     layer = Image.new("RGBA", out)
     layer.putalpha(soft.point([_round(a * shadow.opacity) for a in range(256)]))
     return layer
+
+
+def _cover_box(state: EditState, turned: Size, crop: Rect, place: Rect, cover: Cover) -> tuple[int, int, int, int]:
+    """A cover in output pixels: widened to whole pixels, so no part of what it hides shows at its edges."""
+    width, height = turned
+    unturned = (height, width) if state.orient.rotate in (90, 270) else (width, height)
+    corners = []
+    for u, v in ((cover.x, cover.y), (cover.x + cover.width, cover.y + cover.height)):
+        x, y = u * unturned[0], v * unturned[1]
+        x, y = {0: (x, y), 90: (unturned[1] - y, x), 180: (unturned[0] - x, unturned[1] - y),
+                270: (y, unturned[0] - x)}[state.orient.rotate]
+        if state.orient.flip:
+            x = width - x
+        x, y = min(max(x, 0), width), min(max(y, 0), height)  # cut at the photo's edge
+        corners.append((place.x + (x - crop.x) * place.width / crop.width,
+                        place.y + (y - crop.y) * place.height / crop.height))
+    (x0, y0), (x1, y1) = corners
+    return (math.floor(min(x0, x1)), math.floor(min(y0, y1)), math.ceil(max(x0, x1)), math.ceil(max(y0, y1)))
+
+
+def _draw_covers(canvas: Image.Image, state: EditState, turned: Size, crop: Rect, place: Rect) -> None:
+    """Solid, over the cutout's transparent parts too, and only where the photo is seen."""
+    if not state.covers:
+        return
+    seen = (math.floor(max(place.x, 0)), math.floor(max(place.y, 0)),
+            math.ceil(min(place.x + place.width, canvas.width)), math.ceil(min(place.y + place.height, canvas.height)))
+    draw = ImageDraw.Draw(canvas)
+    for cover in state.covers:
+        left, top, right, bottom = _cover_box(state, turned, crop, place, cover)
+        left, top, right, bottom = max(left, seen[0]), max(top, seen[1]), min(right, seen[2]), min(bottom, seen[3])
+        if left < right and top < bottom:
+            draw.rectangle((left, top, right - 1, bottom - 1), fill=(*_rgb(cover.color), 255))
 
 
 def _adjusted(img: Image.Image, adjust: Adjust) -> Image.Image:

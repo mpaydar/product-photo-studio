@@ -27,6 +27,8 @@ WORKING_PIXELS = 25_000_000  # larger photos are scaled down on arrival
 THUMB_SIDE = 320
 PREVIEW_SIDE = 1600
 IDLE_SECONDS = 0.5
+# ZIPs and collage files wait while a photo is in the model, as memory is short then. 0 turns it off.
+FILES_WAIT_FOR_MODEL = os.environ.get("STUDIO_FILES_WAIT_FOR_MODEL", "1") != "0"
 
 
 @dataclass
@@ -133,10 +135,15 @@ class ExportDeleted(Exception):
 
 
 def build_next_export(library: Library) -> bool:
+    if FILES_WAIT_FOR_MODEL and model_process.models.busy:  # memory is short while a photo is in the model
+        return False
     claimed = library.claim_export()
     if claimed is None:
         return False
     export_id, batch_id, plan = claimed
+    if plan.get("kind") == "collage":
+        _build_collage_file(library, export_id, batch_id, plan)
+        return True
     folder, target = library.export_paths(batch_id, export_id)
     temp = target.with_name(target.name + ".tmp")
     try:
@@ -176,6 +183,27 @@ def build_next_export(library: Library) -> bool:
         temp.unlink(missing_ok=True)
         library.finish_export(export_id, ok=False)
     return True
+
+
+def _build_collage_file(library: Library, export_id: str, collage_id: str, plan: dict) -> None:
+    from backend.services.collages import get_collages
+    from backend.services.picture_state import read_picture_state
+    from backend.services.render import render_picture
+
+    target = library.root / collage_id / f"export-{export_id}.{plan['format']}"
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        picture = read_picture_state(plan["state"])
+        sources, background = get_collages().sources(plan["owner"], collage_id, picture)
+        data, _ = encode(render_picture(picture, sources, background), plan["format"], plan["quality"])
+        temp.write_bytes(data)
+        os.replace(temp, target)
+        if not library.finish_export(export_id, ok=True, stored_bytes=len(data)):
+            target.unlink(missing_ok=True)
+    except Exception:
+        logger.exception("Making collage file %s failed", export_id)
+        temp.unlink(missing_ok=True)
+        library.finish_export(export_id, ok=False)
 
 
 def _render_edit(root: Path, edit: dict, marketplace: str, fmt: str) -> bytes:

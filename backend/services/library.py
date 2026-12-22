@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from backend.errors import ApiError
+from backend.services import rules
 from backend.services.edit_state import EditState, Picture, read_edit_state
 from backend.services.render import Sources, check_texts
 
@@ -35,13 +36,13 @@ FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
 MAX_PIXEL_REVISIONS = 20
-EDIT_VERSIONS = {1}
+EDIT_VERSIONS = {1, 2}  # 2 is 1 plus covers
 MAX_EDIT_BYTES = 2 * 1024**2
 RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded", "model_unavailable"}  # by the user
 AUTO_RETRY = {"processing_failed"}
@@ -86,6 +87,15 @@ CREATE TABLE IF NOT EXISTS edits (
 CREATE TABLE IF NOT EXISTS removed_photos (
     photo_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, revision INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS collages (
+    id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, revision INTEGER NOT NULL, state TEXT NOT NULL,
+    title TEXT, updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS collage_files (
+    collage_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, image_id TEXT NOT NULL, number INTEGER NOT NULL,
+    name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
+);
+CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
 CREATE TABLE IF NOT EXISTS exports (
     id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE,
     status TEXT NOT NULL DEFAULT 'waiting', plan TEXT NOT NULL, skipped TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
@@ -106,6 +116,7 @@ ALTER TABLE photos ADD COLUMN doubt REAL;
     3: """
 ALTER TABLE photos ADD COLUMN started REAL;
 """,
+    4: "",  # collages: new tables only
 }
 
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
@@ -126,6 +137,18 @@ class Job:
     batch_id: str
     model: str
     source: Path
+
+
+def copy_file(source: Path, target: Path) -> None:
+    """A hard link where possible: instant, and no extra space while the original exists."""
+    target.parent.mkdir(exist_ok=True)
+    temp = target.with_name(target.name + ".tmp")
+    temp.unlink(missing_ok=True)
+    try:
+        os.link(source, temp)
+    except OSError:
+        shutil.copyfile(source, temp)
+    os.replace(temp, target)
 
 
 def not_found(what: str) -> ApiError:
@@ -455,9 +478,10 @@ class Library:
             raise
         return photo_id
 
-    def remove_photo(self, owner: str, batch_id: str, photo_id: str) -> None:
+    def remove_photo(self, owner: str, batch_id: str, photo_id: str, collages: Optional[str] = None) -> None:
         with self._tx() as db:
             self._photo(owner, batch_id, photo_id)
+            self._check_collages(photo_id, collages)
             stale = self._remove_photo(db, batch_id, photo_id)
         self._delete_removed(batch_id, photo_id, stale)
 
@@ -554,6 +578,7 @@ class Library:
                 if photo is None:
                     return  # removed while it was being processed
                 number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb))
+                self._share_cutout(db, job.photo_id, number, self._path(job.batch_id, file))
                 db.execute(
                     "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
                     " revision = ? WHERE id = ?",
@@ -648,6 +673,9 @@ class Library:
             revision, old = self._edit(photo_id)
             if revision != base_revision:
                 raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            if state is not None and version == 1 and json.loads(old) and json.loads(old).get("version") == 2:
+                raise ApiError(409, "covers_would_be_lost", "This photo has covers over private details that "
+                               "this version of the app would remove. Update the app first.")
             db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
             db.execute("UPDATE photos SET stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
                        (len(text) - (len(old) if revision else 0), self._bump(photo["batch_id"]), photo_id))
@@ -728,6 +756,8 @@ class Library:
                 dropped = self._make_room(batch_id, image_id, size)
                 self._drop(db, dropped)
                 number = self._add_revision(db, image_id, name, file, size)
+                if name == "nobg":
+                    self._share_cutout(db, image_id, number, self._path(batch_id, file))
                 revision = self._bump(batch_id)
                 if batch:
                     db.execute("UPDATE photos SET cutout = ?, revision = ? WHERE id = ?", (number, revision, image_id))
@@ -746,6 +776,17 @@ class Library:
             path = self._path(batch_id, row["file"])
             for old in (path, preview_path(path), path.with_name(_thumb_name(path.name))):
                 old.unlink(missing_ok=True)
+
+    def _share_cutout(self, db: sqlite3.Connection, photo_id: str, number: int, source: Path) -> None:
+        """A finished cutout reaches every collage using the photo, also while the phone is away.
+
+        It stays unused until a saved collage draws from it, and is then kept.
+        """
+        for row in db.execute("SELECT DISTINCT collage_id FROM collage_files WHERE image_id = ?", (photo_id,)).fetchall():
+            name = f"{photo_id}-{number}{source.suffix}"
+            copy_file(source, self._path(row["collage_id"], name))
+            db.execute("INSERT OR IGNORE INTO collage_files (collage_id, image_id, number, name, file, unused_since)"
+                       " VALUES (?, ?, ?, 'nobg', ?, ?)", (row["collage_id"], photo_id, number, name, time.time()))
 
     def _superseded(self, image_id: str, name: str) -> list[sqlite3.Row]:
         """Revisions to drop after saving a new one."""
@@ -865,8 +906,23 @@ class Library:
                          " WHERE b.owner = ? AND b.kind = 'single' ORDER BY b.created", owner)
         return [(r["id"], r["name"]) for r in rows]
 
-    def delete_image(self, owner: str, image_id: str) -> None:
-        self._delete_batch(self._image(owner, image_id, ("single", "background"))["batch_id"])
+    def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> None:
+        image = self._image(owner, image_id, ("single", "background"), used=False)
+        self._check_collages(image_id, collages)
+        self._delete_batch(image["batch_id"])
+
+    def _check_collages(self, image_id: str, collages: Optional[str]) -> None:
+        """Deleting a photo a collage uses asks first: keep it in the collages, or delete them too."""
+        using = [r["collage_id"] for r in self._all(
+            "SELECT DISTINCT collage_id FROM collage_files WHERE image_id = ?", image_id)]
+        if not using:
+            return
+        if collages == "delete":
+            for collage_id in using:
+                self._delete_batch(collage_id)
+        elif collages != "keep":
+            raise ApiError(409, "used_in_collage", f"This photo is in {len(using)} collage"
+                           f"{'s' if len(using) > 1 else ''}.", extra={"collages": using})
 
     # --- exports
 
@@ -885,8 +941,14 @@ class Library:
                     except ApiError:
                         skipped.append({"photo_id": p["id"], "reason": "edit_not_drawn"})
                         continue
+                    if entry["edit"] and settings.get("safe"):
+                        entry["edit"]["state"] = rules.ebay_safe(entry["edit"]["state"])
+                        entry["name"] += "-ebay"
                     if entry["edit"] and settings["marketplaces"][0] == "amazon":
                         warnings += amazon_warnings(p["id"], entry["edit"]["state"])
+                    if entry["edit"] and settings["marketplaces"][0] != "amazon":  # Amazon has its own above
+                        warnings += [{"photo_id": p["id"], "code": w["rule"], "count": w["count"]}
+                                     for w in rules.warnings(entry["edit"]["state"], settings["marketplaces"][0])]
                     files.append(entry)
                 else:
                     reason = "failed" if p["state"] == "failed" else "not_processed"
@@ -981,7 +1043,8 @@ class Library:
         now = time.time()
         for row in self._all("SELECT id, batch_id FROM exports WHERE created < ? AND status != 'working'",
                              now - EXPORT_RETENTION):
-            self._path(row["batch_id"], f"export-{row['id']}.zip").unlink(missing_ok=True)
+            for old in (self.root / row["batch_id"]).glob(f"export-{row['id']}.*"):  # ZIPs and collage files
+                old.unlink(missing_ok=True)
             with self._tx() as db:
                 db.execute("DELETE FROM exports WHERE id = ?", (row["id"],))
         for row in self._all(

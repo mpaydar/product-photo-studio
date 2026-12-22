@@ -121,8 +121,9 @@ async def render_image(image_id: str, req: RenderEdit, owner: Owner, library: Li
 
 
 @router.delete("/images/{image_id}")
-async def delete_image(image_id: str, owner: Owner, library: Lib):
-    library.delete_image(owner, image_id)
+async def delete_image(image_id: str, owner: Owner, library: Lib, collages: Optional[Literal["keep", "delete"]] = None):
+    """A photo used in a collage needs collages=keep (the collages keep their copy) or collages=delete."""
+    library.delete_image(owner, image_id, collages)
     return {"status": "deleted"}
 
 

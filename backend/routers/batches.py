@@ -58,6 +58,7 @@ class SetItems(BaseModel):
 class CreateExport(BaseModel):
     marketplaces: Annotated[list[Marketplace], Len(1, 1)]  # several at once come later
     format: Literal["jpg", "png", "webp"] = "jpg"
+    safe: bool = False  # eBay-safe copies: no added text; covers stay. Names end in "-ebay"
 
 
 @router.post("", status_code=201)
@@ -147,8 +148,9 @@ async def add_photo(
 
 
 @router.delete("/{batch_id}/photos/{photo_id}", status_code=204)
-async def remove_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib):
-    library.remove_photo(owner, batch_id, photo_id)
+async def remove_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib,
+                       collages: Optional[Literal["keep", "delete"]] = None):
+    library.remove_photo(owner, batch_id, photo_id, collages)
 
 
 @router.post("/{batch_id}/photos/{photo_id}/retry")

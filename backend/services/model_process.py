@@ -96,6 +96,11 @@ class ModelProcess:
             return None
         return available, (_read_mb(f"/proc/{self.pid}/status", "VmRSS") if self.pid else None) or 0
 
+    @property
+    def busy(self) -> bool:
+        """True while a photo is in the model."""
+        return self._lock.locked()
+
     def has_memory(self) -> bool:
         memory = self._memory()
         return memory is None or sum(memory) >= MIN_MEMORY_MB

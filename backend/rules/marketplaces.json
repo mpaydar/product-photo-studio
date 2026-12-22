@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "about": "Marketplace rules for notes in the app. Served by GET /api/rules, so a change needs no new app version. Rules only warn; a save is never refused. 'quote' is at most 15 words copied from 'url', or null where no exact words were found yet. 'verified' means market research found the quote on the page on the 'checked' date. 'matches' lists which patterns count for a 'contact' rule.",
+  "applies_to": {
+    "label": "A label on a collage photo",
+    "text": "A text layer",
+    "frame": "A coloured panel behind a cut-out collage photo, in a colour other than the collage's background",
+    "contact": "A label or text containing a phone number, e-mail or web address, as the rule's 'matches' says (see patterns)",
+    "screenshot": "A screenshot in a collage with no cover on it"
+  },
+  "patterns": {
+    "phone": "(?<![\\w.-])(?:(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)\\s?|\\d{3}[ .-]))?\\d{3}[ .-]\\d{4}(?![\\w.-])",
+    "email": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+    "web": "(?:https?://|www\\.)\\S+|\\b[A-Za-z0-9-]+\\.(?:com|net|org|co|us|io|shop|store)\\b",
+    "price": "[$€£]\\s?\\d|\\d\\s?(?:USD|dollars?)\\b"
+  },
+  "rules": [
+    {
+      "id": "ebay-added-text",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay picture policy",
+      "rule": "no added text",
+      "quote": "added text, artwork or marketing material",
+      "applies_to": [
+        "label",
+        "text"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
+      "checked": "2026-12-21",
+      "verified": true
+    },
+    {
+      "id": "ebay-borders",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay picture policy",
+      "rule": "no added borders",
+      "quote": "added borders",
+      "applies_to": [
+        "frame"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
+      "checked": "2026-12-21",
+      "verified": true
+    },
+    {
+      "id": "ebay-contact",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay images and text policy",
+      "rule": "no contact details in pictures",
+      "quote": "including any contact information, web links, URLs or calls to action",
+      "applies_to": [
+        "contact"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/images-text-policy?id=4240",
+      "checked": "2026-12-21",
+      "verified": true,
+      "matches": [
+        "phone",
+        "email",
+        "web"
+      ]
+    },
+    {
+      "id": "ebay-personal-details",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay images and text policy",
+      "rule": "no personal information in pictures",
+      "quote": "personally identifiable information",
+      "applies_to": [
+        "screenshot"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/images-text-policy?id=4240",
+      "checked": "2026-12-21",
+      "verified": true
+    },
+    {
+      "id": "facebook-contact-reported",
+      "marketplace": "facebook",
+      "source": "reported",
+      "name": "Reported by a seller guide",
+      "rule": "Facebook may reject listings with phone numbers, links or text overlays in the photo. Facebook has published no such rule",
+      "quote": "Avoid text overlays, phone numbers or links in the photos and the description.",
+      "applies_to": [
+        "contact"
+      ],
+      "url": "https://www.awarexone.com/research/facebook-marketplace-listing-rejected",
+      "checked": "2026-12-21",
+      "verified": true,
+      "matches": [
+        "phone",
+        "web"
+      ]
+    },
+    {
+      "id": "poshmark-contact",
+      "marketplace": "poshmark",
+      "source": "official",
+      "name": "Poshmark Community Guidelines",
+      "rule": "no contact information or other personal details in public spaces",
+      "quote": "contact information such as your email address and phone number, or other personal details",
+      "applies_to": [
+        "contact"
+      ],
+      "matches": [
+        "phone",
+        "email"
+      ],
+      "url": "https://poshmark.com/community_guidelines",
+      "checked": "2026-12-21",
+      "verified": true
+    },
+    {
+      "id": "poshmark-off-platform",
+      "marketplace": "poshmark",
+      "source": "official",
+      "name": "Poshmark Community Guidelines",
+      "rule": "no links to places off Poshmark",
+      "quote": "You may not post or otherwise promote a URL, image, or other off-platform location",
+      "applies_to": [
+        "contact"
+      ],
+      "matches": [
+        "web"
+      ],
+      "url": "https://poshmark.com/community_guidelines",
+      "checked": "2026-12-21",
+      "verified": true
+    },
+    {
+      "id": "amazon-main-text-reported",
+      "marketplace": "amazon",
+      "source": "reported",
+      "name": "Amazon forum post",
+      "rule": "the main image has no text, logos, borders or watermarks",
+      "quote": "No text, logos, borders, or watermarks on the image",
+      "applies_to": [
+        "label",
+        "text",
+        "frame"
+      ],
+      "url": "https://sellercentral.amazon.com/seller-forums/discussions/t/fc0d6da0-e714-410f-829b-8cf99807de5b",
+      "checked": "2026-12-21",
+      "verified": true
+    }
+  ]
+}
