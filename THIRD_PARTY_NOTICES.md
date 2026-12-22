@@ -8,10 +8,27 @@ Model files are not stored in this repository. They are downloaded at run time.
 
 | Model | Used for | Licence | Notice |
 |---|---|---|---|
-| BiRefNet general-lite, by ZhengPeng | Background removal (default model), via rembg | MIT | Copyright (c) 2024 ZhengPeng. [`LICENSES/MIT-BiRefNet.txt`](LICENSES/MIT-BiRefNet.txt) |
+| BiRefNet lite, by ZhengPeng | Background removal (default model), run through rembg | MIT | Copyright (c) 2024 ZhengPeng. Converted to ONNX by the Product Photo Studio team. [`LICENSES/MIT-BiRefNet.txt`](LICENSES/MIT-BiRefNet.txt) |
 | SAM 2.1 hiera tiny, by Meta (Segment Anything 2) | Tap to choose | Apache-2.0 | Converted to ONNX by the Product Photo Studio team; the conversion is a modification of the original files. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
 | EfficientDet-Lite2 int8, by Google (MediaPipe) | Naming clutter in the smart camera check | Apache-2.0 | EfficientDet-Lite2 by Google (MediaPipe), Apache-2.0. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
 | LaMa (big-lama), by Samsung Research, via IOPaint | Touch-up (inpainting) | Apache-2.0 | Copyright 2021 Samsung Research. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
+
+### Model sources
+
+Each model file the app uses, with where it came from. The sha256 identifies the exact file.
+
+- **BiRefNet lite (default background removal):** converted to ONNX (opset 22, 1024 px) by the team from the author's weights at [ZhengPeng7/BiRefNet_lite](https://huggingface.co/ZhengPeng7/BiRefNet_lite), commit `2ae66b9b0d60c56f52edeb37328a1fa5e425bfcc`.
+  - Source `model.safetensors`: sha256 `4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815`
+  - Converted `lite_opset22_1024.onnx`: sha256 `80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954`
+  - The app uses this file when `STUDIO_MODEL_FILE` points to it. Otherwise rembg downloads its own BiRefNet file from the [rembg releases](https://github.com/danielgatis/rembg/releases), which is also MIT-licensed by the BiRefNet author.
+- **SAM 2.1 hiera tiny (tap to choose):** checkpoint `sam2.1_hiera_tiny.pt` from https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt, sha256 `7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69`.
+  - Exported to ONNX by the team with Meta's code at [facebookresearch/sam2](https://github.com/facebookresearch/sam2) commit `2b90b9f5ceec907a1c18123530e92e794ad901a4`
+  - `encoder.onnx`: sha256 `765fc5c4b9b3ea4f187b7ff4d97d22984f5f37bc2ee99942ba700855fd2083bd`
+  - `decoder.onnx`: sha256 `53fbf0faf299e4da56e6a3f8cf53f6ced6f0dd37deac77eb9e9c2b77a2a07fc1`
+- **EfficientDet-Lite2 int8 (smart camera):** Google's original file, unchanged, from https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/latest/efficientdet_lite2.tflite, sha256 `b3f50554cb0ea559e90328845f7d9ba4d13c8bff372914d24e06bc8bb72fa896`.
+  - The URL says "latest", so always check the hash.
+  - EfficientDet-Lite0, if used: `…/efficientdet_lite0/int8/latest/efficientdet_lite0.tflite`, sha256 `0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb`.
+- **LaMa (touch-up):** downloaded by IOPaint at run time from its own model release. The source and hash are not yet recorded.
 
 ## Code libraries
 
