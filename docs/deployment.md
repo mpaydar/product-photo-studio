@@ -35,6 +35,12 @@ Models load when first used and unload when idle. All three loaded together need
 (`STUDIO_MODEL_MEMORY_MB` 2800, `STUDIO_TAP_MEMORY_MB` 1500, `STUDIO_DETECTOR_MEMORY_MB` 600). With less, photos
 wait for memory instead of failing.
 
+## Disk
+
+Single photos are kept 7 days after their last use (`STUDIO_RETENTION_HOURS`, default 168), batches 7 days
+after they finish, collages 30 days. Size the disk for a week of uploads; the library refuses new files when
+the disk is nearly full rather than failing midway.
+
 ## Library upgrades
 
 `library.db` is upgraded on the first start of a newer version (`PRAGMA user_version`). An older version

@@ -1,8 +1,8 @@
 # Single photos API
 
 Used by the editor. Errors and ownership work as in [batch-api.md](batch-api.md). Photos and
-their edits are stored in the same database, so they survive a restart, and are deleted 24 hours
-after they were last used (`STUDIO_RETENTION_HOURS`). Opening, following or editing a photo is use;
+their edits are stored in the same database, so they survive a restart, and are deleted 7 days
+after they were last used (`STUDIO_RETENTION_HOURS`, default 168). Opening, following or editing a photo is use;
 being listed is not. A photo that is queued or running is never deleted.
 
 | Request | Response |
