@@ -17,7 +17,7 @@ from backend.errors import ApiError
 from backend.services import fake_models, model_process, worker
 from backend.services.bg_removal import remove_background
 from backend.services.edit_state import PlainColour, read_edit_state
-from backend.services.image_io import check_upload, flatten, load_image
+from backend.services.image_io import check_upload, flatten, load_image, save_plain
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
 from backend.services.library import MESSAGES, Library, get_library, safe_name
 from backend.services.render import Sources, encode, render
@@ -51,10 +51,10 @@ def prepare_upload(data: bytes) -> PreparedPhoto:
         img = img.resize((int(img.width * ratio), int(img.height * ratio)), Image.LANCZOS)
         buf = io.BytesIO()
         if img.mode == "RGBA":
-            img.save(buf, format="PNG")
+            save_plain(img, buf, "PNG")
             ext = ".png"
         else:
-            img.save(buf, format="JPEG", quality=95, subsampling=0)
+            save_plain(img, buf, "JPEG", quality=95, subsampling=0)
             ext = ".jpg"
         data = buf.getvalue()
     return PreparedPhoto(data, ext, _thumb(img), img.width, img.height, taken_at)
@@ -64,7 +64,7 @@ def _thumb(img: Image.Image) -> bytes:
     img = img.copy()
     img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, format="WEBP", quality=80)
+    save_plain(img, buf, "WEBP", quality=80)
     return buf.getvalue()
 
 
@@ -76,7 +76,7 @@ def make_preview(source: Path, target: Path) -> None:
     # second rename replaces an identical file. A shared name made the slower one fail (404).
     temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
     try:
-        img.save(temp, format="WEBP", quality=90)
+        save_plain(img, temp, "WEBP", quality=90)
         os.replace(temp, target)
     finally:
         temp.unlink(missing_ok=True)
@@ -246,7 +246,7 @@ def render_for_marketplace(path: Path, marketplace: str, look: Optional[dict], f
     if framed is None:  # an empty cutout
         framed = ImageOps.pad(flatten(img, bgcolor), (size, size), Image.LANCZOS, color=bgcolor)
     buf = io.BytesIO()
-    framed.save(buf, format={"jpg": "JPEG", "png": "PNG", "webp": "WEBP"}[fmt], quality=95)
+    save_plain(framed, buf, {"jpg": "JPEG", "png": "PNG", "webp": "WEBP"}[fmt], quality=95)
     return buf.getvalue()
 
 
