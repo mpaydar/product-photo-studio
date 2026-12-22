@@ -4,7 +4,7 @@ import { Button, IconButton } from "../studio/ui";
 import {
   buildDescription, buildTitle, categoryName, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
 } from "./listing";
-import { keptInCollages } from "../collage/collages";
+import { DeleteDialog } from "../studio/DeleteDialog";
 import { useListings } from "./listings";
 
 const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", poshmark: "Poshmark" };
@@ -67,20 +67,11 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           {/* About the whole draft, so above the marketplaces */}
           <div className="space-y-1 text-sm">
             {kept && <p>{kept}</p>}
-            {deleting ? (
-              <div role="alertdialog" aria-label="Delete now" className="rounded-control border border-warn p-3 space-y-3">
-                <p className="text-base font-semibold">Delete this photo and its listing draft now? This can't be undone.{keptInCollages(photo.imageId)}</p>
-                <div className="flex gap-2">
-                  <Button className="text-warn! border-warn!" onClick={onDelete}>Delete</Button>
-                  <Button autoFocus onClick={() => setDeleting(false)}>Keep</Button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-x-3">
-                {more && <span className="text-muted">{more}</span>}
-                <Button kind="quiet" className="text-sm! text-warn! -mx-4" onClick={() => setDeleting(true)}>Delete now</Button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-x-3">
+              {more && <span className="text-muted">{more}</span>}
+              <Button kind="quiet" className="text-sm! text-warn! -mx-4" onClick={() => setDeleting(true)}>Delete now</Button>
+            </div>
+            {deleting && <DeleteDialog name="this photo" imageId={photo.imageId} onDelete={onDelete} onClose={() => setDeleting(false)} />}
           </div>
 
           <div role="tablist" aria-label="Marketplace" className="flex rounded-control border p-0.5">
@@ -151,7 +142,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           {/* A plain link: we show none of eBay's data. On a phone only once uploaded, as leaving may pause this page */}
           {(!phone || photo.imageId) && builtTitle && (
             <p className="text-sm">
-              <a href={soldSearchUrl(title)} target="_blank" rel="noopener noreferrer" className="inline-block py-3 underline underline-offset-4 font-semibold">See sold prices on eBay ↗</a>
+              <a href={soldSearchUrl(listing, title)} target="_blank" rel="noopener noreferrer" className="inline-block py-3 underline underline-offset-4 font-semibold">See sold prices on eBay ↗</a>
               {phone && photo.status !== "ready" && <span className="block text-muted">Opens eBay. Your photo keeps processing here.</span>}
             </p>
           )}

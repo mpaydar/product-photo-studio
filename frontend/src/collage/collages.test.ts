@@ -126,3 +126,44 @@ it("keeps a refused collage here, says why, and doesn't send it again", async ()
   expect(useCollages.getState().collages.find((x) => x.key === key)!.serverProblem).toBeTruthy();
   vi.useRealTimers();
 });
+
+it("takes a photo out of its collages for good, and carries on after a failure", async () => {
+  const { newEditState } = await import("../editor/editState");
+  const layer = (id: string, imageId: string) => ({ id, photo: { imageId, batchId: null }, kind: "photo", frame: { x: 0, y: 0, width: 0.5, height: 0.5 }, edit: newEditState(null) });
+  const collage = (...ids: string[]) => ({ version: 1, kind: "layout", layers: ids.map((x, i) => layer(`l${i}`, x)) });
+  store["studio.collages"] = JSON.stringify([
+    { key: "three", picture: collage("out-1", "b", "c"), serverId: "s3", revision: 4, updatedAt: 2 },
+    { key: "two", picture: collage("out-1", "d"), serverId: "s2", revision: 1, updatedAt: 1 },
+    { key: "other", picture: collage("e", "f"), serverId: "s9", revision: 1, updatedAt: 1 },
+  ]);
+  let online = false;
+  server.mockImplementation((url: string, init?: RequestInit) => {
+    if (!online) return Promise.reject(new TypeError("offline"));
+    if (url.endsWith("/s2") && init?.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+    if (url.endsWith("/s3") && init?.method === "PUT") return answer({ id: "s3", revision: 5 });
+    return Promise.reject(new TypeError("unexpected"));
+  });
+  const { useCollages } = await import("./collages");
+  const keys = () => useCollages.getState().collages.map((c) => c.key);
+  const size = () => ({ width: 800, height: 600 });
+
+  const first = await useCollages.getState().takeOut("out-1", size);
+  expect(first).toEqual({ done: 0, total: 2, problem: "offline" });
+  // Already out of the collage here, and waiting to tell the server
+  const three = useCollages.getState().collages.find((c) => c.key === "three")!;
+  expect(three.picture!.layers.map((l) => l.photo.imageId)).toEqual(["b", "c"]);
+  expect(three.purge).toEqual(["out-1"]);
+  expect(keys()).toContain("two");
+
+  online = true;
+  const again = await useCollages.getState().takeOut("out-1", size);
+  expect(again).toEqual({ done: 2, total: 2, problem: undefined });
+  expect(keys()).toEqual(["three", "other"]);
+  const put = server.mock.calls.find((c) => String(c[0]).endsWith("/s3") && c[1]?.method === "PUT")!;
+  const body = JSON.parse(String(put[1].body));
+  expect(body.purge).toEqual(["out-1"]);
+  expect(JSON.stringify(body.state)).not.toContain("out-1");
+  expect(useCollages.getState().collages.find((c) => c.key === "three")!.purge).toBeUndefined();
+  // Nothing else touched
+  expect(server.mock.calls.some((c) => String(c[0]).endsWith("/s9"))).toBe(false);
+});

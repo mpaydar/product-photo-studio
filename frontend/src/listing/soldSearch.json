@@ -1,0 +1,165 @@
+{
+  "about": "eBay sold-search settings per category, for 'See sold prices on eBay'. Market research tunes this file. category: eBay US category id (_sacat). exclude: words left out of results (a phrase in quotes stays one phrase). minPrice: US dollars, cuts accessories; not used for items for parts. Conditions: eBay's LH_ItemCondition codes. Reviewed by Market research on 2026-12-22: category ids checked against eBay's US category file; minimum prices and exclusions are their judgement. 'desktop' waits for a Desktop category in the app.",
+  "common": {
+    "exclude": [
+      "\"box only\"",
+      "\"empty box\"",
+      "\"for parts\"",
+      "\"parts only\"",
+      "broken",
+      "cracked",
+      "\"photo only\"",
+      "\"picture only\"",
+      "lot"
+    ],
+    "forPartsKeep": [
+      "broken",
+      "parts",
+      "\"for parts\"",
+      "\"parts only\"",
+      "\"read\"",
+      "cracked"
+    ]
+  },
+  "conditions": {
+    "new_sealed": [
+      "1000"
+    ],
+    "open_box": [
+      "1500"
+    ],
+    "used_like_new": [
+      "3000"
+    ],
+    "used_good": [
+      "3000"
+    ],
+    "used_fair": [
+      "3000"
+    ],
+    "for_parts": [
+      "7000"
+    ]
+  },
+  "categories": {
+    "laptop": {
+      "category": "175672",
+      "exclude": [
+        "\"charger only\"",
+        "\"keyboard only\"",
+        "\"screen only\"",
+        "\"lcd screen\"",
+        "\"battery only\"",
+        "motherboard",
+        "\"logic board\"",
+        "skin",
+        "palmrest"
+      ],
+      "minPrice": 60
+    },
+    "phone": {
+      "category": "9355",
+      "exclude": [
+        "\"case only\"",
+        "\"cover only\"",
+        "housing",
+        "lcd",
+        "\"back glass\"",
+        "dummy"
+      ],
+      "minPrice": 40
+    },
+    "tablet": {
+      "category": "171485",
+      "exclude": [
+        "\"case only\"",
+        "\"keyboard only\"",
+        "\"pencil only\"",
+        "\"stylus only\"",
+        "lcd",
+        "digitizer"
+      ],
+      "minPrice": 30
+    },
+    "console": {
+      "category": "139971",
+      "exclude": [
+        "\"controller only\"",
+        "\"game only\"",
+        "\"games only\"",
+        "\"stand only\"",
+        "faceplate",
+        "shell",
+        "skin",
+        "\"dock only\"",
+        "\"charging dock\""
+      ],
+      "minPrice": 30
+    },
+    "camera": {
+      "category": "31388",
+      "exclude": [
+        "\"lens only\"",
+        "\"battery only\"",
+        "\"charger only\"",
+        "\"bag only\"",
+        "\"case only\"",
+        "\"manual only\""
+      ],
+      "minPrice": 20
+    },
+    "headphones": {
+      "category": "112529",
+      "exclude": [
+        "\"case only\"",
+        "\"charging case only\"",
+        "\"ear pads\"",
+        "earpads",
+        "cushions",
+        "\"left only\"",
+        "\"right only\"",
+        "\"left side\"",
+        "\"right side\"",
+        "\"left earbud\"",
+        "\"right earbud\""
+      ],
+      "minPrice": 15
+    },
+    "watch": {
+      "category": "178893",
+      "exclude": [
+        "\"band only\"",
+        "\"strap only\"",
+        "\"charger only\"",
+        "\"screen protector\""
+      ],
+      "minPrice": 15
+    },
+    "monitor": {
+      "category": "80053",
+      "exclude": [
+        "\"stand only\"",
+        "\"base only\"",
+        "\"power supply only\"",
+        "\"cable only\""
+      ],
+      "minPrice": 20
+    },
+    "desktop": {
+      "category": "171957",
+      "exclude": [
+        "\"keyboard only\"",
+        "\"mouse only\"",
+        "\"stand only\"",
+        "\"power supply\"",
+        "motherboard",
+        "\"logic board\""
+      ],
+      "minPrice": 50
+    },
+    "other": {
+      "exclude": [],
+      "minPrice": null
+    }
+  }
+}

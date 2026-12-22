@@ -164,9 +164,7 @@ export function marketCondition(market: Market, c: Condition | null): { value: s
   return map[c] ? { value: map[c] } : null;
 }
 
-/** eBay's sold search for the title; we show none of eBay's data ourselves. */
-export const soldSearchUrl = (title: string) =>
-  `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(title)}&LH_Sold=1&LH_Complete=1`;
+export { soldSearchUrl } from "./soldSearch";
 
 /** The cards, in their fixed order. */
 export const CARDS = ["what", "brand", "condition", "tested", "included"] as const;
