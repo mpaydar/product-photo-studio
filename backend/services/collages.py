@@ -5,7 +5,6 @@ A collage is a row in `batches` with kind "collage" (for its owner, folder and e
 `collages`. `collage_files` lists its copies: number 0 is a photo's original, others are revision numbers.
 """
 import json
-import os
 import secrets
 import sqlite3
 import time
@@ -20,7 +19,7 @@ from backend.services.library import Library, _iso, copy_file, not_found, previe
 from backend.services.picture_state import PictureState, read_picture_state
 from backend.services.render import Sources
 
-COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
+COLLAGE_RETENTION = library_module.COLLAGE_RETENTION
 UNUSED_COPY_RETENTION = 86400  # so that undo can bring a removed photo back
 MAX_STATE_BYTES = 512 * 1024
 

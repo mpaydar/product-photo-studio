@@ -79,9 +79,10 @@ def test_a_collage_keeps_its_own_copies(client, library, photos):
     client.put(f"/api/images/{photos[0]}/edit", json={"state": {"version": 1, "adjust": {"brightness": 0.5}},
                                                       "base_revision": 0})
     assert client.get(f"/api/collages/{collage}").json()["layers"]["l0"]["edit_revision"] == 1
-    # Expired: still drawn the same
+    # Expired (a collage unused for its whole time no longer holds it): still drawn the same
     library._db.execute("UPDATE batches SET last_activity = last_activity - ? WHERE kind = 'single'",
                         (library_module.SINGLE_RETENTION + 1,))
+    _age(library, "collage", collages_module.COLLAGE_RETENTION + 60)
     library.cleanup_expired()
     assert_error(client.get(f"/api/images/{photos[0]}"), 404, "not_found")
     assert draw(store, collage).tobytes() == before
@@ -284,3 +285,40 @@ def test_deleting_a_retaken_photo_takes_the_old_pixels_out_of_collages(client, l
     assert kept, "the retake kept the collage's old copy, for Undo"
     client.delete(f"/api/images/{b}", params={"collages": "keep"})
     assert [name for name in _files(library, collage, b) if "-was" in name] == []
+
+
+def _age(library, kind, seconds):
+    library._db.execute("UPDATE batches SET last_activity = last_activity - ? WHERE kind = ?", (seconds, kind))
+
+
+def test_a_saved_collage_keeps_its_photos_as_long_as_it_lasts(client, library, photos):
+    a, b = photos
+    collage = client.post("/api/collages", json={"state": state(a, b)}).json()
+    _age(library, "single", library_module.SINGLE_RETENTION + 60)
+    library.cleanup_expired()
+    assert client.get(f"/api/images/{a}").status_code == 200, "kept: a saved collage uses it"
+    status = client.get(f"/api/images/{a}/status").json()
+    assert status["expires_at"] == collage["expires_at"], "kept until the collage goes"
+    # Taken out of the collage: it expires as usual again
+    client.put(f"/api/collages/{collage['id']}", json={"state": state(a), "base_revision": 1})
+    _age(library, "single", library_module.SINGLE_RETENTION + 60)
+    library.cleanup_expired()
+    assert client.get(f"/api/images/{a}").status_code == 200
+    assert_error(client.get(f"/api/images/{b}"), 404, "not_found")
+    # The collage itself unused for its whole time: then its photos go too
+    _age(library, "collage", collages_module.COLLAGE_RETENTION + 60)
+    _age(library, "single", library_module.SINGLE_RETENTION + 60)
+    library.cleanup_expired()
+    assert_error(client.get(f"/api/images/{a}"), 404, "not_found")
+
+
+def test_a_batch_used_in_a_collage_is_kept_too(client, library):
+    batch = client.post("/api/batches", json={"marketplaces": ["ebay"]}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    assert batch_work.process_next_photo(library)
+    collage = client.post("/api/collages", json={"state": state(photo)}).json()
+    _age(library, "batch", library_module.UNFINISHED_RETENTION + 60)
+    library.cleanup_expired()
+    body = client.get(f"/api/batches/{batch}").json()
+    assert body["expires_at"] == collage["expires_at"]

@@ -37,6 +37,10 @@ UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
 # 7 days: sellers often list over several days, and a listing draft lives with its photo
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
+COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
+# A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
+_HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
+         " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
 SCHEMA_VERSION = 6
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
@@ -306,7 +310,8 @@ class Library:
             "id": batch_id,
             "status": status,
             "created_at": _iso(row["created"]),
-            "expires_at": _iso(row["last_activity"] + FINISHED_RETENTION) if finished else None,
+            "expires_at": _iso(max(row["last_activity"] + FINISHED_RETENTION, self.held_until(batch_id)))
+            if finished else None,
             "revision": row["revision"],
             "grouping_revision": row["grouping_revision"],
             "counts": {**counts, "total": total},
@@ -1153,7 +1158,7 @@ class Library:
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], **self._progress(image),
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
-                "expires_at": _iso(_last_use(image, used) + SINGLE_RETENTION),
+                "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image)}
 
@@ -1354,6 +1359,11 @@ class Library:
 
     # --- expiry
 
+    def held_until(self, batch_id: str) -> float:
+        """Until when saved collages keep this batch's photos (0 if none uses them)."""
+        last = self._one(_HELD.format(batch="?"), batch_id)[0]
+        return last + COLLAGE_RETENTION if last else 0
+
     def cleanup_expired(self) -> None:
         now = time.time()
         for row in self._all("SELECT r.*, p.batch_id FROM revisions r JOIN photos p ON p.id = r.photo_id"
@@ -1373,13 +1383,17 @@ class Library:
             with self._tx() as db:
                 db.execute("DELETE FROM exports WHERE id = ?", (row["id"],))
         for row in self._all(
-                "SELECT id FROM batches b WHERE kind = 'background' AND last_activity < ? OR kind = 'single'"
+                "SELECT id FROM batches b WHERE (kind = 'background' AND last_activity < ? OR kind = 'single'"
                 " AND last_activity < ? AND NOT EXISTS (SELECT 1 FROM photos WHERE batch_id = b.id"
-                " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active'))", now - UNFINISHED_RETENTION, now - SINGLE_RETENTION):
+                " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active')))"
+                f" AND COALESCE(({_HELD.format(batch='b.id')}), 0) < ?",
+                now - UNFINISHED_RETENTION, now - SINGLE_RETENTION, now - COLLAGE_RETENTION):
             self._delete_batch(row["id"])
         for row in self._all("SELECT id, owner, last_activity FROM batches WHERE kind = 'batch' AND last_activity < ?",
                              now - FINISHED_RETENTION):
             finished = self.batch(row["owner"], row["id"])["status"] in ("done", "cancelled")
+            if self.held_until(row["id"]) > now:
+                continue
             if finished or row["last_activity"] < now - UNFINISHED_RETENTION:
                 self.delete_batch(row["owner"], row["id"])
         with self._lock:  # so no batch can be created during the scan
