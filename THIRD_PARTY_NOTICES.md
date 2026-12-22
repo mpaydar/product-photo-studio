@@ -11,7 +11,7 @@ Model files are not stored in this repository. They are downloaded at run time.
 | BiRefNet lite, by ZhengPeng | Background removal (default model), run through rembg | MIT | Copyright (c) 2024 ZhengPeng. Converted to ONNX by the Product Photo Studio team. [`LICENSES/MIT-BiRefNet.txt`](LICENSES/MIT-BiRefNet.txt) |
 | SAM 2.1 hiera tiny, by Meta (Segment Anything 2) | Tap to choose | Apache-2.0 | Converted to ONNX by the Product Photo Studio team; the conversion is a modification of the original files. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
 | EfficientDet-Lite2 int8, by Google (MediaPipe) | Naming clutter in the smart camera check | Apache-2.0 | EfficientDet-Lite2 by Google (MediaPipe), Apache-2.0. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
-| LaMa (big-lama), by Samsung Research, via IOPaint | Touch-up (inpainting) | Apache-2.0 | Copyright 2021 Samsung Research. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
+| LaMa (big-lama), by Samsung Research, via IOPaint | Touch-up (inpainting) | **Weights: no licence stated.** The LaMa code is Apache-2.0 | LaMa code: Copyright 2021 Samsung Research, Apache-2.0. Neither Samsung Research nor the IOPaint author states a licence for the trained weights. [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) applies to the code only |
 
 ### Model sources
 
@@ -28,7 +28,7 @@ Each model file the app uses, with where it came from. The sha256 identifies the
 - **EfficientDet-Lite2 int8 (smart camera):** Google's original file, unchanged, from https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/latest/efficientdet_lite2.tflite, sha256 `b3f50554cb0ea559e90328845f7d9ba4d13c8bff372914d24e06bc8bb72fa896`.
   - The URL says "latest", so always check the hash.
   - EfficientDet-Lite0, if used: `…/efficientdet_lite0/int8/latest/efficientdet_lite0.tflite`, sha256 `0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb`.
-- **LaMa (touch-up):** downloaded by IOPaint at run time from its own model release. The source and hash are not yet recorded.
+- **LaMa big-lama (touch-up):** https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt (205,669,692 bytes), sha256 `344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9`. The app refuses any other file. That release and repository carry no licence.
 
 ## Code libraries
 
