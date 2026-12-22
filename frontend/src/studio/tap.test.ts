@@ -61,6 +61,15 @@ describe("checkMessage", () => {
     expect(checkMessage([check("in_front", "hand")])).toBe("Your hand is in the photo.");
     expect(checkMessage([check("in_front", "hand"), check("near", "cup")])).toBe("Your hand is in the photo. A cup is close to your item.");
   });
+  it("says what else is in the photo, last", () => {
+    expect(checkMessage([check("also", "phone")])).toBe("There's also a phone in the photo. Buyers may think it's included.");
+    expect(checkMessage([check("also", "remote"), check("touching", "cable")])).toBe(
+      "A cable is touching your item. There's also a remote in the photo. Buyers may think it's included.",
+    );
+    expect(checkMessage([check("also", "cup"), check("also", "phone")])).toBe(
+      "There are also a cup and a phone in the photo. Buyers may think they're included.",
+    );
+  });
   it("handles plural names and articles", () => {
     expect(checkMessage([check("near", "papers")])).toBe("Some papers are close to your item.");
     expect(checkMessage([check("touching", "earbud")])).toBe("An earbud is touching your item.");

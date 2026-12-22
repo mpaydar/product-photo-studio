@@ -83,7 +83,7 @@ export function checkMessage(checks: Check[], item = "your item"): string {
   const sentences: string[] = [];
   if (checks.some((c) => c.name === "hand")) sentences.push("Your hand is in the photo.");
   const things = checks.filter((c) => c.name !== "hand");
-  for (const kind of ["in_front", "touching", "near"] as const) {
+  for (const kind of ["in_front", "touching", "near", "also"] as const) {
     const group = things.filter((c) => c.kind === kind);
     if (group.length === 0) continue;
     const unnamed = group.every((c) => c.name === null);
@@ -94,8 +94,11 @@ export function checkMessage(checks: Check[], item = "your item"): string {
       sentences.push(`${capital(subject)} ${many ? "are" : "is"} in front of ${item}. Move ${many ? "them" : "it"} and retake for the most honest photo.`);
     } else if (kind === "touching") {
       sentences.push(`${capital(who)} ${many ? "are" : "is"} touching ${item}.`);
-    } else {
+    } else if (kind === "near") {
       sentences.push(`${capital(who)} ${many ? "are" : "is"} close to ${item}.`);
+    } else {
+      // eBay reads anything shown as included
+      sentences.push(`${many ? "There are" : "There's"} also ${who} in the photo. Buyers may think ${many ? "they're" : "it's"} included.`);
     }
   }
   return sentences.join(" ");

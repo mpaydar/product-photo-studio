@@ -33,7 +33,8 @@ export interface Selection {
 export type Preparation = "waiting" | "working" | "ready" | "failed";
 
 export interface Check {
-  kind: "in_front" | "touching" | "near";
+  /** "also": a named thing anywhere else in the photo, which buyers may think is included. Ranked last. */
+  kind: "in_front" | "touching" | "near" | "also";
   /** null when the detector isn't sure what it is. "hand" means the seller's hand. */
   name: string | null;
   box: Box;
