@@ -4,6 +4,7 @@ import {
   type Pictures, type PixelShadow,
 } from "../editor/render";
 import { framePixels, LABEL_STYLES, type Label, type LabelStyle, type Layer, type PictureState } from "./pictureState";
+import type { Rect } from "../editor/editState";
 
 /** The pictures each layer needs, by layer id, and the collage's own background picture. */
 export interface CollagePictures {
@@ -40,11 +41,17 @@ export class CollageRenderer {
       }
       // Turned: drawn unturned on its own canvas, then placed turned around the frame's centre. The shadow is cast
       // afterwards, so the one light still falls straight down; the frame's own background casts none, as unturned.
+      // Only the part of the item that the turn can bring into view is drawn: an item may hang far off the edges
+      const seen = visiblePart(area, layer.rotate, out);
+      if (!seen) continue;
       const turn = (part: "background" | "subject", cast: PixelShadow | null | undefined) => {
-        const flat = this.scratch(out);
+        const flat = this.scratch(seen.width, seen.height);
         const fctx = flat.getContext("2d")!;
+        fctx.setTransform(1, 0, 0, 1, 0, 0);
         fctx.clearRect(0, 0, flat.width, flat.height);
+        fctx.setTransform(1, 0, 0, 1, -seen.x, -seen.y);
         this.renderer(layer.id).drawInto(fctx, layer.edit, layerPictures, area, { clip: layer.clip, shadow: null, part });
+        fctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.save();
         if (cast) {
           ctx.shadowColor = cast.color;
@@ -57,7 +64,7 @@ export class CollageRenderer {
         ctx.translate(cx, cy);
         ctx.rotate((layer.rotate! * Math.PI) / 180);
         ctx.translate(-cx, -cy);
-        ctx.drawImage(flat, 0, 0);
+        ctx.drawImage(flat, seen.x, seen.y);
         ctx.restore();
       };
       turn("background", null);
@@ -79,12 +86,12 @@ export class CollageRenderer {
   }
 
   private flat?: HTMLCanvasElement;
-  /** One spare canvas of the output's size, for drawing turned layers. */
-  private scratch(out: { width: number; height: number }): HTMLCanvasElement {
+  /** One spare canvas, for drawing turned layers. Resized only when it changes. */
+  private scratch(width: number, height: number): HTMLCanvasElement {
     this.flat ??= document.createElement("canvas");
-    if (this.flat.width !== out.width || this.flat.height !== out.height) {
-      this.flat.width = out.width;
-      this.flat.height = out.height;
+    if (this.flat.width !== width || this.flat.height !== height) {
+      this.flat.width = width;
+      this.flat.height = height;
     }
     return this.flat;
   }
@@ -147,4 +154,23 @@ export async function exportCollage(picture: PictureState, pictures: CollagePict
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, MIME[format], quality));
   if (!blob || blob.type !== MIME[format]) throw new Error(`This browser can't save ${format.toUpperCase()} files.`);
   return blob;
+}
+
+/**
+ * The part of an unturned frame that shows once it is turned around its centre: the output's corners turned
+ * back, boxed, and cut to the frame. In whole pixels; null when none of it shows.
+ */
+export function visiblePart(area: Rect, rotate: number, out: { width: number; height: number }): Rect | null {
+  const cx = area.x + area.width / 2;
+  const cy = area.y + area.height / 2;
+  const a = (-rotate * Math.PI) / 180;
+  const corners = [[0, 0], [out.width, 0], [0, out.height], [out.width, out.height]].map(([x, y]) => [
+    cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a),
+    cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a),
+  ]);
+  const left = Math.max(area.x, Math.floor(Math.min(...corners.map((c) => c[0]))));
+  const top = Math.max(area.y, Math.floor(Math.min(...corners.map((c) => c[1]))));
+  const right = Math.min(area.x + area.width, Math.ceil(Math.max(...corners.map((c) => c[0]))));
+  const bottom = Math.min(area.y + area.height, Math.ceil(Math.max(...corners.map((c) => c[1]))));
+  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null;
 }
