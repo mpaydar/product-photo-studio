@@ -35,7 +35,8 @@ DAY = 24 * 3600
 FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
-SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
+# 7 days: sellers often list over several days, and a listing draft lives with its photo
+SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 SCHEMA_VERSION = 6
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
@@ -155,13 +156,15 @@ class Job:
 def copy_file(source: Path, target: Path) -> None:
     """A hard link where possible: instant, and no extra space while the original exists."""
     target.parent.mkdir(exist_ok=True)
-    temp = target.with_name(target.name + ".tmp")
-    temp.unlink(missing_ok=True)
+    temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")  # its own: two saves may copy at once
     try:
-        os.link(source, temp)
-    except OSError:
-        shutil.copyfile(source, temp)
-    os.replace(temp, target)
+        try:
+            os.link(source, temp)
+        except OSError:
+            shutil.copyfile(source, temp)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def not_found(what: str) -> ApiError:
@@ -249,9 +252,12 @@ class Library:
     def _put(self, batch_id: str, name: str, data: bytes) -> None:
         path = self._path(batch_id, name)
         path.parent.mkdir(exist_ok=True)
-        temp = path.with_name(path.name + ".tmp")
-        temp.write_bytes(data)
-        os.replace(temp, path)
+        temp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
+        try:
+            temp.write_bytes(data)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
 
     def _discard(self, batch_id: str, *names: str) -> None:
         """Remove files that did not get a record, and the folder if its batch is gone."""
@@ -380,8 +386,12 @@ class Library:
         self._delete_batch(batch_id)
 
     def _delete_batch(self, batch_id: str) -> None:
+        # A retake keeps the old photo's copies in collages' folders, named in a note in this folder: they go too
+        retaken = self._all("SELECT r.file FROM revisions r JOIN photos p ON p.id = r.photo_id"
+                            " WHERE p.batch_id = ? AND r.name = ?", batch_id, REPLACED)
         with self._tx() as db:
             db.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+        self._delete_replaced_files(batch_id, retaken)
         self._delete_folder(self.root / batch_id)
 
     def _delete_folder(self, folder: Path) -> None:
@@ -529,7 +539,8 @@ class Library:
         self._delete_removed(batch_id, photo_id, stale)
 
     def _remove_photo(self, db: sqlite3.Connection, batch_id: str, photo_id: str) -> list[sqlite3.Row]:
-        """Returns the exports whose files must go once this is saved."""
+        """Returns the exports whose files must go once this is saved, and the photo's retake notes."""
+        retaken = self._all("SELECT file FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)
         db.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
         db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)", (photo_id, batch_id, self._bump(batch_id)))
         db.execute("DELETE FROM items WHERE batch_id = ? AND id NOT IN"
@@ -539,12 +550,14 @@ class Library:
         # Finished and half-built ZIPs may contain it. Waiting ones will skip it.
         exports = self._all("SELECT id FROM exports WHERE batch_id = ? AND status != 'waiting'", batch_id)
         db.execute("DELETE FROM exports WHERE batch_id = ? AND status != 'waiting'", (batch_id,))
-        return exports
+        return [*exports, *({"id": None, "file": r["file"]} for r in retaken)]
 
-    def _delete_removed(self, batch_id: str, photo_id: str, exports: list[sqlite3.Row]) -> None:
+    def _delete_removed(self, batch_id: str, photo_id: str, stale: list) -> None:
+        self._delete_replaced_files(batch_id, [s for s in stale if s["id"] is None])  # before its folder's notes go
         self._delete_photo_files(batch_id, photo_id)
-        for export in exports:
-            self._path(batch_id, f"export-{export['id']}.zip").unlink(missing_ok=True)
+        for export in stale:
+            if export["id"] is not None:
+                self._path(batch_id, f"export-{export['id']}.zip").unlink(missing_ok=True)
 
     def retry_photo(self, owner: str, batch_id: str, photo_id: str) -> dict:
         with self._tx() as db:
@@ -900,6 +913,8 @@ class Library:
             moved: list[tuple[Path, Path]] = []
             new_files = [f"{photo_id}{prepared.ext}", f"{photo_id}-thumb.webp"]
             try:
+                # A cached phone preview of the original would show the old pixels: made again when asked for
+                preview_path(self._path(folder, self._file_name(photo, "original"))).unlink(missing_ok=True)
                 for kind, name in (("original", kept["original"]), ("thumb", kept["thumb"])):
                     source = self._path(folder, self._file_name(photo, kind))
                     os.replace(source, self._path(folder, name))
@@ -965,6 +980,8 @@ class Library:
             freed = sum(p.stat().st_size for p in current if p.is_file()) + self._path(folder, row["file"]).stat().st_size
             for path in current:
                 path.unlink(missing_ok=True)
+            preview_path(current[0]).unlink(missing_ok=True)  # the retaken photo's
+            preview_path(self._path(folder, f"{photo_id}{snapshot['ext']}")).unlink(missing_ok=True)
             os.replace(self._path(folder, snapshot["files"]["original"]), self._path(folder, f"{photo_id}{snapshot['ext']}"))
             os.replace(self._path(folder, snapshot["files"]["thumb"]), self._path(folder, f"{photo_id}-thumb.webp"))
             old = json.loads(snapshot["edit"])
@@ -997,6 +1014,7 @@ class Library:
             cid = copy["collage_id"]
             old_path = self._path(cid, copy["file"])
             kept = f"{photo_id}-0-{stamp}-was{old_path.suffix}"
+            preview_path(old_path).unlink(missing_ok=True)
             os.replace(old_path, self._path(cid, kept))
             moved.append((self._path(cid, kept), old_path))
             new_name = f"{photo_id}-0{prepared.ext}"
@@ -1031,6 +1049,8 @@ class Library:
                          cid, photo_id) is None:
                 continue  # the collage or its copy is gone
             self._path(cid, saved["new"]).unlink(missing_ok=True)
+            for name in (saved["new"], saved["file"]):
+                preview_path(self._path(cid, name)).unlink(missing_ok=True)
             os.replace(self._path(cid, saved["kept"]), self._path(cid, saved["file"]))
             db.execute("UPDATE collage_files SET file = ? WHERE collage_id = ? AND image_id = ? AND number = 0",
                        (saved["file"], cid, photo_id))

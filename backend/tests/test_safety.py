@@ -270,3 +270,13 @@ def test_image_deleted_during_processing_is_404(client, upload, monkeypatch, lib
     monkeypatch.setattr(background, "remove_background", delete_first)
     assert_error(client.post("/api/remove-bg", json={"image_id": image_id}), 404, "not_found")
     assert [p for p in library.root.iterdir() if p.is_dir()] == []
+
+
+
+def test_single_photos_are_kept_7_days_by_default():
+    import os
+
+    from backend.services.library import SINGLE_RETENTION
+
+    if "STUDIO_RETENTION_HOURS" not in os.environ:
+        assert SINGLE_RETENTION == 7 * 24 * 3600

@@ -1,8 +1,8 @@
 # Single photos API
 
 Used by the editor. Errors and ownership work as in [batch-api.md](batch-api.md). Photos and
-their edits are stored in the same database, so they survive a restart, and are deleted 24 hours
-after they were last used (`STUDIO_RETENTION_HOURS`). Opening, following or editing a photo is use;
+their edits are stored in the same database, so they survive a restart, and are deleted 7 days
+after they were last used (`STUDIO_RETENTION_HOURS`, default 168). Opening, following or editing a photo is use;
 being listed is not. A photo that is queued or running is never deleted.
 
 | Request | Response |
@@ -166,6 +166,12 @@ white; `warnings` lists photos where that changed something, or that contain tex
 Answer: `{"edit": {"revision", "state"}, "width", "height", "cutout": "queued" | "none", "covers_dropped": n,
 "undo_until": unix seconds, "collages": [{"id", "covers_dropped"}]}`. The app says covers were removed, as
 they may have hidden private details that the new photo shows elsewhere.
+
+**Caching:** the original keeps its URL through a retake and its Undo, so URLs that can change (an image without
+`revision`, a batch photo's `original` and `thumb`, a collage's copy 0) are sent `private, no-cache` with an ETag:
+a browser checks each time and gets 304 Not Modified if it already has the file. Numbered revisions, and cutout
+URLs with their `?v=`, never change and are cached for an hour. Phone previews (`size=preview`) are made again
+after a retake.
 
 **Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
 layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "width", "height",
