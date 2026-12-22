@@ -10,11 +10,12 @@ the original.
 edge_check() measures it on the cutout's own mask, in well under a second, and returns:
   share     - share of the outline (0-1) that is low-contrast, photo borders left out
   check     - share >= TRIGGER
-  stretches - the low-contrast stretches as polylines in the photo's pixels [[x, y], ...], longest first
-  box       - the bounding box of those stretches, in the photo's pixels and as fractions of its size, or None
+  stretches - the low-contrast stretches, longest first, each {"points": polyline [[x, y], ...] in the photo's
+              pixels, "box": its bounding box, "luminance": 0-1 mean brightness on both sides of it}.
+              UX: zoom to each box in turn; below DARK say the item is dark on a dark surface, otherwise that
+              its edges blend into the background
+  box       - the bounding box of all stretches, in the photo's pixels and as fractions of its size, or None
 """
-from typing import Optional
-
 import cv2
 import numpy as np
 
@@ -25,7 +26,9 @@ SMOOTH = 13        # px window along which the ring brightness is averaged
 MIN_STRETCH = 0.02  # stretches shorter than this share of the outline are noise
 GAP = 6            # low stretches separated by at most this many outline points are one stretch
 MIN_PIECE = 0.01   # pieces of the item smaller than this share of it are ignored
-TRIGGER = 0.15     # proposed: suggest "Check the edges" from this share up (to tune with UX)
+TRIGGER = 0.12     # UX: suggest "Check the edges" from this share up
+DARK = 0.25        # UX: a stretch darker than this (luminance) gets the "dark" wording
+LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)  # Rec. 709 weights on the 8-bit (sRGB-encoded) values
 MAX_STRETCHES = 5
 
 
@@ -98,16 +101,22 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
     pieces = [p for p in pieces if len(p) >= MIN_STRETCH * counted]
     pieces.sort(key=len, reverse=True)
     scale = np.array([W / w, H / h])
+    luma = (inside + outside) @ LUMA / 2 / 255  # both sides of the outline, 0 (black) to 1 (white)
     stretches = []
     for p in pieces[:MAX_STRETCHES]:
         simple = cv2.approxPolyDP(p.reshape(-1, 1, 2).astype(np.int32), 2.0, False)[:, 0, :]
-        stretches.append([[round(float(x)), round(float(y))] for x, y in simple * scale])
-    box: Optional[dict] = None
-    if stretches:
-        pts = np.array([pt for s in stretches for pt in s], float)
-        x0, y0 = pts.min(0)
-        x1, y1 = pts.max(0)
-        box = {"x": int(x0), "y": int(y0), "width": int(x1 - x0), "height": int(y1 - y0),
-               "fraction": {"x": round(x0 / W, 4), "y": round(y0 / H, 4),
-                            "width": round((x1 - x0) / W, 4), "height": round((y1 - y0) / H, 4)}}
+        points = [[round(float(x)), round(float(y))] for x, y in simple * scale]
+        stretches.append({"points": points, "box": _box(points, W, H),
+                          "luminance": round(float(luma[p[:, 1], p[:, 0]].mean()), 3)})
+    box = _box([pt for s in stretches for pt in s["points"]], W, H) if stretches else None
     return {"share": round(share, 3), "check": share >= TRIGGER, "stretches": stretches, "box": box}
+
+
+def _box(points: list, W: int, H: int) -> dict:
+    """Bounding box in the photo's pixels, and as fractions of its size."""
+    pts = np.array(points, float)
+    x0, y0 = pts.min(0)
+    x1, y1 = pts.max(0)
+    return {"x": int(x0), "y": int(y0), "width": int(x1 - x0), "height": int(y1 - y0),
+            "fraction": {"x": round(x0 / W, 4), "y": round(y0 / H, 4),
+                         "width": round((x1 - x0) / W, 4), "height": round((y1 - y0) / H, 4)}}

@@ -1,6 +1,6 @@
 import numpy as np
 
-from backend.services.edge_check import TRIGGER, edge_check
+from backend.services.edge_check import DARK, TRIGGER, edge_check
 
 
 def _photo(size=(800, 1000), item=(300, 250, 700, 550), item_grey=60, left_bg=240, right_bg=240):
@@ -38,8 +38,9 @@ def test_only_the_dark_side_is_returned():
     assert b["x"] + b["width"] <= 500 + 10  # nothing from the white side
     assert b["fraction"]["x"] == round(b["x"] / 1000, 4)
     longest = out["stretches"][0]
-    assert all(x <= 510 for x, _ in longest)
-    assert len(longest) >= 3  # a polyline, not a single point
+    assert all(x <= 510 for x, _ in longest["points"])
+    assert len(longest["points"]) >= 3  # a polyline, not a single point
+    assert longest["box"]["x"] + longest["box"]["width"] <= 510
 
 
 def test_outline_on_the_photo_border_does_not_count():
@@ -79,3 +80,20 @@ def test_same_brightness_but_different_colour_is_not_flagged():
     rgb, alpha = _photo(item_grey=200)
     rgb[alpha == 0] = (225, 175, 120)  # wood: about as bright as the item, but brown
     assert edge_check(rgb, alpha)["share"] == 0
+
+
+def test_each_stretch_says_how_dark_it_is():
+    dark = edge_check(*_photo(item_grey=40, left_bg=50, right_bg=50))["stretches"]
+    light = edge_check(*_photo(item_grey=200, left_bg=210, right_bg=210))["stretches"]
+    assert dark and light
+    assert all(s["luminance"] < DARK for s in dark)
+    assert all(s["luminance"] > DARK for s in light)
+    assert abs(dark[0]["luminance"] - 45 / 255) < 0.02
+
+
+def test_stretches_come_longest_first():
+    rgb, alpha = _photo(left_bg=70, right_bg=240)
+    rgb[:400, 500:] = 70  # also dark: the top right quarter, so a second, shorter stretch
+    out = edge_check(rgb, alpha)
+    lengths = [s["box"]["width"] + s["box"]["height"] for s in out["stretches"]]
+    assert lengths == sorted(lengths, reverse=True)
