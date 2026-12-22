@@ -60,6 +60,9 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  // a look, so that coming back shows it kept
  await click("Soft shadow");await sleep(900);
  if(!touch){
+  // a mouse drag off the item moves nothing
+  const s=await stage();const pic=await ev("[...document.querySelectorAll('main canvas')].map(c=>c.toDataURL().length).join('|')");
+  await drag(line([s.x-300,s.y],[s.x-100,s.y]));await sleep(800);ok("mouse drag off the item moves nothing",pic===await ev("[...document.querySelectorAll('main canvas')].map(c=>c.toDataURL().length).join('|')"));
   await key("ArrowRight");await sleep(1500);ok("→ opens photo 2",await here()===order[1]);
   await key("PageDown");await sleep(1500);ok("PageDown opens photo 3",await here()===order[2]);
   await key("ArrowRight");await sleep(600);ok("→ at the last photo stays",await here()===order[2]);ok("last chevron off",(await label("/Last photo/")).includes("(off)"));
@@ -85,6 +88,16 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await sleep(1500);ok("swipe left opens photo 2",await here()===order[1]);
   // no swipe while Crop is open
   await click("Crop");await sleep(400);await drag(line([s.x+120,s.y],[s.x-120,s.y]));await sleep(900);ok("swipe in Crop stays",await here()===order[1]);await click("Done");await sleep(300);
+  // The tester's trap: outside Looks, a sideways drag off the item moves nothing; on it, the item stays partly in the frame
+  const subject=()=>ev(`JSON.stringify(JSON.parse(localStorage['studio.edit.${order[1]}']||'{}').state?.subject||{})`).then(JSON.parse);
+  await click("Size");await sleep(500);let pic=await picture();await drag(line([s.x+120,s.y],[s.x-120,s.y]));await sleep(900);
+  ok("Size: a drag off the item moves nothing",pic===await picture()&&await here()===order[1]);
+  await drag(line([s.x,s.mid],[s.x-900,s.mid]));await sleep(1200);const sub=await subject();
+  ok("dragged far left, the item stays partly in the frame: x="+sub.x,sub.mode==="manual"&&sub.x>-0.45);await shot("2b-kept-in-frame");
+  // A full-width item: no space around it, then a swipe from the empty stage bounces
+  await ev(`(()=>{const i=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Space around the item'))?.querySelector('input');if(!i)return;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(600);
+  await click("Done");await sleep(400);pic=await picture();await drag(line([s.x+120,s.y],[s.x-120,s.y]));await sleep(900);
+  ok("full-width item: the swipe bounces",await here()===order[1]&&pic===await picture());await shot("2c-wide");
   await click("Previous photo: headphones".replace("headphones","laptop"));await sleep(1500);ok("← chevron opens photo 1",await here()===order[0]);
  }
  const kept=await ev("[...document.querySelectorAll('button[aria-pressed=true]')].map(b=>b.textContent.trim()).join('|')");ok("the look is kept: "+kept,kept.includes("Soft shadow"));await shot("3-back");

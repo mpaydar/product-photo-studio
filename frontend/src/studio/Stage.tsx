@@ -57,24 +57,27 @@ interface StageProps {
 }
 
 export interface StageSwipe {
-  /** Sideways distance so far, in CSS pixels; 0 when it stops being a swipe. */
-  onMove: (dx: number) => void;
-  /** The finger lifted; nothing when the gesture turned into something else. */
-  onEnd: (track?: { dx: number; dy: number; time: number }) => void;
+  /** Sideways distance so far, in CSS pixels. `blocked`: the item leaves no room to swipe, so it only gives a little. */
+  onMove: (dx: number, blocked: boolean) => void;
+  /** The finger lifted; nothing when the gesture turned into something else. A blocked swipe bounces back. */
+  onEnd: (track?: { dx: number; dy: number; time: number }, blocked?: boolean) => void;
 }
+
+/** The share of the item that a drag always leaves inside the frame. */
+const KEEP_IN_FRAME = 0.2;
 
 /** Wider than this share of the stage, the item leaves no room to swipe. */
 const SWIPE_MAX_ITEM = 0.85;
 
 type Gesture =
-  | { kind: "subject"; start: Point; from: EditState; manual: { x: number; y: number }; group: string }
+  | { kind: "subject"; start: Point; from: EditState; manual: { x: number; y: number }; item: Rect; group: string }
   | { kind: "text"; id: string; start: Point; from: EditState; group: string }
   | { kind: "crop"; handle: Handle | null; start: Point; from: EditState; group: string }
   | { kind: "paint"; stroke: Stroke; from: EditState; touch: boolean; last: Point }
   | { kind: "scale"; distance: number; from: EditState; textId?: string; group: string }
   | { kind: "view"; distance: number; middle: Point; from: View }
   | { kind: "tap"; start: Point; time: number }
-  | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean };
+  | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean; blocked: boolean };
 
 interface View {
   zoom: number;
@@ -322,15 +325,8 @@ export function Stage(props: StageProps) {
     }
   };
 
-  /**
-   * A swipe starts off the item (its box plus 12 px) and the texts, so a drag on the item still moves it.
-   * When the item is nearly as wide as the stage there is no room to swipe: the chevrons and menu remain.
-   */
-  const swipesFrom = (at: Point) => {
-    const item = renderer.itemRect(state, pictures, out);
-    if ((item.width / out.width) * rect.width > SWIPE_MAX_ITEM * area.width) return false;
-    return !inside(at, item, (12 / rect.width) * out.width);
-  };
+  /** When the item is nearly as wide as the stage there is no room to swipe: a swipe bounces, the chevrons and menu remain. */
+  const noRoomToSwipe = (item: Rect) => (item.width / out.width) * rect.width > SWIPE_MAX_ITEM * area.width;
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || pointers.current.size >= 2) return;
@@ -374,13 +370,15 @@ export function Stage(props: StageProps) {
     const slack = (12 / rect.width) * out.width;
     const text = fontsReady ? state.texts.findLast((t) => inside(at, textBounds(t, out), slack)) : undefined;
     onSelectText(text?.id);
+    // The item moves only from a drag that starts on it (its box plus 12 px), in every tool
+    const item = renderer.itemRect(state, pictures, out);
     if (text) {
       gesture.current = { kind: "text", id: text.id, start: p, from: state, group };
-    } else if (swipe && e.pointerType !== "mouse" && swipesFrom(at)) {
-      gesture.current = { kind: "swipe", start: p, time: performance.now(), dx: 0, dy: 0, decided: false, vertical: false };
-    } else if (state.source.removeBackground || state.output) {
+    } else if (inside(at, item, slack) && (state.source.removeBackground || state.output)) {
       const from = withManualPlace(state);
-      if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, group };
+      if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, item: renderer.itemRect(from, pictures, out), group };
+    } else if (swipe && e.pointerType !== "mouse") {
+      gesture.current = { kind: "swipe", start: p, time: performance.now(), dx: 0, dy: 0, decided: false, vertical: false, blocked: noRoomToSwipe(item) };
     }
   };
 
@@ -429,7 +427,7 @@ export function Stage(props: StageProps) {
         active.decided = true;
         active.vertical = Math.abs(active.dy) > Math.abs(active.dx);
       }
-      if (!active.vertical) swipe?.onMove(active.dx);
+      if (!active.vertical) swipe?.onMove(active.dx, active.blocked);
       return;
     }
     if (active.kind === "paint") {
@@ -460,7 +458,14 @@ export function Stage(props: StageProps) {
     setGuides({ x: x === 0.5, y: y === 0.5 });
     if (active.kind === "text") onEdit(editText(active.from, active.id, { x, y }), active.group);
     else if (active.from.subject.mode === "manual") {
-      onEdit(edit(active.from, { subject: { ...active.from.subject, x, y } }), active.group);
+      // At least a fifth of the item always stays inside the frame, so it can't be lost off the edge
+      const keep = (to: number, from: number, at: number, size: number, whole: number) => {
+        const shift = Math.min(whole - KEEP_IN_FRAME * size - at, Math.max(-(1 - KEEP_IN_FRAME) * size - at, (to - from) * whole));
+        return from + shift / whole;
+      };
+      const { item } = active;
+      const kept = { x: keep(x, start.x, item.x, item.width, out.width), y: keep(y, start.y, item.y, item.height, out.height) };
+      onEdit(edit(active.from, { subject: { ...active.from.subject, ...kept } }), active.group);
     }
   };
 
@@ -472,7 +477,7 @@ export function Stage(props: StageProps) {
     setGuides({ x: false, y: false });
     if (active?.kind === "paint" && e.type !== "pointercancel") commitPaint(active);
     if (active?.kind === "swipe") {
-      swipe?.onEnd(active.vertical || e.type === "pointercancel" ? undefined : { dx: active.dx, dy: active.dy, time: performance.now() - active.time });
+      swipe?.onEnd(active.vertical || e.type === "pointercancel" ? undefined : { dx: active.dx, dy: active.dy, time: performance.now() - active.time }, active.blocked);
     }
     if (active?.kind === "tap" && e.type !== "pointercancel") {
       const p = local(e);

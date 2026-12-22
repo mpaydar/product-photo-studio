@@ -73,16 +73,16 @@ export function SwitchingStage({ switcher, active, children }: {
 
   const swipe: StageSwipe | undefined = active
     ? {
-        onMove: (dx) => {
+        onMove: (dx, blocked) => {
           setMoving(undefined);
-          // At an end the photo only gives a little
-          setOffset((dx > 0 && !prev) || (dx < 0 && !next) ? Math.sign(dx) * Math.min(Math.abs(dx) / 3, BOUNCE_PX) : dx);
+          // At an end, or with an item too wide to swipe past, the photo only gives a little
+          setOffset(blocked || (dx > 0 && !prev) || (dx < 0 && !next) ? Math.sign(dx) * Math.min(Math.abs(dx) / 3, BOUNCE_PX) : dx);
         },
-        onEnd: (track) => {
+        onEnd: (track, blocked) => {
           const step = track && swipeStep(track);
           const width = box.current?.clientWidth ?? 0;
           if (!step) return settle(0, SETTLE_MS);
-          if (!(step === 1 ? next : prev)) return bounce(step);
+          if (blocked || !(step === 1 ? next : prev)) return bounce(step);
           settle(-step * width, SETTLE_MS, () => go(step));
         },
       }
