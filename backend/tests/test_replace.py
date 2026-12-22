@@ -161,3 +161,57 @@ def test_collages_show_the_new_photo_and_undo_puts_them_back(client, upload, lib
     back = client.get(url).json()
     assert back["state"]["layers"] == layout["layers"] and back["revision"] == 3
     assert Image.open(io.BytesIO(client.get(f"{url}/files/{image}/0").content)).size == (200, 160)
+
+
+def _colour(res):
+    return Image.open(io.BytesIO(res.content)).convert("RGB").getpixel((5, 5))
+
+
+def test_a_retake_never_shows_the_old_pixels(client, upload):
+    """The original's URL is the same after a retake: phones' previews and browsers must not keep the old one."""
+    red, blue = Image.new("RGB", (64, 64), (200, 30, 30)), Image.new("RGB", (64, 64), (20, 40, 220))
+    image = upload(png(red))
+    url = f"/api/images/{image}"
+    first = client.get(url, params={"size": "preview"})
+    assert _colour(first)[0] > 150 and first.headers["cache-control"] == "private, no-cache"
+    res = client.post(f"{url}/replace", files={"file": ("b.png", png(blue))}, data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    assert _colour(client.get(url, params={"size": "preview"}))[2] > 150, "the preview is made again"
+    assert _colour(client.get(url))[2] > 150
+    client.post(f"{url}/replace/undo", json={"base_revision": res.json()["edit"]["revision"]})
+    assert _colour(client.get(url, params={"size": "preview"}))[0] > 150, "and again after Undo"
+
+
+def test_a_collage_copy_never_shows_the_old_pixels(client, upload):
+    red, blue = Image.new("RGB", (64, 64), (200, 30, 30)), Image.new("RGB", (64, 64), (20, 40, 220))
+    image = upload(png(red))
+    state = {"version": 1, "output": {"width": 100, "height": 100},
+             "layers": [{"id": "a", "photo": {"imageId": image}, "frame": {"x": 0, "y": 0, "width": 1, "height": 1}}]}
+    collage = client.post("/api/collages", json={"state": state}).json()["id"]
+    copy = f"/api/collages/{collage}/files/{image}/0"
+    first = client.get(copy, params={"size": "preview"})
+    assert _colour(first)[0] > 150 and first.headers["cache-control"] == "private, no-cache"
+    res = client.post(f"/api/images/{image}/replace", files={"file": ("b.png", png(blue))}, data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    assert _colour(client.get(copy, params={"size": "preview"}))[2] > 150
+    client.post(f"/api/images/{image}/replace/undo", json={"base_revision": res.json()["edit"]["revision"]})
+    assert _colour(client.get(copy, params={"size": "preview"}))[0] > 150
+
+
+def test_batch_originals_are_checked_each_time(client):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    url = f"/api/batches/{batch}/photos/{photo}"
+    for kind in ("original", "thumb"):
+        assert client.get(f"{url}/{kind}").headers["cache-control"] == "private, no-cache"
+    assert client.get(f"{url}/original", params={"size": "preview"}).headers["cache-control"] == "private, no-cache"
+
+
+def test_a_browser_that_has_the_file_gets_304(client, upload):
+    url = f"/api/images/{upload(png(product_photo()))}"
+    first = client.get(url)
+    again = client.get(url, headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304 and not again.content and again.headers["etag"] == first.headers["etag"]
+    assert again.headers["cache-control"] == "private, no-cache"
+    assert client.get(url, headers={"If-None-Match": '"other"'}).status_code == 200

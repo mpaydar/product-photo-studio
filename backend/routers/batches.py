@@ -2,7 +2,7 @@ import os
 from typing import Annotated, Literal, Optional
 
 from annotated_types import Len
-from fastapi import APIRouter, File, Form, Response, UploadFile
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -181,10 +181,13 @@ async def render_photo(batch_id: str, photo_id: str, req: RenderEdit, owner: Own
 @router.get("/{batch_id}/photos/{photo_id}/{kind}")
 async def photo_file(
     batch_id: str, photo_id: str, kind: Literal["original", "thumb", "cutout", "cutout-thumb"],
-    owner: Owner, library: Lib, revision: Optional[int] = None, size: Literal["full", "preview"] = "full",
+    owner: Owner, library: Lib, request: Request, revision: Optional[int] = None,
+    size: Literal["full", "preview"] = "full",
 ):
     path = library.photo_file(owner, batch_id, photo_id, kind, revision)
-    return await send_image(path, size == "preview" and kind in ("original", "cutout"))
+    # The original and its thumbnail keep their URLs through a retake; cutout URLs carry their revision (?v=)
+    cache = "private, no-cache" if kind in ("original", "thumb") else "private, max-age=3600"
+    return await send_image(path, size == "preview" and kind in ("original", "cutout"), cache, request)
 
 
 @router.post("/{batch_id}/exports", status_code=202)
