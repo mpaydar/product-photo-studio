@@ -230,3 +230,57 @@ def test_batch_zip_names_the_rules_and_can_be_ebay_safe(client, library):
     names = zipfile.ZipFile(io.BytesIO(client.get(client.get(
         f"/api/batches/{batch}/exports/{safe['id']}").json()["download_url"]).content)).namelist()
     assert len(names) == 1 and names[0].endswith("-ebay.jpg"), names
+
+
+def _files(library, collage, image_id):
+    return sorted(p.name for p in (library.root / collage).glob(f"{image_id}-*"))
+
+
+def test_a_photo_removed_for_good_leaves_nothing_behind(client, library, photos):
+    """For a photo that shows something private: out of the collage at once, with no undo."""
+    a, b = photos
+    collage = client.post("/api/collages", json={"state": state(a, b)}).json()["id"]
+    client.get(f"/api/collages/{collage}/files/{b}/0", params={"size": "preview"})  # a phone preview of it
+    made = make_file(client, library, collage)
+    assert _files(library, collage, b) and made["status"] == "done"
+    res = client.put(f"/api/collages/{collage}", json={"state": state(a), "base_revision": 1, "purge": [b]})
+    assert res.status_code == 200, res.text
+    assert _files(library, collage, b) == [], "its copy and its preview are gone"
+    assert not list((library.root / collage).glob("export-*")), "files drawn with it are gone"
+    assert_error(client.get(f"/api/collages/{collage}/exports/{made['id']}"), 404, "not_found")
+    assert_error(client.get(f"/api/collages/{collage}/files/{b}/0"), 404, "not_found")
+    assert _files(library, collage, a), "the other photo is untouched"
+    assert draw(collages_module.get_collages(), collage).size == (200, 100)
+    assert client.delete(f"/api/images/{b}").status_code == 200, "no collage uses it now: nothing to ask"
+
+
+def test_purge_refuses_a_photo_still_in_the_collage(client, photos):
+    collage = client.post("/api/collages", json={"state": state(*photos)}).json()["id"]
+    res = client.put(f"/api/collages/{collage}", json={"state": state(*photos), "base_revision": 1,
+                                                       "purge": [photos[1]]})
+    assert_error(res, 422, "purge_in_use")
+    assert client.get(f"/api/collages/{collage}").json()["revision"] == 1
+
+
+def test_without_purge_a_removed_photo_is_kept_a_day_for_undo(client, library, photos):
+    a, b = photos
+    collage = client.post("/api/collages", json={"state": state(a, b)}).json()["id"]
+    client.get(f"/api/collages/{collage}/files/{b}/0", params={"size": "preview"})
+    client.put(f"/api/collages/{collage}", json={"state": state(a), "base_revision": 1})
+    assert _files(library, collage, b)
+    library._db.execute("UPDATE collage_files SET unused_since = unused_since - ?",
+                        (collages_module.UNUSED_COPY_RETENTION + 1,))
+    collages_module.get_collages().cleanup()
+    assert _files(library, collage, b) == [], "after a day the copy goes, with its preview"
+
+
+def test_deleting_a_retaken_photo_takes_the_old_pixels_out_of_collages(client, library, photos):
+    a, b = photos
+    collage = client.post("/api/collages", json={"state": state(a, b)}).json()["id"]
+    res = client.post(f"/api/images/{b}/replace", files={"file": ("b.png", png(product_photo((180, 180))))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    kept = [name for name in _files(library, collage, b) if "-was" in name]
+    assert kept, "the retake kept the collage's old copy, for Undo"
+    client.delete(f"/api/images/{b}", params={"collages": "keep"})
+    assert [name for name in _files(library, collage, b) if "-was" in name] == []
