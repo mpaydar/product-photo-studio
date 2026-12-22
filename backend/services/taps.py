@@ -288,7 +288,9 @@ class Taps:
             if not picked["order"]:
                 return []
             item = masks[picked["order"][picked["suggested"]]]
-        else:  # the cutout is the item: its largest piece
+            if (item & cutout).sum() * 2 < item.sum():  # the taps chose background, not the item
+                points = None
+        if not points:  # the cutout is the item: its largest piece
             count, labels, stats, _ = cv2.connectedComponentsWithStats(cutout.astype(np.uint8), connectivity=8)
             item = labels == 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
         detections = np.zeros((0, 6), np.float32)

@@ -111,6 +111,8 @@ def test_the_check_runs_on_the_item_the_seller_chose(client, upload, library, mo
         assert isinstance(checks, list) and len(checks) <= 2  # the stand-in model's discs only show the flow
         assert all(set(c) == {"kind", "name", "box", "point", "mask"} for c in checks)
         assert client.get(url).json()["checks"] == checks
+    # A tap on the table chooses background: the cutout is the item then, as without taps
+    assert client.post(f"{url}/check", json={"revision": revision, "points": [[0.02, 0.02]]}).json()["checks"] == checks
     assert client.post(f"{url}/check", json={"revision": revision, "points": []}).status_code == 422
     assert client.post(f"{url}/check", json={"revision": revision + 9}).status_code == 404
 
