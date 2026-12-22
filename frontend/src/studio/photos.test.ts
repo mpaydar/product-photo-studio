@@ -144,6 +144,34 @@ it("lists photos added on another device, newest first, and starts no cutout for
   expect(api.removeBg).not.toHaveBeenCalled();
 });
 
+it("doesn't list a photo twice when the list is looked at again while its cutout runs", async () => {
+  api.removeBg.mockImplementation(() => new Promise(() => {}));
+  const { store } = await openApp();
+  api.listImages.mockResolvedValue([]);
+  await store.getState().load();
+  store.getState().add([file("laptop.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  const [photo] = store.getState().photos;
+  expect(photo).toMatchObject({ status: "removing" });
+  // Back to the page (focus): the server lists this same photo, still processing
+  api.listImages.mockResolvedValue([{ ...image(photo.imageId!), filename: "laptop.jpg", processing: true }]);
+  await store.getState().refresh();
+  expect(store.getState().photos.map((p) => p.key)).toEqual([photo.key]);
+  expect(api.removeBg).toHaveBeenCalledTimes(1);
+});
+
+it("waits for an upload's id before looking at the server's list", async () => {
+  api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+  const { store } = await openApp();
+  api.listImages.mockResolvedValue([]);
+  await store.getState().load();
+  store.getState().add([file("laptop.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  api.listImages.mockResolvedValue([{ ...image("on-server"), filename: "laptop.jpg", processing: true }]);
+  await store.getState().refresh();
+  expect(store.getState().photos.map((p) => p.name)).toEqual(["laptop.jpg"]);
+});
+
 it("explains an unusable file and drops it from the list", async () => {
   api.uploadFiles.mockResolvedValue({ images: [], problem: "Couldn't add 1 of 1 files." });
   const { store } = await openApp();
