@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from backend.routers.common import Owner, send_image
+from backend.routers.common import Owner, Size, send_image
 from backend.services.collages import Collages, get_collages
 from backend.services.library import _iso
 
@@ -64,11 +64,11 @@ async def keep_collage(collage_id: str, owner: Owner, store: Store):
 
 @router.get("/collages/{collage_id}/files/{image_id}/{number}")
 async def get_copy(collage_id: str, image_id: str, number: Annotated[int, Ge(0)], owner: Owner, store: Store,
-                   request: Request, size: Literal["full", "preview"] = "full"):
+                   request: Request, size: Size = "full"):
     """The collage's own copy of a photo: number 0 is the original, others are revision numbers."""
     # Copy 0, the original, is replaced when its photo is retaken; numbered copies never change
     cache = "private, no-cache" if number == 0 else "private, max-age=3600"
-    return await send_image(store.copy_path(owner, collage_id, image_id, number), size == "preview", cache, request)
+    return await send_image(store.copy_path(owner, collage_id, image_id, number), size, cache, request)
 
 
 class MakeFile(BaseModel):

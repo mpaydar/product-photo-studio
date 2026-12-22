@@ -843,8 +843,8 @@ class Library:
 
     def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",), used: bool = True) -> sqlite3.Row:
         row = self._one(
-            "SELECT p.*, b.kind, b.mode, b.last_claim, b.last_activity FROM photos p JOIN batches b ON b.id = p.batch_id"
-            f" WHERE p.id = ? AND b.owner = ? AND {_SHOWN}", image_id, owner)
+            "SELECT p.*, b.kind, b.mode, b.last_claim, b.last_activity, b.created FROM photos p"
+            f" JOIN batches b ON b.id = p.batch_id WHERE p.id = ? AND b.owner = ? AND {_SHOWN}", image_id, owner)
         if row is None or row["kind"] not in kinds:
             raise not_found("Image")
         if used and row["last_activity"] < time.time() - 60:  # using an image keeps it
@@ -928,7 +928,7 @@ class Library:
             new_files = [f"{photo_id}{prepared.ext}", f"{photo_id}-thumb.webp"]
             try:
                 # A cached phone preview of the original would show the old pixels: made again when asked for
-                preview_path(self._path(folder, self._file_name(photo, "original"))).unlink(missing_ok=True)
+                preview_path(self._path(folder, self._file_name(photo, "original"))).unlink(missing_ok=True)  # thumb: new
                 for kind, name in (("original", kept["original"]), ("thumb", kept["thumb"])):
                     source = self._path(folder, self._file_name(photo, kind))
                     os.replace(source, self._path(folder, name))
@@ -1028,7 +1028,7 @@ class Library:
             cid = copy["collage_id"]
             old_path = self._path(cid, copy["file"])
             kept = f"{photo_id}-0-{stamp}-was{old_path.suffix}"
-            preview_path(old_path).unlink(missing_ok=True)
+            drop_small_copies(old_path)
             os.replace(old_path, self._path(cid, kept))
             moved.append((self._path(cid, kept), old_path))
             new_name = f"{photo_id}-0{prepared.ext}"
@@ -1064,7 +1064,7 @@ class Library:
                 continue  # the collage or its copy is gone
             self._path(cid, saved["new"]).unlink(missing_ok=True)
             for name in (saved["new"], saved["file"]):
-                preview_path(self._path(cid, name)).unlink(missing_ok=True)
+                drop_small_copies(self._path(cid, name))
             os.replace(self._path(cid, saved["kept"]), self._path(cid, saved["file"]))
             db.execute("UPDATE collage_files SET file = ? WHERE collage_id = ? AND image_id = ? AND number = 0",
                        (saved["file"], cid, photo_id))
@@ -1165,7 +1165,8 @@ class Library:
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? GROUP BY name"
                          " ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
-                "width": image["width"], "height": image["height"], **self._progress(image),
+                "width": image["width"], "height": image["height"], "created_at": _iso(image["created"]),
+                **self._progress(image),
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
@@ -1472,6 +1473,17 @@ def safe_name(text: str) -> str:
 def preview_path(path: Path) -> Path:
     """Where the smaller copy of an image is kept. It is made when first asked for."""
     return path.with_name(path.stem + "-preview.webp")
+
+
+def thumb_path(path: Path) -> Path:
+    """Where its thumbnail is kept: made at upload for an original and with a cutout, otherwise when asked for."""
+    return path.with_name(path.stem + "-thumb.webp")
+
+
+def drop_small_copies(path: Path) -> None:
+    """After the file at `path` changed: its preview and thumbnail are made again when asked for."""
+    preview_path(path).unlink(missing_ok=True)
+    thumb_path(path).unlink(missing_ok=True)
 
 
 def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
