@@ -16,12 +16,12 @@ const CATEGORIES = table.categories as Record<Category, CategorySettings>;
 const CONDITIONS = table.conditions as Record<Condition, string[]>;
 
 /** "128 gb" → "128GB", the way listings write it. */
-const tidy = (s: string) => s.replace(/\b(\d+(?:\.\d+)?)\s*(gb|tb|mp|mm)\b/gi, (_, n: string, unit: string) => n + unit.toUpperCase()).replace(/\s+/g, " ").trim();
+const tidy = (s: string) => s.replace(/\b(\d+(?:\.\d+)?)\s*(gb|tb|mp)\b/gi, (_, n: string, unit: string) => n + unit.toUpperCase()).replace(/\s+/g, " ").trim();
 
 /** A word to leave out, as eBay reads it: one word as is, several as a quoted phrase. */
 const minus = (w: string) => (w.startsWith('"') || !w.includes(" ") ? `-${w}` : `-"${w}"`);
 
-export function soldSearchUrl(l: Pick<Listing, "category" | "category_other" | "brand" | "model" | "condition" | "tested" | "included">, title: string): string {
+export function soldSearchUrl(l: Pick<Listing, "category" | "category_other" | "brand" | "model" | "condition" | "tested">, title: string): string {
   const settings = l.category ? CATEGORIES[l.category] : undefined;
   const brand = l.brand?.trim() ?? "";
   const model = l.model?.trim() ?? "";
@@ -31,10 +31,9 @@ export function soldSearchUrl(l: Pick<Listing, "category" | "category_other" | "
   words = tidy(words);
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const has = (w: string) => new RegExp(`(^|\\W)${w.replace(/"/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\W|$)`, "i").test(words);
-  const boxed = l.included.some((x) => /box/i.test(x));
   const exclude = [...table.common.exclude, ...(settings?.exclude ?? [])].filter((w) =>
     // Never a word the seller's own item has, nor "parts" words for an item sold for parts
-    !has(w) && !(forParts && table.common.forPartsKeep.includes(w)) && !(boxed && /box/.test(w)));
+    !has(w) && !(forParts && table.common.forPartsKeep.includes(w)));
   const query = [words, ...[...new Set(exclude)].map(minus)].join(" ");
 
   const params = new URLSearchParams({ _nkw: query, LH_Sold: "1", LH_Complete: "1", LH_PrefLoc: "1" });
