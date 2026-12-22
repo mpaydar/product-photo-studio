@@ -1,6 +1,6 @@
 import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
-import { postJson, request } from "../lib/http";
+import { postFormWithProgress, postJson, request } from "../lib/http";
 import type { ImageEntry } from "../lib/types";
 
 /** A photo as the newer server describes it. Older servers leave out the optional fields. */
@@ -16,12 +16,24 @@ export interface ServerPhoto extends ImageEntry {
   /** When the work began, while it runs. Servers with a queue only. */
   started_at?: string | null;
   error?: { code: string; message: string; retryable: boolean } | null;
+  /** The cutout's real step, on servers that report steps. "working" is never sent. */
+  progress?: { stage: "queued" | "finding" | "edges" | "done" | "failed"; queue_ahead?: number | null; started_at?: string | null; stage_started_at?: string | null; finished_at?: string | null } | null;
+  /** The detector's first guess at the item, once per upload. */
+  guess?: { label: string; category: string | null; score: number } | null;
+  guess_state?: "pending" | "done" | "none";
+  /** Kept until then; measured from its last use. */
+  expires_at?: string | null;
 }
 
 /** The original, or one exact revision of it. Previews are at most 1600 px and save a phone's memory. */
+/** When each retaken photo's original last changed: its URL stays the same, so this tells the browser it's new. */
+const stamps = new Map<string, number>();
+export const setOriginalStamp = (imageId: string, stamp: number | undefined) => (stamp ? stamps.set(imageId, stamp) : stamps.delete(imageId));
+
 export function photoUrl(imageId: string, options: { revision?: number | null; preview?: boolean } = {}): string {
   const params = new URLSearchParams();
   if (options.revision) params.set("revision", String(options.revision));
+  else if (stamps.has(imageId)) params.set("v", String(stamps.get(imageId)));
   if (options.preview) params.set("size", "preview");
   const query = params.toString();
   return `/api/images/${imageId}${query && `?${query}`}`;
@@ -64,4 +76,29 @@ export async function putEdit(imageId: string, state: EditState, baseRevision: n
 /** Draws the finished file on the server, for sizes this device can't draw. */
 export async function renderOnServer(imageId: string, state: EditState, format: FileFormat): Promise<Blob> {
   return (await postJson(`/api/images/${imageId}/render`, { state, format, quality: 92 })).blob();
+}
+
+/** The server's answer to a retake: the look kept, and what it had to drop. */
+export interface Replaced {
+  edit: { revision: number; state: unknown };
+  width: number;
+  height: number;
+  cutout: "queued" | "none";
+  covers_dropped: number;
+  /** Unix seconds: Undo works until then. */
+  undo_until: number;
+  collages: { id: string; covers_dropped: number }[];
+}
+
+/** Retake: the new photo becomes this photo's original, under the same id. */
+export async function replacePhoto(imageId: string, file: File, baseRevision: number, onProgress: (sent: number, size: number) => void): Promise<Replaced> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("base_revision", String(baseRevision));
+  return (await postFormWithProgress(`/api/images/${imageId}/replace`, form, onProgress)) as Replaced;
+}
+
+/** Brings back the photo before the latest retake, with its edit. 410 once it is no longer kept. */
+export async function undoReplace(imageId: string, baseRevision: number): Promise<{ edit: { revision: number; state: unknown }; width: number; height: number; collages: string[] }> {
+  return (await postJson(`/api/images/${imageId}/replace/undo`, { base_revision: baseRevision })).json();
 }

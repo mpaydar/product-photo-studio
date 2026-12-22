@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import time
 import zipfile
 from dataclasses import dataclass
@@ -71,9 +72,14 @@ def make_preview(source: Path, target: Path) -> None:
     """A copy small enough for phones to edit. Full size is only needed for export."""
     img = load_image(source)
     img.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE), Image.LANCZOS)
-    temp = target.with_name(target.name + ".tmp")
-    img.save(temp, format="WEBP", quality=90)
-    os.replace(temp, target)
+    # Each call its own temporary file: two requests making the same preview at once both finish, and the
+    # second rename replaces an identical file. A shared name made the slower one fail (404).
+    temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        img.save(temp, format="WEBP", quality=90)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _taken_at(data: bytes) -> Optional[str]:

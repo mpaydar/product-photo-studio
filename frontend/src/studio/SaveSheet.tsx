@@ -6,7 +6,10 @@ import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
 import { usePhotos } from "./photos";
 import { loadPicture } from "./pictures";
 import { photoUrl, renderOnServer } from "./server";
-import { fileName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { fileName, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { readRules } from "../collage/SaveCollageSheet";
+import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
+import { RuleBox } from "../collage/RuleBox";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
 interface Finished {
@@ -62,6 +65,24 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
   const { width: photoWidth, height: photoHeight } = size ?? {};
   const { photos, markSaved } = usePhotos();
   const isSaved = photos.find((p) => p.key === key)?.saved;
+  // eBay's rules: named, never blocking; a copy without the texts on request
+  const [rules, setRules] = useState<RulesList>();
+  useEffect(() => void readRules().then(setRules), []);
+  const broken = brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official");
+  const [safeSaved, setSafeSaved] = useState(false);
+  const saveSafe = async () => {
+    try {
+      const copy = await makeFile({ ...state, texts: [] }, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined);
+      const a = document.createElement("a");
+      a.href = copy.url;
+      a.download = safeName(copy.file.name);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(copy.url), 60_000);
+      setSafeSaved(true);
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+  };
   const next = photos.find((p) => p.key !== key && !p.saved && p.imageId);
 
   // Made as soon as the sheet opens, because phones only allow sharing right after a tap
@@ -113,8 +134,9 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
               <Dialog.Title className="text-lg font-semibold">Save photo</Dialog.Title>
               <IconButton icon="close" label="Close" onClick={onClose} />
             </div>
-            <div className="grid place-items-center h-[30dvh] sm:h-[38dvh] rounded-control bg-paper overflow-hidden">
-              {finished ? <img src={finished.url} alt="Your finished photo" className="max-w-full max-h-[30dvh] sm:max-h-[38dvh] checkerboard" /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
+            {/* With a rule note the preview is smaller on phones, so both save buttons stay in view */}
+            <div className={`grid place-items-center ${broken.length > 0 ? "h-[15dvh]" : "h-[30dvh]"} sm:h-[38dvh] rounded-control bg-paper overflow-hidden`}>
+              {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh]" : "max-h-[30dvh]"} sm:max-h-[38dvh] checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
             <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
@@ -130,6 +152,7 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
               {finished && `${finished.width} × ${finished.height}, ${fileSize(finished.file.size)}. `}
               {check && <span className={check.warn ? "text-warn" : ""}>{check.text}</span>}
             </p>
+            <RuleBox broken={broken} subject={state.texts.filter((t) => t.text.trim()).length > 1 ? "this photo's text" : "this text"} />
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
               {finished ? (
@@ -138,12 +161,14 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
                   markSaved(key);
                 }} className={`${buttonClass(shareFirst ? "plain" : "primary")} min-h-13`}>
                   <Icon name="download" className="size-5" />
-                  {downloaded ? "Download again" : "Download"}
+                  {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
               ) : (
                 <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
               )}
             </div>
+            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
+            {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
             {isSaved && next && (
               <a href={`#/photo/${next.key}`} className={`${buttonClass("quiet")} w-full text-accent`}>Next photo</a>

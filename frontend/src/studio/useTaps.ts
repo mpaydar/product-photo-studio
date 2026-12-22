@@ -89,6 +89,14 @@ function checkDone(key: string): boolean {
     return false;
   }
 }
+/** A retaken photo is a new photo to check: "Is this your item?" comes back. */
+export function forgetCheck(key: string) {
+  try {
+    localStorage.removeItem(storageKey(key));
+  } catch {
+    // Nothing stored
+  }
+}
 function markCheckDone(key: string) {
   try {
     localStorage.setItem(storageKey(key), "done");

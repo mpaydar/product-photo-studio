@@ -5,16 +5,27 @@ import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
 import { EditSaver, loadLocalEdit } from "./edits";
-import { photosAhead, usePhotos, type StudioPhoto } from "./photos";
+import { usePhotos, type StudioPhoto } from "./photos";
+import { progressLine } from "./progress";
+import { ProgressBar } from "./ProgressBar";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
+import { Cards } from "../listing/Cards";
+import { DraftSheet } from "../listing/DraftSheet";
+import { CARDS } from "../listing/listing";
+import { useListings } from "../listing/listings";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode } from "./TapPanel";
 import { useTaps } from "./useTaps";
+import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
+import { keptInCollages } from "../collage/collages";
+import { readRules } from "../collage/SaveCollageSheet";
+import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
+import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
@@ -25,7 +36,12 @@ function startState(): EditState {
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
-  const { retry, keepBackground, setThumb, unreadable, add } = usePhotos();
+  const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
+  const listingEntry = useListings((s) => s.entries[photo.key]);
+  const [cardsHidden, setCardsHidden] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const retentionHours = useListings((s) => s.retentionHours);
+  useEffect(() => useListings.getState().readRules(), []);
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
       loadLocalEdit(photo.key) ?? startState(),
@@ -46,7 +62,38 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [touching, setTouching] = useState(false);
   const [fixMode, setFixMode] = useState<FixMode>("tap");
   const { key, imageId, file, cutoutRevision, width, height } = photo;
-
+  // The quick listing cards use the wait for the first cutout; a photo opened when ready doesn't ask
+  useEffect(() => {
+    if (photo.status !== "ready") useListings.getState().start(key);
+    // Only when the photo opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // Answers given while uploading go once the server has the photo; a draft made elsewhere is read
+  useEffect(() => {
+    if (!imageId) return;
+    void useListings.getState().load(key, imageId).then(() => useListings.getState().flush(key, imageId));
+  }, [key, imageId]);
+  const askStop = useListings((s) => s.askStopFor === key);
+  // The picked file, shown at once while the editor decodes it
+  const [localUrl, setLocalUrl] = useState<string>();
+  useEffect(() => {
+    if (!file) return setLocalUrl(undefined);
+    const url = URL.createObjectURL(file);
+    setLocalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const cardsShown = (!!listingEntry?.open || askStop) && !cardsHidden;
+  const cardsLeft = listingEntry ? CARDS.filter((c) => !listingEntry.listing.cards_done.includes(c)).length : 0;
+  const askAgain = () => {
+    useListings.getState().reopen(key);
+    setCardsHidden(false);
+    setDraftOpen(false);
+  };
+  const deleteNow = async () => {
+    useListings.getState().forget(key);
+    await remove(key);
+    window.location.hash = "/";
+  };
   // The picked file shows at once; after a reload the photo comes from the server
   const source = file ?? (imageId ? photoUrl(imageId, { preview: true }) : undefined);
   useEffect(() => {
@@ -121,6 +168,43 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const pictures = picture && { photo: picture, original, background: backdropReady ? backdrop?.picture : undefined };
   const shown: EditState = backdropReady ? state : { ...state, background: { kind: "transparent" } };
 
+  // ---- eBay's rule on added text (ux-marketplace-rules §7): a note once per photo, then a marker ----
+  const [rules, setRules] = useState<RulesList>();
+  useEffect(() => void readRules().then(setRules), []);
+  const textKey = JSON.stringify(state.texts.map((t) => t.text));
+  // A text counts once it is finished: not selected, or 2 seconds after typing stops
+  // (quiet for 2 seconds at these very words, so the render right after "Add text" doesn't count)
+  const [quietFor, setQuietFor] = useState(textKey);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuietFor(textKey), 2000);
+    return () => clearTimeout(timer);
+  }, [textKey]);
+  const settled = quietFor === textKey || !selectedText;
+  const ruleBreaks = settled ? brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official") : [];
+  const seenKey = `studio.ruleNotes.${key}`;
+  const [seenRules] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
+  const [openRule, setOpenRule] = useState<string>();
+  // One note at a time: the next rule's note waits until this one is closed
+  const firstNewRule = openRule && ruleBreaks.some((b) => b.rule.id === openRule) ? undefined : ruleBreaks.find((b) => !seenRules.has(b.rule.id))?.rule.id;
+  useEffect(() => {
+    if (!firstNewRule) return;
+    seenRules.add(firstNewRule);
+    try { localStorage.setItem(seenKey, JSON.stringify([...seenRules])); } catch { /* only the note's memory is lost */ }
+    setOpenRule(firstNewRule);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstNewRule]);
+  const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
+  const notice = ruleNote && (
+    <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
+      <p>{ruleLine(ruleNote)} {ruleNote.what}</p>
+      <div className="flex items-center gap-x-3 whitespace-nowrap">
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
+        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
+        <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
+      </div>
+    </div>
+  );
+
   const saver = useRef<EditSaver>(null);
   useEffect(() => {
     if (!imageId) return;
@@ -194,6 +278,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
+  // Said before asking for a photo, so nothing is lost
+  const askRetake = () => {
+    const blocked = retakeBlocked(photo.status, imageId);
+    if (blocked) useRetakes.getState().set(key, { kind: "problem", text: blocked });
+    else retake.current?.click();
+  };
   const openFix = () => {
     onEnd();
     setTool("touchup");
@@ -216,9 +306,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   return (
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
-      <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
+      {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
+      <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
-        <p className="flex-1 min-w-0 truncate text-sm text-muted">{photo.name}</p>
+        <PhotoMenu photo={photo} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
+          if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void deleteNow();
+        }} />
         {original && usesCutout && tool !== "crop" && (
           <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
             className={`grid place-items-center size-11 rounded-control select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
@@ -229,14 +322,27 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <Icon name="compare" />
           </button>
         )}
+        <span className="relative shrink-0">
+          <IconButton icon="listing" label="Listing draft" onClick={() => setDraftOpen(true)} />
+          {/* Questions still unanswered: the quiet way back after Not now */}
+          {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
+        </span>
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
+      {cardsShown && !wide ? (
+        <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+      ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
-        {original && (
-          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 max-h-[64dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+        {cardsShown && wide && (
+          <aside aria-label="Your listing" className="shrink-0 w-88 overflow-y-auto bg-panel border-l px-6 py-5">
+            <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+          </aside>
+        )}
+        {original && !(cardsShown && wide) && (
+          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
@@ -245,7 +351,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
               )}
             </div>
           </aside>
@@ -253,37 +359,43 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {pictures ? (
             <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+              ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
-              callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={() => retake.current?.click()} /> : undefined } : undefined}
+              callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
-            <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
+            !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}
         </main>
         {/* One message place, right above the panel */}
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
           <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} />
+          <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
+          {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
+            <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
+              <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
+            </div>
+          )}
           <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
-          {!wide && <CoveredNote inline taps={taps} onRetake={() => retake.current?.click()} />}
-          <ConfirmLine taps={taps} onTapItem={() => {
+          {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
+          {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
+          {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
             openFix();
             taps.startOver();
-          }} />
-          <CheckCard taps={taps} onRetake={() => retake.current?.click()} onErase={() => {
+          }} />}
+          <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
             openFix();
             void taps.eraseChecks();
           }} />
         </div>
-        {/* Retake: the new photo opens next to this one */}
-        <input ref={retake} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
+        {/* Retake: the new photo replaces this one and keeps its look. Cancelling changes nothing */}
+        <input ref={retake} type="file" accept="image/*" capture={wide ? undefined : "environment"} title="Choose the new photo" hidden onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
-          if (!file) return;
-          const [newKey] = add([file]);
-          if (newKey) window.location.hash = `/photo/${newKey}`;
+          if (file) void retakePhoto(key, file, saver.current, state);
         }} />
         <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
@@ -294,21 +406,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           ))}
         </nav>
       </div>
+      )}
+      {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={() => void deleteNow()} onAsk={askAgain} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
-
-const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 /** Says what is happening to the background, in one corner so that it never hides the photo. */
 /** `quietDone`: another line already follows up on the finished cutout, so "Done" isn't said twice. */
 function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean }) {
   const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
-  const { key, status, startedAt = now } = photo;
+  const { key, status } = photo;
   const recent = finished && now - finished.at < 5000;
-  const ticking = status === "removing" || recent;
+  const ticking = status === "uploading" || status === "waiting" || status === "removing" || recent;
   useEffect(() => {
     setNow(Date.now());
     if (!ticking) return;
@@ -316,65 +428,125 @@ function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto;
     return () => clearInterval(timer);
   }, [ticking, finished]);
 
-  const elapsed = Math.max(0, now - startedAt);
-  const ahead = photosAhead(photos, photo);
-  let text = "";
-  let hint = "";
-  let announce = "";
-  if (problem) text = problem;
-  else if (status === "failed") text = photo.error ?? "Something went wrong.";
-  else if (status === "uploading") text = "Uploading…";
-  else if (status === "waiting") {
-    // The server's count includes batch photos and the one running, so it isn't shown as a place in line
-    if (photo.ahead !== undefined) text = ahead > 0 ? "Waiting for other photos…" : "Waiting…";
-    else text = ahead > 0 ? `Waiting, ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead` : "Waiting…";
-    // With the server's queue the photo is safe also while it waits for memory
-    const canLock = photo.safe && window.matchMedia("(pointer: coarse)").matches;
-    hint = [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ");
-  }
-  else if (status === "removing") {
-    announce = "Removing background";
-    text = elapsed < 10_000 ? announce : `${announce} ${clock(elapsed)}`;
-    if (photo.note) hint = photo.note;
-    else if (elapsed >= 180_000) hint = "Taking longer than usual. You can leave this photo and come back.";
-    else if (photo.safe && elapsed >= 10_000 && window.matchMedia("(pointer: coarse)").matches) hint = "You can lock your phone. We'll keep going.";
-    else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
-  } else if (recent && finished.key === key && !quietDone) text = "Done. Check the edges.";
-
-  const done = text !== "" && status === "ready" && !problem;
-  const failed = problem !== undefined || status === "failed";
+  // Honest progress: the server's real step, real counts, the time since the photo was added
+  const line = problem
+    ? { text: problem, bar: { kind: "none" as const }, warn: true, actions: [], announce: problem }
+    : progressLine(photo, now, finished?.key === key && !quietDone ? finished.at : undefined);
+  const working = status === "uploading" || status === "waiting" || status === "removing";
+  // The phone may be locked once the server has the photo; a lost connection says so
+  const canLock = photo.safe && working && status !== "uploading" && window.matchMedia("(pointer: coarse)").matches;
+  const hint = !problem && working ? [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ") : "";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
-  const line = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
+  const base = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
   // One line at a time: this photo's own news first, then another photo that finished
-  if (!text && !other) return null;
+  if (!line && !other) return null;
   return (
     <div>
-      {!text && other && (
-        <div role="status" className={`${line} min-h-11`}>
+      {!line && other && (
+        <div role="status" className={`${base} min-h-11`}>
           <span className="truncate">{other.name} is ready.</span>
           <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-sm! underline underline-offset-4 ml-auto`}>Open</a>
         </div>
       )}
-      {text && (
-        <div className={`${line} min-h-11 ${done ? "fade-late" : ""} ${failed ? "text-warn" : ""}`}>
+      {line && (
+        <div className={`${base} min-h-11 flex-wrap ${status === "ready" && !problem ? "fade-late" : ""} ${line.warn ? "text-warn" : ""}`}>
+          {line.bar.kind === "dots" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />}
           {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
-          {(status === "waiting" || status === "removing") && !problem && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />}
-          <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="flex-1 min-w-0 py-2 tabular-nums">
-            <span className="font-semibold">{text}</span>
-            {hint && <span className="text-muted"> {hint}</span>}
+          <span aria-hidden={!line.warn} role={line.warn ? "alert" : undefined} className="flex-1 min-w-40 py-2 tabular-nums">
+            <span className="block font-semibold">{line.text}</span>
+            <ProgressBar bar={line.bar} className="mt-1.5" />
+            {/* Its own line, so the step name never wraps around it */}
+            {hint && <span className="block mt-1 text-[13px] text-muted">{hint}</span>}
           </span>
-          {!failed && <span role="status" className="sr-only">{announce || text}</span>}
-          {(status === "waiting" || status === "removing") && !problem && (
-            <Button className="text-sm! my-1 shrink-0 whitespace-nowrap" onClick={() => keepBackground(key)}>Stop waiting</Button>
-          )}
-          {status === "failed" && !problem && (
-            <span className="flex flex-col sm:flex-row">
-              <Button kind="quiet" className="text-sm!" onClick={() => retry(key)}>Try again</Button>
-              {photo.imageId && <Button kind="quiet" className="text-sm!" onClick={() => keepBackground(key)}>Keep background</Button>}
+          {!line.warn && <span role="status" className="sr-only">{line.announce}</span>}
+          {line.actions.length > 0 && !problem && (
+            <span className="flex flex-wrap gap-x-1 shrink-0">
+              {line.actions.includes("retry") && <Button kind="quiet" className="text-sm!" onClick={() => retry(key)}>Try again</Button>}
+              {line.actions.includes("keep") && photo.imageId && (
+                <Button kind={line.warn ? "quiet" : "plain"} className="text-sm! my-1 whitespace-nowrap" onClick={() => keepBackground(key)}>Keep the original background</Button>
+              )}
             </span>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
+function PhotoMenu({ photo, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !menu.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", esc);
+    menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    return () => {
+      window.removeEventListener("pointerdown", away);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  // Hidden once the time is over, with no countdown
+  const canBringBack = photo.undoUntil !== undefined && photo.undoUntil > Date.now();
+  const item = (label: string, run: () => void, warn = false) => (
+    <button type="button" role="menuitem" className={`block w-full text-left min-h-11 px-4 font-semibold outline-none focus-visible:bg-accent-soft hover:bg-ink/5 ${warn ? "text-warn" : ""}`}
+      onClick={() => { setOpen(false); run(); }}>{label}</button>
+  );
+  return (
+    <div ref={menu} className="relative flex-1 min-w-11">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
+        className="flex items-center justify-center min-[380px]:justify-start gap-1 max-w-full min-h-11 min-w-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
+        <span className="truncate max-[379px]:hidden">{photo.name}</span>
+        <span aria-hidden className="shrink-0 text-xs max-[379px]:hidden">▾</span>
+        <span aria-hidden className="text-xl leading-none min-[380px]:hidden">⋯</span>
+      </button>
+      {open && (
+        <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
+          {item("Retake photo", onRetake)}
+          {canBringBack && item("Bring back the earlier photo", onBringBack)}
+          {item("Delete photo", onDelete, true)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Retake's one line, in the editor's message place. */
+function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: string; cutting: boolean; onUndo: () => void; onAgain: (file: File) => void }) {
+  const line = useRetakes((s) => s.lines[photoKey]);
+  const clear = () => useRetakes.getState().set(photoKey, undefined);
+  // A plain "done" or "back" goes by itself; the covers line stays until dismissed or the seller leaves
+  const lasting = line?.kind === "problem" || (line?.kind === "done" && (line.coversDropped > 0 || line.collageCovers > 0));
+  useEffect(() => {
+    // "Done" counts its 12 s from when the look shows
+    if (!line || lasting || line.kind === "sending" || line.kind === "undoing" || (line.kind === "done" && cutting)) return;
+    const timer = setTimeout(clear, line.kind === "done" ? 12_000 : 5000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [line, lasting, cutting]);
+  // Leaving the photo ends the line; the editor opening afresh on the retaken photo doesn't
+  useEffect(() => () => {
+    if (!window.location.hash.startsWith(`#/photo/${photoKey}`)) clear();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!line) return null;
+  const { strong, text } = retakeText(line, cutting);
+  const warn = line.kind === "problem" || (line.kind === "done" && line.coversDropped > 0);
+  return (
+    <div role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">
+      <div className={`flex-1 min-w-0 py-1.5 ${warn ? "text-warn" : ""}`}>
+        {strong && <span className="font-semibold">{strong} </span>}
+        {text}
+        {line.kind === "sending" && <ProgressBar bar={{ kind: "bytes", fraction: line.size ? line.sent / line.size : 0 }} className="mt-1.5" />}
+      </div>
+      {line.kind === "done" && line.collageCovers > 0 && (
+        <a href={line.collages.length === 1 ? `#/collage/${line.collages[0]}` : "#/"} className={`${buttonClass("quiet")} text-sm!`}>{line.collages.length === 1 ? "Open collage" : "Open collages"}</a>
+      )}
+      {line.kind === "done" && <Button kind="quiet" className="text-sm!" onClick={onUndo}>Undo</Button>}
+      {line.kind === "problem" && line.again && <Button kind="quiet" className="text-sm!" onClick={() => onAgain(line.again!)}>Try again</Button>}
+      {lasting && <IconButton icon="close" label="Hide this message" onClick={clear} />}
     </div>
   );
 }

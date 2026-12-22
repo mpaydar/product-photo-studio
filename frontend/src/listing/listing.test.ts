@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+
+const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
+
+describe("title", () => {
+  it("follows the template", () => {
+    expect(buildTitle(t480({ tested: "yes", included: ["Charger"] }))).toBe("Lenovo ThinkPad T480 Laptop – Tested, Works – With Charger");
+    expect(buildTitle(t480({ condition: "for_parts", tested: "no" }))).toBe("For Parts: Lenovo ThinkPad T480 Laptop – Not Working");
+    expect(buildTitle(t480({ tested: "untested" }))).toBe("Lenovo ThinkPad T480 Laptop – Untested");
+  });
+  it("leaves out what wasn't answered, and Only the item", () => {
+    expect(buildTitle(t480({ included: ["Only the item"] }))).toBe("Lenovo ThinkPad T480 Laptop");
+    expect(buildTitle({ ...emptyListing(), category: "other", category_other: "Speaker" })).toBe("Speaker");
+  });
+  it("fits 80, dropping parts from the end, brand and model first", () => {
+    const long = buildTitle(t480({ tested: "yes", included: ["Charger", "Original box", "Case", "Mouse", "Manuals"] }));
+    expect(long.length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect(long).toBe("Lenovo ThinkPad T480 Laptop – Tested, Works");
+    const huge = buildTitle(t480({ model: "X".repeat(30) + " " + "Y".repeat(70) }));
+    expect(huge.length).toBeLessThanOrEqual(TITLE_LIMIT);
+    expect(huge.startsWith("Lenovo XXX")).toBe(true);
+  });
+});
+
+describe("description", () => {
+  it("says only what was answered", () => {
+    expect(buildDescription(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }))).toBe(
+      "Lenovo ThinkPad T480 laptop. Condition: used, good. Tested: turns on and works. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
+    );
+  });
+  it("words an issue and untested honestly", () => {
+    expect(buildDescription(t480({ tested: "issue", issue_note: "the battery holds 1 hour." }))).toContain("Works, with one issue: the battery holds 1 hour.");
+    expect(buildDescription(t480({ tested: "untested" }))).toContain("Not tested; sold as is.");
+  });
+  it("leads with for parts, and never says used good with it", () => {
+    const d = buildDescription(t480({ condition: "for_parts", tested: "no" }));
+    expect(d.startsWith("For parts / not working.")).toBe(true);
+    expect(d).not.toContain("Condition:");
+  });
+});
+
+describe("conditions per marketplace", () => {
+  it("puts eBay's grade in a condition note", () => {
+    expect(marketCondition("ebay", "used_good")).toEqual({ value: "Used", note: "Good" });
+    expect(marketCondition("ebay", "for_parts")).toEqual({ value: "For parts or not working" });
+  });
+  it("has no Poshmark value for parts", () => {
+    expect(marketCondition("poshmark", "for_parts")).toBeNull();
+    expect(marketCondition("poshmark", "new_sealed")).toEqual({ value: "New With Tags" });
+    expect(marketCondition("facebook", "open_box")).toEqual({ value: "Used – Like New" });
+  });
+});
+
+describe("readiness", () => {
+  it("counts six equal parts, extras never", () => {
+    expect(readiness(emptyListing(), false)).toBe(0);
+    expect(readiness(t480({}), false)).toBe(33);
+    expect(readiness(t480({ model: "x", issue_note: "y" }), true)).toBe(50);
+    expect(readiness(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }), true)).toBe(100);
+  });
+});
+
+it("maps only categories we sell", () => {
+  expect(categoryOfGuess("laptop")).toBe("laptop");
+  expect(categoryOfGuess("monitor")).toBe("monitor");
+  expect(categoryOfGuess("other")).toBeNull();
+  expect(categoryOfGuess(null)).toBeNull();
+});
+
+describe("kept lines", () => {
+  const now = new Date(2026, 11, 22, 10);
+  it("shows the server's date, and the setting's length", () => {
+    expect(keptLines(new Date(2026, 11, 29, 9).getTime(), 168, now)).toEqual({
+      kept: "Kept with this photo until Tue, Dec 29. Copy it into your listing before then.",
+      more: "Opening the photo again keeps it 7 more days.",
+    });
+  });
+  it("adds the year only when it isn't this year", () => {
+    expect(keptLines(new Date(2027, 0, 2).getTime(), undefined, now).kept).toContain("until Sat, Jan 2, 2027.");
+  });
+  it("falls back to the length, then to nothing", () => {
+    expect(keptLines(undefined, 168, now).kept).toBe("Kept with this photo for 7 days. Copy it into your listing before then.");
+    expect(keptLines(undefined, 24, now).kept).toBe("Kept with this photo for 24 hours. Copy it into your listing before then.");
+    expect(keptLines(undefined, undefined, now)).toEqual({});
+  });
+});

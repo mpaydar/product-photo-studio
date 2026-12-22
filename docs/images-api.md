@@ -167,6 +167,12 @@ Answer: `{"edit": {"revision", "state"}, "width", "height", "cutout": "queued" |
 "undo_until": unix seconds, "collages": [{"id", "covers_dropped"}]}`. The app says covers were removed, as
 they may have hidden private details that the new photo shows elsewhere.
 
+**Caching:** the original keeps its URL through a retake and its Undo, so URLs that can change (an image without
+`revision`, a batch photo's `original` and `thumb`, a collage's copy 0) are sent `private, no-cache` with an ETag:
+a browser checks each time and gets 304 Not Modified if it already has the file. Numbered revisions, and cutout
+URLs with their `?v=`, never change and are cached for an hour. Phone previews (`size=preview`) are made again
+after a retake.
+
 **Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
 layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "width", "height",
 "collages": [ids]}`. After that: 410 `replace_expired`; the old photo is deleted by the cleanup.

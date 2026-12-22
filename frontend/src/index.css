@@ -153,3 +153,38 @@ input[type="range"].slider:focus-visible {
   outline-offset: 2px;
   border-radius: 8px;
 }
+
+/* A listing card comes in from the right; with reduced motion it only fades */
+@utility card-in {
+  animation: card-in 160ms var(--ease-out) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: fade-in 160ms linear both;
+  }
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The photo chip says "Ready" with two pulses of its ring, then stays still */
+@utility pulse-twice {
+  animation: pulse-twice 600ms ease-in-out 2;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes pulse-twice {
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+}
