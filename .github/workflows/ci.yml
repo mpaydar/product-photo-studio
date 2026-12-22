@@ -47,7 +47,7 @@ jobs:
             esac
           }
           # The frontend build reads the root licence notices (frontend/licences.ts).
-          frontend=$(detect frontend frontend THIRD_PARTY_NOTICES.md LICENSES)
+          frontend=$(detect frontend frontend THIRD_PARTY_NOTICES.md LICENSES .github/scripts)
           # backend/tests/test_picture.py reads the shared collage cases.
           backend=$(detect backend backend start.py frontend/src/collage/pictureCases.json)
           printf '%s\n' "$frontend" "$backend" | tee -a "$GITHUB_OUTPUT"
@@ -79,6 +79,30 @@ jobs:
         run: npm test
       - if: ${{ !cancelled() && steps.lint.conclusion != 'skipped' }}
         run: npm run build
+
+  # The shared render and collage cases (frontend/render-check.html) need a real browser: vitest can't draw them.
+  render-check:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - name: Run the render cases in headless Chrome
+        run: |
+          google-chrome --version
+          (cd frontend && exec npx vite --host 127.0.0.1 --port 5179 --strictPort > "$RUNNER_TEMP/vite.log" 2>&1) &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:5179/render-check.html > /dev/null && break; sleep 1; done
+          node .github/scripts/render-check.mjs http://127.0.0.1:5179/render-check.html || { cat "$RUNNER_TEMP/vite.log"; exit 1; }
 
   # Uses fake models: no AI libraries or model downloads.
   backend:
@@ -149,7 +173,7 @@ jobs:
   # The only check to mark as required. Add every new job to `needs` and below.
   ci-ok:
     if: always()
-    needs: [changes, frontend, backend, backend-detector]
+    needs: [changes, frontend, render-check, backend, backend-detector]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -157,6 +181,7 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           FRONTEND: ${{ needs.frontend.result }}
+          RENDER_CHECK: ${{ needs.render-check.result }}
           BACKEND: ${{ needs.backend.result }}
           BACKEND_DETECTOR: ${{ needs.backend-detector.result }}
         run: |
@@ -171,6 +196,7 @@ jobs:
           }
           check changes "$CHANGES" required
           check frontend "$FRONTEND" optional
+          check render-check "$RENDER_CHECK" optional
           check backend "$BACKEND" optional
           check backend-detector "$BACKEND_DETECTOR" optional
           exit "$failed"
