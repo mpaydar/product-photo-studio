@@ -68,7 +68,8 @@ export function getImageUrl(img: Pick<ImageEntry, "image_id" | "version_revision
 
 export async function deleteImage(imageId: string): Promise<void> {
   try {
-    await request(`${BASE}/api/images/${imageId}`, { method: "DELETE" });
+    // A collage using the photo keeps its own copy of it (the server would ask otherwise)
+    await request(`${BASE}/api/images/${imageId}?collages=keep`, { method: "DELETE" });
   } catch (err) {
     // Already gone from the server, which is what was asked for
     if (!(err instanceof ApiError && err.status === 404)) throw err;

@@ -22,6 +22,10 @@ import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
+import { keptInCollages } from "../collage/collages";
+import { readRules } from "../collage/SaveCollageSheet";
+import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
+import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
@@ -164,6 +168,43 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const pictures = picture && { photo: picture, original, background: backdropReady ? backdrop?.picture : undefined };
   const shown: EditState = backdropReady ? state : { ...state, background: { kind: "transparent" } };
 
+  // ---- eBay's rule on added text (ux-marketplace-rules §7): a note once per photo, then a marker ----
+  const [rules, setRules] = useState<RulesList>();
+  useEffect(() => void readRules().then(setRules), []);
+  const textKey = JSON.stringify(state.texts.map((t) => t.text));
+  // A text counts once it is finished: not selected, or 2 seconds after typing stops
+  // (quiet for 2 seconds at these very words, so the render right after "Add text" doesn't count)
+  const [quietFor, setQuietFor] = useState(textKey);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuietFor(textKey), 2000);
+    return () => clearTimeout(timer);
+  }, [textKey]);
+  const settled = quietFor === textKey || !selectedText;
+  const ruleBreaks = settled ? brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official") : [];
+  const seenKey = `studio.ruleNotes.${key}`;
+  const [seenRules] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
+  const [openRule, setOpenRule] = useState<string>();
+  // One note at a time: the next rule's note waits until this one is closed
+  const firstNewRule = openRule && ruleBreaks.some((b) => b.rule.id === openRule) ? undefined : ruleBreaks.find((b) => !seenRules.has(b.rule.id))?.rule.id;
+  useEffect(() => {
+    if (!firstNewRule) return;
+    seenRules.add(firstNewRule);
+    try { localStorage.setItem(seenKey, JSON.stringify([...seenRules])); } catch { /* only the note's memory is lost */ }
+    setOpenRule(firstNewRule);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstNewRule]);
+  const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
+  const notice = ruleNote && (
+    <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
+      <p>{ruleLine(ruleNote)} {ruleNote.what}</p>
+      <div className="flex items-center gap-x-3 whitespace-nowrap">
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
+        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
+        <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
+      </div>
+    </div>
+  );
+
   const saver = useRef<EditSaver>(null);
   useEffect(() => {
     if (!imageId) return;
@@ -265,10 +306,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   return (
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
-      <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
+      {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
+      <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
         <PhotoMenu photo={photo} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
-          if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.`)) void deleteNow();
+          if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void deleteNow();
         }} />
         {original && usesCutout && tool !== "crop" && (
           <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
@@ -300,7 +342,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 max-h-[64dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
@@ -309,7 +351,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
               )}
             </div>
           </aside>
@@ -317,6 +359,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {pictures ? (
             <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+              ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
@@ -338,10 +381,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
           {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
-          <ConfirmLine taps={taps} onTapItem={() => {
+          {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
+          {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
             openFix();
             taps.startOver();
-          }} />
+          }} />}
           <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
             openFix();
             void taps.eraseChecks();
@@ -452,11 +496,12 @@ function PhotoMenu({ photo, onRetake, onBringBack, onDelete }: { photo: StudioPh
       onClick={() => { setOpen(false); run(); }}>{label}</button>
   );
   return (
-    <div ref={menu} className="relative flex-1 min-w-0">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 max-w-full min-h-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
-        <span className="truncate">{photo.name}</span>
-        <span aria-hidden className="shrink-0 text-xs">▾</span>
+    <div ref={menu} className="relative flex-1 min-w-11">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
+        className="flex items-center justify-center min-[380px]:justify-start gap-1 max-w-full min-h-11 min-w-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
+        <span className="truncate max-[379px]:hidden">{photo.name}</span>
+        <span aria-hidden className="shrink-0 text-xs max-[379px]:hidden">▾</span>
+        <span aria-hidden className="text-xl leading-none min-[380px]:hidden">⋯</span>
       </button>
       {open && (
         <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">

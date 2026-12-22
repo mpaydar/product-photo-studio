@@ -4,6 +4,7 @@ import { Button, IconButton } from "../studio/ui";
 import {
   buildDescription, buildTitle, categoryName, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
 } from "./listing";
+import { keptInCollages } from "../collage/collages";
 import { useListings } from "./listings";
 
 const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", poshmark: "Poshmark" };
@@ -68,7 +69,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
             {kept && <p>{kept}</p>}
             {deleting ? (
               <div role="alertdialog" aria-label="Delete now" className="rounded-control border border-warn p-3 space-y-3">
-                <p className="text-base font-semibold">Delete this photo and its listing draft now? This can't be undone.</p>
+                <p className="text-base font-semibold">Delete this photo and its listing draft now? This can't be undone.{keptInCollages(photo.imageId)}</p>
                 <div className="flex gap-2">
                   <Button className="text-warn! border-warn!" onClick={onDelete}>Delete</Button>
                   <Button autoFocus onClick={() => setDeleting(false)}>Keep</Button>

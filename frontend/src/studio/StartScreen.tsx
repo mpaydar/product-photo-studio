@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useCollages } from "../collage/collages";
+import { keptInCollages, useCollages } from "../collage/collages";
+import { JOB, type FileJob } from "../collage/SaveCollageSheet";
+import { request } from "../lib/http";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
@@ -59,7 +61,10 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const library = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const collagePicker = useRef<HTMLInputElement>(null);
-  const { collages, start, remove: removeCollage } = useCollages();
+  const { collages, start, remove: removeCollage, pull } = useCollages();
+  // Collages saved on another device, or before this browser's storage was cleared
+  useEffect(() => void pull(), [pull]);
+  const files = useCollageFiles(collages.map((c) => c.key));
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -152,6 +157,23 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
         <BatchProgress photos={photos} />
+        {(() => {
+          // A collage file the server made or is making: above the fold, like the batch row
+          const doneKey = collages.find((c) => files[c.key] === "done")?.key;
+          const makingKey = collages.find((c) => files[c.key] === "making")?.key;
+          const key = doneKey ?? makingKey;
+          if (!key) return null;
+          const n = collages.length - collages.findIndex((c) => c.key === key);
+          return (
+            <a href={`#/collage/${key}`} onClick={() => { if (doneKey) sessionStorage.setItem("studio.openSave", key); }}
+              className="flex items-center gap-2 min-h-14 rounded-control border bg-panel pl-3 pr-1 outline-none focus-visible:ring-2 ring-accent">
+              <span role="status" className="flex-1 min-w-0 truncate text-sm font-semibold">
+                {doneKey ? <>Your collage is ready<span className="text-accent"> · Save it</span></> : `Making your collage… (Collage ${n})`}
+              </span>
+              <span aria-hidden className="text-muted text-lg shrink-0 pr-2">›</span>
+            </a>
+          );
+        })()}
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
@@ -208,13 +230,15 @@ export function StartScreen({ missing }: { missing: boolean }) {
             <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
               {collages.map((c, i) => (
                 <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
-                  <a href={`#/collage/${c.key}`} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
+                  <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
                     <span className="block aspect-square bg-canvas">
                       {c.thumb && <img src={c.thumb} alt="" className="size-full object-contain" />}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">Collage {collages.length - i}</span>
-                      <span className="block truncate text-muted">{c.picture ? `${c.picture.layers.length} photos` : "Adding photos…"}</span>
+                      {files[c.key] === "done" ? <span className="block truncate font-semibold text-accent">Your collage is ready</span>
+                        : files[c.key] === "making" ? <span className="block truncate text-muted">Making your collage…</span>
+                        : <span className="block truncate text-muted">{c.picture ? `${c.picture.layers.length} photos` : "Adding photos…"}</span>}
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete collage ${collages.length - i}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
@@ -263,7 +287,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.`)) void remove(photo.key);
+                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void remove(photo.key);
                   }} />
                 </li>
               ))}
@@ -302,4 +326,47 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
       {src && <img src={src} alt="" className="size-full object-contain" />}
     </span>
   );
+}
+
+/**
+ * Files the server is making for collages, kept in storage by the Save sheet: followed here so a seller who
+ * left the page sees "Your collage is ready" on the collage. Nothing opens by itself.
+ */
+function useCollageFiles(keys: string[]): Record<string, "making" | "done"> {
+  const [state, setState] = useState<Record<string, "making" | "done">>({});
+  const list = keys.join("|");
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = async () => {
+      const next: Record<string, "making" | "done"> = {};
+      for (const key of list.split("|").filter(Boolean)) {
+        let job: FileJob | null = null;
+        try {
+          job = JSON.parse(localStorage.getItem(JOB(key)) ?? "null") as FileJob | null;
+        } catch {
+          job = null;
+        }
+        if (!job) continue;
+        if (job.file.status !== "done") {
+          try {
+            const file = (await (await request(`/api/collages/${job.serverId}/exports/${job.file.id}`)).json()) as FileJob["file"];
+            job = { ...job, file };
+            if (file.status === "failed") localStorage.removeItem(JOB(key));
+            else localStorage.setItem(JOB(key), JSON.stringify(job));
+          } catch {
+            // Asked again shortly
+          }
+        }
+        if (job.file.status === "done") next[key] = "done";
+        else if (job.file.status !== "failed") next[key] = "making";
+      }
+      if (stopped) return;
+      setState(next);
+      if (Object.values(next).includes("making")) timer = setTimeout(() => void look(), 3000);
+    };
+    void look();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [list]);
+  return state;
 }
