@@ -63,6 +63,25 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           <IconButton icon="close" label="Close" onClick={onClose} />
         </header>
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5">
+          {/* About the whole draft, so above the marketplaces */}
+          <div className="space-y-1 text-sm">
+            {kept && <p>{kept}</p>}
+            {deleting ? (
+              <div role="alertdialog" aria-label="Delete now" className="rounded-control border border-warn p-3 space-y-3">
+                <p className="text-base font-semibold">Delete this photo and its listing draft now? This can't be undone.</p>
+                <div className="flex gap-2">
+                  <Button className="text-warn! border-warn!" onClick={onDelete}>Delete</Button>
+                  <Button autoFocus onClick={() => setDeleting(false)}>Keep</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-x-3">
+                {more && <span className="text-muted">{more}</span>}
+                <Button kind="quiet" className="text-sm! text-warn! -mx-4" onClick={() => setDeleting(true)}>Delete now</Button>
+              </div>
+            )}
+          </div>
+
           <div role="tablist" aria-label="Marketplace" className="flex rounded-control border p-0.5">
             {MARKETS.map((m) => (
               <button key={m} type="button" role="tab" aria-selected={market === m} onClick={() => setMarket(m)}
@@ -90,22 +109,6 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           {readiness(listing, true) < 100 && (
             <Button kind="primary" className="w-full" onClick={onAsk}>{listing.cards_done.length > 0 ? "Answer the rest" : "Answer 5 quick questions"}</Button>
           )}
-          {kept && <p className="text-sm">{kept}</p>}
-          {deleting ? (
-            <div role="alertdialog" aria-label="Delete now" className="rounded-control border border-warn p-3 space-y-3">
-              <p className="font-semibold">Delete this photo and its listing draft now? This can't be undone.</p>
-              <div className="flex gap-2">
-                <Button className="text-warn! border-warn!" onClick={onDelete}>Delete</Button>
-                <Button autoFocus onClick={() => setDeleting(false)}>Keep</Button>
-              </div>
-            </div>
-          ) : (
-            <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted">
-              {more && <span>{more} ·</span>}
-              <Button kind="quiet" className="text-sm! -ml-2" onClick={() => setDeleting(true)}>Delete now</Button>
-            </p>
-          )}
-
           {specifics.length > 0 && (
             <section className="space-y-2">
               <div className="flex items-center justify-between">
@@ -116,7 +119,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
                 {specifics.map(([k, v]) => (
                   <div key={k} className="flex items-center gap-2 pl-3 pr-1 min-h-12">
                     <dt className="w-32 shrink-0 text-sm text-muted">{k}</dt>
-                    <dd className="flex-1 min-w-0 truncate">{v}</dd>
+                    <dd className="flex-1 min-w-0 py-2 break-words">{v}</dd>
                     <Button kind="quiet" className="text-sm!" onClick={() => copy(v, k)}>Copy</Button>
                   </div>
                 ))}

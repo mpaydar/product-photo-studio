@@ -263,7 +263,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm(`Delete ${photo.name} and its edits?`)) void remove(photo.key);
+                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.`)) void remove(photo.key);
                   }} />
                 </li>
               ))}

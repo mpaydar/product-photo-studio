@@ -69,6 +69,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     void useListings.getState().load(key, imageId).then(() => useListings.getState().flush(key, imageId));
   }, [key, imageId]);
   const askStop = useListings((s) => s.askStopFor === key);
+  // The picked file, shown at once while the editor decodes it
+  const [localUrl, setLocalUrl] = useState<string>();
+  useEffect(() => {
+    if (!file) return setLocalUrl(undefined);
+    const url = URL.createObjectURL(file);
+    setLocalUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
   const cardsShown = (!!listingEntry?.open || askStop) && !cardsHidden;
   const cardsLeft = listingEntry ? CARDS.filter((c) => !listingEntry.listing.cards_done.includes(c)).length : 0;
   const askAgain = () => {
@@ -263,7 +271,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <Icon name="compare" />
           </button>
         )}
-        <IconButton icon="listing" label="Listing draft" onClick={() => setDraftOpen(true)} />
+        <span className="relative shrink-0">
+          <IconButton icon="listing" label="Listing draft" onClick={() => setDraftOpen(true)} />
+          {/* Questions still unanswered: the quiet way back after Not now */}
+          {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
+        </span>
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
@@ -303,7 +315,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               if (id) setTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
-            <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
+            !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}
         </main>
         {/* One message place, right above the panel */}
