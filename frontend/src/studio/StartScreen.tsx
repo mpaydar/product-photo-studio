@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { keptInCollages, useCollages } from "../collage/collages";
+import { useCollages } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
 import { DeleteDialog } from "./DeleteDialog";
@@ -307,7 +307,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>
-      {deleting && <DeleteDialog name={deleting.name} kept={keptInCollages(deleting.imageId)} onDelete={() => { setAskDelete(undefined); void remove(deleting.key); }} onClose={() => setAskDelete(undefined)} />}
+      {deleting && <DeleteDialog name={deleting.name} imageId={deleting.imageId} onDelete={() => { setAskDelete(undefined); void remove(deleting.key); }} onClose={() => setAskDelete(undefined)} />}
     </div>
   );
 }
@@ -355,7 +355,8 @@ function useCollageFiles(keys: string[]): Record<string, "making" | "done"> {
         } catch {
           job = null;
         }
-        if (!job) continue;
+        // Left by another version of the app: not ours to read
+        if (!job?.serverId || !job.file?.id) continue;
         if (job.file.status !== "done") {
           try {
             const file = (await (await request(`/api/collages/${job.serverId}/exports/${job.file.id}`)).json()) as FileJob["file"];

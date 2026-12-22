@@ -4,7 +4,6 @@ import { Button, IconButton } from "../studio/ui";
 import {
   buildDescription, buildTitle, categoryName, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
 } from "./listing";
-import { keptInCollages } from "../collage/collages";
 import { DeleteDialog } from "../studio/DeleteDialog";
 import { useListings } from "./listings";
 
@@ -72,7 +71,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
               {more && <span className="text-muted">{more}</span>}
               <Button kind="quiet" className="text-sm! text-warn! -mx-4" onClick={() => setDeleting(true)}>Delete now</Button>
             </div>
-            {deleting && <DeleteDialog name="this photo" kept={keptInCollages(photo.imageId)} onDelete={onDelete} onClose={() => setDeleting(false)} />}
+            {deleting && <DeleteDialog name="this photo" imageId={photo.imageId} onDelete={onDelete} onClose={() => setDeleting(false)} />}
           </div>
 
           <div role="tablist" aria-label="Marketplace" className="flex rounded-control border p-0.5">
