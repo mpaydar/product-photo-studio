@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { change, startHistory, undo } from "../lib/history";
-import { copyLook, DEFAULT_SHADOW, edit, editText, isBrushFull, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
+import { copyLook, DEFAULT_SHADOW, edit, editText, isBrushFull, keepLook, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
 
 const full: EditState = {
   version: 1,
@@ -143,5 +143,28 @@ describe("brush strokes", () => {
 
   it("aren't copied to other photos", () => {
     expect(copyLook(full, newEditState()).brush).toEqual([]);
+  });
+});
+
+describe("keepLook", () => {
+  it("keeps the look and drops what fitted the old pixels, as the server does", () => {
+    const before = readEditState({
+      ...newEditState(42),
+      orient: { rotate: 90, flip: true },
+      crop: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 },
+      background: { kind: "color", color: "#123456" },
+      subject: { mode: "manual", x: 0.3, y: 0.4, scale: 2 },
+      covers: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.2, kind: "blur" }],
+    });
+    const { state, coversDropped } = keepLook(before);
+    expect(coversDropped).toBe(before.covers?.length ?? 0);
+    expect(state.orient).toEqual({ rotate: 0, flip: false });
+    expect(state.crop).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    // Shown whole until the new cutout arrives, which turns removal back on (withCutout)
+    expect(state.source).toEqual({ removeBackground: false, originalRevision: null, cutoutRevision: null });
+    expect(state.background).toEqual(before.background);
+    expect(state.subject.mode).toBe("fit");
+    expect(state.brush).toEqual([]);
+    if (before.covers?.length) expect(state.covers).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@ import { ApiError } from "../lib/http";
 
 const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listImages: vi.fn(), deleteImage: vi.fn() }));
 vi.mock("../lib/api", () => api);
-const server = vi.hoisted(() => ({ queueCutout: vi.fn(), stopCutout: vi.fn() }));
+const server = vi.hoisted(() => ({ queueCutout: vi.fn(), stopCutout: vi.fn(), setOriginalStamp: vi.fn() }));
 vi.mock("./server", () => server);
 
 const file = (name = "mug.jpg") => new File(["x"], name, { type: "image/jpeg" });

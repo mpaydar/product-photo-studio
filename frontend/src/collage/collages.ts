@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { readEditState, type EditState } from "../editor/editState";
 import { readPictureState, type PictureState } from "./pictureState";
 
 export interface SavedCollage {
@@ -65,7 +66,17 @@ interface CollagesState {
   update: (key: string, picture: PictureState) => void;
   setThumb: (key: string, thumb: string) => void;
   remove: (key: string) => void;
+  /**
+   * A photo was retaken: its layers lose what fitted the old pixels (the cutout, brush strokes and covers),
+   * as the server does for its collages; frames and labels stay. The layers before are kept for Undo.
+   */
+  retake: (imageId: string, until: number) => { collages: string[]; coversDropped: number };
+  /** Undo of a retake: the layers as they were. */
+  undoRetake: (imageId: string) => void;
 }
+
+const retakeKey = (imageId: string) => `studio.retake.${imageId}`;
+type Before = { until: number; layers: Record<string, Record<string, EditState>> };
 
 /** The seller's collages. Kept in this browser until they are saved on the server. */
 export const useCollages = create<CollagesState>((set) => {
@@ -94,5 +105,49 @@ export const useCollages = create<CollagesState>((set) => {
     update: (key, picture) => patch(key, { picture, pending: undefined, updatedAt: Date.now() }),
     setThumb: (key, thumb) => patch(key, { thumb }),
     remove: (key) => change((list) => list.filter((c) => c.key !== key)),
+
+    retake: (imageId, until) => {
+      const before: Before = { until, layers: {} };
+      let coversDropped = 0;
+      change((list) => list.map((c) => {
+        if (!c.picture?.layers.some((l) => l.photo.imageId === imageId)) return c;
+        before.layers[c.key] = {};
+        const layers = c.picture.layers.map((l) => {
+          if (l.photo.imageId !== imageId) return l;
+          before.layers[c.key][l.id] = l.edit;
+          coversDropped += l.edit.covers?.length ?? 0;
+          const edit = readEditState({
+            ...l.edit, brush: [], ...(l.edit.covers !== undefined && { covers: [] }),
+            source: { removeBackground: l.edit.source.removeBackground, originalRevision: null, cutoutRevision: null },
+          });
+          return { ...l, edit };
+        });
+        // Its old thumbnail shows the old photo
+        return { ...c, picture: { ...c.picture, layers }, thumb: undefined, updatedAt: Date.now() };
+      }));
+      try {
+        localStorage.setItem(retakeKey(imageId), JSON.stringify(before));
+      } catch {
+        // Storage full: Undo brings back the photo, and these layers keep the new one
+      }
+      return { collages: Object.keys(before.layers), coversDropped };
+    },
+
+    undoRetake: (imageId) => {
+      let before: Before | undefined;
+      try {
+        before = JSON.parse(localStorage.getItem(retakeKey(imageId)) ?? "null") ?? undefined;
+        localStorage.removeItem(retakeKey(imageId));
+      } catch {
+        before = undefined;
+      }
+      if (!before) return;
+      const kept = before.layers;
+      change((list) => list.map((c) => {
+        const layers = kept[c.key];
+        if (!layers || !c.picture) return c;
+        return { ...c, thumb: undefined, updatedAt: Date.now(), picture: { ...c.picture, layers: c.picture.layers.map((l) => (layers[l.id] ? { ...l, edit: readEditState(layers[l.id]) } : l)) } };
+      }));
+    },
   };
 });

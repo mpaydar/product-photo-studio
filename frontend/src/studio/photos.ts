@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { deleteImage, listImages, removeBg, uploadFiles } from "../lib/api";
 import { ApiError } from "../lib/http";
 import { forgetEdit, restartEdit } from "./edits";
-import { queueCutout, stopCutout, type ServerPhoto } from "./server";
+import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
 
 export interface StudioPhoto {
@@ -53,6 +53,10 @@ export interface StudioPhoto {
   guess?: string;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
+  /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
+  stamp?: number;
+  /** Until when the photo before the latest retake can be brought back, in ms. */
+  undoUntil?: number;
 }
 
 /** What the server's status says beyond the cutout: the guess and the expiry. */
@@ -246,6 +250,12 @@ interface PhotosState {
   finished?: { key: string; at: number };
   /** Tries again after a failure, or removes the background after all. */
   retry: (key: string) => void;
+  /** After a retake: the new photo, shown from the picked file, and its cutout followed if one was queued. */
+  replaced: (key: string, file: File, answer: { width: number; height: number; cutout: "queued" | "none"; undoUntil: number }) => void;
+  /** After Undo of a retake: the earlier photo, from the server, with its own cutout. */
+  unreplaced: (key: string, answer: { width: number; height: number; cutoutRevision: number | null }) => void;
+  /** The earlier photo is no longer kept on the server. */
+  forgetUndo: (key: string) => void;
   /** A picked file that can't be opened as a picture. */
   unreadable: (key: string) => void;
   /** Keeps the background: stops waiting, or settles a failed photo. */
@@ -266,8 +276,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
       LIST,
       get()
         .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group }) => ({
-          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group,
+        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil }) => ({
+          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil,
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
@@ -532,6 +542,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
           set({ problem: messageOf(err) });
         }
         const photos = known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
+        for (const p of photos) if (p.imageId) setOriginalStamp(p.imageId, p.stamp);
         // Photos may have been added while the list was loading
         set({ photos: [...get().photos, ...photos], loaded: true });
         remember();
@@ -567,6 +578,32 @@ export const usePhotos = create<PhotosState>((set, get) => {
         startRemoval(key);
       }
     },
+
+    replaced: (key, file, { width, height, cutout, undoUntil }) => {
+      const photo = find(key);
+      if (!photo?.imageId) return;
+      const stamp = Date.now();
+      setOriginalStamp(photo.imageId, stamp);
+      patch(key, {
+        file, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
+        stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
+      });
+      // The server queued it already; asking again is harmless and starts the usual following
+      if (cutout === "queued") startRemoval(key);
+    },
+
+    unreplaced: (key, { width, height, cutoutRevision }) => {
+      const photo = find(key);
+      if (!photo?.imageId) return;
+      const stamp = Date.now();
+      setOriginalStamp(photo.imageId, stamp);
+      patch(key, {
+        file: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
+        error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
+      });
+    },
+
+    forgetUndo: (key) => patch(key, { undoUntil: undefined }),
 
     keepBackground: (key) => {
       const imageId = find(key)?.imageId;

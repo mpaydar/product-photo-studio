@@ -43,6 +43,11 @@ export function forgetEdit(key: string) {
   }
 }
 
+/** The server's edit after a retake or its undo, which replaces this browser's copy. */
+export function setSavedEdit(key: string, state: EditState, revision: number, unsent = false) {
+  writeLocal(key, { state, base: revision, unsent });
+}
+
 /** After a photo was uploaded again the server knows none of its edits. */
 export function restartEdit(key: string) {
   const local = readLocal(key);
@@ -91,6 +96,23 @@ export class EditSaver {
       this.retryTimer = undefined;
       void this.send();
     }, RETRY_MS);
+  }
+
+  /**
+   * Sends what is waiting and answers the server's revision, for requests that must start from it (retake).
+   * Throws what the save threw, such as an edit conflict.
+   */
+  async flush(): Promise<number> {
+    for (let i = 0; i < 50 && this.sending; i++) await new Promise((r) => setTimeout(r, 100));
+    if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
+    const local = readLocal(this.key);
+    if (local?.unsent) {
+      const base = await putEdit(this.imageId, local.state, local.base);
+      const now = readLocal(this.key);
+      if (now) writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== JSON.stringify(local.state) });
+      return base;
+    }
+    return local?.base ?? 0;
   }
 
   save(state: EditState) {
