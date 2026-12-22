@@ -247,3 +247,24 @@ def test_an_unset_model_folder_says_so(monkeypatch):
     with pytest.raises(ApiError) as caught:
         tap_model._session("encoder.onnx")
     assert caught.value.code == "model_unavailable"
+
+
+def test_the_editors_photo_is_prepared_right_after_its_cutout(client, upload, library, monkeypatch):
+    image = upload(png(product_photo()))
+    url = f"/api/images/{image}/select"
+    from backend.services import tap_model
+
+    monkeypatch.setattr(tap_model, "TAP_DIR", "/models/sam2.1-tiny")  # set up, but never loaded here
+    client.post(f"/api/images/{image}/cutout")  # the editor asks for the photo it shows: no prepare call needed
+    assert client.get(url).json()["status"] == "waiting"
+    assert batch_work.process_next_photo(library)  # the cutout
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    assert not batch_work.process_next_photo(library)  # nothing waits: the preparation starts at once
+    taps_module.get_taps()._prepared[image].done.wait(5)
+    assert client.get(url).json()["status"] == "ready"
+
+
+def test_nothing_is_prepared_ahead_without_the_tap_model(client, upload, library):
+    image = upload(png(product_photo()))
+    client.post(f"/api/images/{image}/cutout")
+    assert client.get(f"/api/images/{image}/select").json()["status"] == "not_prepared"

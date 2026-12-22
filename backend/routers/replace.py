@@ -30,6 +30,8 @@ async def _replace(library: Library, owner: str, photo_id: str, file: UploadFile
     def work() -> dict:
         result = library.replace_photo(owner, photo_id, len(data), prepare_upload(data), base_revision, batch_id)
         get_taps().forget(photo_id)
+        if result["cutout"] == "queued":  # the retaken photo is the one open: prepare it after its cutout
+            get_taps().prepare(owner, photo_id, batch_id, ahead=True)
         return result
 
     return await worker.images.run(work)

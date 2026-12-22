@@ -180,7 +180,8 @@ class Taps:
         original = self._original(owner, photo_id, batch_id)
         with self._lock:
             if ahead and photo_id not in self._prepared:
-                self._ahead = (owner, photo_id, batch_id)  # only one: the photo open now
+                if available():  # without the tap model nothing is prepared ahead, nor held in memory for it
+                    self._ahead = (owner, photo_id, batch_id)  # only one: the photo open now
                 return {"status": "waiting", "error": None, "checks": None}
             prep = self._prepared.get(photo_id)
             if prep is None or prep.status == "failed":
@@ -468,6 +469,13 @@ def _clean_changed_edges(cutout: Image.Image, original: np.ndarray, changed: np.
 
 
 _taps: Optional[Taps] = None
+
+
+def available() -> bool:
+    """Whether tap to choose is set up here: its model folder, or the stand-in models."""
+    from backend.services import tap_model
+
+    return bool(tap_model.TAP_DIR) or fake_models.enabled()
 
 
 def get_taps() -> Taps:
