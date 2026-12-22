@@ -58,11 +58,11 @@ export function fileName(photoName: string, state: EditState, format: FileFormat
   return `${base}-${sizeOf(state)?.slug ?? "edited"}.${format}`;
 }
 
-/** The eBay-safe copy's name: the normal name with "-ebay" (or "-ebay-safe" when the normal name already ends so). */
+/** The eBay-safe copy's name, always ending "-ebay-safe": laptop-ebay-safe.jpg, laptop-square-ebay-safe.jpg. */
 export function safeName(normal: string): string {
   const dot = normal.lastIndexOf(".");
   const base = normal.slice(0, dot);
-  return `${base}${base.endsWith("-ebay") ? "-safe" : "-ebay"}${normal.slice(dot)}`;
+  return `${base}${base.endsWith("-ebay") ? "-safe" : "-ebay-safe"}${normal.slice(dot)}`;
 }
 
 /** Where the photo is going: eBay when its size or the seller's last choice says so. Notes are only for eBay. */

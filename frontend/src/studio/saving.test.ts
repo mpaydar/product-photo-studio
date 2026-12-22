@@ -32,3 +32,9 @@ it("centers a cutout in a new size, but shows an original whole", () => {
   expect(ebay.subject).toEqual({ mode: "fit", padding: 0.05 });
   expect(withSize(newEditState(), SIZES[0].output).subject).toEqual({ mode: "manual", x: 0.5, y: 0.5, scale: 1 });
 });
+
+it("names the eBay-safe copy the same way everywhere", async () => {
+  const { safeName } = await import("./saving");
+  expect(safeName("laptop-ebay.jpg")).toBe("laptop-ebay-safe.jpg");
+  expect(safeName("laptop-square.png")).toBe("laptop-square-ebay-safe.png");
+});

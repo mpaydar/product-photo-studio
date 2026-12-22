@@ -306,7 +306,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   return (
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
-      <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
+      {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
+      <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
         <PhotoMenu photo={photo} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
           if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void deleteNow();
@@ -341,7 +342,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 max-h-[64dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
@@ -380,10 +381,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
           {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
-          <ConfirmLine taps={taps} onTapItem={() => {
+          {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
+          {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
             openFix();
             taps.startOver();
-          }} />
+          }} />}
           <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
             openFix();
             void taps.eraseChecks();
@@ -494,11 +496,12 @@ function PhotoMenu({ photo, onRetake, onBringBack, onDelete }: { photo: StudioPh
       onClick={() => { setOpen(false); run(); }}>{label}</button>
   );
   return (
-    <div ref={menu} className="relative flex-1 min-w-0">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 max-w-full min-h-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
-        <span className="truncate">{photo.name}</span>
-        <span aria-hidden className="shrink-0 text-xs">▾</span>
+    <div ref={menu} className="relative flex-1 min-w-11">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
+        className="flex items-center justify-center min-[380px]:justify-start gap-1 max-w-full min-h-11 min-w-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
+        <span className="truncate max-[379px]:hidden">{photo.name}</span>
+        <span aria-hidden className="shrink-0 text-xs max-[379px]:hidden">▾</span>
+        <span aria-hidden className="text-xl leading-none min-[380px]:hidden">⋯</span>
       </button>
       {open && (
         <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">

@@ -8,7 +8,8 @@ import { loadPicture } from "./pictures";
 import { photoUrl, renderOnServer } from "./server";
 import { fileName, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
 import { readRules } from "../collage/SaveCollageSheet";
-import { brokenTexts, lastMarket, ruleLine, ruleLink, type RulesList } from "../collage/rules";
+import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
+import { RuleBox } from "../collage/RuleBox";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
 interface Finished {
@@ -133,8 +134,9 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
               <Dialog.Title className="text-lg font-semibold">Save photo</Dialog.Title>
               <IconButton icon="close" label="Close" onClick={onClose} />
             </div>
-            <div className="grid place-items-center h-[30dvh] sm:h-[38dvh] rounded-control bg-paper overflow-hidden">
-              {finished ? <img src={finished.url} alt="Your finished photo" className="max-w-full max-h-[30dvh] sm:max-h-[38dvh] checkerboard" /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
+            {/* With a rule note the preview is smaller on phones, so both save buttons stay in view */}
+            <div className={`grid place-items-center ${broken.length > 0 ? "h-[15dvh]" : "h-[30dvh]"} sm:h-[38dvh] rounded-control bg-paper overflow-hidden`}>
+              {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh]" : "max-h-[30dvh]"} sm:max-h-[38dvh] checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
             <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
@@ -150,12 +152,7 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
               {finished && `${finished.width} × ${finished.height}, ${fileSize(finished.file.size)}. `}
               {check && <span className={check.warn ? "text-warn" : ""}>{check.text}</span>}
             </p>
-            {broken.slice(0, 2).map((b) => (
-              <p key={b.rule.id} className="rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm">
-                {ruleLine(b)} {b.what}{" "}
-                <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
-              </p>
-            ))}
+            <RuleBox broken={broken} subject={state.texts.filter((t) => t.text.trim()).length > 1 ? "this photo's text" : "this text"} />
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
               {finished ? (

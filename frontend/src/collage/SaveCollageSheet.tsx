@@ -7,6 +7,7 @@ import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
+import { RuleBox } from "./RuleBox";
 import { brokenRules, lastMarket, rememberMarket, ruleLine, ruleLink, safeCopy, safeCopyNote, saveSize, type Broken, type Market, type RulesList } from "./rules";
 
 type Format = "jpg" | "png";
@@ -21,9 +22,9 @@ const MARKETS: { id: Market; name: string }[] = [
   { id: "other", name: "Other sizes" },
 ];
 
-/** collage_01.jpg, collage_02.jpg… in the order the collages were made; "-ebay" for the safe copy. */
+/** collage_01.jpg, collage_02.jpg… in the order the collages were made; "-ebay-safe" for the safe copy. */
 export function collageFileName(number: number, format: Format, safe: boolean) {
-  return `collage_${String(number).padStart(2, "0")}${safe ? "-ebay" : ""}.${format}`;
+  return `collage_${String(number).padStart(2, "0")}${safe ? "-ebay-safe" : ""}.${format}`;
 }
 
 /**
@@ -207,7 +208,10 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
     return () => { gone = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.file.status]);
-  useEffect(() => () => { if (fetched) URL.revokeObjectURL(fetched.url); }, [fetched]);
+  // Freed a minute later: a download started from it just now must not be cut off
+  useEffect(() => () => {
+    if (fetched) setTimeout(() => URL.revokeObjectURL(fetched.url), 60_000);
+  }, [fetched]);
   const shareable = typeof navigator.canShare === "function" && !!made && navigator.canShare({ files: [made.file] });
   const shareableThere = typeof navigator.canShare === "function" && !!fetched && navigator.canShare({ files: [fetched.file] });
   const share = async (what = made) => {
@@ -324,17 +328,16 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
 
 /** One line per rule, at most two, the most serious first. Official rules in the calm warning colours; reports in grey. */
 function RuleNotes({ broken }: { broken: Broken[] }) {
-  const shown = broken.slice(0, 2);
-  const more = broken.length - shown.length;
+  const reported = broken.filter((b) => b.rule.source !== "official").slice(0, 2);
   return (
     <div className="space-y-2">
-      {shown.map((b) => (
+      <RuleBox broken={broken.filter((b) => b.rule.source === "official")} subject="this collage" />
+      {reported.map((b) => (
         <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm" : "text-sm text-muted"}>
           {b.rule.source === "official" ? `${ruleLine(b)} ${b.what}` : reportLine(b)}{" "}
           <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
         </p>
       ))}
-      {more > 0 && <p className="text-sm text-muted">and {more} more</p>}
     </div>
   );
 }
