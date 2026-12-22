@@ -95,7 +95,8 @@ automatically; `processing_timeout` can be retried but is not retried automatica
   never cause a conflict; 409 `grouping_conflict` means the items were saved elsewhere.
   422 `invalid_items`: a photo listed twice or from another batch, or an unknown item.
 - **Replacing a photo.** An upload with `replaces=<photo id>` takes that photo's place and item,
-  and removes it.
+  and removes it: a new photo, nothing kept. To retake a photo and keep its look, with Undo, use
+  `POST /api/batches/{id}/photos/{photo_id}/replace` (see images-api.md, "Retake").
 - **Unknown IDs**, and IDs that belong to another owner, return 404 `not_found`.
 - **File names** in the ZIP are flat: `SKU_01.jpg`, or `20261221-001_01.jpg` (date and item
   number) without a SKU. The first photo is the main one. Numbers follow the order in the item, so

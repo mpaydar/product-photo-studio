@@ -191,6 +191,13 @@ class Taps:
                 self._prepared.popitem(last=False)
         return self._status(prep)
 
+    def forget(self, photo_id: str) -> None:
+        """The photo's pixels changed (a retake, or its Undo): prepared features and selections are stale."""
+        with self._lock:
+            self._prepared.pop(photo_id, None)
+            for key in [k for k, s in self._selections.items() if s.photo_id == photo_id]:
+                del self._selections[key]
+
     def status(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
         self._original(owner, photo_id, batch_id)  # the owner check
         prep = self._prepared.get(photo_id)

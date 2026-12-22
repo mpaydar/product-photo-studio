@@ -93,6 +93,31 @@ keep their shape, with the longest side at the marketplace's size. Photos whose 
 are left out and listed in `skipped` as `edit_not_drawn`. For Amazon the background is always
 white; `warnings` lists photos where that changed something, or that contain text.
 
+## Retake
+
+`POST /api/images/{id}/replace` (or `/api/batches/{b}/photos/{p}/replace`), multipart `file` and
+`base_revision` (the saved edit's revision): the new photo becomes this photo's original, under the same id.
+
+- **Kept, the look:** background, adjust, shadow, texts, output size, a fitted position, and whether the
+  background is removed.
+- **Dropped, as it fitted the old pixels:** brush strokes, covers, crop, orient, the cutout and original
+  revisions, and a dragged position, which becomes `{"mode": "fit"}`. An edit of version 2 stays 2.
+- **The cutout** is queued as for an upload if the background was removed; a batch photo is always cut out
+  again. Taps and checks for the photo start over.
+- **Collages** using the photo show the new one: their own copy is swapped, and their layers of it lose the
+  cutout, brush strokes and covers; frames and labels stay.
+
+Answer: `{"edit": {"revision", "state"}, "width", "height", "cutout": "queued" | "none", "covers_dropped": n,
+"undo_until": unix seconds, "collages": [{"id", "covers_dropped"}]}`. The app says covers were removed, as
+they may have hidden private details that the new photo shows elsewhere.
+
+**Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
+layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "width", "height",
+"collages": [ids]}`. After that: 410 `replace_expired`; the old photo is deleted by the cleanup.
+
+Errors: 409 `edit_conflict` (stale `base_revision`), 409 `busy` (its cutout is running), and the upload's
+413 and 415.
+
 ## Numbered revisions
 
 **Revisions.** `/remove-bg`, `/inpaint`, `/crop`, `/enhance` and `/compose` return `revision`, the

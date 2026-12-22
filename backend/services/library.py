@@ -41,6 +41,9 @@ SCHEMA_VERSION = 5
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
+REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file describes it, for Undo
+REPLACED_KEPT = 24 * 3600
+CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
 MAX_PIXEL_REVISIONS = 20
 EDIT_VERSIONS = {1, 2}  # 2 is 1 plus covers
 MAX_EDIT_BYTES = 2 * 1024**2
@@ -779,6 +782,189 @@ class Library:
             self._drop(db, rows)
         self._delete_revision_files(photo["batch_id"], rows)
 
+    # --- Retake: a new photo in place of this one, keeping its look; Undo brings the old one back for 24 h
+
+    def replace_photo(self, owner: str, photo_id: str, upload_bytes: int, prepared: Any, base_revision: int,
+                      batch_id: Optional[str] = None) -> dict:
+        """The new photo becomes this photo's original. Returns the new edit, the size, whether a cutout was
+        queued, how many covers were dropped and until when Undo works."""
+        size = len(prepared.data) + len(prepared.thumb)
+        self._check_disk(size)
+        stamp = secrets.token_hex(4)
+        with self._tx() as db:
+            photo = self._editable(owner, photo_id, batch_id)
+            if photo["state"] == "working":
+                raise ApiError(409, "busy", "This photo's background is being removed. Retake it after that.")
+            revision, old_text = self._edit(photo_id)
+            if revision != base_revision:
+                raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            folder = photo["batch_id"]
+            earlier = self._all("SELECT * FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)
+            kept = {"original": f"{photo_id}-{stamp}-was{photo['ext']}", "thumb": f"{photo_id}-{stamp}-was-thumb.webp"}
+            moved: list[tuple[Path, Path]] = []
+            new_files = [f"{photo_id}{prepared.ext}", f"{photo_id}-thumb.webp"]
+            try:
+                for kind, name in (("original", kept["original"]), ("thumb", kept["thumb"])):
+                    source = self._path(folder, self._file_name(photo, kind))
+                    os.replace(source, self._path(folder, name))
+                    moved.append((self._path(folder, name), source))
+                self._put(folder, new_files[0], prepared.data)
+                self._put(folder, new_files[1], prepared.thumb)
+                state, dropped = _keep_look(json.loads(old_text))
+                collages = self._retake_collages(db, photo_id, prepared, stamp, moved)
+                until = time.time() + REPLACED_KEPT
+                fields = ("ext", "width", "height", "taken_at", "upload_bytes", "state", "error", "cutout", "review",
+                          "needs_review", "doubt")
+                snapshot = {"until": until, "files": kept, "edit": old_text, "collages": collages,
+                            **{k: photo[k] for k in fields}}
+                note = json.dumps(snapshot).encode()
+                self._put(folder, f"{photo_id}-{stamp}-was.json", note)
+                old_files = sum(self._path(folder, n).stat().st_size for n in kept.values())
+                # The row holds the old photo's bytes from now on; they were counted already
+                self._add_revision(db, photo_id, REPLACED, f"{photo_id}-{stamp}-was.json", old_files + len(note))
+                text = json.dumps(state, separators=(",", ":"))
+                if revision:
+                    db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
+                in_batch = batch_id is not None
+                queued = in_batch or bool(state and state.get("source", {}).get("removeBackground"))
+                db.execute(
+                    "UPDATE photos SET ext = ?, width = ?, height = ?, taken_at = ?, upload_bytes = ?, cutout = NULL,"
+                    " review = 'unreviewed', needs_review = NULL, doubt = NULL, error = NULL, attempts = 0,"
+                    " started = NULL, stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
+                    (prepared.ext, prepared.width, prepared.height, prepared.taken_at, upload_bytes, size - old_files
+                     + (len(text) - len(old_text) if revision else 0), self._bump(folder), photo_id))
+                if queued:
+                    if not in_batch:
+                        db.execute("UPDATE batches SET mode = 'active', model = COALESCE(NULLIF(model, ''), ?),"
+                                   " last_claim = ? WHERE id = ?", (CUTOUT_MODEL, time.time(), folder))
+                    db.execute("UPDATE photos SET state = 'waiting' WHERE id = ?", (photo_id,))
+                self._drop_replaced(db, earlier)
+            except BaseException:
+                for now, before in reversed(moved):
+                    os.replace(now, before)
+                extra = [new_files[0]] if new_files[0] != self._file_name(photo, "original") else []
+                self._discard(folder, f"{photo_id}-{stamp}-was.json", *extra)
+                raise
+        self._delete_replaced_files(folder, earlier)
+        return {"edit": {"revision": revision + 1 if revision else 0, "state": state},
+                "width": prepared.width, "height": prepared.height, "cutout": "queued" if queued else "none",
+                "covers_dropped": dropped, "undo_until": int(until),
+                "collages": [{"id": cid, "covers_dropped": collages[cid]["covers_dropped"]} for cid in sorted(collages)]}
+
+    def undo_replace(self, owner: str, photo_id: str, base_revision: int, batch_id: Optional[str] = None) -> dict:
+        """The photo and its edit as they were before the latest retake."""
+        with self._tx() as db:
+            photo = self._editable(owner, photo_id, batch_id)
+            row = self._one("SELECT * FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)
+            folder = photo["batch_id"]
+            snapshot = json.loads(self._path(folder, row["file"]).read_text()) if row else None
+            if snapshot is None or snapshot["until"] < time.time():
+                raise ApiError(410, "replace_expired", "The earlier photo is no longer kept.")
+            if photo["state"] == "working":
+                raise ApiError(409, "busy", "This photo's background is being removed. Try again after that.")
+            revision, text = self._edit(photo_id)
+            if revision != base_revision:
+                raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            current = [self._path(folder, self._file_name(photo, kind)) for kind in ("original", "thumb")]
+            freed = sum(p.stat().st_size for p in current if p.is_file()) + self._path(folder, row["file"]).stat().st_size
+            for path in current:
+                path.unlink(missing_ok=True)
+            os.replace(self._path(folder, snapshot["files"]["original"]), self._path(folder, f"{photo_id}{snapshot['ext']}"))
+            os.replace(self._path(folder, snapshot["files"]["thumb"]), self._path(folder, f"{photo_id}-thumb.webp"))
+            old = json.loads(snapshot["edit"])
+            if revision:
+                db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, snapshot["edit"]))
+            state = snapshot["state"] if snapshot["state"] in ("done", "failed") else "done"
+            if batch_id is None and _in_progress(photo):
+                db.execute("UPDATE batches SET mode = 'manual' WHERE id = ?", (folder,))
+            db.execute(
+                "UPDATE photos SET ext = ?, width = ?, height = ?, taken_at = ?, upload_bytes = ?, state = ?, error = ?,"
+                " cutout = ?, review = ?, needs_review = ?, doubt = ?, stored_bytes = stored_bytes - ?, revision = ?"
+                " WHERE id = ?",
+                (snapshot["ext"], snapshot["width"], snapshot["height"], snapshot["taken_at"], snapshot["upload_bytes"],
+                 state, snapshot["error"] if state == "failed" else None, snapshot["cutout"], snapshot["review"],
+                 snapshot["needs_review"], snapshot["doubt"],
+                 freed + (len(text) - len(snapshot["edit"]) if revision else 0), self._bump(folder), photo_id))
+            db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (photo_id, row["number"]))
+            collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
+        self._path(folder, row["file"]).unlink(missing_ok=True)
+        return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
+                "width": snapshot["width"], "height": snapshot["height"], "collages": collages}
+
+    def _retake_collages(self, db: sqlite3.Connection, photo_id: str, prepared: Any, stamp: str,
+                         moved: list[tuple[Path, Path]]) -> dict:
+        """Collages using the photo show the new one: their own copy of the original is swapped (the old copy is
+        kept for Undo) and their layers of it lose what fitted the old pixels: the cutout, brush strokes and
+        covers, which would hide the wrong place. Frames and labels stay."""
+        changed = {}
+        for copy in db.execute("SELECT * FROM collage_files WHERE image_id = ? AND number = 0", (photo_id,)).fetchall():
+            cid = copy["collage_id"]
+            old_path = self._path(cid, copy["file"])
+            kept = f"{photo_id}-0-{stamp}-was{old_path.suffix}"
+            os.replace(old_path, self._path(cid, kept))
+            moved.append((self._path(cid, kept), old_path))
+            new_name = f"{photo_id}-0{prepared.ext}"
+            self._put(cid, new_name, prepared.data)
+            db.execute("UPDATE collage_files SET file = ? WHERE collage_id = ? AND image_id = ? AND number = 0",
+                       (new_name, cid, photo_id))
+            layers, covers = {}, 0
+            row = db.execute("SELECT state FROM collages WHERE id = ?", (cid,)).fetchone()
+            if row is not None:
+                state = json.loads(row["state"])
+                for layer in state.get("layers") or []:
+                    if (layer.get("photo") or {}).get("imageId") == photo_id:
+                        edit = layer.get("edit") or {}
+                        layers[layer["id"]] = json.loads(json.dumps(edit))
+                        source = edit.get("source") or {}
+                        edit["source"] = {"removeBackground": bool(source.get("removeBackground", True))}
+                        edit["brush"] = []
+                        if edit.get("covers"):
+                            covers += len(edit["covers"])
+                            edit["covers"] = []  # its version 2 stays
+                        layer["edit"] = edit
+                db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
+                           (json.dumps(state, separators=(",", ":")), time.time(), cid))
+            changed[cid] = {"file": copy["file"], "kept": kept, "new": new_name, "layers": layers,
+                            "covers_dropped": covers}
+        return changed
+
+    def _undo_collages(self, db: sqlite3.Connection, photo_id: str, collages: dict) -> list[str]:
+        restored = []
+        for cid, saved in collages.items():
+            if self._one("SELECT 1 FROM collage_files WHERE collage_id = ? AND image_id = ? AND number = 0",
+                         cid, photo_id) is None:
+                continue  # the collage or its copy is gone
+            self._path(cid, saved["new"]).unlink(missing_ok=True)
+            os.replace(self._path(cid, saved["kept"]), self._path(cid, saved["file"]))
+            db.execute("UPDATE collage_files SET file = ? WHERE collage_id = ? AND image_id = ? AND number = 0",
+                       (saved["file"], cid, photo_id))
+            row = db.execute("SELECT state FROM collages WHERE id = ?", (cid,)).fetchone()
+            if row is not None:
+                state = json.loads(row["state"])
+                for layer in state.get("layers") or []:
+                    if layer.get("id") in saved["layers"] and (layer.get("photo") or {}).get("imageId") == photo_id:
+                        layer["edit"] = saved["layers"][layer["id"]]
+                db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
+                           (json.dumps(state, separators=(",", ":")), time.time(), cid))
+            restored.append(cid)
+        return sorted(restored)
+
+    def _drop_replaced(self, db: sqlite3.Connection, rows: list) -> None:
+        """The kept files count in the row's bytes, which _drop takes off the photo."""
+        self._drop(db, rows)
+
+    def _delete_replaced_files(self, folder: str, rows: list) -> None:
+        for row in rows:
+            note = self._path(folder, row["file"])
+            try:
+                snapshot = json.loads(note.read_text())
+            except (OSError, ValueError):
+                snapshot = {}
+            for name in (*(snapshot.get("files") or {}).values(), row["file"]):
+                self._path(folder, name).unlink(missing_ok=True)
+            for cid, saved in (snapshot.get("collages") or {}).items():
+                self._path(cid, saved["kept"]).unlink(missing_ok=True)
+
     def _delete_revision_files(self, batch_id: str, rows: list[sqlite3.Row]) -> None:
         for row in rows:
             path = self._path(batch_id, row["file"])
@@ -846,7 +1032,8 @@ class Library:
     def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
         """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
         image = self._image(owner, image_id, used=used)
-        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? GROUP BY name ORDER BY n", image_id)
+        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? GROUP BY name"
+                         " ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], **self._progress(image),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
@@ -1049,6 +1236,16 @@ class Library:
 
     def cleanup_expired(self) -> None:
         now = time.time()
+        for row in self._all("SELECT r.*, p.batch_id FROM revisions r JOIN photos p ON p.id = r.photo_id"
+                             " WHERE r.name = ?", REPLACED):
+            try:
+                until = json.loads(self._path(row["batch_id"], row["file"]).read_text())["until"]
+            except (OSError, ValueError, KeyError):
+                until = 0
+            if until < now:  # Undo for a retake is over
+                with self._tx() as db:
+                    self._drop_replaced(db, [row])
+                self._delete_replaced_files(row["batch_id"], [row])
         for row in self._all("SELECT id, batch_id FROM exports WHERE created < ? AND status != 'working'",
                              now - EXPORT_RETENTION):
             for old in (self.root / row["batch_id"]).glob(f"export-{row['id']}.*"):  # ZIPs and collage files
@@ -1090,6 +1287,25 @@ def safe_name(text: str) -> str:
 def preview_path(path: Path) -> Path:
     """Where the smaller copy of an image is kept. It is made when first asked for."""
     return path.with_name(path.stem + "-preview.webp")
+
+
+def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
+    """The saved edit for a retaken photo: its look stays; what fitted the old pixels goes. Returns it and the
+    number of covers dropped, which the app mentions, as they may have hidden private details."""
+    if not state:
+        return state, 0
+    state = json.loads(json.dumps(state))
+    dropped = len(state.get("covers") or [])
+    for key in ("orient", "crop"):
+        state.pop(key, None)
+    state["brush"] = []
+    if "covers" in state:
+        state["covers"] = []  # version 2 stays 2, so an older app still can't open it and save over it
+    source = state.get("source") or {}
+    state["source"] = {"removeBackground": bool(source.get("removeBackground", True))}
+    if (state.get("subject") or {}).get("mode") == "manual":
+        state["subject"] = {"mode": "fit"}  # a dragged position fitted the old photo; fit's own padding
+    return state, dropped
 
 
 def _new_file_name(photo_id: str) -> str:
