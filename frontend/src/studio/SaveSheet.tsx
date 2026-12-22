@@ -1,0 +1,159 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useEffect, useState } from "react";
+import { edit, type EditState } from "../editor/editState";
+import type { Size } from "../editor/geometry";
+import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
+import { usePhotos } from "./photos";
+import { loadPicture } from "./pictures";
+import { photoUrl, renderOnServer } from "./server";
+import { fileName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
+
+interface Finished {
+  file: File;
+  url: string;
+  width: number;
+  height: number;
+  /** Size of the photo it was made from. */
+  photo: { width: number; height: number };
+  reduced: boolean;
+}
+
+async function makeFile(state: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
+  const { source, background, brush } = state;
+  let photo = size;
+  let blob: Blob | undefined;
+  if (size && exportSideLimit(state, size) !== Infinity) {
+    // Too large to draw on this device. If the server can't do it either, a smaller file is made here
+    blob = await renderOnServer(imageId, state, format).catch(() => undefined);
+  }
+  const reduced = blob === undefined;
+  if (!blob) {
+    const originalUrl = photoUrl(imageId, { revision: source.originalRevision });
+    const [picture, original, backdrop] = await Promise.all([
+      loadPicture(source.removeBackground ? photoUrl(imageId, { revision: source.cutoutRevision }) : originalUrl),
+      source.removeBackground && brush.some((s) => s.mode === "restore") ? loadPicture(originalUrl) : undefined,
+      background.kind === "image" ? loadPicture(photoUrl(background.imageId)) : undefined,
+    ]);
+    photo = { width: picture.width, height: picture.height };
+    blob = await exportFile(state, { photo: picture, original, background: backdrop }, format);
+  }
+  const file = new File([blob], fileName(name, state, format), { type: blob.type });
+  const url = URL.createObjectURL(blob);
+  const { width, height } = await loadPicture(url);
+  return { file, url, width, height, photo: photo!, reduced: reduced && exportSideLimit(state, photo!) !== Infinity };
+}
+
+const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
+  photo: { key: string; name: string; imageId: string; size?: Size };
+  state: EditState;
+  removing: boolean;
+  onEdit: (state: EditState) => void;
+  onClose: () => void;
+}) {
+  const transparent = state.background.kind === "transparent" && state.source.removeBackground;
+  const [format, setFormat] = useState<FileFormat>(transparent ? "png" : "jpg");
+  const [finished, setFinished] = useState<Finished>();
+  const [problem, setProblem] = useState<string>();
+  const [downloaded, setDownloaded] = useState(false);
+  const { key, imageId, name, size } = photo;
+  const { width: photoWidth, height: photoHeight } = size ?? {};
+  const { photos, markSaved } = usePhotos();
+  const isSaved = photos.find((p) => p.key === key)?.saved;
+  const next = photos.find((p) => p.key !== key && !p.saved && p.imageId);
+
+  // Made as soon as the sheet opens, because phones only allow sharing right after a tap
+  useEffect(() => {
+    let current = true;
+    let url: string | undefined;
+    setFinished(undefined);
+    setProblem(undefined);
+    setDownloaded(false);
+    makeFile(state, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined).then(
+      (result) => {
+        url = result.url;
+        if (current) setFinished(result);
+        else URL.revokeObjectURL(result.url);
+      },
+      (err: Error) => current && setProblem(err.message),
+    );
+    return () => {
+      current = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [state, imageId, name, format, photoWidth, photoHeight]);
+
+  // Browsers only offer sharing on secure (https) addresses
+  const shareable = finished && navigator.canShare?.({ files: [finished.file] });
+  const share = async () => {
+    try {
+      await navigator.share({ files: [finished!.file] });
+      markSaved(key);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem("Sharing didn't work. Please download the photo instead.");
+    }
+  };
+
+  const check = finished && saveCheck(state, finished.photo, { bytes: finished.file.size, format, reduced: finished.reduced }, removing);
+  // Phones share to their Photos app; computers save files
+  const shareFirst = shareable && window.matchMedia("(pointer: coarse)").matches;
+
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 bg-black/50" />
+        <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }} className="fixed inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
+          <div className="p-4 pt-2 space-y-3">
+            <div className="flex items-center justify-between">
+              <Dialog.Title className="text-lg font-semibold">Save photo</Dialog.Title>
+              <IconButton icon="close" label="Close" onClick={onClose} />
+            </div>
+            <div className="grid place-items-center h-[30dvh] sm:h-[38dvh] rounded-control bg-paper overflow-hidden">
+              {finished ? <img src={finished.url} alt="Your finished photo" className="max-w-full max-h-[30dvh] sm:max-h-[38dvh] checkerboard" /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
+            </div>
+            {problem && <p role="alert" className="text-warn">{problem}</p>}
+            <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
+              {SIZES.filter((s) => s.common || s === sizeOf(state)).map((size) => (
+                <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>{size.name}</Chip>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Chip active={format === "jpg"} onClick={() => setFormat("jpg")}>JPG, for listings</Chip>
+              <Chip active={format === "png"} onClick={() => setFormat("png")}>PNG, transparent</Chip>
+            </div>
+            <p className="text-sm text-muted min-h-5">
+              {finished && `${finished.width} × ${finished.height}, ${fileSize(finished.file.size)}. `}
+              {check && <span className={check.warn ? "text-warn" : ""}>{check.text}</span>}
+            </p>
+            <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
+              {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+              {finished ? (
+                <a href={finished.url} download={finished.file.name} onClick={() => {
+                  setDownloaded(true);
+                  markSaved(key);
+                }} className={`${buttonClass(shareFirst ? "plain" : "primary")} min-h-13`}>
+                  <Icon name="download" className="size-5" />
+                  {downloaded ? "Download again" : "Download"}
+                </a>
+              ) : (
+                <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
+              )}
+            </div>
+            {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
+            {isSaved && next && (
+              <a href={`#/photo/${next.key}`} className={`${buttonClass("quiet")} w-full text-accent`}>Next photo</a>
+            )}
+            {finished && !shareable && (
+              <p className="text-sm text-muted text-center hidden pointer-coarse:block">To add it to your Photos app, touch and hold the picture above, then choose to save it.</p>
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

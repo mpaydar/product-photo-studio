@@ -16,6 +16,9 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `GET /api/collages/{id}/files/{image_id}/{number}?size=preview` | The collage's own copy of a photo. `number` 0 is the original; other numbers are revision numbers, as in the photo's edit |
 
 - **Checked in full when saved.** Unknown fields or values out of range: 422 `unsupported_edit`.
+- **Frames (rule v1.1):** a layout's frames stay inside the collage. A group's items may hang off its edges:
+  width and height up to 4, x from -width to 1, y from -height to 1. They are cut off at the edges, never moved
+  or squashed, and a turned item's outside parts turn into view. An item wholly outside is refused.
 - **Owners:** every photo and background picture must be the owner's. A missing photo or someone else's
   gives 404 `not_found` for the whole request, without saying which. Single photos and photos in batches can
   be mixed.

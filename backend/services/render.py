@@ -127,25 +127,77 @@ def render_picture(picture, sources: dict[str, Sources], background: Optional[Pa
 
 
 def _draw_layer(canvas: Image.Image, picture, layer, sources: Sources) -> None:
-    state = layer.edit
-    left, top, right, bottom = frame_pixels(layer.frame, canvas.size)
-    if right <= left or bottom <= top:
+    frame = frame_pixels(layer.frame, canvas.size)
+    if frame[2] <= frame[0] or frame[3] <= frame[1]:
         return
+    inside = frame[0] >= 0 and frame[1] >= 0 and frame[2] <= canvas.width and frame[3] <= canvas.height
+    if not layer.rotate or inside:
+        _draw_layer_on(canvas, picture, layer, sources, frame, min(canvas.size))
+        return
+    # A turned group item hanging off the edge: parts outside the collage can turn into it. Drawn on a larger
+    # image that holds every pixel that can land in the collage, bounded by the collage's own size.
+    source = _turned_back(canvas.size, frame, layer.rotate)
+    if layer.clip:
+        source = _intersect(source, Rect(frame[0], frame[1], frame[2] - frame[0], frame[3] - frame[1]))
+    if source is None:  # nothing of it can turn into sight
+        return
+    x0, y0 = math.floor(min(0, source.x)), math.floor(min(0, source.y))
+    x1 = math.ceil(max(canvas.width, source.x + source.width))
+    y1 = math.ceil(max(canvas.height, source.y + source.height))
+    work = Image.new("RGBA", (x1 - x0, y1 - y0))
+    shifted = (frame[0] - x0, frame[1] - y0, frame[2] - x0, frame[3] - y0)
+    _draw_layer_on(work, picture, layer, sources, shifted, min(canvas.size))
+    canvas.alpha_composite(work.crop((-x0, -y0, -x0 + canvas.width, -y0 + canvas.height)))
+
+
+def _intersect(a: Optional[Rect], b: Rect) -> Optional[Rect]:
+    if a is None:
+        return None
+    left, top = max(a.x, b.x), max(a.y, b.y)
+    right, bottom = min(a.x + a.width, b.x + b.width), min(a.y + a.height, b.y + b.height)
+    return Rect(left, top, right - left, bottom - top) if right > left and bottom > top else None
+
+
+def _turned_back(size: Size, frame: tuple[int, int, int, int], degrees: float) -> Rect:
+    """Where the pixels that land in the collage after turning come from: the collage turned back about the
+    frame's centre, with a margin for the resampling."""
+    cx, cy = (frame[0] + frame[2]) / 2, (frame[1] + frame[3]) / 2
+    a = math.radians(-degrees)
+    xs, ys = [], []
+    for x, y in ((0, 0), (size[0], 0), (0, size[1]), size):
+        xs.append(cx + (x - cx) * math.cos(a) - (y - cy) * math.sin(a))
+        ys.append(cy + (x - cx) * math.sin(a) + (y - cy) * math.cos(a))
+    return Rect(min(xs) - 3, min(ys) - 3, max(xs) - min(xs) + 6, max(ys) - min(ys) + 6)
+
+
+def _draw_layer_on(canvas: Image.Image, picture, layer, sources: Sources, frame: tuple[int, int, int, int],
+                   collage_side: int) -> None:
+    """`frame` in the canvas's pixels; it may reach outside it (group items). Only what the canvas shows is
+    drawn, so a frame far larger than the collage needs no more memory."""
+    state = layer.edit
+    left, top, right, bottom = frame
     size = (right - left, bottom - top)
+    # Everything of a clipped layer is drawn on an image of the frame; otherwise on one of the whole collage
+    whole = Rect(0, 0, *canvas.size)
+    region = _intersect(whole, Rect(left, top, *size)) if layer.clip else whole
+    if region is None:
+        return
     photo, crop, cropped = _prepare(state, sources)
     local = _place(state, photo, crop, cropped, size)
-    # Everything of a clipped layer is drawn on an image of the frame; otherwise on one of the whole collage
-    region = Rect(left, top, *size) if layer.clip else Rect(0, 0, *canvas.size)
     place = Rect(local.x + left - region.x, local.y + top - region.y, local.width, local.height)
     out = (int(region.width), int(region.height))
     drawn = Image.new("RGBA", out)
-    drawn.paste(_background(state, size, sources.background), (int(left - region.x), int(top - region.y)))
+    seen = _intersect(region, Rect(left, top, *size))  # the part of the frame's own background that shows
+    if seen is not None and state.background.kind != "transparent":
+        view = Rect(seen.x - left, seen.y - top, seen.width, seen.height)
+        drawn.paste(_background(state, size, sources.background, view),
+                    (int(seen.x - region.x), int(seen.y - region.y)))
     transparent = state.background.kind == "transparent"
     if layer.rotate:
-        _draw_turned(canvas, picture, layer, state, photo, crop, place, region, drawn, (left, top, right, bottom))
+        _draw_turned(canvas, picture, layer, state, photo, crop, place, region, drawn, frame, collage_side)
         return
     if picture.shadow and layer.is_cutout and transparent:
-        drawn.alpha_composite(_shadow(picture.shadow, photo.getchannel("A"), crop, place, out, min(canvas.size)))
+        drawn.alpha_composite(_shadow(picture.shadow, photo.getchannel("A"), crop, place, out, collage_side))
     elif state.shadow and layer.is_cutout:
         drawn.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out, min(size)))
     subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size
@@ -161,7 +213,7 @@ def _turn(img: Image.Image, degrees: float, centre: tuple[float, float]) -> Imag
 
 
 def _draw_turned(canvas: Image.Image, picture, layer, state, photo: Image.Image, crop: Rect, place: Rect, region: Rect,
-                 drawn: Image.Image, frame: tuple[int, int, int, int]) -> None:
+                 drawn: Image.Image, frame: tuple[int, int, int, int], collage_side: int) -> None:
     """A group item turned about its frame's centre: drawn as usual, then turned, then its shadow cast below it,
     in the collage's directions (one light)."""
     left, top, right, bottom = frame
@@ -179,7 +231,7 @@ def _draw_turned(canvas: Image.Image, picture, layer, state, photo: Image.Image,
         item = Image.new("L", canvas.size)
         item.paste(subject.getchannel("A"), (int(region.x), int(region.y)))
         item = item.rotate(-layer.rotate, Image.Resampling.BICUBIC, center=centre)
-        side = min(canvas.size) if shadow is picture.shadow else min(right - left, bottom - top)
+        side = collage_side if shadow is picture.shadow else min(right - left, bottom - top)
         whole_rect = Rect(0, 0, *canvas.size)
         cast = _shadow(shadow, item, whole_rect, whole_rect, canvas.size, side)
         if layer.clip:  # cut at the turned frame, as an unturned frame cuts it
@@ -304,12 +356,15 @@ def _rgb(colour: str) -> tuple[int, int, int]:
     return int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
 
 
-def _background(state, out: Size, picture: Optional[Path]) -> Image.Image:
+def _background(state, out: Size, picture: Optional[Path], view: Optional[Rect] = None) -> Image.Image:
+    """The background of an image of `out` pixels; with `view`, only that part of it (whole pixels)."""
+    view = view or Rect(0, 0, *out)
+    shown = (int(view.width), int(view.height))
     background = state.background
     if isinstance(background, PlainColour):
-        return Image.new("RGBA", out, (*_rgb(background.color), 255))
+        return Image.new("RGBA", shown, (*_rgb(background.color), 255))
     if isinstance(background, Gradient):
-        return _gradient(background, out)
+        return _gradient(background, out, view)
     if isinstance(background, Picture):
         if picture is None:
             raise FileNotFoundError("background")
@@ -317,21 +372,22 @@ def _background(state, out: Size, picture: Optional[Path]) -> Image.Image:
         scale = max(out[0] / img.width, out[1] / img.height)
         width, height = img.width * scale, img.height * scale
         place = Rect((out[0] - width) / 2, (out[1] - height) / 2, width, height)
-        return _view(img, Rect(0, 0, *img.size), place, Rect(0, 0, *out), out)
-    return Image.new("RGBA", out)
+        return _view(img, Rect(0, 0, *img.size), place, view, shown)
+    return Image.new("RGBA", shown)
 
 
-def _gradient(gradient: Gradient, out: Size) -> Image.Image:
+def _gradient(gradient: Gradient, out: Size, view: Optional[Rect] = None) -> Image.Image:
     width, height = out
+    vx, vy, vw, vh = (int(v) for v in (view or Rect(0, 0, *out)))
     angle = math.radians(gradient.angle)
     dx, dy = math.sin(angle), -math.cos(angle)
     length = abs(width * dx) + abs(height * dy)
     start, end = np.array(_rgb(gradient.start), np.float32), np.array(_rgb(gradient.end), np.float32)
-    across = (np.arange(width, dtype=np.float32) + 0.5 - width / 2) * dx
-    pixels = np.full((height, width, 4), 255, np.uint8)
-    for y in range(height):
+    across = (np.arange(vx, vx + vw, dtype=np.float32) + 0.5 - width / 2) * dx
+    pixels = np.full((vh, vw, 4), 255, np.uint8)
+    for row, y in enumerate(range(vy, vy + vh)):
         t = np.clip((across + (y + 0.5 - height / 2) * dy) / length + 0.5, 0, 1)
-        pixels[y, :, :3] = start + (end - start) * t[:, None] + 0.5
+        pixels[row, :, :3] = start + (end - start) * t[:, None] + 0.5
     return Image.fromarray(pixels)
 
 

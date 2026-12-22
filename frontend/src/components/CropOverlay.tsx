@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-
-interface CropRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import { fitCropToRatio, type CropRect } from "../lib/crop";
 
 interface CropOverlayProps {
   imageSrc: string;
@@ -53,27 +47,13 @@ export function CropOverlay({ imageSrc, onCrop }: CropOverlayProps) {
     };
   }
 
-  const constrainCrop = useCallback(
-    (c: CropRect, ratio: AspectRatio): CropRect => {
-      const ar = ASPECT_RATIOS.find((a) => a.value === ratio)?.ratio ?? null;
-      let { x, y, w, h } = c;
-      if (ar !== null) {
-        h = w / ar;
-      }
-      // Clamp
-      x = Math.max(0, Math.min(1 - w, x));
-      y = Math.max(0, Math.min(1 - h, y));
-      w = Math.min(w, 1 - x);
-      h = Math.min(h, 1 - y);
-      return { x, y, w, h };
-    },
-    []
-  );
-
-  // When aspect ratio changes, adjust crop height
+  // Reshape the crop when the aspect ratio changes, or once the image size is known
   useEffect(() => {
-    setCrop((prev) => constrainCrop(prev, aspectRatio));
-  }, [aspectRatio, constrainCrop]);
+    const img = imgRef.current;
+    if (!imageLoaded || !img) return;
+    const ratio = ASPECT_RATIOS.find((a) => a.value === aspectRatio)?.ratio ?? null;
+    setCrop((prev) => fitCropToRatio(prev, ratio, { w: img.naturalWidth, h: img.naturalHeight }));
+  }, [aspectRatio, imageLoaded]);
 
   const onMouseDown = useCallback(
     (e: React.MouseEvent) => {
