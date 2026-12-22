@@ -125,7 +125,23 @@ it("tells you when saved photos are gone after a reload", async () => {
   const second = await openApp();
   await second.store.getState().load();
   expect(second.store.getState().photos).toEqual([]);
-  expect(second.store.getState().problem).toBe("The server no longer has 1 of your photos. Please add it again.");
+  expect(second.store.getState().problem).toBe("1 photo is no longer here: deleted on another device, or kept past their 7 days.");
+});
+
+it("lists photos added on another device, newest first, and starts no cutout for them", async () => {
+  api.listImages.mockResolvedValue([
+    { ...image("older", 3), filename: "phone-1.jpg", width: 800, height: 600 },
+    { image_id: "kept-whole", filename: "phone-2.jpg", url: "", versions: [], version_revisions: {}, processing: false },
+  ]);
+  const { store } = await openApp();
+  await store.getState().load();
+  expect(store.getState().photos.map((p) => [p.name, p.status, p.cutoutRevision ?? null, !!p.stopped])).toEqual([
+    ["phone-2.jpg", "ready", null, true],
+    ["phone-1.jpg", "ready", 3, false],
+  ]);
+  expect(store.getState().problem).toBeUndefined();
+  await vi.runAllTimersAsync();
+  expect(api.removeBg).not.toHaveBeenCalled();
 });
 
 it("explains an unusable file and drops it from the list", async () => {
