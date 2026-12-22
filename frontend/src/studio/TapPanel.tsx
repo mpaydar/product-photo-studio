@@ -148,9 +148,10 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
 const Close = ({ taps }: { taps: Taps }) => <IconButton icon="close" label="Close message" className="-mr-2" onClick={taps.dismissNote} />;
 
 /** Beside the gap a removed thing left in the item. Calm: panel colours, nothing is wrong. */
-export function CoveredNote({ taps, onRetake }: { taps: Taps; onRetake: () => void }) {
+export function CoveredNote({ taps, onRetake, inline = false }: { taps: Taps; onRetake: () => void; inline?: boolean }) {
+  if (!taps.covered) return null;
   return (
-    <div role="status" className="w-full rounded-control bg-panel text-ink shadow-sheet border p-3 text-sm pointer-events-auto rise-in">
+    <div role="status" className={`bg-panel text-ink text-sm pointer-events-auto rise-in ${inline ? "w-full border-t px-3 py-2.5" : "w-full rounded-control shadow-sheet border p-3"}`}>
       <p>Something was in front of or attached to the item here. If it can be moved, move it and retake the photo for the most honest listing.</p>
       <div className="flex gap-2 mt-2">
         <Button className="text-sm!" onClick={taps.dismissCovered}>Got it</Button>
