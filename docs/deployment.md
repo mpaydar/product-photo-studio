@@ -15,8 +15,9 @@ python3.12 -m venv /srv/photo-studio/venv
 /srv/photo-studio/venv/bin/python -c "import ai_edge_litert.interpreter"  # must not fail
 ```
 
-- Install the runtime into the server's own environment, not via `PYTHONPATH` to another folder. The models
-  run in a spawned process, which sees only the environment and `PYTHONPATH` the server started with.
+- Install the runtime into the server's own environment, not via `PYTHONPATH` to another folder. Both
+  processes import it: the server checks it is there, and the spawned model process runs the detector. A
+  `PYTHONPATH` set inside a start script after Python started reaches only the model process.
 - Without ai-edge-litert the check still runs and finds the same things, but names none ("Something here").
   The start-up log shows which model files are set.
 
