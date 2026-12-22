@@ -3,7 +3,7 @@ import interRegular from "./fonts/Inter-Regular.ttf?url";
 import { edit, type Cover, type EditState, type Rect, type Shadow, type Stroke, type TextLayer } from "./editState";
 import {
   adjustTable, coverRect, croppedSize, FONT_ASCENT, FONT_DESCENT, gradientLine, LINE_HEIGHT, outputSize, placeSubject,
-  textRect, turnedSize, visibleBox, wrapText, type Size,
+  textRect, turnedSize, visibleBox, coreBox, wrapText, type Size,
 } from "./geometry";
 
 export interface Picture extends Size {
@@ -167,7 +167,7 @@ export interface RenderOptions {
  * match. Keep one renderer per photo on screen: it remembers slow steps between frames.
  */
 export class Renderer {
-  private box?: { inputs: Inputs; value: Rect | undefined };
+  private box?: { inputs: Inputs; value: Rect | undefined; core: Rect | undefined };
   private subject?: { inputs: Inputs; canvas: HTMLCanvasElement };
 
   /** Where the cropped photo is on an output of this size. */
@@ -268,9 +268,17 @@ export class Renderer {
       const scale = Math.min(1, BOX_SCAN_SIDE / Math.max(size.width, size.height));
       const { canvas, ctx } = drawCropped(state, pictures, { width: size.width * scale, height: size.height * scale });
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      this.box = { inputs, value: visibleBox(data, canvas) };
+      this.box = { inputs, value: visibleBox(data, canvas), core: coreBox(data, canvas) };
     }
     return this.box.value;
+  }
+
+  /** Where most of the item is drawn, in output pixels, leaving out thin parts such as a cable. */
+  itemCore(state: EditState, pictures: Pictures, out: Size): Rect {
+    const place = this.place(state, pictures, out);
+    if (!state.source.removeBackground || !this.visibleOf(state, pictures)) return place;
+    const box = this.box!.core!;
+    return { x: place.x + box.x * place.width, y: place.y + box.y * place.height, width: box.width * place.width, height: box.height * place.height };
   }
 
   /** The turned, cropped and adjusted photo, no larger than it will be shown. */

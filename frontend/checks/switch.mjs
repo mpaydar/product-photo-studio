@@ -56,7 +56,9 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  // the menu says where we are
  await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);const menu=await ev("document.querySelector('[role=menu]')?.innerText||''");
  ok("menu shows 1 of 3: "+menu.replace(/\n/g," | "),menu.includes("1 of 3")&&menu.includes("Next photo")&&!menu.includes("Previous photo"));await shot("1-menu");await key("Escape");await sleep(200);
- ok("chevrons: "+await label("/photo/i"),(await label("/First photo/"))&&(await label("/Next photo: /")));
+ // the phone hides the chevron at an end; the computer keeps it, faded
+ ok("chevrons: "+await label("/photo/i"),(touch?!(await label("/First photo/")):!!(await label("/First photo/")))&&(await label("/Next photo: /")));
+ await shot("0-chevrons");
  // a look, so that coming back shows it kept
  await click("Soft shadow");await sleep(900);
  if(!touch){
@@ -98,6 +100,9 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await ev(`(()=>{const i=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Space around the item'))?.querySelector('input');if(!i)return;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(600);
   await click("Done");await sleep(400);pic=await picture();await drag(line([s.x+120,s.y],[s.x-120,s.y]));await sleep(900);
   ok("full-width item: the swipe bounces",await here()===order[1]&&pic===await picture());await shot("2c-wide");
+  // the tester's case: from the margin left of the frame (2% across, 20% down), right across the stage
+  pic=await picture();await drag(line([W*0.02,H*0.2],[W*0.9,H*0.21]));await sleep(900);
+  ok("from the margin beside the frame: nothing moves",await here()===order[1]&&pic===await picture());
   await click("Previous photo: headphones".replace("headphones","laptop"));await sleep(1500);ok("← chevron opens photo 1",await here()===order[0]);
  }
  const kept=await ev("[...document.querySelectorAll('button[aria-pressed=true]')].map(b=>b.textContent.trim()).join('|')");ok("the look is kept: "+kept,kept.includes("Soft shadow"));await shot("3-back");

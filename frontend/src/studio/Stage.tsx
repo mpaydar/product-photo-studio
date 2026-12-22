@@ -61,6 +61,8 @@ export interface StageSwipe {
   onMove: (dx: number, blocked: boolean) => void;
   /** The finger lifted; nothing when the gesture turned into something else. A blocked swipe bounces back. */
   onEnd: (track?: { dx: number; dy: number; time: number }, blocked?: boolean) => void;
+  /** Where the photo frame sits across the stage, in CSS pixels, so the chevrons can sit beside it. */
+  onFrame?: (frame: { left: number; right: number }) => void;
 }
 
 /** The share of the item that a drag always leaves inside the frame. */
@@ -207,6 +209,10 @@ export function Stage(props: StageProps) {
     schedule();
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const reportFrame = swipe?.onFrame;
+  useEffect(() => {
+    if (area.width >= 1) reportFrame?.({ left: rect.x, right: area.width - rect.x - rect.width });
+  }, [reportFrame, rect.x, rect.width, area.width]);
 
   // Highlights are drawn on their own canvas, so the photo isn't drawn again for them
   const marksKey = marks.map((m) => m.style + fingerprint(m.mask)).join();
@@ -374,9 +380,10 @@ export function Stage(props: StageProps) {
     const item = renderer.itemRect(state, pictures, out);
     if (text) {
       gesture.current = { kind: "text", id: text.id, start: p, from: state, group };
-    } else if (inside(at, item, slack) && (state.source.removeBackground || state.output)) {
+    } else if (inside(at, item, slack) && inside(at, { x: 0, y: 0, ...out }) && (state.source.removeBackground || state.output)) {
+      // Outside the photo frame is never on the item, even when the item reaches its edge
       const from = withManualPlace(state);
-      if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, item: renderer.itemRect(from, pictures, out), group };
+      if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, item: renderer.itemCore(from, pictures, out), group };
     } else if (swipe && e.pointerType !== "mouse") {
       gesture.current = { kind: "swipe", start: p, time: performance.now(), dx: 0, dy: 0, decided: false, vertical: false, blocked: noRoomToSwipe(item) };
     }

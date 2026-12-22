@@ -10,6 +10,10 @@ import { photoUrl } from "./server";
 import { Icon } from "./ui";
 
 const SETTLE_MS = 200;
+/** Room beside the photo frame that fits a chevron outside it. */
+const MARGIN_FOR_CHEVRON = 52;
+/** After a touch on the stage, the phone's chevrons stay at full strength this long. */
+const LIT_MS = 2000;
 const BOUNCE_PX = 24;
 const BOUNCE_MS = 160;
 
@@ -52,7 +56,22 @@ export function SwitchingStage({ switcher, active, children }: {
   const [moving, setMoving] = useState<number>();
   const box = useRef<HTMLDivElement>(null);
   const timer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  // The phone's chevrons: faint until the stage is touched, beside the frame when there is room
+  const [lit, setLit] = useState(false);
+  const litTimer = useRef<number>(undefined);
+  const [frame, setFrame] = useState<{ left: number; right: number }>();
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    window.clearTimeout(litTimer.current);
+  }, []);
+  const touchStart = () => {
+    window.clearTimeout(litTimer.current);
+    setLit(true);
+  };
+  const touchEnd = () => {
+    window.clearTimeout(litTimer.current);
+    litTimer.current = window.setTimeout(() => setLit(false), LIT_MS);
+  };
 
   const settle = (to: number, ms: number, then?: () => void) => {
     if (reducedMotion()) {
@@ -73,6 +92,7 @@ export function SwitchingStage({ switcher, active, children }: {
 
   const swipe: StageSwipe | undefined = active
     ? {
+        onFrame: setFrame,
         onMove: (dx, blocked) => {
           setMoving(undefined);
           // At an end, or with an item too wide to swipe past, the photo only gives a little
@@ -107,19 +127,27 @@ export function SwitchingStage({ switcher, active, children }: {
         {peekUrl(p) && <img src={peekUrl(p)} alt="" className="max-w-[90%] max-h-[90%] object-contain" />}
       </div>
     );
+  const outside = frame && frame.left >= MARGIN_FOR_CHEVRON && frame.right >= MARGIN_FOR_CHEVRON;
   const chevron = (side: -1 | 1) => {
     const to = side === 1 ? next : prev;
     const name = side === 1 ? nextName : prevName;
     const label = to ? `${side === 1 ? "Next" : "Previous"} photo: ${name}` : side === 1 ? "Last photo" : "First photo";
+    // In the margin beside the frame when it is wide enough, else on the frame's edge
+    const place = outside ? { [side === 1 ? "right" : "left"]: (side === 1 ? frame.right : frame.left) / 2 - 22 } : undefined;
     return (
-      <button type="button" aria-label={label} title={label} disabled={!to} onClick={() => go(side)}
-        className={`absolute top-1/2 -translate-y-1/2 ${side === 1 ? "right-1" : "left-1"} z-20 grid place-items-center size-11 rounded-full bg-panel/90 shadow-float text-ink outline-none focus-visible:ring-2 ring-accent disabled:opacity-40 pointer-fine:opacity-0 pointer-fine:group-hover/switch:opacity-100 pointer-fine:focus-visible:opacity-100 transition-opacity`}>
-        <span className={side === 1 ? "rotate-180" : ""}><Icon name="back" /></span>
+      <button type="button" aria-label={label} title={label} disabled={!to} onClick={() => go(side)} style={place}
+        className={`group/chev absolute top-1/2 -translate-y-1/2 ${side === 1 ? "right-1" : "left-1"} z-20 grid place-items-center size-11 rounded-full text-ink outline-none transition-opacity
+          pointer-fine:bg-panel/90 pointer-fine:shadow-float pointer-fine:focus-visible:ring-2 ring-accent pointer-fine:disabled:opacity-40 pointer-fine:opacity-0 pointer-fine:group-hover/switch:opacity-100 pointer-fine:focus-visible:opacity-100
+          pointer-coarse:disabled:hidden`}>
+        {/* On the phone: a 32 px circle inside the 44 px target, faint until the stage is touched or it has focus */}
+        <span className={`grid place-items-center rounded-full pointer-coarse:size-8 pointer-coarse:shadow-float pointer-coarse:group-focus-visible/chev:ring-2 pointer-coarse:group-focus-visible/chev:bg-panel ${lit ? "pointer-coarse:bg-panel" : "pointer-coarse:bg-panel/55"}`}>
+          <span className={`${side === 1 ? "rotate-180" : ""} pointer-coarse:scale-75`}><Icon name="back" /></span>
+        </span>
       </button>
     );
   };
   return (
-    <div ref={box} className="group/switch relative flex-1 min-w-0 min-h-0 flex overflow-hidden">
+    <div ref={box} className="group/switch relative flex-1 min-w-0 min-h-0 flex overflow-hidden" onPointerDownCapture={touchStart} onPointerUpCapture={touchEnd} onPointerCancelCapture={touchEnd}>
       <div className="relative flex-1 min-w-0 min-h-0 flex" style={{ transform: offset ? `translateX(${offset}px)` : undefined, transition: moving ? `transform ${moving}ms ease-out` : undefined }}>
         {children(swipe)}
         {peek(prev, -1)}

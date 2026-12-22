@@ -87,6 +87,36 @@ export function visibleBox(rgba: Uint8ClampedArray, { width, height }: Size): Re
   };
 }
 
+/**
+ * Where most of what is visible is, as fractions: the box after leaving out the faintest `cut` of the visible
+ * weight on each side, so a thin cable or a stray speck doesn't count as the item. undefined when nothing is.
+ */
+export function coreBox(rgba: Uint8ClampedArray, { width, height }: Size, cut = 0.1): Rect | undefined {
+  const columns = new Float64Array(width);
+  const rows = new Float64Array(height);
+  let total = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const a = rgba[(y * width + x) * 4 + 3];
+      if (a <= VISIBLE_ALPHA) continue;
+      columns[x] += a;
+      rows[y] += a;
+      total += a;
+    }
+  }
+  if (total === 0) return undefined;
+  const span = (sums: Float64Array) => {
+    let from = 0;
+    for (let seen = 0; from < sums.length - 1 && seen + sums[from] <= cut * total; from++) seen += sums[from];
+    let to = sums.length - 1;
+    for (let seen = 0; to > from && seen + sums[to] <= cut * total; to--) seen += sums[to];
+    return [from, to + 1];
+  };
+  const [left, right] = span(columns);
+  const [top, bottom] = span(rows);
+  return { x: left / width, y: top / height, width: (right - left) / width, height: (bottom - top) / height };
+}
+
 /** Start and end of a CSS gradient line: the corners get exactly the first and last color. */
 export function gradientLine(angle: number, { width, height }: Size) {
   const a = (angle * Math.PI) / 180;
