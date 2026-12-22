@@ -45,7 +45,8 @@ interface StageProps {
   waiting?: TapPoint[];
   rings?: Ring[];
   /** A note beside a place on the photo, with a dashed ring around the place. */
-  callout?: { box: Box; content: ReactNode };
+  /** Without content only the ring is drawn; the note is then shown elsewhere. */
+  callout?: { box: Box; content?: ReactNode };
 }
 
 type Gesture =
@@ -519,9 +520,9 @@ export function Stage(props: StageProps) {
       {calloutAt && (
         <>
           <div aria-hidden className="absolute rounded-full border-2 border-dashed border-ink pointer-events-none" style={{ left: calloutAt.ring.left - 8, top: calloutAt.ring.top - 8, width: calloutAt.ring.width + 16, height: calloutAt.ring.height + 16 }} />
-          <div ref={(el) => {
+          {callout.content && <div ref={(el) => {
             if (el) calloutSize.current.height = el.offsetHeight;
-          }} className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top, width: Math.min(256, area.width * 0.8) }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>
+          }} className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top, width: Math.min(256, area.width * 0.8) }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>}
         </>
       )}
       {sweeping && !cropping && (

@@ -186,6 +186,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (mode !== "tap") setBrush((b) => ({ ...b, mode }));
   };
   const retake = useRef<HTMLInputElement>(null);
+  // On a phone there's no room beside a gap without covering the item: the note goes under the photo
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    const update = () => setWide(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const openFix = () => {
     onEnd();
     setTool("touchup");
@@ -246,7 +254,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           {pictures ? (
             <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
-              callout={taps.covered && !comparing ? { box: taps.covered, content: <CoveredNote taps={taps} onRetake={() => retake.current?.click()} /> } : undefined}
+              callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={() => retake.current?.click()} /> : undefined } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
@@ -259,6 +267,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
           <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} />
           <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
+          {!wide && <CoveredNote inline taps={taps} onRetake={() => retake.current?.click()} />}
           <ConfirmLine taps={taps} onTapItem={() => {
             openFix();
             taps.startOver();
