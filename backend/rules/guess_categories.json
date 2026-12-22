@@ -1,0 +1,8 @@
+{
+ "about": "The detector's class names (COCO) that name a listing category, for the first guess at upload. Any other class counts as no guess. The detector has no class for tablets, consoles, cameras, headphones or watches: the seller picks those.",
+ "categories": {
+  "laptop": "laptop",
+  "cell phone": "phone",
+  "tv": "monitor"
+ }
+}

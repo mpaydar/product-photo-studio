@@ -7,7 +7,8 @@ RULES = marketplace_rules()
 
 def test_rules_are_served_and_complete(client):
     served = client.get("/api/rules").json()
-    assert served == {**RULES, "surfaces": ["bed", "bench", "chair", "couch", "dining table", "toilet"]}
+    assert served == {**RULES, "surfaces": ["bed", "bench", "chair", "couch", "dining table", "toilet"],
+                      "guess_categories": {"laptop": "laptop", "cell phone": "phone", "tv": "monitor"}}
     fields = {"id", "marketplace", "source", "name", "rule", "quote", "applies_to", "url", "checked", "verified"}
     ids = [rule["id"] for rule in RULES["rules"]]
     assert len(set(ids)) == len(ids)

@@ -29,6 +29,7 @@ Photo = {
   "state": "waiting|working|done|failed|cancelled",
   "error": null | {"code", "message", "retryable"},
   "review": "unreviewed",          // editable from slice C
+  "progress": {...} | null, "guess": {...} | null, "guess_state": "pending",  // see images-api.md
   "thumb_url", "cutout_thumb_url": null | "...",
   "original_url", "cutout_url": null | "...",
   "version_revisions": {"nobg": 1},
@@ -63,6 +64,7 @@ automatically; `processing_timeout` can be retried but is not retried automatica
 | `GET /api/batches/{id}?since=REV` | Batch, only photos changed after REV, ids removed after REV, `"full": false` |
 | `PATCH /api/batches/{id}` `{"marketplaces"?, "look"?}` | Batch |
 | `PUT /api/batches/{id}/items` `{"grouping_revision", "items": [{"id"?, "sku"?, "photo_ids"}]}` | Batch with all photos |
+| `GET`, `PATCH /api/batches/{id}/items/{item}/listing` | An item's listing draft (images-api.md, "Using the waiting time") |
 | `DELETE /api/batches/{id}` | 204, deletes all files |
 | `POST /api/batches/{id}/photos` multipart `file`, `client_key`, `relative_path`?, `replaces`? | 201 Photo, or 200 with the existing Photo |
 | `DELETE /api/batches/{id}/photos/{pid}` | 204 |
