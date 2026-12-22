@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Once a week, everything runs, whatever changed: a safety net for the path filters.
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -14,14 +17,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Pull requests only run the jobs for the areas they touch.
-  # Pushes to main and manual runs always run everything.
+  # Pull requests and merges to main only run the jobs for the areas they touch.
+  # Manual runs, the weekly run, and any push that is not one commit on top of the
+  # previous main run everything.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       frontend: ${{ steps.detect.outputs.frontend }}
       backend: ${{ steps.detect.outputs.backend }}
+      detector: ${{ steps.detect.outputs.detector }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,12 +35,21 @@ jobs:
       - id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
+          # On a pull request HEAD is the PR merge commit, so HEAD^1 is the target branch.
+          # On a push to main, a PR merge commit's HEAD^1 is the previous main, so the diff
+          # is that PR's change; any other kind of push runs everything.
+          compare=false
+          if [ "$EVENT_NAME" = pull_request ]; then
+            compare=true
+          elif [ "$EVENT_NAME" = push ] && [ "$(git rev-parse HEAD^1 2>/dev/null)" = "$BEFORE" ]; then
+            compare=true
+          fi
           detect() {
             local name=$1 status=0
             shift
-            if [ "$EVENT_NAME" = pull_request ]; then
-              # HEAD is the PR merge commit, so HEAD^1 is the target branch.
+            if [ "$compare" = true ]; then
               git diff --quiet HEAD^1 HEAD -- .github/workflows/ci.yml "$@" || status=$?
             else
               status=1
@@ -50,7 +64,11 @@ jobs:
           frontend=$(detect frontend frontend THIRD_PARTY_NOTICES.md LICENSES .github/scripts)
           # backend/tests/test_picture.py reads the shared collage cases.
           backend=$(detect backend backend start.py frontend/src/collage/pictureCases.json)
-          printf '%s\n' "$frontend" "$backend" | tee -a "$GITHUB_OUTPUT"
+          # The real-model detector tests: only what they load and run. The weekly run covers the rest.
+          detector=$(detect detector backend/services/detector.py backend/services/bg_removal.py \
+            'backend/services/model_*.py' backend/tests/test_detector.py backend/tests/conftest.py \
+            'backend/requirements-detector*' backend/pyproject.toml)
+          printf '%s\n' "$frontend" "$backend" "$detector" | tee -a "$GITHUB_OUTPUT"
 
   frontend:
     needs: changes
@@ -133,7 +151,7 @@ jobs:
   # by sha256, never stored in git.
   backend-detector:
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.detector == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
