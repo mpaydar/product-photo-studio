@@ -1,0 +1,46 @@
+# Items API (step 1, behind `STUDIO_ITEMS=1`)
+
+An **item** is one thing for sale: its photos in order (the first is the main photo) and one listing. UX: Items §7
+(UX's Items spec, 2026-12-22); design: the backend Items proposal of the same day.
+
+- **Every photo already is an item.** A single photo's own batch is its item, so the item id is that batch's id, and
+  an item may now hold more photos. Schema 9 moves no files and changes no ids. Every `/api/images/{id}…` URL works
+  as before, for every photo of every item. `GET /api/images` lists every photo, item by item.
+- **The listing is the item's.** `GET`/`PATCH /api/images/{id}/listing` reads and writes the listing of the photo's
+  item (schema 9 moved each photo's draft there).
+- **Only the main photo is cut out by default.** Photos added to an item stay as they are (`idle`) until they become
+  the main photo or are queued with `POST /api/images/{id}/cutout`.
+- **Kept as one.** An item is kept 7 days after it was last used (opening any of its photos counts) and a saved
+  collage using any of its photos keeps all of it.
+- Status of a photo (`/api/images/{id}/status`) also has `item_id`, `shot_id` and `shot_index`.
+
+| Call | Answer |
+|---|---|
+| `GET /api/items` | `{"items": [item]}`, oldest first (home sorts by `last_used_at`). ETag: 304 when unchanged |
+| `GET /api/items/{id}` | `item` |
+| `POST /api/upload` with `one_item=true` | One new item holding every file, in order. With `remove_bg=true` only the first is cut out |
+| `POST /api/upload` with `item_id` | The files join that item at the end. 404 if it's gone |
+| `POST /api/upload` with `shot_id` (and `shot_index`) | Which shot of the shot list the files are |
+| `PATCH /api/items/{id}` `{"base_revision", "title"?, "category"?, "photo_ids"?}` | `item`. `photo_ids` is the whole new order: each photo once (422 `invalid_items`). A new main photo is cut out if it has no cutout. 409 `edit_conflict` on an old revision |
+| `PATCH /api/items/{id}/photos/{photo}` `{"shot_id": "laptop.flaw" \| null, "shot_index": 2}` | `item`. Ids as in shot-lists-2026-12-22.json; repeated shots share an id, told apart by `shot_index`. 422 `invalid_shot` |
+| `DELETE /api/items/{id}/photos/{photo}` (`?collages=keep\|delete` as for photos) | `{"status", "undo_until", "item"}`. Hidden at once, gone after 8 s. The next photo becomes main and is cut out. 409 `last_photo` for the last photo: delete the item |
+| `POST /api/items/{id}/photos/{photo}/restore` | `item`, the photo back in its place. 410 `undo_expired` |
+| `DELETE /api/items/{id}` (`?collages=`) | `{"status", "undo_until"}`. All its photos and its listing. Saved collages keep their own copies |
+| `POST /api/items/{id}/restore` | `item`. 410 `undo_expired`, 409 `not_deleted` |
+| `POST /api/items/{id}/keep` | `{"expires_at", "last_used_at"}` |
+| `GET`, `PATCH /api/items/{id}/listing` | As `/api/images/{id}/listing` |
+
+```jsonc
+item = {
+  "id": "...", "title": "", "category": null | "laptop", "guess": null | {...},  // the main photo's guess
+  "photo_ids": ["main", "..."],
+  "shots": {"<photo id>": {"shot_id": "laptop.underside-label", "shot_index": null}},
+  "created_at": "...", "last_used_at": "...", "expires_at": "...",
+  "revision": 7                       // send as base_revision; rises with every change to the item
+}
+```
+
+`DELETE /api/images/{id}` on a photo of an item with more photos deletes only that photo (with the same undo);
+on an item's last photo it deletes the item, as before.
+
+Not in step 1 yet: "Move to my items" for batches; move, combine and split (step 2).

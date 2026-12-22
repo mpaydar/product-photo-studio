@@ -1,0 +1,103 @@
+"""Items (UX Items §7, backend proposal 2026-12-22): one thing for sale, with its photos in order (the first is the
+main photo) and one listing. Step 1: list, upload into, reorder and make main, title and category, shots,
+listing, keep, delete and restore. Behind STUDIO_ITEMS=1 until the app's Items screens exist. See docs/items-api.md."""
+import hashlib
+import json
+import os
+from typing import Annotated, Any, Literal, Optional
+
+from fastapi import APIRouter, Body, Depends, Request, Response
+from pydantic import BaseModel, Field
+
+from backend.errors import ApiError
+from backend.routers.common import Lib, Owner
+from backend.services.library import _iso
+
+
+def items_on() -> None:
+    if os.environ.get("STUDIO_ITEMS", "0") != "1":
+        raise ApiError(404, "not_found", "Not found.")
+
+
+router = APIRouter(prefix="/api/items", tags=["items"], dependencies=[Depends(items_on)])
+Collages = Optional[Literal["keep", "delete"]]
+
+
+class ItemPatch(BaseModel):
+    base_revision: int
+    title: Optional[Annotated[str, Field(max_length=200)]] = None
+    category: Optional[Annotated[str, Field(max_length=64)]] = None
+    photo_ids: Optional[Annotated[list[str], Field(min_length=1, max_length=100)]] = None
+
+
+class Shot(BaseModel):
+    shot_id: Optional[str]
+    shot_index: Optional[int] = None
+
+
+@router.get("")
+async def list_items(owner: Owner, library: Lib, request: Request):
+    """Oldest first; home sorts by last_used_at. With If-None-Match, unchanged is 304 (as GET /api/images)."""
+    text = json.dumps({"items": library.single_items(owner)}, separators=(",", ":"))
+    etag = f'"{hashlib.sha256(text.encode()).hexdigest()[:32]}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if etag in [tag.strip() for tag in (request.headers.get("if-none-match") or "").split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(text, media_type="application/json", headers=headers)
+
+
+@router.get("/{item_id}")
+async def get_item(item_id: str, owner: Owner, library: Lib):
+    return library.item_info(owner, item_id)
+
+
+@router.patch("/{item_id}")
+async def patch_item(item_id: str, req: ItemPatch, owner: Owner, library: Lib):
+    """photo_ids: the whole new order; the first is the main photo, which gets its cutout if it has none."""
+    return library.patch_item(owner, item_id, req.base_revision, req.title, req.category, req.photo_ids)
+
+
+@router.patch("/{item_id}/photos/{photo_id}")
+async def set_shot(item_id: str, photo_id: str, req: Shot, owner: Owner, library: Lib):
+    return library.set_shot(owner, item_id, photo_id, req.shot_id, req.shot_index)
+
+
+@router.delete("/{item_id}/photos/{photo_id}")
+async def delete_photo(item_id: str, photo_id: str, owner: Owner, library: Lib, collages: Collages = None):
+    """One photo, with the same undo as a whole item; 409 last_photo for its last photo."""
+    until = library.delete_item_photo(owner, item_id, photo_id, collages)
+    return {"status": "deleted", "undo_until": _iso(until), "item": library.item_info(owner, item_id, used=False)}
+
+
+@router.post("/{item_id}/photos/{photo_id}/restore")
+async def restore_photo(item_id: str, photo_id: str, owner: Owner, library: Lib):
+    library.restore_image(owner, photo_id)
+    return library.item_info(owner, item_id)
+
+
+@router.delete("/{item_id}")
+async def delete_item(item_id: str, owner: Owner, library: Lib, collages: Collages = None):
+    """All its photos and its listing. A photo in a collage needs collages=keep or collages=delete (409 otherwise)."""
+    return {"status": "deleted", "undo_until": _iso(library.delete_item(owner, item_id, collages))}
+
+
+@router.post("/{item_id}/restore")
+async def restore_item(item_id: str, owner: Owner, library: Lib):
+    return library.restore_item(owner, item_id)
+
+
+@router.post("/{item_id}/keep")
+async def keep_item(item_id: str, owner: Owner, library: Lib):
+    """Kept as long as if it had just been opened."""
+    info = library.item_info(owner, item_id, used=True)
+    return {"expires_at": info["expires_at"], "last_used_at": info["last_used_at"]}
+
+
+@router.get("/{item_id}/listing")
+async def get_listing(item_id: str, owner: Owner, library: Lib):
+    return library.listing(owner, single=item_id)
+
+
+@router.patch("/{item_id}/listing")
+async def patch_listing(item_id: str, owner: Owner, library: Lib, patch: dict[str, Any] = Body()):
+    return library.patch_listing(owner, patch, single=item_id)

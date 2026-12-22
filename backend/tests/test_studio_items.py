@@ -1,0 +1,199 @@
+"""Items, step 1 (UX Items §7, backend-items-proposal-2026-12-22): a single photo's own batch is its item, which
+may now hold more photos. Old photo URLs keep working; the listing is the item's; only the main photo is cut out."""
+import sqlite3
+
+import pytest
+
+from backend.services import batch_work
+from backend.services import library as library_module
+from backend.services.library import Library
+
+from .conftest import png, product_photo
+from .test_collages import state
+from .test_safety import assert_error
+
+
+@pytest.fixture(autouse=True)
+def items_on(monkeypatch):
+    monkeypatch.setenv("STUDIO_ITEMS", "1")
+
+
+def files(n):
+    return [("files", (f"p{i}.png", png(product_photo()))) for i in range(n)]
+
+
+def new_item(client, n=3, **form):
+    res = client.post("/api/upload", files=files(n), data={"one_item": "true", **form})
+    assert res.status_code == 200, res.text
+    ids = [i["image_id"] for i in res.json()["images"]]
+    item = client.get(f"/api/images/{ids[0]}/status").json()["item_id"]
+    return item, ids
+
+
+def item(client, item_id):
+    return client.get(f"/api/items/{item_id}").json()
+
+
+def cutouts(client, ids):
+    return ["nobg" in client.get(f"/api/images/{i}/status").json()["versions"] for i in ids]
+
+
+def run(library):
+    while batch_work.process_next_photo(library):
+        pass
+
+
+def test_off_unless_turned_on(client, monkeypatch):
+    monkeypatch.setenv("STUDIO_ITEMS", "0")
+    assert_error(client.get("/api/items"), 404, "not_found")
+    assert_error(client.post("/api/upload", files=files(1), data={"one_item": "true"}), 404, "not_found")
+    assert client.post("/api/upload", files=files(1)).status_code == 200, "plain uploads as before"
+
+
+def test_one_item_of_several_photos_and_only_the_main_one_is_cut_out(client, library):
+    item_id, ids = new_item(client, 3, remove_bg="true")
+    body = item(client, item_id)
+    assert body["photo_ids"] == ids and body["title"] == "" and body["revision"] > 0
+    assert body["last_used_at"] and body["expires_at"]
+    run(library)
+    assert cutouts(client, ids) == [True, False, False]
+    # Every photo keeps its own URLs
+    for i in ids:
+        assert client.get(f"/api/images/{i}").status_code == 200
+    assert [i["image_id"] for i in client.get("/api/images").json()["images"]] == ids
+    assert [i["id"] for i in client.get("/api/items").json()["items"]] == [item_id]
+
+
+def test_adding_to_an_item_and_plain_uploads(client, library):
+    item_id, ids = new_item(client, 1, remove_bg="true")
+    res = client.post("/api/upload", files=files(2), data={"item_id": item_id, "remove_bg": "true"})
+    more = [i["image_id"] for i in res.json()["images"]]
+    assert item(client, item_id)["photo_ids"] == ids + more
+    run(library)
+    assert cutouts(client, ids + more) == [True, False, False], "added photos aren't the main photo"
+    other = client.post("/api/upload", files=files(1)).json()["images"][0]["image_id"]
+    assert client.get(f"/api/images/{other}/status").json()["item_id"] not in (None, item_id), "its own item"
+    assert len(client.get("/api/items").json()["items"]) == 2
+    assert_error(client.post("/api/upload", files=files(1), data={"item_id": "nope"}), 404, "not_found")
+
+
+def test_reorder_and_make_main(client, library):
+    item_id, ids = new_item(client, 3)
+    rev = item(client, item_id)["revision"]
+    assert_error(client.patch(f"/api/items/{item_id}", json={"base_revision": rev, "photo_ids": ids[:2]}),
+                 422, "invalid_items")
+    assert_error(client.patch(f"/api/items/{item_id}", json={"base_revision": rev, "photo_ids": ids + ids[:1]}),
+                 422, "invalid_items")
+    body = client.patch(f"/api/items/{item_id}", json={"base_revision": rev, "photo_ids": [ids[2], ids[0], ids[1]],
+                                                       "title": " Laptop ", "category": "laptop"}).json()
+    assert body["photo_ids"] == [ids[2], ids[0], ids[1]] and body["title"] == "Laptop" and body["category"] == "laptop"
+    assert_error(client.patch(f"/api/items/{item_id}", json={"base_revision": rev, "title": "x"}), 409, "edit_conflict")
+    run(library)
+    assert cutouts(client, ids) == [False, False, True], "the new main photo is cut out, nothing else"
+
+
+def test_the_listing_is_the_items(client):
+    item_id, ids = new_item(client, 2)
+    client.patch(f"/api/items/{item_id}/listing", json={"brand": "Lenovo"})
+    assert client.get(f"/api/images/{ids[1]}/listing").json()["brand"] == "Lenovo"
+    client.patch(f"/api/images/{ids[0]}/listing", json={"model": "X220"})
+    listing = client.get(f"/api/items/{item_id}/listing").json()
+    assert listing["brand"] == "Lenovo" and listing["model"] == "X220"
+
+
+def test_shots(client):
+    item_id, ids = new_item(client, 2, shot_id="laptop.front-screen-on")
+    assert item(client, item_id)["shots"][ids[0]] == {"shot_id": "laptop.front-screen-on", "shot_index": None}
+    body = client.patch(f"/api/items/{item_id}/photos/{ids[1]}", json={"shot_id": "laptop.flaw", "shot_index": 2}).json()
+    assert body["shots"][ids[1]] == {"shot_id": "laptop.flaw", "shot_index": 2}
+    assert client.get(f"/api/images/{ids[1]}/status").json()["shot_id"] == "laptop.flaw"
+    for bad in ("Laptop.Flaw", "laptop", "x" * 40 + ".y", "laptop.flaw; DROP"):
+        assert_error(client.patch(f"/api/items/{item_id}/photos/{ids[1]}", json={"shot_id": bad}), 422, "invalid_shot")
+    body = client.patch(f"/api/items/{item_id}/photos/{ids[1]}", json={"shot_id": None}).json()
+    assert ids[1] not in body["shots"]
+
+
+def test_deleting_one_photo_can_be_undone_and_the_item_stays(client, library, monkeypatch):
+    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", 8)
+    item_id, ids = new_item(client, 3)
+    res = client.delete(f"/api/items/{item_id}/photos/{ids[1]}")
+    assert res.status_code == 200 and res.json()["undo_until"]
+    assert res.json()["item"]["photo_ids"] == [ids[0], ids[2]]
+    assert_error(client.get(f"/api/images/{ids[1]}"), 404, "not_found")
+    assert [i["image_id"] for i in client.get("/api/images").json()["images"]] == [ids[0], ids[2]]
+    assert client.post(f"/api/items/{item_id}/photos/{ids[1]}/restore").json()["photo_ids"] == ids
+    # Through the old route too, and then for good
+    client.delete(f"/api/images/{ids[1]}")
+    library._db.execute("UPDATE deleting_photos SET until = until - 60")
+    library.purge_deleted()
+    assert item(client, item_id)["photo_ids"] == [ids[0], ids[2]]
+    assert not list((library.root / item_id).glob(f"{ids[1]}*"))
+    assert_error(client.post(f"/api/images/{ids[1]}/restore"), 410, "undo_expired")
+
+
+def test_deleting_the_main_photo_cuts_out_the_next(client, library):
+    item_id, ids = new_item(client, 2, remove_bg="true")
+    run(library)
+    client.delete(f"/api/items/{item_id}/photos/{ids[0]}")
+    assert item(client, item_id)["photo_ids"] == [ids[1]]
+    run(library)
+    assert cutouts(client, ids[1:]) == [True]
+    assert_error(client.delete(f"/api/items/{item_id}/photos/{ids[1]}"), 409, "last_photo")
+    assert client.delete(f"/api/images/{ids[1]}").status_code == 200, "the old route deletes the item with it"
+    assert client.get("/api/items").json()["items"] == []
+
+
+def test_deleting_an_item_takes_all_its_photos_and_asks_about_collages(client, library, monkeypatch):
+    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", 8)
+    item_id, ids = new_item(client, 2)
+    collage = client.post("/api/collages", json={"state": state(ids[1])}).json()["id"]
+    assert_error(client.delete(f"/api/items/{item_id}"), 409, "used_in_collage")
+    assert client.delete(f"/api/items/{item_id}", params={"collages": "keep"}).status_code == 200
+    assert client.get("/api/items").json()["items"] == [] and client.get("/api/images").json()["images"] == []
+    assert client.post(f"/api/items/{item_id}/restore").json()["photo_ids"] == ids
+    client.delete(f"/api/items/{item_id}", params={"collages": "keep"})
+    library._db.execute("UPDATE deleting SET until = until - 60")
+    library.purge_deleted()
+    assert not (library.root / item_id).exists()
+    assert client.get(f"/api/collages/{collage}").status_code == 200, "the collage keeps its own copy"
+    assert_error(client.get(f"/api/items/{item_id}"), 404, "not_found")
+
+
+def test_an_item_is_kept_and_expires_as_one(client, library, monkeypatch):
+    item_id, ids = new_item(client, 2)
+    library._db.execute("UPDATE batches SET last_activity = last_activity - 86400 * 6 WHERE id = ?", (item_id,))
+    before = client.get("/api/items").json()["items"][0]
+    kept = client.post(f"/api/items/{item_id}/keep").json()
+    assert kept["expires_at"] > before["expires_at"] and kept["last_used_at"] > before["last_used_at"]
+    client.get(f"/api/images/{ids[1]}")  # opening any photo keeps the whole item too
+    library._db.execute("UPDATE batches SET last_activity = last_activity - 86400 * 8 WHERE id = ?", (item_id,))
+    library.cleanup_expired()
+    assert client.get("/api/items").json()["items"] == []
+    assert not (library.root / item_id).exists()
+
+
+def test_list_answers_304_when_unchanged(client):
+    new_item(client, 1)
+    first = client.get("/api/items")
+    assert client.get("/api/items", headers={"If-None-Match": first.headers["etag"]}).status_code == 304
+
+
+def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_path, monkeypatch):
+    lib = Library(tmp_path)
+    prepared = batch_work.prepare_upload(png(product_photo()))
+    photo = lib.add_image("me", "a.png", 100, prepared)
+    batch = lib.single_batch("me", photo)
+    lib.close()
+    db = sqlite3.connect(tmp_path / "library.db")
+    db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
+                     " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index;"
+                     " DROP TABLE deleting_photos; PRAGMA user_version = 8;")
+    db.execute("INSERT INTO listings VALUES (?, ?, 1, ?, 0)", (batch, photo, '{"brand": "Mug Co"}'))
+    db.commit()
+    db.close()
+    for _ in range(2):  # the second time there is nothing left to do
+        lib = Library(tmp_path)
+        assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 9
+        assert [i["photo_ids"] for i in lib.single_items("me")] == [[photo]] and lib.single_items("me")[0]["id"] == batch
+        assert lib.listing("me", image_id=photo)["brand"] == "Mug Co" == lib.listing("me", single=batch)["brand"]
+        lib.close()

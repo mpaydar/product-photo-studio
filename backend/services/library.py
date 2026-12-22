@@ -41,10 +41,13 @@ SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
 UNDO_DELETE_SECONDS = 8  # the app shows Undo for 5 s; the rest is for a slow connection
 _SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
+# One photo of an item can be deleted with undo, the item staying (deleting_photos)
+_PHOTO_SHOWN = "NOT EXISTS (SELECT 1 FROM deleting_photos dp WHERE dp.photo_id = p.id)"
+SHOT_ID = re.compile(r"[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9-]{0,47}")  # shot-lists: "laptop.underside-label"
 # A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
 _HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
          " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -71,7 +74,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS batches (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'batch', mode TEXT NOT NULL DEFAULT 'active', model TEXT NOT NULL,
     marketplaces TEXT NOT NULL, look TEXT, revision INTEGER NOT NULL DEFAULT 0,
-    grouping_revision INTEGER NOT NULL DEFAULT 0,
+    grouping_revision INTEGER NOT NULL DEFAULT 0, title TEXT, category TEXT,
     created REAL NOT NULL, last_activity REAL NOT NULL, last_claim REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS batches_owner ON batches (owner, created);
@@ -83,7 +86,7 @@ CREATE TABLE IF NOT EXISTS photos (
     review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, last_number INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL, started REAL,
     stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, stage TEXT, stage_started REAL,
-    guess TEXT DEFAULT 'none', UNIQUE (batch_id, client_key)
+    guess TEXT DEFAULT 'none', shot_id TEXT, shot_index INTEGER, UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
 CREATE TABLE IF NOT EXISTS items (
@@ -113,6 +116,10 @@ CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 CREATE TABLE IF NOT EXISTS deleting (
     batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, until REAL NOT NULL, collages TEXT
+);
+CREATE TABLE IF NOT EXISTS deleting_photos (
+    photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, batch_id TEXT NOT NULL, until REAL NOT NULL,
+    collages TEXT
 );
 CREATE TABLE IF NOT EXISTS listings (
     batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, key TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -149,6 +156,19 @@ ALTER TABLE photos ADD COLUMN guess TEXT DEFAULT 'none';
     7: """
 ALTER TABLE revisions ADD COLUMN edge_check TEXT;
 """,  # and the counters table
+    # Items: a single photo's own batch is its item, which may now hold more photos. The listing was the photo's
+    # (key = its id) and is now the item's (key "item"). No files move and no ids change.
+    8: """
+ALTER TABLE batches ADD COLUMN title TEXT;
+ALTER TABLE batches ADD COLUMN category TEXT;
+ALTER TABLE photos ADD COLUMN shot_id TEXT;
+ALTER TABLE photos ADD COLUMN shot_index INTEGER;
+CREATE TABLE IF NOT EXISTS listings (
+    batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, key TEXT NOT NULL, revision INTEGER NOT NULL,
+    state TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (batch_id, key)
+);
+UPDATE OR IGNORE listings SET key = 'item' WHERE key != 'item' AND batch_id IN (SELECT id FROM batches WHERE kind = 'single');
+""",  # and the deleting_photos table
 }
 
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision,"
@@ -663,19 +683,22 @@ class Library:
     # --- listing drafts: one per single photo, or per item of a batch
 
     def _listing_place(self, owner: str, image_id: Optional[str], batch_id: Optional[str],
-                       item_id: Optional[str]) -> tuple[str, str]:
+                       item_id: Optional[str], single: Optional[str] = None) -> tuple[str, str]:
+        """A photo's listing is its item's (key "item"); a batch item's is keyed by the batch item's id."""
         if image_id is not None:
-            return self._image(owner, image_id)["batch_id"], image_id
+            return self._image(owner, image_id)["batch_id"], "item"
+        if single is not None:
+            return self._item(owner, single)["id"], "item"
         self._batch(owner, batch_id)
         if self._one("SELECT 1 FROM items WHERE id = ? AND batch_id = ?", item_id, batch_id) is None:
             raise not_found("Item")
         return batch_id, item_id
 
     def listing(self, owner: str, image_id: Optional[str] = None, batch_id: Optional[str] = None,
-                item_id: Optional[str] = None) -> dict:
+                item_id: Optional[str] = None, single: Optional[str] = None) -> dict:
         from backend.services import listing
 
-        batch, key = self._listing_place(owner, image_id, batch_id, item_id)
+        batch, key = self._listing_place(owner, image_id, batch_id, item_id, single)
         row = self._one("SELECT * FROM listings WHERE batch_id = ? AND key = ?", batch, key)
         if row is None:
             return {**listing.empty(), "revision": 0, "updated_at": None}
@@ -683,11 +706,11 @@ class Library:
                 "updated_at": _iso(row["updated"])}
 
     def patch_listing(self, owner: str, patch: dict, image_id: Optional[str] = None, batch_id: Optional[str] = None,
-                      item_id: Optional[str] = None) -> dict:
+                      item_id: Optional[str] = None, single: Optional[str] = None) -> dict:
         from backend.services import listing
 
         with self._tx() as db:
-            batch, key = self._listing_place(owner, image_id, batch_id, item_id)
+            batch, key = self._listing_place(owner, image_id, batch_id, item_id, single)
             row = self._one("SELECT * FROM listings WHERE batch_id = ? AND key = ?", batch, key)
             state = listing.merged(json.loads(row["state"]) if row else {}, patch)
             revision, now = (row["revision"] if row else 0) + 1, time.time()
@@ -841,20 +864,41 @@ class Library:
 
     # --- single images, used by the editor
 
-    def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single") -> str:
-        """kind is "single" for a photo, or "background" for a picture placed behind products."""
+    def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single",
+                  item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None) -> str:
+        """kind is "single" for a photo, or "background" for a picture placed behind products.
+
+        With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item."""
         self._check_disk()
+        if shot is not None:
+            _check_shot(*shot)
+        if item_id is not None:
+            with self._tx() as db:
+                item = self._item(owner, item_id)
+                # In an item only a queued photo waits: the worker takes every waiting photo of an active batch,
+                # and only the main photo is cut out by default (UX Items §8.2). The others are idle.
+                if item["mode"] != "active":
+                    db.execute("UPDATE photos SET state = 'idle' WHERE batch_id = ? AND state = 'waiting'", (item_id,))
+                photo_id = self._insert_photo(db, item_id, secrets.token_urlsafe(8), upload_bytes, name, None, prepared)
+                db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (photo_id,))
+                if shot is not None:
+                    db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
+                return photo_id
         batch_id, now = secrets.token_urlsafe(16), time.time()
         with self._tx() as db:
             db.execute(
                 "INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
                 " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?)", (batch_id, owner, kind, now, now))
-            return self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
+            photo_id = self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
+            if shot is not None:
+                db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
+            return photo_id
 
     def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",), used: bool = True) -> sqlite3.Row:
         row = self._one(
             "SELECT p.*, b.kind, b.mode, b.last_claim, b.last_activity, b.created FROM photos p"
-            f" JOIN batches b ON b.id = p.batch_id WHERE p.id = ? AND b.owner = ? AND {_SHOWN}", image_id, owner)
+            f" JOIN batches b ON b.id = p.batch_id WHERE p.id = ? AND b.owner = ? AND {_SHOWN} AND {_PHOTO_SHOWN}",
+            image_id, owner)
         if row is None or row["kind"] not in kinds:
             raise not_found("Image")
         if used and row["last_activity"] < time.time() - 60:  # using an image keeps it
@@ -1182,7 +1226,9 @@ class Library:
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
-                **_review_json(image), "edge_check": self._edges_of(image)}
+                **_review_json(image), "edge_check": self._edges_of(image),
+                "item_id": image["batch_id"] if image["kind"] == "single" else None,
+                "shot_id": image["shot_id"], "shot_index": image["shot_index"]}
 
     def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
@@ -1262,7 +1308,8 @@ class Library:
     def list_images(self, owner: str) -> list[tuple[str, str]]:
         """Pairs of image id and file name, oldest first."""
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}"
+                         " ORDER BY b.created, p.position", owner)
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:
@@ -1270,7 +1317,37 @@ class Library:
         can bring it back."""
         image = self._image(owner, image_id, ("single", "background"), used=False)
         self._check_collages(image_id, collages, act=False)
+        if image["kind"] == "single" and len(self._item_photos(image["batch_id"])) > 1:
+            return self._delete_photo_later(owner, image, collages)
         return self.delete_later(image["batch_id"], collages)
+
+    def _delete_photo_later(self, owner: str, image: sqlite3.Row, collages: Optional[str]) -> float:
+        """One photo of an item: hidden at once, the item stays. If it was the main photo, the next one is main
+        and gets its cutout."""
+        until = time.time() + UNDO_DELETE_SECONDS
+        was_main = self._item_photos(image["batch_id"])[0]["id"] == image["id"]
+        with self._tx() as db:
+            db.execute("INSERT OR REPLACE INTO deleting_photos VALUES (?, ?, ?, ?)",
+                       (image["id"], image["batch_id"], until, collages))
+            self._bump(image["batch_id"])
+        if was_main:
+            self._cut_main(owner, image["batch_id"])
+        if UNDO_DELETE_SECONDS <= 0:
+            self.purge_deleted(everything=True)
+        return until
+
+    def restore_image(self, owner: str, image_id: str) -> None:
+        """Undo deleting a photo: one photo of an item, or a photo with its own item."""
+        row = self._one("SELECT dp.until FROM deleting_photos dp JOIN batches b ON b.id = dp.batch_id"
+                        " WHERE dp.photo_id = ? AND b.owner = ?", image_id, owner)
+        if row is None:
+            return self.restore(owner, self.single_batch(owner, image_id))
+        if row["until"] < time.time():
+            raise ApiError(410, "undo_expired", "This was already deleted.")
+        with self._tx() as db:
+            batch = self._one("SELECT batch_id FROM deleting_photos WHERE photo_id = ?", image_id)["batch_id"]
+            db.execute("DELETE FROM deleting_photos WHERE photo_id = ?", (image_id,))
+            self._bump(batch)
 
     def delete_later(self, batch_id: str, collages: Optional[str] = None) -> float:
         """For a single photo's or a collage's own batch."""
@@ -1303,13 +1380,19 @@ class Library:
     def purge_deleted(self, everything: bool = False) -> None:
         """Deletes for good what was deleted and not restored in time. On start, everything: undo never
         outlives a restart."""
-        rows = self._all("SELECT d.*, b.kind, (SELECT id FROM photos WHERE batch_id = d.batch_id) photo_id"
-                         " FROM deleting d JOIN batches b ON b.id = d.batch_id WHERE ? OR d.until < ?",
+        for row in self._all("SELECT * FROM deleting_photos WHERE ? OR until < ?", everything, time.time()):
+            self._check_collages(row["photo_id"], row["collages"] or "keep")
+            with self._tx() as db:
+                db.execute("DELETE FROM photos WHERE id = ?", (row["photo_id"],))  # and its revisions and edit
+                self._bump(row["batch_id"])
+            self._delete_photo_files(row["batch_id"], row["photo_id"])
+        rows = self._all("SELECT d.*, b.kind FROM deleting d JOIN batches b ON b.id = d.batch_id WHERE ? OR d.until < ?",
                          everything, time.time())
         for row in rows:
-            if row["photo_id"] and row["kind"] in ("single", "background"):
+            if row["kind"] in ("single", "background"):
                 # Collages that started using it since keep their copy: nobody was asked about them
-                self._check_collages(row["photo_id"], row["collages"] or "keep")
+                for photo in self._all("SELECT id FROM photos WHERE batch_id = ?", row["batch_id"]):
+                    self._check_collages(photo["id"], row["collages"] or "keep")
             self._delete_batch(row["batch_id"])
 
     def _check_collages(self, image_id: str, collages: Optional[str], act: bool = True) -> None:
@@ -1326,6 +1409,105 @@ class Library:
         elif collages != "keep":
             raise ApiError(409, "used_in_collage", f"This photo is in {len(using)} collage"
                            f"{'s' if len(using) > 1 else ''}.", extra={"collages": using})
+
+    # --- items (UX Items §7): a single photo's own batch is its item, which may hold more photos of the same thing
+
+    def _item(self, owner: str, item_id: str, used: bool = True) -> sqlite3.Row:
+        row = self._one(f"SELECT * FROM batches b WHERE id = ? AND owner = ? AND kind = 'single' AND {_SHOWN}",
+                        item_id, owner)
+        if row is None:
+            raise not_found("Item")
+        if used and row["last_activity"] < time.time() - 60:  # opening any of it keeps all of it
+            with self._tx() as db:
+                db.execute("UPDATE batches SET last_activity = ? WHERE id = ?", (time.time(), item_id))
+        return row
+
+    def _item_photos(self, item_id: str) -> list[sqlite3.Row]:
+        """Shown photos in order: the first is the main photo."""
+        return self._all(f"SELECT * FROM photos p WHERE batch_id = ? AND {_PHOTO_SHOWN} ORDER BY position", item_id)
+
+    def item_info(self, owner: str, item_id: str, used: bool = True) -> dict:
+        item = self._item(owner, item_id, used)
+        photos = self._item_photos(item_id)
+        guess = photos[0]["guess"] if photos else None
+        return {"id": item_id, "title": item["title"] or "", "category": item["category"],
+                "guess": json.loads(guess) if guess and guess != "none" else None,
+                "photo_ids": [p["id"] for p in photos],
+                "shots": {p["id"]: {"shot_id": p["shot_id"], "shot_index": p["shot_index"]} for p in photos if p["shot_id"]},
+                "created_at": _iso(item["created"]), "last_used_at": _iso(_last_use(item, used)),
+                "expires_at": _iso(max(_last_use(item, used) + SINGLE_RETENTION, self.held_until(item_id))),
+                "revision": item["revision"]}
+
+    def single_items(self, owner: str) -> list[dict]:
+        """Items (not a batch's groupings, which items() lists). Oldest first, as /api/images. Items whose every photo is being deleted are left out."""
+        rows = self._all(f"SELECT id FROM batches b WHERE owner = ? AND kind = 'single' AND {_SHOWN} AND EXISTS"
+                         f" (SELECT 1 FROM photos p WHERE p.batch_id = b.id AND {_PHOTO_SHOWN}) ORDER BY created", owner)
+        return [self.item_info(owner, r["id"], used=False) for r in rows]
+
+    def patch_item(self, owner: str, item_id: str, base_revision: int, title: Optional[str] = None,
+                   category: Optional[str] = None, photo_ids: Optional[list[str]] = None) -> dict:
+        """photo_ids is the whole new order (reorder, make main). A new main photo gets its cutout."""
+        with self._tx() as db:
+            item = self._item(owner, item_id)
+            if item["revision"] != base_revision:
+                raise ApiError(409, "edit_conflict", "This item was changed somewhere else. Load it again.")
+            photos = self._item_photos(item_id)
+            main = photos[0]["id"] if photos else None
+            if photo_ids is not None:
+                if sorted(photo_ids) != sorted(p["id"] for p in photos):
+                    raise ApiError(422, "invalid_items", "List each of the item's photos once.")
+                # Photos being deleted go last, so an undo brings them back after the rest
+                hidden = self._all("SELECT id FROM photos p WHERE batch_id = ? AND NOT " + _PHOTO_SHOWN, item_id)
+                for position, photo_id in enumerate([*photo_ids, *(h["id"] for h in hidden)]):
+                    db.execute("UPDATE photos SET position = ? WHERE id = ?", (position, photo_id))
+            if title is not None:
+                db.execute("UPDATE batches SET title = ? WHERE id = ?", (title.strip()[:200], item_id))
+            if category is not None:
+                db.execute("UPDATE batches SET category = ? WHERE id = ?", (category.strip()[:64] or None, item_id))
+            self._bump(item_id)
+        if photo_ids and photo_ids[0] != main:
+            self._cut_main(owner, item_id)
+        return self.item_info(owner, item_id)
+
+    def _cut_main(self, owner: str, item_id: str) -> None:
+        """The main photo is the one cut out by default (UX Items §8.2): queue it if it has no cutout."""
+        photos = self._item_photos(item_id)
+        if photos:
+            self.queue_cutout(owner, photos[0]["id"], CUTOUT_MODEL)  # nothing if it has one or is queued
+
+    def set_shot(self, owner: str, item_id: str, photo_id: str, shot_id: Optional[str],
+                 shot_index: Optional[int] = None) -> dict:
+        """Which shot of the shot list a photo is (shot-lists-2026-12-22.json ids). Repeated shots (flaws) share an
+        id, told apart by shot_index."""
+        if shot_id is not None:
+            _check_shot(shot_id, shot_index)
+        with self._tx() as db:
+            self._item(owner, item_id)
+            if self._one(f"SELECT 1 FROM photos p WHERE id = ? AND batch_id = ? AND {_PHOTO_SHOWN}", photo_id, item_id) is None:
+                raise not_found("Image")
+            db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?",
+                       (shot_id, shot_index if shot_id else None, photo_id))
+            self._bump(item_id)
+        return self.item_info(owner, item_id)
+
+    def delete_item_photo(self, owner: str, item_id: str, photo_id: str, collages: Optional[str] = None) -> float:
+        """One photo; the item stays. Its last photo can't go this way: delete the item (409 last_photo)."""
+        photos = self._item_photos(self._item(owner, item_id, used=False)["id"])
+        if photo_id not in [p["id"] for p in photos]:
+            raise not_found("Image")
+        if len(photos) == 1:
+            raise ApiError(409, "last_photo", "This is the item's last photo. Delete the item instead.")
+        return self.delete_image(owner, photo_id, collages)
+
+    def delete_item(self, owner: str, item_id: str, collages: Optional[str] = None) -> float:
+        self._item(owner, item_id, used=False)
+        for photo in self._item_photos(item_id):
+            self._check_collages(photo["id"], collages, act=False)
+        return self.delete_later(item_id, collages)
+
+    def restore_item(self, owner: str, item_id: str) -> dict:
+        self.restore(owner, item_id)
+        return self.item_info(owner, item_id)
 
     # --- exports
 
@@ -1593,6 +1775,11 @@ def _review_json(photo: sqlite3.Row) -> dict:
     """needs_review is null if the cutout was never checked, and empty if nothing looked doubtful."""
     codes = photo["needs_review"]
     return {"needs_review": json.loads(codes) if codes else None, "doubt": photo["doubt"]}
+
+
+def _check_shot(shot_id: str, shot_index: Optional[int]) -> None:
+    if not SHOT_ID.fullmatch(shot_id) or not (shot_index is None or 0 <= shot_index < 100):
+        raise ApiError(422, "invalid_shot", "That isn't a shot of the shot list.")
 
 
 def _last_use(image: sqlite3.Row, used: bool) -> float:
