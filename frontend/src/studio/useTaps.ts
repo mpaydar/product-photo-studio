@@ -458,9 +458,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     }
   };
 
+  const [cancels, setCancels] = useState(0);
   const cancel = () => {
     setFlow({ kind: "idle" });
     setNote(null);
+    setCancels((n) => n + 1);
   };
 
   const undoLast = () => {
@@ -567,6 +569,15 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     step,
     confirm,
     cancel,
+    /** Each Cancel counts, so the stage can go back to the view from before the question. */
+    cancels,
+    /** A question is waiting for Add, Remove or Cancel. */
+    asking: f.kind === "ask-add" || f.kind === "ask-most" || f.kind === "ask-erase" || f.kind === "only",
+    /** Leaving Tap, or Undo: a waiting question goes, so only one set of controls is ever shown. */
+    dropQuestion: () => {
+      const k = flowRef.current.kind;
+      if (k === "ask-add" || k === "ask-most" || k === "ask-erase" || k === "only" || k === "showing") cancel();
+    },
     undoLast,
     startOver,
     eraseChecks,

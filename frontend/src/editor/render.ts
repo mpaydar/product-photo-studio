@@ -158,7 +158,8 @@ export interface RenderOptions {
   /** Longest side in pixels, for a preview smaller than the output. */
   maxSide?: number;
   /** Shows the photo with its background faintly, to see what a restore stroke would bring back. */
-  ghost?: boolean;
+  /** The original drawn faintly behind the cutout, at this opacity (true: 0.35, for Bring back). */
+  ghost?: boolean | number;
 }
 
 /**
@@ -222,14 +223,14 @@ export class Renderer {
   }
 
   private drawSubject(
-    ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean, shadowOverride?: PixelShadow | null,
+    ctx: CanvasRenderingContext2D, state: EditState, out: Size, pictures: Pictures, ghost: boolean | number, shadowOverride?: PixelShadow | null,
   ) {
     const place = this.place(state, pictures, out);
     if (ghost && pictures.original) {
       const original = { ...state, brush: [] };
       const faint = drawCropped(original, { photo: { ...pictures.photo, image: pictures.original.image } }, place);
       ctx.save();
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = ghost === true ? 0.35 : ghost;
       ctx.drawImage(faint.canvas, place.x, place.y, place.width, place.height);
       ctx.restore();
     }
