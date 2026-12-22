@@ -386,8 +386,12 @@ class Library:
         self._delete_batch(batch_id)
 
     def _delete_batch(self, batch_id: str) -> None:
+        # A retake keeps the old photo's copies in collages' folders, named in a note in this folder: they go too
+        retaken = self._all("SELECT r.file FROM revisions r JOIN photos p ON p.id = r.photo_id"
+                            " WHERE p.batch_id = ? AND r.name = ?", batch_id, REPLACED)
         with self._tx() as db:
             db.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
+        self._delete_replaced_files(batch_id, retaken)
         self._delete_folder(self.root / batch_id)
 
     def _delete_folder(self, folder: Path) -> None:
@@ -535,7 +539,8 @@ class Library:
         self._delete_removed(batch_id, photo_id, stale)
 
     def _remove_photo(self, db: sqlite3.Connection, batch_id: str, photo_id: str) -> list[sqlite3.Row]:
-        """Returns the exports whose files must go once this is saved."""
+        """Returns the exports whose files must go once this is saved, and the photo's retake notes."""
+        retaken = self._all("SELECT file FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)
         db.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
         db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)", (photo_id, batch_id, self._bump(batch_id)))
         db.execute("DELETE FROM items WHERE batch_id = ? AND id NOT IN"
@@ -545,12 +550,14 @@ class Library:
         # Finished and half-built ZIPs may contain it. Waiting ones will skip it.
         exports = self._all("SELECT id FROM exports WHERE batch_id = ? AND status != 'waiting'", batch_id)
         db.execute("DELETE FROM exports WHERE batch_id = ? AND status != 'waiting'", (batch_id,))
-        return exports
+        return [*exports, *({"id": None, "file": r["file"]} for r in retaken)]
 
-    def _delete_removed(self, batch_id: str, photo_id: str, exports: list[sqlite3.Row]) -> None:
+    def _delete_removed(self, batch_id: str, photo_id: str, stale: list) -> None:
+        self._delete_replaced_files(batch_id, [s for s in stale if s["id"] is None])  # before its folder's notes go
         self._delete_photo_files(batch_id, photo_id)
-        for export in exports:
-            self._path(batch_id, f"export-{export['id']}.zip").unlink(missing_ok=True)
+        for export in stale:
+            if export["id"] is not None:
+                self._path(batch_id, f"export-{export['id']}.zip").unlink(missing_ok=True)
 
     def retry_photo(self, owner: str, batch_id: str, photo_id: str) -> dict:
         with self._tx() as db:

@@ -20,6 +20,8 @@ class NewCollage(BaseModel):
 
 class SaveCollage(NewCollage):
     base_revision: Annotated[int, Ge(0)]
+    # Photos taken out of the collage for good: their copies go now, not after the 24 hours kept for undo
+    purge: Annotated[list[Annotated[str, Len(1, 100)]], Len(0, 20)] = []
 
 
 @router.post("/collages", status_code=201)
@@ -39,7 +41,7 @@ async def get_collage(collage_id: str, owner: Owner, store: Store):
 
 @router.put("/collages/{collage_id}")
 async def save_collage(collage_id: str, req: SaveCollage, owner: Owner, store: Store):
-    return store.save(owner, collage_id, req.state, req.base_revision, req.title)
+    return store.save(owner, collage_id, req.state, req.base_revision, req.title, req.purge)
 
 
 @router.delete("/collages/{collage_id}", status_code=204)
