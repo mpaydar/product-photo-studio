@@ -49,6 +49,15 @@ def _checked(path: Path, expected: str = "") -> str:
     return str(path)
 
 
+def describe_model() -> str:
+    """For the start-up log: which cutout model file will be used."""
+    if LITE_FILE:
+        return f"Cutout model: {LITE_FILE} (must have sha256 {LITE_SHA256}; checked when loaded)"
+    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
+    return (f"Cutout model: STUDIO_MODEL_FILE is not set, so rembg's own {DEFAULT_MODEL} download in {home} "
+            "is used: a different, larger file than the one tested, not checked. Set STUDIO_MODEL_FILE in production")
+
+
 def _lite_session(options):
     from rembg.sessions.birefnet_general_lite import BiRefNetSessionGeneralLite
 
@@ -79,7 +88,20 @@ def get_session(model_name: str):
             _sessions[model_name] = _lite_session(options)
         else:
             _sessions[model_name] = new_session(model_name, sess_opts=options)
+            _log_rembg_file(model_name)
     return _sessions[model_name]
+
+
+def _log_rembg_file(model_name: str) -> None:
+    """rembg's own download is not checked: at least record which file it was."""
+    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
+    path = Path(home) / f"{model_name}.onnx"
+    if path.is_file():
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                digest.update(block)
+        logger.warning("Loaded rembg's own %s, not a checked file: %s, sha256 %s", model_name, path, digest.hexdigest())
 
 
 def _stretch_levels(value: int) -> int:
