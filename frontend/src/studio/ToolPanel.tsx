@@ -5,6 +5,8 @@ import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor
 import { chooseSize, SIZES, sizeOf } from "./saving";
 import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
+import { FixModes, type FixMode } from "./TapPanel";
+import type { Taps } from "./useTaps";
 import type { ToolName } from "./tools";
 import { Button, Chip, ColorPicker, Icon, IconButton, Slider, Swatch, Switch } from "./ui";
 
@@ -26,6 +28,8 @@ export interface PanelProps {
   /** Changes with the same group are undone together until onEnd. */
   onEdit: (state: EditState, group?: string) => void;
   onEnd: () => void;
+  /** Fix cutout's Tap mode, when the server can tap. */
+  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps };
 }
 
 const COLORS = [
@@ -130,16 +134,19 @@ function BackgroundPanel(props: PanelProps) {
   );
 }
 
-function TouchUpPanel({ state, pending, brush, onBrush }: PanelProps) {
+function TouchUpPanel({ state, pending, brush, onBrush, fix }: PanelProps) {
   if (!state.source.removeBackground) {
-    return <p className="text-muted">{pending ? "You can paint as soon as the background is gone." : "Turn on Background removed first, under Background."}</p>;
+    return <p className="text-muted">{pending ? "You can fix the cutout as soon as the background is gone." : "Turn on Background removed first, under Background."}</p>;
   }
+  if (fix?.mode === "tap") return <FixModes {...fix} />;
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2">
-        <Chip active={brush.mode === "erase"} onClick={() => onBrush({ ...brush, mode: "erase" })}>Erase</Chip>
-        <Chip active={brush.mode === "restore"} onClick={() => onBrush({ ...brush, mode: "restore" })}>Bring back</Chip>
-      </div>
+      {fix ? <FixModes {...fix} /> : (
+        <div className="grid grid-cols-2 gap-2">
+          <Chip active={brush.mode === "erase"} onClick={() => onBrush({ ...brush, mode: "erase" })}>Erase</Chip>
+          <Chip active={brush.mode === "restore"} onClick={() => onBrush({ ...brush, mode: "restore" })}>Bring back</Chip>
+        </div>
+      )}
       <div className="flex items-end gap-2">
         <div className="flex-1 min-w-0">
           <Slider label="Brush size" min={8} max={108} value={brush.size} format={(v) => `${Math.round(v)}`} onChange={(size) => onBrush({ ...brush, size })} />

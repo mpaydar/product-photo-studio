@@ -6,7 +6,11 @@ import {
 } from "../editor/geometry";
 import { Renderer, textBounds, type Pictures } from "../editor/render";
 import { PREVIEW_SIDE } from "./pictures";
+import type { Box, TapPoint } from "./select";
+import { boxToOutput, fingerprint, photoToOutput, TAP_MOVE_PX, TAP_MS } from "./tap";
+import { drawMarks } from "./tapMarks";
 import type { ToolName } from "./tools";
+import type { Mark, Ring, Tap } from "./useTaps";
 
 export interface BrushSettings {
   mode: Stroke["mode"];
@@ -31,6 +35,17 @@ interface StageProps {
   /** Background removal is running. */
   sweeping: boolean;
   children?: ReactNode;
+  /** Fix cutout's Tap mode: a tap chooses an object instead of painting. */
+  tapping?: boolean;
+  onTap?: (tap: Tap) => void;
+  /** Start over: the whole photo, slightly dimmed, in its own colours. */
+  wholePhoto?: boolean;
+  marks?: Mark[];
+  /** Taps still being worked on, with a spinning ring each. */
+  waiting?: TapPoint[];
+  rings?: Ring[];
+  /** A note beside a place on the photo, with a dashed ring around the place. */
+  callout?: { box: Box; content: ReactNode };
 }
 
 type Gesture =
@@ -39,7 +54,8 @@ type Gesture =
   | { kind: "crop"; handle: Handle | null; start: Point; from: EditState; group: string }
   | { kind: "paint"; stroke: Stroke; from: EditState; touch: boolean; last: Point }
   | { kind: "scale"; distance: number; from: EditState; textId?: string; group: string }
-  | { kind: "view"; distance: number; middle: Point; from: View };
+  | { kind: "view"; distance: number; middle: Point; from: View }
+  | { kind: "tap"; start: Point; time: number };
 
 interface View {
   zoom: number;
@@ -73,13 +89,22 @@ let gestureCount = 0;
 
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
-  const { state, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
+  const { state: given, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
+  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout } = props;
+  // Fix cutout shows the item on white, with what was removed faintly behind it
+  const state: EditState = tapping
+    ? { ...given, background: { kind: "color", color: "#ffffff" }, shadow: null, ...(wholePhoto && { source: { ...given.source, removeBackground: false } }) }
+    : given;
+  const marksCanvas = useRef<HTMLCanvasElement>(null);
+  const calloutSize = useRef({ height: 0 });
+  const [marksDrawn, setMarksDrawn] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const loupe = useRef<HTMLCanvasElement>(null);
   const fading = useRef<HTMLCanvasElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const [renderer] = useState(() => new Renderer());
+  const [probeRenderer] = useState(() => new Renderer());
   const [area, setArea] = useState({ width: 0, height: 0 });
   const [view, setView] = useState(WHOLE);
   const [guides, setGuides] = useState({ x: false, y: false });
@@ -88,7 +113,7 @@ export function Stage(props: StageProps) {
   const frame = useRef(0);
 
   const cropping = tool === "crop";
-  const painting = tool === "touchup" && state.source.removeBackground;
+  const painting = tool === "touchup" && state.source.removeBackground && !tapping;
   const shown = cropping ? uncropped(state) : state;
   const out = outputSize(shown, pictures.photo);
   const fit = Math.max(0, Math.min((area.width - 2 * MARGIN) / out.width, (area.height - 2 * MARGIN) / out.height));
@@ -133,7 +158,7 @@ export function Stage(props: StageProps) {
     const maxSide = Math.min(PREVIEW_SIDE, Math.max(rect.width, rect.height) * Math.min(window.devicePixelRatio, 3));
     renderer.render(canvas.current, fontsReady ? current : { ...current, texts: [] }, pictures, {
       maxSide,
-      ghost: painting && brush.mode === "restore",
+      ghost: (painting && brush.mode === "restore") || (tapping && !wholePhoto),
     });
     drawLoupe(paint);
   };
@@ -148,6 +173,21 @@ export function Stage(props: StageProps) {
     schedule();
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // Highlights are drawn on their own canvas, so the photo isn't drawn again for them
+  const marksKey = marks.map((m) => m.style + fingerprint(m.mask)).join();
+  useLayoutEffect(() => {
+    const target = marksCanvas.current;
+    if (!target || rect.width < 1) return;
+    const ratio = Math.min(window.devicePixelRatio, 2);
+    target.width = Math.round(rect.width * ratio);
+    target.height = Math.round(rect.height * ratio);
+    const place = renderer.place(state, pictures, out);
+    const scale = target.width / out.width;
+    const ready = drawMarks(target, marks, place, state, scale);
+    if (ready !== true) void ready.then(() => setMarksDrawn((n) => n + 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marksKey, rect.width, rect.height, rect.x, rect.y, marksDrawn, given.crop, given.orient, given.subject, pictures.photo, wholePhoto]);
   // Zoom belongs to painting. In other tools a pinch resizes the item instead
   useEffect(() => setView(WHOLE), [tool]);
 
@@ -271,6 +311,10 @@ export function Stage(props: StageProps) {
       gesture.current = { kind: "crop", handle, start: p, from: state, group };
       return;
     }
+    if (tapping) {
+      gesture.current = { kind: "tap", start: p, time: performance.now() };
+      return;
+    }
     if (painting) {
       if (isBrushFull(state.brush)) return; // The panel says so
       const from = withManualPlace(state);
@@ -331,6 +375,7 @@ export function Stage(props: StageProps) {
       }
       return;
     }
+    if (active.kind === "tap") return;
     if (active.kind === "paint") {
       if (distance(p, active.last) < 2) return;
       addPoint(active, p);
@@ -370,7 +415,34 @@ export function Stage(props: StageProps) {
     gesture.current = null;
     setGuides({ x: false, y: false });
     if (active?.kind === "paint" && e.type !== "pointercancel") commitPaint(active);
+    if (active?.kind === "tap" && e.type !== "pointercancel") {
+      const p = local(e);
+      if (distance(p, active.start) < TAP_MOVE_PX && performance.now() - active.time < TAP_MS) tapAt(active.start);
+    }
     schedule();
+  };
+
+  /** Where the tap is on the unturned photo, and whether the cutout shows something there. */
+  const tapAt = (p: Point) => {
+    if (!onTap) return;
+    const place = renderer.place(state, pictures, out);
+    const at = outputToPhoto(toOutput(p), place, state);
+    if (at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) return;
+    onTap({ at: [at.x, at.y], visible: visibleAt(p) });
+  };
+
+  /** Draws the cutout alone, strokes included, and reads its alpha under the finger. */
+  const visibleAt = (p: Point): boolean => {
+    const probe = document.createElement("canvas");
+    const plain: EditState = { ...given, background: { kind: "transparent" }, shadow: null, texts: [] };
+    const side = Math.min(1024, Math.max(out.width, out.height));
+    probeRenderer.render(probe, plain, { photo: pictures.photo }, { maxSide: side });
+    const o = toOutput(p);
+    const x = Math.floor((o.x / out.width) * probe.width);
+    const y = Math.floor((o.y / out.height) * probe.height);
+    const ctx = probe.getContext("2d", { willReadFrequently: true });
+    if (!ctx || x < 0 || y < 0 || x >= probe.width || y >= probe.height) return false;
+    return ctx.getImageData(x, y, 1, 1).data[3] >= 128;
   };
 
   const selected = !cropping && !painting && fontsReady ? state.texts.find((t) => t.id === selectedText) : undefined;
@@ -382,11 +454,45 @@ export function Stage(props: StageProps) {
     height: (r.height / whole.height) * rect.height,
   });
 
+  const placeNow = (tapping || rings.length > 0 || callout) && rect.width >= 1 ? renderer.place(state, pictures, out) : undefined;
+  const toScreen = (o: Point) => ({ x: rect.x + (o.x / out.width) * rect.width, y: rect.y + (o.y / out.height) * rect.height });
+  const boxOnScreen = (b: Box) => {
+    const o = boxToOutput(b, placeNow!, state);
+    const a = toScreen(o);
+    // A thing outside the edited picture is still ringed where it can be seen, at the stage's edge
+    const width = Math.min((o.width / out.width) * rect.width, area.width - 16);
+    const height = Math.min((o.height / out.height) * rect.height, area.height - 16);
+    const left = Math.max(8, Math.min(area.width - width - 8, a.x));
+    const top = Math.max(8, Math.min(area.height - height - 8, a.y));
+    return { left, top, width, height };
+  };
+  const calloutAt = callout && placeNow && (() => {
+    const b = boxOnScreen(callout.box);
+    // Beside the gap where there is room, else above or below it, never on it
+    const w = Math.min(256, area.width * 0.8);
+    const h = calloutSize.current.height || 170;
+    const gap = 14;
+    const clampX = (x: number) => Math.max(8, Math.min(area.width - w - 8, x));
+    const clampY = (y: number) => Math.max(8, Math.min(area.height - h - 8, y));
+    const middleY = clampY(b.top + b.height / 2 - h / 2);
+    const middleX = clampX(b.left + b.width / 2 - w / 2);
+    const options = [
+      { room: area.width - (b.left + b.width + gap) - 8 - w, x: b.left + b.width + gap, y: middleY },
+      { room: b.left - gap - 8 - w, x: b.left - gap - w, y: middleY },
+      { room: area.height - (b.top + b.height + gap) - 8 - h, x: middleX, y: b.top + b.height + gap },
+      { room: b.top - gap - 8 - h, x: middleX, y: b.top - gap - h },
+    ];
+    const fits = options.find((o) => o.room >= 0);
+    // Nowhere free: the side with the most room, overlapping the least
+    const best = fits ?? options.toSorted((p, q) => q.room - p.room)[0];
+    return { ring: b, x: clampX(best.x), top: clampY(best.y) };
+  })();
+
   return (
     <div
       ref={box}
       data-stage
-      className={`relative flex-1 min-w-0 min-h-0 overflow-hidden bg-paper touch-none select-none ${painting ? "cursor-none" : cropping ? "" : "cursor-move"}`}
+      className={`relative flex-1 min-w-0 min-h-0 overflow-hidden bg-paper touch-none select-none ${painting ? "cursor-none" : tapping ? "cursor-pointer" : cropping ? "" : "cursor-move"}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
@@ -395,6 +501,29 @@ export function Stage(props: StageProps) {
     >
       <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-photo" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />
+      {wholePhoto && tapping && <div aria-hidden className="absolute bg-black/15 pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />}
+      <canvas ref={marksCanvas} aria-hidden hidden={marks.length === 0} className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      {placeNow && waiting.map(([x, y], i) => {
+        const s = toScreen(photoToOutput({ x, y }, placeNow, state));
+        return <span key={i} aria-hidden className="absolute size-11 -translate-1/2 rounded-full border-4 border-white/70 border-t-accent animate-spin motion-reduce:animate-none pointer-events-none shadow" style={{ left: s.x, top: s.y }} />;
+      })}
+      {placeNow && rings.map((ring, i) => {
+        const b = boxOnScreen(ring.box);
+        return (
+          <div key={i} aria-hidden className="absolute pointer-events-none" style={{ left: b.left - 6, top: b.top - 6, width: b.width + 12, height: b.height + 12 }}>
+            <div className="size-full rounded-xl border-2 border-white outline-2 outline-ink" />
+            <span className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink text-white text-[13px] font-semibold px-2.5 py-0.5 ${b.top > 40 ? "-top-8" : "-bottom-8"}`}>{ring.label}</span>
+          </div>
+        );
+      })}
+      {calloutAt && (
+        <>
+          <div aria-hidden className="absolute rounded-full border-2 border-dashed border-ink pointer-events-none" style={{ left: calloutAt.ring.left - 8, top: calloutAt.ring.top - 8, width: calloutAt.ring.width + 16, height: calloutAt.ring.height + 16 }} />
+          <div ref={(el) => {
+            if (el) calloutSize.current.height = el.offsetHeight;
+          }} className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top, width: Math.min(256, area.width * 0.8) }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>
+        </>
+      )}
       {sweeping && !cropping && (
         <div className="absolute overflow-hidden pointer-events-none motion-reduce:hidden" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
           <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
