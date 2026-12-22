@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from backend.routers.common import Owner, Size, send_image
 from backend.services.collages import Collages, get_collages
+from backend.services.library import _iso
 
 router = APIRouter(prefix="/api", tags=["collages"])
 Store = Annotated[Collages, Depends(get_collages)]
@@ -44,9 +45,21 @@ async def save_collage(collage_id: str, req: SaveCollage, owner: Owner, store: S
     return store.save(owner, collage_id, req.state, req.base_revision, req.title, req.purge)
 
 
-@router.delete("/collages/{collage_id}", status_code=204)
+@router.delete("/collages/{collage_id}")
 async def delete_collage(collage_id: str, owner: Owner, store: Store):
-    store.delete(owner, collage_id)
+    """Hidden at once; POST .../restore brings it back until undo_until."""
+    return {"status": "deleted", "undo_until": _iso(store.delete(owner, collage_id))}
+
+
+@router.post("/collages/{collage_id}/restore")
+async def restore_collage(collage_id: str, owner: Owner, store: Store):
+    return store.restore(owner, collage_id)
+
+
+@router.post("/collages/{collage_id}/keep")
+async def keep_collage(collage_id: str, owner: Owner, store: Store):
+    """Keep it, and the photos it uses, as long as if it had just been opened."""
+    return {"expires_at": store.get(owner, collage_id)["expires_at"]}
 
 
 @router.get("/collages/{collage_id}/files/{image_id}/{number}")
