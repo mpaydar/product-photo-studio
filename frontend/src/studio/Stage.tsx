@@ -182,12 +182,12 @@ export function Stage(props: StageProps) {
     const ratio = Math.min(window.devicePixelRatio, 2);
     target.width = Math.round(rect.width * ratio);
     target.height = Math.round(rect.height * ratio);
-    const place = renderer.place(given, pictures, out);
+    const place = renderer.place(state, pictures, out);
     const scale = target.width / out.width;
-    const ready = drawMarks(target, marks, place, given, scale);
+    const ready = drawMarks(target, marks, place, state, scale);
     if (ready !== true) void ready.then(() => setMarksDrawn((n) => n + 1));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marksKey, rect.width, rect.height, rect.x, rect.y, marksDrawn, given.crop, given.orient, given.subject, pictures.photo]);
+  }, [marksKey, rect.width, rect.height, rect.x, rect.y, marksDrawn, given.crop, given.orient, given.subject, pictures.photo, wholePhoto]);
   // Zoom belongs to painting. In other tools a pinch resizes the item instead
   useEffect(() => setView(WHOLE), [tool]);
 
@@ -425,8 +425,8 @@ export function Stage(props: StageProps) {
   /** Where the tap is on the unturned photo, and whether the cutout shows something there. */
   const tapAt = (p: Point) => {
     if (!onTap) return;
-    const place = renderer.place(given, pictures, out);
-    const at = outputToPhoto(toOutput(p), place, given);
+    const place = renderer.place(state, pictures, out);
+    const at = outputToPhoto(toOutput(p), place, state);
     if (at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) return;
     onTap({ at: [at.x, at.y], visible: visibleAt(p) });
   };
@@ -454,12 +454,17 @@ export function Stage(props: StageProps) {
     height: (r.height / whole.height) * rect.height,
   });
 
-  const placeNow = (tapping || rings.length > 0 || callout) && rect.width >= 1 ? renderer.place(given, pictures, out) : undefined;
+  const placeNow = (tapping || rings.length > 0 || callout) && rect.width >= 1 ? renderer.place(state, pictures, out) : undefined;
   const toScreen = (o: Point) => ({ x: rect.x + (o.x / out.width) * rect.width, y: rect.y + (o.y / out.height) * rect.height });
   const boxOnScreen = (b: Box) => {
-    const o = boxToOutput(b, placeNow!, given);
+    const o = boxToOutput(b, placeNow!, state);
     const a = toScreen(o);
-    return { left: a.x, top: a.y, width: (o.width / out.width) * rect.width, height: (o.height / out.height) * rect.height };
+    // A thing outside the edited picture is still ringed where it can be seen, at the stage's edge
+    const width = Math.min((o.width / out.width) * rect.width, area.width - 16);
+    const height = Math.min((o.height / out.height) * rect.height, area.height - 16);
+    const left = Math.max(8, Math.min(area.width - width - 8, a.x));
+    const top = Math.max(8, Math.min(area.height - height - 8, a.y));
+    return { left, top, width, height };
   };
   const calloutAt = callout && placeNow && (() => {
     const b = boxOnScreen(callout.box);
@@ -499,7 +504,7 @@ export function Stage(props: StageProps) {
       {wholePhoto && tapping && <div aria-hidden className="absolute bg-black/15 pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />}
       <canvas ref={marksCanvas} aria-hidden hidden={marks.length === 0} className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       {placeNow && waiting.map(([x, y], i) => {
-        const s = toScreen(photoToOutput({ x, y }, placeNow, given));
+        const s = toScreen(photoToOutput({ x, y }, placeNow, state));
         return <span key={i} aria-hidden className="absolute size-11 -translate-1/2 rounded-full border-4 border-white/70 border-t-accent animate-spin motion-reduce:animate-none pointer-events-none shadow" style={{ left: s.x, top: s.y }} />;
       })}
       {placeNow && rings.map((ring, i) => {

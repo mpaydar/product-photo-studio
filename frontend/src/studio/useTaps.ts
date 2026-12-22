@@ -32,7 +32,7 @@ export type TapNote =
   | { kind: "ask-erase"; things: number }
   | { kind: "erasing"; done: number; total: number }
   | { kind: "erased"; removed: string[]; skipped: string[] }
-  | { kind: "only"; parts: number }
+  | { kind: "only"; parts: number; more?: boolean; less?: boolean }
   | { kind: "tap-closer" }
   | { kind: "thin" }
   | { kind: "nothing" }
@@ -328,6 +328,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     setNote(addNote(chosen));
   };
 
+  const onlyNote = (chosen: Chosen): TapNote => ({
+    kind: "only", parts: chosen.points.length,
+    more: chosen.index < chosen.selection.areas.length - 1, less: chosen.index > 0,
+  });
+
   const addNote = (chosen: Chosen): TapNote => ({
     kind: "ask-add", parts: chosen.points.length,
     more: chosen.index < chosen.selection.areas.length - 1, less: chosen.index > 0,
@@ -347,7 +352,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     const selection = await ask("only", points, f.before);
     const chosen: Chosen = { action: "only", points, selection, index: selection.suggested ?? selection.areas.length - 1, before: f.before };
     setFlow({ kind: "only", points, chosen, before: f.before });
-    setNote({ kind: "only", parts: points.length });
+    setNote(onlyNote(chosen));
   };
 
   const handle = async (tap: Tap) => {
@@ -399,7 +404,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       if (index < 0 || index >= chosen.selection.areas.length) return;
       const next = { ...chosen, index };
       setFlow(f.kind === "only" ? { ...f, chosen: next } : { kind: "ask-add", chosen: next });
-      if (f.kind === "ask-add") setNote(addNote(next));
+      setNote(f.kind === "ask-add" ? addNote(next) : onlyNote(next));
       return;
     }
     if (f.kind !== "applied") return;

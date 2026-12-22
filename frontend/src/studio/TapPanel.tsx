@@ -108,6 +108,8 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
         <Line>
           <Text>{note.parts === 0 ? "Tap each part of your item, such as the screen, then the stand. One tap often picks only a part." : `${note.parts} ${note.parts === 1 ? "part" : "parts"} chosen. Tap more parts, or tap a part again to take it out.`}</Text>
           {note.parts > 0 && <Button kind="primary" className={small} onClick={() => void taps.confirm()}>{note.parts === 1 ? "Keep 1 part" : `Keep ${note.parts} parts`}</Button>}
+          {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
+          {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
           <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
         </Line>
       );
