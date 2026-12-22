@@ -128,6 +128,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   const usable = Boolean(imageId && revision && state.source.removeBackground);
   const [prep, setPrep] = useState<Preparation | null>(null);
   const [prepSince, setPrepSince] = useState(0);
+  /** The server answered and can tap for this photo. Until it answers, painting works as before. */
+  const canTap = prep !== null && prep !== "failed";
   const [flow, setFlowState] = useState<Flow>({ kind: "idle" });
   const [note, setNote] = useState<TapNote | null>(null);
   const [slow, setSlow] = useState(false);
@@ -548,9 +550,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     covered,
     rings: cardShown && checks ? checks.map((c) => ({ box: c.box, label: c.name === "hand" ? "your hand" : c.name ?? "something" })) : [],
     checks: cardShown ? checks : null,
-    // Asked once the photo is prepared, so the card follows "Yes" in about 1.5 s rather than after preparing
-    confirming: confirming && !cardShown && usable && prep === "ready",
+    // Only a server that can tap gets asked (Frontend), and only once the photo is prepared, so the card
+    // follows "Yes" in about 1.5 s rather than after preparing. "ready" implies canTap
+    confirming: confirming && !cardShown && usable && canTap && prep === "ready",
     checking,
+    canTap,
     tap,
     step,
     confirm,

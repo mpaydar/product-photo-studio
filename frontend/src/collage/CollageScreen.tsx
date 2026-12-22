@@ -17,6 +17,8 @@ import { CollageRenderer, exportCollage, type CollagePictures } from "./render";
 
 /** The layout once the seller has moved or resized a frame by hand. */
 export const CUSTOM = "custom";
+/** How long Save waits for photos still finishing before saving with what's there. */
+export const SAVE_WAIT_MS = 120_000;
 const HINT_SEEN = "studio.collageHintSeen";
 
 const LABELS = ["Front", "Back", "Ports", "Works", "Included", "Scratch", "Dent", "Crack", "Broken"];
@@ -130,21 +132,31 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return { id: l.id, url: photoUrl(l.photo.imageId, { revision: cut ? l.edit.source.cutoutRevision : null, preview: l.kind !== "screenshot" }), size: sizes[l.id] };
   });
   const urlKey = urls.map((u) => u.url).join("|");
+  const asked = useRef(new Set<string>());
   useEffect(() => {
-    let current = true;
     for (const { url, size } of urls) {
-      if (loaded[url]) continue;
+      if (loaded[url] || asked.current.has(url)) continue;
+      asked.current.add(url);
+      // Kept by address, so a picture that arrives after the collage moved on is still used later
       loadPicture(url, url.includes("size=preview") ? PREVIEW_SIDE : Infinity, size).then(
-        (p) => current && setLoaded((l) => ({ ...l, [url]: p })),
-        (err: Error) => current && setProblem(err.message),
+        (p) => setLoaded((l) => ({ ...l, [url]: p })),
+        (err: Error) => {
+          asked.current.delete(url);
+          setProblem(err.message);
+        },
       );
     }
-    return () => {
-      current = false;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlKey]);
-  const pictures: CollagePictures = { layers: Object.fromEntries(urls.flatMap((u) => (loaded[u.url] ? [[u.id, { photo: loaded[u.url] }]] : []))) };
+  // Until a photo's new picture arrives (its cutout, say), the one shown before stays, never a blank frame
+  const lastShown = useRef(new Map<string, Picture>());
+  for (const u of urls) if (loaded[u.url]) lastShown.current.set(u.id, loaded[u.url]);
+  const pictures: CollagePictures = { layers: Object.fromEntries(urls.flatMap((u) => {
+    const p = loaded[u.url] ?? lastShown.current.get(u.id);
+    return p ? [[u.id, { photo: p }]] : [];
+  })) };
+  /** Every photo shows its own current picture, so a saved file is exactly what the seller asked for. */
+  const allLoaded = urls.every((u) => loaded[u.url]);
 
   // The canvas fits the space, at the screen's own pixel density
   useEffect(() => {
@@ -492,6 +504,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   // One-time hint on the first selection, once per device
   const [hint, setHint] = useState(false);
+  const [more, setMore] = useState(false);
+  // Back to the main actions after choosing another photo
+  useEffect(() => setMore(false), [selected]);
   const wheelEnd = useRef<ReturnType<typeof setTimeout>>(undefined);
   const showHintOnce = () => {
     if (picture.kind !== "layout" || localStorage.getItem(HINT_SEEN)) return;
@@ -528,13 +543,19 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     },
   });
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const onPicture = (r: Rect): Rect => {
+    const x = Math.max(r.x, 0);
+    const y = Math.max(r.y, 0);
+    return { x, y, width: Math.max(Math.min(r.x + r.width, 1) - x, 0), height: Math.max(Math.min(r.y + r.height, 1) - y, 0) };
+  };
   const px = (r: Rect) => ({ left: r.x * shown.width, top: r.y * shown.height, width: r.width * shown.width, height: r.height * shown.height });
 
   /** Handles for the selected frame or item, drawn over the picture. */
   const handles = () => {
     if (!layer || mode === "cover") return null;
     const f = layer.frame;
-    const box = px(f);
+    // Only the part on the picture gets handles, so they never cover the panels beside it
+    const box = px(onPicture(f));
     const items: ReactNode[] = [];
     const dot = coarse ? "size-3.5" : "size-2.5";
     const area = coarse ? "size-11" : "size-6";
@@ -722,11 +743,39 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo" && !l.edit.source.cutoutRevision && p && (p.status === "waiting" || p.status === "removing"));
   });
   /** A photo set to Cut out whose cutout isn't there yet. */
-  const waitingFor = (l: Layer) => removing.includes(l);
+  const waitingFor = (l: Layer) => removing.includes(l) || !loaded[urls.find((u) => u.id === l.id)?.url ?? ""];
   const failedCut = (l: Layer) => (l.edit.source.removeBackground || pendingCut.current.has(l.id)) && !l.edit.source.cutoutRevision && photoOf(l)?.status === "failed";
+  // A cutout that failed doesn't hold saving up; the photo bar offers Try again
+  const waitingAny = removing.some((l) => !failedCut(l));
+  const [saveWhenReady, setSaveWhenReady] = useState(false);
+  const savingSince = useRef<number>(undefined);
+  useEffect(() => {
+    if (!saveWhenReady) return;
+    if (allLoaded && !waitingAny) {
+      void save();
+      return;
+    }
+    // Never waits for ever: after 2 minutes it saves with what's there
+    // counted from the tap, not from the last photo that finished
+    savingSince.current ??= Date.now();
+    const giveUp = setTimeout(() => void save(true), Math.max(savingSince.current + SAVE_WAIT_MS - Date.now(), 0));
+    return () => clearTimeout(giveUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveWhenReady, allLoaded, waitingAny]);
   const wanting = picture.layers.filter((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo"));
 
-  const save = async () => {
+  const save = async (force = false) => {
+    // Not ready yet: say so, and save by itself once everything has arrived
+    if (!force && (!allLoaded || waitingAny)) {
+      setSaveWhenReady(true);
+      return;
+    }
+    setSaveWhenReady(false);
+    savingSince.current = undefined;
+    // Saving anyway after the wait: name the photos that kept their background
+    const unfinished = picture.layers.flatMap((l, i) => (waitingFor(l) && !failedCut(l) ? [i + 1] : []));
+    if (force && unfinished.length > 0)
+      setProblem(`Saved. ${unfinished.length === 1 ? `Photo ${unfinished[0]} kept its background` : `Photos ${unfinished.join(" and ")} kept their backgrounds`}: removing ${unfinished.length === 1 ? "it" : "them"} was taking too long.`);
     try {
       const blob = await exportCollage(picture, pictures, "jpg");
       const a = document.createElement("a");
@@ -744,6 +793,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const covered = layer?.edit.covers?.length ?? 0;
 
   const message = problem
+    ?? (saveWhenReady ? "Finishing the photos. It will save by itself in a moment." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
     ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined);
   const allCut = picture.layers.filter((l) => l.kind === "photo").every((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id));
@@ -833,33 +883,49 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {photoOf(layer) && <a href={`#/photo/${photoOf(layer)!.key}?from=${collageKey}`} className={`${buttonClass("plain")} shrink-0`}>Edit</a>}
-          {layer.kind === "photo" && (
-            <Chip className="shrink-0" active={layer.edit.source.removeBackground || pendingCut.current.has(layer.id)}
-              onClick={() => setCut(layer, !(layer.edit.source.removeBackground || pendingCut.current.has(layer.id)))}>
-              {layer.edit.source.removeBackground || pendingCut.current.has(layer.id) ? "Cut out" : "Whole"}
-            </Chip>
-          )}
-          {failedCut(layer) && <Chip className="shrink-0" active={false} onClick={() => retry(photoOf(layer)!.key)}>Try again</Chip>}
-          <Chip className="shrink-0" active={!!layer.label} onClick={() => setMode("label")}>Label</Chip>
-          <Chip className="shrink-0" active={mode === "cover"} onClick={() => setMode(mode === "cover" ? undefined : "cover")}>Cover{covered ? ` (${covered})` : ""}</Chip>
-          {covered > 0 && <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => ({ ...l, edit: edit(l.edit, { covers: (l.edit.covers ?? []).slice(0, -1) }) }))}>Undo cover</Chip>}
-          {picture.kind === "layout" ? (
-            <>
-              <Chip className="shrink-0" active={mode === "move"} onClick={() => setMode(mode === "move" ? undefined : "move")}>Move</Chip>
-              {picture.layers[0].id !== layer.id && <Chip className="shrink-0" active={false} onClick={() => swap(layer.id, picture.layers[0].id)}>Make main</Chip>}
-              {isCustom && <Chip className="shrink-0" active={false} onClick={() => commit(arrange(picture, sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Chip>}
-            </>
-          ) : (
-            <>
-              <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => resize(l, 1.1))}>Larger</Chip>
-              <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => resize(l, 1 / 1.1))}>Smaller</Chip>
-              <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [...picture.layers.filter((l) => l.id !== layer.id), layer] }))}>Bring forward</Chip>
-              <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
-            </>
-          )}
-          <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
-          {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => { commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes)); setSelected(undefined); }}>Remove</Chip>}
+          {/* On phones the rarer actions sit behind More, so the bar is never more than two rows */}
+          {(() => {
+            const main = (n: ReactNode) => (more ? <span className="contents max-lg:hidden">{n}</span> : n);
+            // After doing anything under More, the main actions come back
+            const extra = (n: ReactNode) => (more ? <span className="contents" onClick={() => setTimeout(() => setMore(false))}>{n}</span> : <span className="contents max-lg:hidden">{n}</span>);
+            const cut = layer.edit.source.removeBackground || pendingCut.current.has(layer.id);
+            return (
+              <>
+                {main(<>
+                  {photoOf(layer) && <a href={`#/photo/${photoOf(layer)!.key}?from=${collageKey}`} className={`${buttonClass("plain")} shrink-0`}>Edit</a>}
+                  {layer.kind === "photo" && <Chip className="shrink-0" active={cut} onClick={() => setCut(layer, !cut)}>{cut ? "Cut out" : "Whole"}</Chip>}
+                  {failedCut(layer) && <Chip className="shrink-0" active={false} onClick={() => retry(photoOf(layer)!.key)}>Try again</Chip>}
+                  <Chip className="shrink-0" active={!!layer.label} onClick={() => setMode("label")}>Label</Chip>
+                  <Chip className="shrink-0" active={mode === "cover"} onClick={() => setMode(mode === "cover" ? undefined : "cover")}>Cover{covered ? ` (${covered})` : ""}</Chip>
+                  {picture.kind === "layout" ? (
+                    <Chip className="shrink-0" active={mode === "move"} onClick={() => setMode(mode === "move" ? undefined : "move")}>Move</Chip>
+                  ) : (
+                    <>
+                      <IconButton icon="minus" label="Smaller" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1 / 1.1).frame) }))} />
+                      <IconButton icon="plus" label="Larger" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1.1).frame) }))} />
+                    </>
+                  )}
+                </>)}
+                {extra(<>
+                  {covered > 0 && <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => ({ ...l, edit: edit(l.edit, { covers: (l.edit.covers ?? []).slice(0, -1) }) }))}>Undo cover</Chip>}
+                  {picture.kind === "layout" ? (
+                    <>
+                      {picture.layers[0].id !== layer.id && <Chip className="shrink-0" active={false} onClick={() => swap(layer.id, picture.layers[0].id)}>Make main</Chip>}
+                      {isCustom && <Chip className="shrink-0" active={false} onClick={() => commit(arrange(picture, sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Chip>}
+                    </>
+                  ) : (
+                    <>
+                      <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [...picture.layers.filter((l) => l.id !== layer.id), layer] }))}>Bring forward</Chip>
+                      <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
+                    </>
+                  )}
+                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
+                  {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => { commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes)); setSelected(undefined); }}>Remove</Chip>}
+                </>)}
+                <Chip className="shrink-0 lg:hidden" active={more} aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Back" : "More"}</Chip>
+              </>
+            );
+          })()}
         </div>
       )}
     </section>
@@ -886,7 +952,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
-        <Button kind="primary" className="ml-1" disabled={Object.keys(pictures.layers).length < picture.layers.length} onClick={() => void save()}>Save</Button>
+        <Button kind="primary" className="ml-1" onClick={() => void save()}>Save</Button>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -912,7 +978,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                 onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { pinch.current = undefined; fingers.current.delete(e.pointerId); endGesture(); }}
               />
               {layer && !lifted && (
-                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]" style={px(layer.frame)} />
+                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]" style={px(onPicture(layer.frame))} />
               )}
               {lifted && (
                 <>

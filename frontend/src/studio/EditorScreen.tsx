@@ -177,8 +177,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return () => window.removeEventListener("keydown", press);
   }, []);
 
-  const tapping = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
-  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: tapping });
+  const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
+  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  // Taps only where the server can tap; otherwise Fix is the brush, as before
+  const tapping = wantsTaps && taps.canTap;
   const onFixMode = (mode: FixMode) => {
     setFixMode(mode);
     if (mode !== "tap") setBrush((b) => ({ ...b, mode }));
@@ -205,7 +207,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   };
   const turned = original && turnedSize(original, state.orient);
   const cropRatio = cropShape && turned && (cropShape * turned.height) / turned.width;
-  const heading = TOOLS.find((t) => t.name === tool)?.label;
+  const heading = TOOLS.find((t) => t.name === tool)?.title ?? TOOLS.find((t) => t.name === tool)?.label;
   const before = original && {
     state: { ...state, source: { ...state.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 }, texts: [] },
     pictures: { photo: original },
@@ -243,7 +245,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} fix={taps.prep ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
               )}
             </div>
           </aside>
