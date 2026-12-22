@@ -1,4 +1,5 @@
 /** Making a collage from photos, and laying it out again when its kind, shape or template changes. */
+import { footprint } from "./handles";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { arrangeGroup, bestShape, framesFor, GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import type { Layer, PictureState } from "./pictureState";
@@ -128,7 +129,7 @@ const MARGIN = 0.02;
 export function placeLabels(picture: PictureState): PictureState {
   const { width: W, height: H } = picture.output;
   const taken: { x: number; y: number; width: number; height: number }[] =
-    picture.kind === "group" ? picture.layers.map((l) => l.frame) : [];
+    picture.kind === "group" ? picture.layers.map((l) => footprint(l.frame, l.rotate, W / H)) : [];
   const placed = new Set(designOf(picture).placed);
   const layers = picture.layers.map((layer) => {
     const { label } = layer;
@@ -136,7 +137,8 @@ export function placeLabels(picture: PictureState): PictureState {
     const size = label.size || LABEL_SIZE;
     const height = (size * 1.7 * H) / H;
     const width = Math.min(0.9, (measureText(label.text, size * H) + size * H * 1.2) / W);
-    const f = layer.frame;
+    // A turned item's label goes beside what is drawn, and stays upright
+    const f = picture.kind === "group" ? footprint(layer.frame, layer.rotate, W / H) : layer.frame;
     const inset = 0.015;
     const inside = (b: { x: number; y: number; width: number; height: number }) =>
       b.x >= MARGIN && b.y >= MARGIN && b.x + b.width <= 1 - MARGIN && b.y + b.height <= 1 - MARGIN;
@@ -164,7 +166,11 @@ export function placeLabels(picture: PictureState): PictureState {
         { x: f.x - gap - width, y: f.y + (f.height - height) / 2 },
         { x: f.x + (f.width - width) / 2, y: f.y + f.height + gap },
       ].map((p) => ({ ...p, width, height }));
-      box = options.find((b) => inside(b) && free(b)) ?? clamp(options[0]);
+      // With no free place beside it, the place that covers least of its own item
+      const covers = (b: { x: number; y: number; width: number; height: number }) =>
+        Math.max(0, Math.min(b.x + b.width, f.x + f.width) - Math.max(b.x, f.x)) * Math.max(0, Math.min(b.y + b.height, f.y + f.height) - Math.max(b.y, f.y));
+      box = options.find((b) => inside(b) && free(b))
+        ?? options.map(clamp).sort((a, b) => covers(a) - covers(b))[0];
     }
     taken.push(box);
     const corner = picture.kind === "group" ? (placed.has(layer.id) ? "free" : label.corner) : label.corner;

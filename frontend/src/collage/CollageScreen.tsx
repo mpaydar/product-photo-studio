@@ -11,8 +11,8 @@ import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/u
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
-import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, type Guide } from "./handles";
-import { OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
+import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
+import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, exportCollage, type CollagePictures } from "./render";
 
 /** The layout once the seller has moved or resized a frame by hand. */
@@ -167,6 +167,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return () => observer.disconnect();
   }, []);
   const out = picture.output;
+  const aspect = out.width / out.height;
   const scale = Math.min(view.width / out.width, view.height / out.height);
   const shown = { width: Math.max(1, Math.floor(out.width * scale)), height: Math.max(1, Math.floor(out.height * scale)) };
 
@@ -205,9 +206,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const items: { id: string; label: boolean }[] = [];
     for (const l of [...picture.layers].reverse()) if (l.label && inside(p, l.label.box)) items.push({ id: l.id, label: true });
     for (const l of [...picture.layers].reverse()) {
-      if (!inside(p, l.frame)) continue;
+      // A turned item is found where it is drawn
+      const q = unturn(p, l.frame, l.rotate, out.width / out.height);
+      if (!inside(q, l.frame)) continue;
       // In a Group, a tap through an empty part of a cutout reaches what is behind it
-      if (picture.kind === "group" && l.edit.source.removeBackground && !opaqueAt(l, p)) continue;
+      if (picture.kind === "group" && l.edit.source.removeBackground && !opaqueAt(l, q)) continue;
       items.push({ id: l.id, label: false });
     }
     if (items.length === 0 && picture.kind === "group") {
@@ -363,7 +366,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         const y = (pc.subject.mode === "manual" ? pc.subject.y : 0.5) + (mid.y - pc.mid0.y) / f.height;
         setLayer(pc.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(scale, x, y) }) }), `zoom-${pc.id}`);
       } else {
-        setLayer(pc.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, pc.frame, k, { x: mid.x - pc.mid0.x, y: mid.y - pc.mid0.y }).frame) }), `size-${pc.id}`);
+        setLayer(pc.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, pc.frame, k, { x: mid.x - pc.mid0.x, y: mid.y - pc.mid0.y }).frame, l.rotate, aspect) }), `size-${pc.id}`);
       }
       return;
     }
@@ -403,7 +406,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         const { frame, guides: caught } = moveWithSnap(g.frame, dx, dy, others, reach());
         if (caught.length > guides.length) navigator.vibrate?.(5);
         setGuides(caught);
-        setLayer(g.id, (l) => ({ ...l, frame: keepInside(frame) }), `move-${g.id}`);
+        setLayer(g.id, (l) => ({ ...l, frame: keepInside(frame, l.rotate, aspect) }), `move-${g.id}`);
         return;
       }
       case "label": {
@@ -519,7 +522,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   /** Pointer handlers for a handle: it reports how far it moved, as collage fractions, and ends as one undo step. */
   // The handle being dragged, with the collage as it was when the drag began; kept across renders
   const handleDragging = useRef<{ key: string; x: number; y: number; picture: PictureState }>(undefined);
-  const handleDrag = (key: string, onDelta: (dx: number, dy: number, from: PictureState) => void) => ({
+  const handleDrag = (key: string, onDelta: (dx: number, dy: number, from: PictureState, e: ReactPointerEvent) => void) => ({
     onPointerDown: (e: ReactPointerEvent) => {
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -529,7 +532,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     onPointerMove: (e: ReactPointerEvent) => {
       const d = handleDragging.current;
       if (!d || d.key !== key) return;
-      onDelta((e.clientX - d.x) / shown.width, (e.clientY - d.y) / shown.height, d.picture);
+      onDelta((e.clientX - d.x) / shown.width, (e.clientY - d.y) / shown.height, d.picture, e);
     },
     onPointerUp: () => {
       handleDragging.current = undefined;
@@ -543,6 +546,12 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     },
   });
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  /** A layer with this turn; the field is left out at 0, as the format writes it. */
+  const withTurn = (l: Layer, rotate: number): Layer => {
+    const { rotate: _old, ...rest } = l;
+    void _old;
+    return rotate ? { ...rest, rotate } : rest;
+  };
   const onPicture = (r: Rect): Rect => {
     const x = Math.max(r.x, 0);
     const y = Math.max(r.y, 0);
@@ -554,8 +563,19 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const handles = () => {
     if (!layer || mode === "cover") return null;
     const f = layer.frame;
-    // Only the part on the picture gets handles, so they never cover the panels beside it
-    const box = px(onPicture(f));
+    const turned = layer.rotate ?? 0;
+    // Only the part on the picture gets handles, so they never cover the panels beside it; a turned item's follow its corners
+    const box = px(turned ? f : onPicture(f));
+    // Turning is always around the item's true centre, even when part of it is off the picture
+    const whole = px(f);
+    const centre = { left: whole.left + whole.width / 2, top: whole.top + whole.height / 2 };
+    const turnPoint = (left: number, top: number) => {
+      if (!turned) return { left, top };
+      const a = (turned * Math.PI) / 180;
+      const x = left - centre.left;
+      const y = top - centre.top;
+      return { left: centre.left + x * Math.cos(a) - y * Math.sin(a), top: centre.top + x * Math.sin(a) + y * Math.cos(a) };
+    };
     const items: ReactNode[] = [];
     const dot = coarse ? "size-3.5" : "size-2.5";
     const area = coarse ? "size-11" : "size-6";
@@ -566,15 +586,54 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       items.push(
         <div key={corner} role="presentation" data-handle={corner}
           className={`absolute ${area} -translate-1/2 grid place-items-center touch-none z-20 ${corner === "top-left" || corner === "bottom-right" ? "cursor-nwse-resize" : "cursor-nesw-resize"}`}
-          style={{ left: box.left + (left ? 0 : box.width), top: box.top + (top ? 0 : box.height) }}
+          style={turnPoint(box.left + (left ? 0 : box.width), box.top + (top ? 0 : box.height))}
           {...handleDrag(`corner-${corner}`, (dx, dy, from) => {
             const group = from.kind === "group";
             const startFrame = from.layers.find((l) => l.id === layer.id)!.frame;
-            const next = resizeCorner(startFrame, corner, dx, dy, { keepShape: group, aspect: out.width / out.height, min: group ? MIN_ITEM : MIN_FRAME });
-            const changed = { ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? (group ? { ...l, frame: keepInside(next) } : refit({ ...l, frame: next })) : l)) };
+            let next = resizeCorner(startFrame, corner, dx, dy, { keepShape: group, aspect, min: group ? MIN_ITEM : MIN_FRAME });
+            if (group && turned) {
+              // A turned item grows or shrinks around its centre, by how far the corner moved from it
+              const start = turnPoint(box.left + (left ? 0 : box.width), box.top + (top ? 0 : box.height));
+              const d0 = Math.hypot(start.left - centre.left, start.top - centre.top);
+              const d1 = Math.hypot(start.left + dx * shown.width - centre.left, start.top + dy * shown.height - centre.top);
+              const k = Math.max(d1 / Math.max(d0, 1), MIN_ITEM / Math.min(startFrame.width, startFrame.height));
+              const cx = startFrame.x + startFrame.width / 2;
+              const cy = startFrame.y + startFrame.height / 2;
+              next = { x: cx - (startFrame.width * k) / 2, y: cy - (startFrame.height * k) / 2, width: startFrame.width * k, height: startFrame.height * k };
+            }
+            const changed = { ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? (group ? { ...l, frame: keepInside(next, l.rotate, aspect) } : refit({ ...l, frame: next })) : l)) };
             commit(placeLabels(group ? changed : asCustom(changed)), `corner-${layer.id}`);
           })}>
           <span className={`${dot} rounded-full bg-white ring-2 ring-accent shadow`} />
+        </div>,
+      );
+    }
+    if (picture.kind === "group") {
+      // The turn handle, above the item and turning with it. Shift turns in steps of 15 degrees
+      const reachOut = whole.height / 2 + (coarse ? 34 : 26);
+      const a = (turned * Math.PI) / 180;
+      const at = { left: centre.left + reachOut * Math.sin(a), top: centre.top - reachOut * Math.cos(a) };
+      items.push(
+        <div key="turn" role="presentation" data-handle="turn" aria-label="Turn this item" title="Turn (Shift: steps of 15°)"
+          className="absolute size-11 -translate-1/2 grid place-items-center touch-none cursor-grab z-20" style={at}
+          {...handleDrag("turn", (dx, dy, from, e) => {
+            // Measured from where the handle was when the drag began: the handle itself moves as the item turns
+            const start = from.layers.find((l) => l.id === layer.id)!;
+            const startFrame = start.frame;
+            const w0 = px(startFrame);
+            const a0 = ((start.rotate ?? 0) * Math.PI) / 180;
+            const r0 = w0.height / 2 + (coarse ? 34 : 26);
+            const at0 = { left: w0.left + w0.width / 2 + r0 * Math.sin(a0), top: w0.top + w0.height / 2 - r0 * Math.cos(a0) };
+            const p = { x: (at0.left + dx * shown.width) / shown.width, y: (at0.top + dy * shown.height) / shown.height };
+            // Fingers get a wider pull to the straight angles than a mouse
+            const rotate = turnAt(p, startFrame, aspect, { fine: e.shiftKey, snap: coarse ? 6 : 4 });
+            setLayer(layer.id, (l) => withTurn({ ...l, frame: keepInside(l.frame, rotate, aspect) }, rotate), `turn-${layer.id}`);
+          })}>
+          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent shadow text-accent ${coarse ? "size-7" : "size-5.5"}`}>
+            <svg viewBox="0 0 24 24" className={coarse ? "size-4.5" : "size-3.5"} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />
+            </svg>
+          </span>
         </div>,
       );
     }
@@ -659,13 +718,23 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       setSelected(picture.layers[(i + (e.shiftKey ? -1 : 1) + picture.layers.length) % picture.layers.length].id);
       return;
     }
+    // [ and ] turn a Group item 1 degree, 15 with Shift
+    if (picture.kind === "group" && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+      e.preventDefault();
+      const by = (e.code === "BracketLeft" ? -1 : 1) * (e.shiftKey ? 15 : 1);
+      setLayer(layer.id, (l) => {
+        const rotate = normalRotate((l.rotate ?? 0) + by);
+        return withTurn({ ...l, frame: keepInside(l.frame, rotate, aspect) }, rotate);
+      }, `key-turn-${layer.id}`);
+      return;
+    }
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!step) return;
     e.preventDefault();
     // 1% a press, 5% with Shift; presses join into one undo step until a pause
     const by = e.shiftKey ? 0.05 : 0.01;
     const moved = (f: Rect) => ({ ...f, x: f.x + step[0] * by, y: f.y + step[1] * by });
-    if (picture.kind === "group") setLayer(layer.id, (l) => ({ ...l, frame: keepInside(moved(l.frame)) }), `key-${layer.id}`);
+    if (picture.kind === "group") setLayer(layer.id, (l) => ({ ...l, frame: keepInside(moved(l.frame), l.rotate, aspect) }), `key-${layer.id}`);
     else commit(placeLabels(asCustom({ ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? { ...l, frame: insidePicture(moved(l.frame)) } : l)) })), `key-${layer.id}`);
   };
   useEffect(() => {
@@ -901,8 +970,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     <Chip className="shrink-0" active={mode === "move"} onClick={() => setMode(mode === "move" ? undefined : "move")}>Move</Chip>
                   ) : (
                     <>
-                      <IconButton icon="minus" label="Smaller" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1 / 1.1).frame) }))} />
-                      <IconButton icon="plus" label="Larger" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1.1).frame) }))} />
+                      <IconButton icon="minus" label="Smaller" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1 / 1.1).frame, l.rotate, aspect) }))} />
+                      <IconButton icon="plus" label="Larger" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1.1).frame, l.rotate, aspect) }))} />
                     </>
                   )}
                 </>)}
@@ -915,6 +984,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     </>
                   ) : (
                     <>
+                      {layer.rotate ? <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => withTurn({ ...l, frame: keepInside(l.frame, 0, aspect) }, 0))}>Straighten</Chip> : null}
                       <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [...picture.layers.filter((l) => l.id !== layer.id), layer] }))}>Bring forward</Chip>
                       <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
                     </>
@@ -970,7 +1040,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     const sub = target.edit.subject.mode === "manual" ? target.edit.subject : { x: 0.5, y: 0.5, scale: 1 };
                     setLayer(target.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(Math.min(6, Math.max(1, sub.scale * k)), sub.x, sub.y) }) }), `wheel-${target.id}`);
                   } else {
-                    setLayer(target.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, l.frame, k, { x: 0, y: 0 }).frame) }), `wheel-${target.id}`);
+                    setLayer(target.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, l.frame, k, { x: 0, y: 0 }).frame, l.rotate, aspect) }), `wheel-${target.id}`);
                   }
                   clearTimeout(wheelEnd.current);
                   wheelEnd.current = setTimeout(() => setHistory(endGroup), 400);
@@ -978,7 +1048,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                 onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { pinch.current = undefined; fingers.current.delete(e.pointerId); endGesture(); }}
               />
               {layer && !lifted && (
-                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]" style={px(onPicture(layer.frame))} />
+                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]"
+                  style={layer.rotate ? { ...px(layer.frame), transform: `rotate(${layer.rotate}deg)` } : px(onPicture(layer.frame))} />
               )}
               {lifted && (
                 <>

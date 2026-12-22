@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dividersOf, keepInside, MIN_FRAME, moveDivider, moveWithSnap, resizeCorner } from "./handles";
+import { dividersOf, footprint, keepInside, MIN_FRAME, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn } from "./handles";
 
 // Big on the left, two stacked on the right, with gaps of 0.02
 const layers = [
@@ -80,5 +80,31 @@ describe("moving", () => {
   it("snaps to another item's edge", () => {
     const { frame } = moveWithSnap({ x: 0.1, y: 0.6, width: 0.2, height: 0.2 }, 0, -0.015, [{ x: 0.5, y: 0.4, width: 0.2, height: 0.2 }], { width: 0.02, height: 0.02 });
     expect(frame.y).toBeCloseTo(0.6);
+  });
+});
+
+describe("turned items", () => {
+  const f = { x: 0.4, y: 0.45, width: 0.2, height: 0.1 };
+  it("a quarter turn swaps the footprint's sides", () => {
+    const b = footprint(f, 90, 1);
+    expect(b.width).toBeCloseTo(0.1);
+    expect(b.height).toBeCloseTo(0.2);
+    expect(b.x + b.width / 2).toBeCloseTo(0.5);
+  });
+  it("finds a tap on the turned item in its own box", () => {
+    // 90 clockwise, y pointing down: the item's right side turns to below the centre
+    const q = unturn({ x: 0.5, y: 0.58 }, f, 90, 1);
+    expect(q.x).toBeCloseTo(0.58);
+    expect(q.y).toBeCloseTo(0.5);
+  });
+  it("snaps to straight angles, and to 15 degrees when fine", () => {
+    expect(turnAt({ x: 0.53, y: 0 }, f, 1)).toBe(0);
+    expect(turnAt({ x: 0.9, y: 0.52 }, f, 1)).toBe(90);
+    expect(turnAt({ x: 0.7, y: 0.3 }, f, 1, { fine: true }) % 15).toBe(0);
+  });
+  it("keeps 20% of a turned footprint inside", () => {
+    const r = keepInside({ x: 1.2, y: 0.45, width: 0.2, height: 0.1 }, 90, 1);
+    const b = footprint(r, 90, 1);
+    expect(b.x).toBeCloseTo(1 - 0.2 * b.width);
   });
 });

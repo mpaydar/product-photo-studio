@@ -3,6 +3,7 @@
  * (ux-collage-move-resize-2026-12-21.md). Pure functions on collage fractions, so they can be tested without a screen.
  */
 import type { Rect } from "../editor/editState";
+type Point = { x: number; y: number };
 
 export interface Size {
   width: number;
@@ -135,14 +136,55 @@ export function resizeCorner(frame: Rect, corner: Corner, dx: number, dy: number
 }
 
 /** Keeps at least KEEP_INSIDE of an item inside the picture, in each direction. */
-export function keepInside(frame: Rect): Rect {
-  const kx = frame.width * KEEP_INSIDE;
-  const ky = frame.height * KEEP_INSIDE;
-  return {
-    ...frame,
-    x: Math.min(Math.max(frame.x, kx - frame.width), 1 - kx),
-    y: Math.min(Math.max(frame.y, ky - frame.height), 1 - ky),
-  };
+export function keepInside(frame: Rect, rotate = 0, aspect = 1): Rect {
+  // Measured on what is drawn: a turned item's footprint
+  const box = footprint(frame, rotate, aspect);
+  const kx = box.width * KEEP_INSIDE;
+  const ky = box.height * KEEP_INSIDE;
+  const dx = Math.min(Math.max(box.x, kx - box.width), 1 - kx) - box.x;
+  const dy = Math.min(Math.max(box.y, ky - box.height), 1 - ky) - box.y;
+  return { ...frame, x: frame.x + dx, y: frame.y + dy };
+}
+
+/** The box a frame turned by `rotate` degrees around its centre covers, in fractions; aspect is width / height. */
+export function footprint(frame: Rect, rotate = 0, aspect = 1): Rect {
+  if (!rotate) return frame;
+  const a = (rotate * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(a));
+  const sin = Math.abs(Math.sin(a));
+  // In pixels of an output aspect:1, then back to fractions
+  const w = frame.width * aspect;
+  const h = frame.height;
+  const bw = (w * cos + h * sin) / aspect;
+  const bh = w * sin + h * cos;
+  const cx = frame.x + frame.width / 2;
+  const cy = frame.y + frame.height / 2;
+  return { x: cx - bw / 2, y: cy - bh / 2, width: bw, height: bh };
+}
+
+/** A point of the picture, in fractions, as it lies in a turned frame's own unturned box. */
+export function unturn(p: Point, frame: Rect, rotate = 0, aspect = 1): Point {
+  if (!rotate) return p;
+  const a = (-rotate * Math.PI) / 180;
+  const cx = frame.x + frame.width / 2;
+  const cy = frame.y + frame.height / 2;
+  const x = (p.x - cx) * aspect;
+  const y = p.y - cy;
+  return { x: cx + (x * Math.cos(a) - y * Math.sin(a)) / aspect, y: cy + x * Math.sin(a) + y * Math.cos(a) };
+}
+
+/** The turn for a handle dragged to `p` around the frame's centre: straight up is 0. Snaps to the straight angles. */
+export function turnAt(p: Point, frame: Rect, aspect: number, { fine = false, snap = 4 } = {}): number {
+  const cx = frame.x + frame.width / 2;
+  const cy = frame.y + frame.height / 2;
+  let deg = (Math.atan2((p.x - cx) * aspect, -(p.y - cy)) * 180) / Math.PI;
+  if (fine) deg = Math.round(deg / 15) * 15;
+  else {
+    const straight = Math.round(deg / 90) * 90;
+    if (Math.abs(deg - straight) <= snap) deg = straight;
+    else deg = Math.round(deg);
+  }
+  return deg <= -180 ? deg + 360 : deg > 180 ? deg - 360 : deg;
 }
 
 /** A line to show while dragging, in picture fractions. */
