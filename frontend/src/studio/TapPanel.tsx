@@ -1,0 +1,176 @@
+import type { ReactNode } from "react";
+import { checkMessage } from "./tap";
+import { Button, Chip, IconButton } from "./ui";
+import type { TapNote, Taps } from "./useTaps";
+
+export type FixMode = "tap" | "erase" | "restore";
+
+/** The top of Fix cutout: Tap opens first, Erase and Bring back are the brush. */
+export function FixModes({ mode, onMode, taps }: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps }) {
+  const ready = taps.prep === "ready";
+  return (
+    <div className="space-y-3">
+      <div role="group" aria-label="How to fix the cutout" className="grid grid-cols-3 gap-2">
+        <Chip active={mode === "tap"} onClick={() => onMode("tap")}>Tap</Chip>
+        <Chip active={mode === "erase"} onClick={() => onMode("erase")}>Erase</Chip>
+        <Chip active={mode === "restore"} onClick={() => onMode("restore")}>Bring back</Chip>
+      </div>
+      {mode === "tap" && (
+        <>
+          {taps.prep === "failed" ? (
+            <p className="text-sm text-muted">Tapping isn't available for this photo. Erase and Bring back still work.</p>
+          ) : !ready ? (
+            <p className="text-sm">
+              <span className="font-semibold">Getting ready to tap…</span>
+              <span className="text-muted"> You can tap already, or use Erase and Bring back.</span>
+            </p>
+          ) : null}
+          <p className="text-sm text-muted">
+            Tap a wrong object to remove it. Tap a faint part to bring it back. For cables, use Erase.
+          </p>
+          {!taps.startingOver && (
+            <Button className="w-full" onClick={taps.startOver}>Start over: tap my item's parts</Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+const line = "flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
+
+function Line({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
+  return <div role={alert ? "alert" : "status"} className={`${line} min-h-11`}>{children}</div>;
+}
+
+/** Short messages keep their buttons beside them; long ones put the buttons on the next line. */
+const Text = ({ children }: { children: ReactNode }) => <span className="mr-auto py-1.5 font-semibold">{children}</span>;
+
+/** What a tap did or needs, with its buttons. In the editor's one message place, above the panel. */
+export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () => void }) {
+  const note: TapNote | null = taps.note;
+  if (!note) return null;
+  const small = "text-sm! shrink-0";
+  switch (note.kind) {
+    case "preparing":
+      return <Line><Text>{note.slow ? "Still getting ready…" : "Getting ready. Your tap comes first."}</Text></Line>;
+    case "ready":
+      return <Line><Text>Ready to tap.</Text><Close taps={taps} /></Line>;
+    case "failed":
+      return <Line><Text>Tapping isn't available for this photo. Erase and Bring back still work.</Text><Button kind="quiet" className={small} onClick={onUseErase}>Use Erase</Button></Line>;
+    case "finding":
+      return <Line><Text>{note.slow ? "Still looking…" : "Finding the object…"}</Text></Line>;
+    case "removed":
+      return (
+        <Line>
+          <Text>Removed.</Text>
+          {note.more && <Button kind="primary" className={small} onClick={() => void taps.step(1)}>More</Button>}
+          <Button kind="quiet" className={small} onClick={taps.undoLast}>Undo</Button>
+          {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
+        </Line>
+      );
+    case "added":
+      return (
+        <Line>
+          <Text>Brought back.</Text>
+          <Button kind="quiet" className={small} onClick={taps.undoLast}>Undo</Button>
+          {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
+        </Line>
+      );
+    case "ask-add":
+      return (
+        <Line>
+          <Text>{note.parts > 1 ? `Add ${note.parts} parts?` : "Add this?"}</Text>
+          <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Add</Button>
+          {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
+          {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
+          <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
+        </Line>
+      );
+    case "ask-most":
+      return (
+        <Line>
+          <Text>This is most of your picture. Remove it?</Text>
+          <Button className={small} onClick={() => void taps.confirm()}>Remove</Button>
+          <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
+        </Line>
+      );
+    case "ask-erase":
+      return (
+        <Line>
+          <Text>{note.things > 1 ? `Remove the ${note.things} things?` : "Remove it?"}</Text>
+          <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Remove</Button>
+          <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
+        </Line>
+      );
+    case "only":
+      return (
+        <Line>
+          <Text>{note.parts === 0 ? "Tap each part of your item, such as the screen, then the stand. One tap often picks only a part." : `${note.parts} ${note.parts === 1 ? "part" : "parts"} chosen. Tap more parts, or tap a part again to take it out.`}</Text>
+          {note.parts > 0 && <Button kind="primary" className={small} onClick={() => void taps.confirm()}>{note.parts === 1 ? "Keep 1 part" : `Keep ${note.parts} parts`}</Button>}
+          <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
+        </Line>
+      );
+    case "tap-closer":
+      return <Line><Text>Tap closer to the thing to remove.</Text><Close taps={taps} /></Line>;
+    case "thin":
+      return <Line><Text>Thin things like cables are easier to remove with the brush.</Text><Button className={small} onClick={onUseErase}>Use Erase</Button><Close taps={taps} /></Line>;
+    case "nothing":
+      return <Line><Text>Couldn't find an edge there. Try Erase or Bring back.</Text><Close taps={taps} /></Line>;
+    case "busy":
+      return <Line><Text>Available when the current photo is done.</Text><Close taps={taps} /></Line>;
+    case "offline":
+      return <Line alert><Text>Connection lost. Tap again when you're back online.</Text><Close taps={taps} /></Line>;
+    case "problem":
+      return <Line alert><Text>{note.message}</Text><Close taps={taps} /></Line>;
+  }
+}
+
+const Close = ({ taps }: { taps: Taps }) => <IconButton icon="close" label="Close message" className="-mr-2" onClick={taps.dismissNote} />;
+
+/** Beside the gap a removed thing left in the item. Calm: panel colours, nothing is wrong. */
+export function CoveredNote({ taps, onRetake }: { taps: Taps; onRetake: () => void }) {
+  return (
+    <div role="status" className="w-64 max-w-[80vw] rounded-control bg-panel text-ink shadow-sheet border p-3 text-sm pointer-events-auto rise-in">
+      <p>Something was in front of or attached to the item here. If it can be moved, move it and retake the photo for the most honest listing.</p>
+      <div className="flex gap-2 mt-2">
+        <Button className="text-sm!" onClick={taps.dismissCovered}>Got it</Button>
+        <Button kind="quiet" className="text-sm!" onClick={() => {
+          taps.dismissCovered();
+          onRetake();
+        }}>Retake photo</Button>
+      </div>
+    </div>
+  );
+}
+
+/** "Is this your item?" A light line, never a pop-up; ignoring it changes nothing. */
+export function ConfirmLine({ taps, onTapItem }: { taps: Taps; onTapItem: () => void }) {
+  if (!taps.confirming) return null;
+  return (
+    <div className={`${line} min-h-11`}>
+      <span className="mr-auto py-1.5"><span className="font-semibold">Is this your item?</span> <span className="text-muted hidden sm:inline">We'll check what's around it.</span></span>
+      <Button className="text-sm! shrink-0 px-3!" onClick={() => taps.confirmItem()}>Yes</Button>
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onTapItem}>Tap your item</Button>
+      <IconButton icon="close" label="Skip the check" className="-mr-2" onClick={taps.skipConfirm} />
+    </div>
+  );
+}
+
+/** Up to two things near the item, once per photo. Never blocks saving. */
+export function CheckCard({ taps, item, onRetake, onErase }: { taps: Taps; item?: string; onRetake: () => void; onErase: () => void }) {
+  if (!taps.checks?.length) return null;
+  return (
+    <div role="status" className="px-3 lg:px-4 py-3 w-full bg-panel border-t pointer-events-auto rise-in">
+      <p className="font-semibold text-base">{checkMessage(taps.checks, item)}</p>
+      <div className="flex flex-wrap items-center gap-2 mt-2">
+        <Button className="text-sm!" onClick={() => {
+          taps.closeCard();
+          onRetake();
+        }}>Retake</Button>
+        <Button kind="primary" className="text-sm!" onClick={onErase}>Tap to erase</Button>
+        <Button kind="quiet" className="text-sm! text-accent!" onClick={taps.closeCard}>Keep as is</Button>
+      </div>
+    </div>
+  );
+}

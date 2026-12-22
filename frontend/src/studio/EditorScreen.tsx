@@ -11,6 +11,8 @@ import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings } from "./Stage";
+import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode } from "./TapPanel";
+import { useTaps } from "./useTaps";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
@@ -23,7 +25,7 @@ function startState(): EditState {
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
-  const { retry, keepBackground, setThumb, unreadable } = usePhotos();
+  const { retry, keepBackground, setThumb, unreadable, add } = usePhotos();
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
       loadLocalEdit(photo.key) ?? startState(),
@@ -42,6 +44,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [selectedText, setSelectedText] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [touching, setTouching] = useState(false);
+  const [fixMode, setFixMode] = useState<FixMode>("tap");
   const { key, imageId, file, cutoutRevision, width, height } = photo;
 
   // The picked file shows at once; after a reload the photo comes from the server
@@ -62,23 +65,26 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, [source, width, height]);
 
+  // The edit's own cutout, which taps change; the photo's until the edit has one
+  const shownRevision = state.source.cutoutRevision ?? cutoutRevision;
   useEffect(() => {
-    if (!imageId || !cutoutRevision) return;
+    if (!imageId || !shownRevision) return;
     let current = true;
-    loadPicture(photoUrl(imageId, { revision: cutoutRevision, preview: true }), PREVIEW_SIDE, width && height ? { width, height } : undefined).then(
+    loadPicture(photoUrl(imageId, { revision: shownRevision, preview: true }), PREVIEW_SIDE, width && height ? { width, height } : undefined).then(
       (picture) => current && setCutout(picture),
       (err: Error) => current && setProblem(err.message),
     );
     return () => {
       current = false;
     };
-  }, [imageId, cutoutRevision, width, height]);
+  }, [imageId, shownRevision, width, height]);
 
   // Waits for the finger to lift, because a drag in progress would put the old photo back
   useEffect(() => {
     if (!cutout || !cutoutRevision || touching) return;
     // Not an edit of its own, so undo never brings the background back by surprise
-    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision === cutoutRevision ? s : withCutout(s, cutoutRevision))));
+    // A tap's revision is newer than the photo's cutout and is kept
+    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision !== null && s.source.cutoutRevision >= cutoutRevision ? s : withCutout(s, cutoutRevision))));
     // Also after edits from another device were opened, which may not know this cutout
   }, [cutout, cutoutRevision, touching, state.source.cutoutRevision]);
 
@@ -171,6 +177,19 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return () => window.removeEventListener("keydown", press);
   }, []);
 
+  const tapping = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
+  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: tapping });
+  const onFixMode = (mode: FixMode) => {
+    setFixMode(mode);
+    if (mode !== "tap") setBrush((b) => ({ ...b, mode }));
+  };
+  const retake = useRef<HTMLInputElement>(null);
+  const openFix = () => {
+    onEnd();
+    setTool("touchup");
+    setFixMode("tap");
+  };
+
   const openTool = (name: ToolName) => {
     onEnd();
     setTool(name);
@@ -216,14 +235,17 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} fix={taps.prep ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
               )}
             </div>
           </aside>
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {pictures ? (
-            <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching} onSelectText={(id) => {
+            <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+              tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
+              callout={taps.covered && !comparing ? { box: taps.covered, content: <CoveredNote taps={taps} onRetake={() => retake.current?.click()} /> } : undefined}
+              onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
@@ -234,7 +256,24 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         {/* One message place, right above the panel */}
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
           <StatusPill photo={photo} problem={problem} />
+          <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
+          <ConfirmLine taps={taps} onTapItem={() => {
+            openFix();
+            taps.startOver();
+          }} />
+          <CheckCard taps={taps} onRetake={() => retake.current?.click()} onErase={() => {
+            openFix();
+            void taps.eraseChecks();
+          }} />
         </div>
+        {/* Retake: the new photo opens next to this one */}
+        <input ref={retake} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          const [newKey] = add([file]);
+          if (newKey) window.location.hash = `/photo/${newKey}`;
+        }} />
         <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
             <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 px-1 rounded-control text-[13px] lg:text-sm font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
