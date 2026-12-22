@@ -41,7 +41,7 @@ COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30)
 # A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
 _HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
          " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -135,6 +135,8 @@ ALTER TABLE photos ADD COLUMN stage TEXT;
 ALTER TABLE photos ADD COLUMN stage_started REAL;
 ALTER TABLE photos ADD COLUMN guess TEXT DEFAULT 'none';
 """,  # and the listings table
+    # No table changes: thumbnails and previews of wide-gamut photos are remade (batch_work.repair_colours)
+    6: "SELECT 1;",
 }
 
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
@@ -188,6 +190,7 @@ class Library:
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.execute("PRAGMA foreign_keys = ON")
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        self.made_before_colours = 0 < version < 7  # its small copies of P3 photos have the wrong colours
         if self._db.execute("SELECT 1 FROM sqlite_master").fetchone():
             while version in _UPGRADES:
                 self._db.executescript(f"BEGIN; {_UPGRADES[version]} PRAGMA user_version = {version + 1}; COMMIT;")

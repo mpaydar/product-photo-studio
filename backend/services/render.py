@@ -16,7 +16,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from backend.errors import ApiError
 from backend.limits import MAX_SIDE
 from backend.services.edit_state import Adjust, Cover, EditState, Gradient, Picture, PlainColour, Shadow, Stroke, Text
-from backend.services.image_io import flatten, load_image
+from backend.services.image_io import flatten, load_image, save_plain
 
 FONTS = Path(__file__).parents[1] / "assets" / "fonts"
 FONT_ASCENT, FONT_DESCENT = 1984 / 2048, 494 / 2048
@@ -276,14 +276,14 @@ def encode(img: Image.Image, fmt: str, quality: int) -> tuple[bytes, str]:
     """Returns the file and its media type. JPG has no transparency, so it gets a white background."""
     buf = io.BytesIO()
     if fmt == "jpg":
-        flatten(img).save(buf, format="JPEG", quality=quality)
+        save_plain(flatten(img), buf, "JPEG", quality=quality)
         return buf.getvalue(), "image/jpeg"
     if img.getextrema()[3][0] == 255:
         img = img.convert("RGB")
     if fmt == "webp":
-        img.save(buf, format="WEBP", quality=quality)
+        save_plain(img, buf, "WEBP", quality=quality)
         return buf.getvalue(), "image/webp"
-    img.save(buf, format="PNG")
+    save_plain(img, buf, "PNG")
     return buf.getvalue(), "image/png"
 
 

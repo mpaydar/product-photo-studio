@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
@@ -36,6 +37,8 @@ async def _cleanup_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_library().recover()
+    if get_library().made_before_colours:
+        batch_work.repair_colours(get_library())
     from backend.services import bg_removal, inpainter
 
     for line in (bg_removal.describe_model(), inpainter.describe_model()):
@@ -56,6 +59,10 @@ app = FastAPI(title="Product Photo Studio", lifespan=lifespan)
 install_error_handlers(app)
 
 app.add_middleware(RequestSizeLimit)
+# The app's code and JSON go compressed (the JS: 501 KB raw, 157 KB gzipped: seconds on a slow phone line).
+# Starlette leaves images, ZIPs and fonts alone, as they are compressed already. Level 6: nearly as small as
+# 9, at a fraction of the time.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
 app.add_middleware(
     CORSMiddleware,
