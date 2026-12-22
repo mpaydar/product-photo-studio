@@ -10,7 +10,7 @@ from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
-from backend.services import worker
+from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import MAX_PHOTOS, MAX_SKU, not_found
@@ -138,8 +138,13 @@ async def add_photo(
         name = (file.filename or "photo")[:255]
 
         def work():
-            return library.add_photo(owner, batch_id, client_key, len(data), name, relative_path,
-                                     prepare_upload(data), replaces)
+            prepared = prepare_upload(data)
+            photo, new = library.add_photo(owner, batch_id, client_key, len(data), name, relative_path, prepared,
+                                           replaces)
+            if new:
+                guess.queue(library, photo["id"], prepared.data)
+                photo = {**photo, "guess": None, "guess_state": "pending"} if guess.available() else photo
+            return photo, new
 
         photo, is_new = await worker.images.run(work)
     if not is_new:

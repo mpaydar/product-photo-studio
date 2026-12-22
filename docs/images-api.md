@@ -62,6 +62,62 @@ until `processing` is false. Sending it again meanwhile gives 409 `already_proce
 nothing; keep polling. If the server restarted meanwhile, `error.code` is `interrupted`;
 send the request again.
 
+## Using the waiting time
+
+For the listing cards shown while a cutout runs (design: ux-wait-time-2026-12-22.md). Image and batch photos
+both carry these fields; batch photos in `GET /api/batches/{id}`.
+
+**Progress:** `progress` is null if no cutout was asked for, else
+`{"stage", "queue_ahead", "started_at", "stage_started_at", "finished_at"}`.
+
+- `stage`, real steps only: `queued`, `finding` (the cutout model; on a cold start it includes loading it),
+  `edges` (the edge-colour clean-up: 2-4 s at 12 MP, under 1 s for phone-size photos), `done`, `failed`.
+  No percentages. Measured here: finding about 30 s, edges 1-2 s.
+- `queue_ahead`: the photos the worker takes before this one, counted now: those running, single photos
+  (they go first), then batches in turns, one photo each. 0 unless queued. While memory is short the stage
+  stays `queued` and `waiting_reason` (image) or the batch's `waiting_reason` is `low_memory`.
+- `started_at` and `stage_started_at`: ISO times; `finished_at` once done, for "in 34 s".
+
+**The first guess:** `guess` is `{"label", "category", "score"}` or null, and `guess_state` is `pending`,
+`done` or `none`.
+
+- Made once per upload (and per Retake), in the server, beside the cutout rather than after it: about
+  0.6 s after the upload began, measured with the real models.
+- `label` is the detector's class, `category` the listing word, from `guess_categories` in `GET /api/rules`
+  (laptop, cell phone → phone, tv → monitor). Only detections scoring 0.4 or more and covering at least 3%
+  of the photo count; the surest wins. Anything else is `none`, as is every guess without the detector
+  (`STUDIO_DETECTOR_FILE`) or after a restart.
+
+**Listing drafts:** one per single photo, or per item of a batch.
+
+| Request | Response |
+|---|---|
+| `GET /api/images/{id}/listing` | Listing; before any answer, revision 0 and every field empty |
+| `PATCH /api/images/{id}/listing` any subset of the fields | `{"revision", "listing"}` |
+| `GET` and `PATCH /api/batches/{b}/items/{item}/listing` | The same, for an item |
+
+```
+{ "revision", "updated_at",
+  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"other"|null,
+  "category_other": ≤40, "guess_label": ≤40, "guess_confirmed": true|false|null,
+  "brand": ≤40, "model": ≤80,
+  "condition": "new_sealed"|"open_box"|"used_like_new"|"used_good"|"used_fair"|"for_parts"|null,
+  "tested": "yes"|"issue"|"untested"|"no"|null, "issue_note": ≤200,
+  "included": [≤40] (at most 12),
+  "title": {"ebay", "facebook", "poshmark": ≤200 | null}, "description": {the same: ≤4000 | null},
+  "cards_done": [ids ≤20] (at most 20), "cards_dismissed": false }
+```
+
+- A PATCH replaces the fields it sends; `title` and `description` merge per marketplace. The last write wins
+  per field, so there is no `base_revision`. `null` clears a field. Unknown fields or values out of range:
+  422 `invalid_listing`, and nothing is saved.
+- Titles and descriptions hold only the seller's own edits; the app builds the rest from the answers.
+- Kept with the photo: through a Retake and its Undo, deleted with the photo (`DELETE /api/images/{id}`),
+  and with a single photo's expiry: `expires_at` on the image, `retention_hours` in `GET /api/rules`
+  after its last use (`STUDIO_RETENTION_HOURS`). Opening the photo again starts the time over. An item's
+  listing stays with the item id that survives a regrouping and goes when the item does.
+- Free text is the seller's content: stored only in the library, never logged.
+
 ## Saved edits
 
 | Request | Response |

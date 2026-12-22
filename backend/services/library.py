@@ -36,7 +36,7 @@ FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS photos (
     ext TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting', error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, last_number INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL, started REAL,
-    stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, UNIQUE (batch_id, client_key)
+    stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, stage TEXT, stage_started REAL,
+    guess TEXT DEFAULT 'none', UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
 CREATE TABLE IF NOT EXISTS items (
@@ -99,6 +100,10 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+CREATE TABLE IF NOT EXISTS listings (
+    batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, key TEXT NOT NULL, revision INTEGER NOT NULL,
+    state TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (batch_id, key)
+);
 CREATE TABLE IF NOT EXISTS exports (
     id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE,
     status TEXT NOT NULL DEFAULT 'waiting', plan TEXT NOT NULL, skipped TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
@@ -120,6 +125,11 @@ ALTER TABLE photos ADD COLUMN doubt REAL;
 ALTER TABLE photos ADD COLUMN started REAL;
 """,
     4: "",  # collages: new tables only
+    5: """
+ALTER TABLE photos ADD COLUMN stage TEXT;
+ALTER TABLE photos ADD COLUMN stage_started REAL;
+ALTER TABLE photos ADD COLUMN guess TEXT DEFAULT 'none';
+""",  # and the listings table
 }
 
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
@@ -311,10 +321,38 @@ class Library:
             items = self.items(batch_id)
             removed = [] if full else self._all(
                 "SELECT photo_id FROM removed_photos WHERE batch_id = ? AND revision > ?", batch_id, after)
+            ahead = self._batch_queue(batch_id) if photos else {}
         return {
-            **batch, "items": items, "full": full, "photos": [_photo_json(p) for p in photos],
+            **batch, "items": items, "full": full,
+            "photos": [_photo_json(p, ahead.get(p["id"]), batch["status"] == "active") for p in photos],
             "removed_ids": [r["photo_id"] for r in removed],
         }
+
+    def _photo_out(self, row: sqlite3.Row) -> dict:
+        """One batch photo in API responses, with its place in the queue."""
+        active = self._one("SELECT mode FROM batches WHERE id = ?", row["batch_id"])["mode"] == "active"
+        return _photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active)
+
+    def _batch_queue(self, batch_id: str) -> dict[str, int]:
+        """How many photos the worker takes before each waiting photo of this batch: those running, single
+        photos (they go first), then batches in turns, one photo each."""
+        working = self._one("SELECT COUNT(*) n FROM photos WHERE state = 'working'")["n"]
+        singles = self._one("SELECT COUNT(*) n FROM photos p JOIN batches b ON b.id = p.batch_id"
+                            " WHERE p.state = 'waiting' AND b.kind = 'single' AND b.mode = 'active'")["n"]
+        turns = self._all("SELECT b.id, COUNT(*) n FROM batches b JOIN photos p ON p.batch_id = b.id"
+                          " WHERE b.mode = 'active' AND b.kind != 'single' AND p.state = 'waiting'"
+                          " GROUP BY b.id ORDER BY b.last_claim, b.created")
+        order = [r["id"] for r in turns]
+        if batch_id not in order:
+            return {}
+        mine = order.index(batch_id)
+        waiting = self._all("SELECT id FROM photos WHERE batch_id = ? AND state = 'waiting'"
+                            " ORDER BY attempts, position", batch_id)
+        ahead = {}
+        for rank, photo in enumerate(waiting):
+            others = sum(min(r["n"], rank + (1 if i < mine else 0)) for i, r in enumerate(turns) if i != mine)
+            ahead[photo["id"]] = working + singles + rank + others
+        return ahead
 
     def update_batch(self, owner: str, batch_id: str, changes: dict) -> None:
         with self._tx() as db:
@@ -363,7 +401,7 @@ class Library:
             return None
         if row["upload_bytes"] != upload_bytes:
             raise ApiError(409, "key_conflict", "A different photo was already sent with this key.")
-        return _photo_json(row)
+        return self._photo_out(row)
 
     def items(self, batch_id: str) -> list[dict]:
         """Products in order, each with its photos in order. The first photo is the main one."""
@@ -401,6 +439,8 @@ class Library:
                 item_id = item["id"] or secrets.token_urlsafe(16)
                 db.execute("INSERT INTO items VALUES (?, ?, ?, ?)", (item_id, batch_id, len(order), item["sku"]))
                 order += [(photo_id, item_id) for photo_id in members]
+            db.execute("DELETE FROM listings WHERE batch_id = ? AND key NOT IN (SELECT id FROM items WHERE batch_id = ?)",
+                       (batch_id, batch_id))
             grouped = {photo_id for photo_id, _ in order}
             order += [(photo_id, None) for photo_id in photos if photo_id not in grouped]
             revision = self._bump(batch_id)
@@ -456,7 +496,7 @@ class Library:
                 db.execute("UPDATE photos SET position = ?, item_id = ? WHERE id = ?",
                            (old["position"], old["item_id"], photo_id))
                 stale = self._remove_photo(db, batch_id, old["id"])
-            photo = _photo_json(self._photo(owner, batch_id, photo_id))
+            photo = self._photo_out(self._photo(owner, batch_id, photo_id))
         if old:
             self._delete_removed(batch_id, old["id"], stale)
         return photo, True
@@ -494,6 +534,8 @@ class Library:
         db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)", (photo_id, batch_id, self._bump(batch_id)))
         db.execute("DELETE FROM items WHERE batch_id = ? AND id NOT IN"
                    " (SELECT item_id FROM photos WHERE batch_id = ? AND item_id IS NOT NULL)", (batch_id, batch_id))
+        db.execute("DELETE FROM listings WHERE batch_id = ? AND key NOT IN (SELECT id FROM items WHERE batch_id = ?)",
+                   (batch_id, batch_id))
         # Finished and half-built ZIPs may contain it. Waiting ones will skip it.
         exports = self._all("SELECT id FROM exports WHERE batch_id = ? AND status != 'waiting'", batch_id)
         db.execute("DELETE FROM exports WHERE batch_id = ? AND status != 'waiting'", (batch_id,))
@@ -513,7 +555,7 @@ class Library:
                 raise ApiError(409, "not_retryable", "Retrying cannot help this photo.")
             db.execute("UPDATE photos SET state = 'waiting', error = NULL, attempts = 0, revision = ? WHERE id = ?",
                        (self._bump(batch_id), photo_id))
-            return _photo_json(self._photo(owner, batch_id, photo_id))
+            return self._photo_out(self._photo(owner, batch_id, photo_id))
 
     def retry_failed(self, owner: str, batch_id: str) -> None:
         with self._lock:
@@ -540,6 +582,7 @@ class Library:
     def recover(self) -> None:
         """After a restart, put interrupted work back in the queue."""
         with self._tx() as db:
+            db.execute("UPDATE photos SET guess = 'none' WHERE guess IS NULL")  # a guess is only worth it at once
             for photo in self._all("SELECT p.*, b.kind, b.mode FROM photos p JOIN batches b ON b.id = p.batch_id"
                                    " WHERE p.state = 'working'"):
                 if photo["kind"] == "single" and photo["mode"] != "active":  # not queued: the request that would have used the result is gone
@@ -561,9 +604,62 @@ class Library:
                               " ORDER BY attempts, position LIMIT 1", batch["id"])
             assert photo is not None
             db.execute("UPDATE batches SET last_claim = ? WHERE id = ?", (time.time(), batch["id"]))
-            db.execute("UPDATE photos SET state = 'working', attempts = attempts + 1, started = ?, revision = ?"
-                       " WHERE id = ?", (time.time(), self._bump(batch["id"]), photo["id"]))
+            now = time.time()
+            db.execute("UPDATE photos SET state = 'working', attempts = attempts + 1, started = ?, revision = ?,"
+                       " stage = 'finding', stage_started = ? WHERE id = ?", (now, self._bump(batch["id"]), now, photo["id"]))
             return Job(photo["id"], batch["id"], batch["model"], self._path(batch["id"], self._file_name(photo, "original")))
+
+    def set_stage(self, photo_id: str, stage: str) -> None:
+        """A step of the cutout that is running, for honest progress."""
+        with self._tx() as db:
+            photo = self._one("SELECT batch_id FROM photos WHERE id = ? AND state = 'working'", photo_id)
+            if photo is not None:
+                db.execute("UPDATE photos SET stage = ?, stage_started = ?, revision = ? WHERE id = ?",
+                           (stage, time.time(), self._bump(photo["batch_id"]), photo_id))
+
+    def set_guess(self, photo_id: str, guess: Optional[dict], pending: bool = False) -> None:
+        """What the detector thinks the photo shows: pending, a guess, or none."""
+        value = None if pending else json.dumps(guess) if guess else "none"
+        with self._tx() as db:
+            photo = self._one("SELECT batch_id FROM photos WHERE id = ?", photo_id)
+            if photo is not None:
+                db.execute("UPDATE photos SET guess = ?, revision = ? WHERE id = ?",
+                           (value, self._bump(photo["batch_id"]), photo_id))
+
+    # --- listing drafts: one per single photo, or per item of a batch
+
+    def _listing_place(self, owner: str, image_id: Optional[str], batch_id: Optional[str],
+                       item_id: Optional[str]) -> tuple[str, str]:
+        if image_id is not None:
+            return self._image(owner, image_id)["batch_id"], image_id
+        self._batch(owner, batch_id)
+        if self._one("SELECT 1 FROM items WHERE id = ? AND batch_id = ?", item_id, batch_id) is None:
+            raise not_found("Item")
+        return batch_id, item_id
+
+    def listing(self, owner: str, image_id: Optional[str] = None, batch_id: Optional[str] = None,
+                item_id: Optional[str] = None) -> dict:
+        from backend.services import listing
+
+        batch, key = self._listing_place(owner, image_id, batch_id, item_id)
+        row = self._one("SELECT * FROM listings WHERE batch_id = ? AND key = ?", batch, key)
+        if row is None:
+            return {**listing.empty(), "revision": 0, "updated_at": None}
+        return {**listing.empty(), **json.loads(row["state"]), "revision": row["revision"],
+                "updated_at": _iso(row["updated"])}
+
+    def patch_listing(self, owner: str, patch: dict, image_id: Optional[str] = None, batch_id: Optional[str] = None,
+                      item_id: Optional[str] = None) -> dict:
+        from backend.services import listing
+
+        with self._tx() as db:
+            batch, key = self._listing_place(owner, image_id, batch_id, item_id)
+            row = self._one("SELECT * FROM listings WHERE batch_id = ? AND key = ?", batch, key)
+            state = listing.merged(json.loads(row["state"]) if row else {}, patch)
+            revision, now = (row["revision"] if row else 0) + 1, time.time()
+            db.execute("INSERT OR REPLACE INTO listings VALUES (?, ?, ?, ?, ?)",
+                       (batch, key, revision, json.dumps(state), now))
+        return {"revision": revision, "listing": {**state, "revision": revision, "updated_at": _iso(now)}}
 
     def has_waiting(self) -> bool:
         return self._one("SELECT 1 FROM photos p JOIN batches b ON b.id = p.batch_id"
@@ -814,7 +910,7 @@ class Library:
                 collages = self._retake_collages(db, photo_id, prepared, stamp, moved)
                 until = time.time() + REPLACED_KEPT
                 fields = ("ext", "width", "height", "taken_at", "upload_bytes", "state", "error", "cutout", "review",
-                          "needs_review", "doubt")
+                          "needs_review", "doubt", "guess")
                 snapshot = {"until": until, "files": kept, "edit": old_text, "collages": collages,
                             **{k: photo[k] for k in fields}}
                 note = json.dumps(snapshot).encode()
@@ -1036,6 +1132,8 @@ class Library:
                          " ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], **self._progress(image),
+                # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
+                "expires_at": _iso(_last_use(image, used) + SINGLE_RETENTION),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image)}
 
@@ -1084,8 +1182,10 @@ class Library:
                 image["batch_id"])["n"]
         elif image["id"] in self.short_of_memory:
             reason = "low_memory"
+        has_cutout = self._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", image["id"]) is not None
         return {"processing": running or queued, "waiting_reason": reason, "ahead": ahead,
-                "started_at": _iso(image["started"]) if running and image["started"] else None}
+                "started_at": _iso(image["started"]) if running and image["started"] else None,
+                "progress": _progress_json(image, queued, ahead, has_cutout), **_guess_json(image)}
 
     def latest_version(self, owner: str, image_id: str, among: Optional[tuple[str, ...]] = None) -> Optional[str]:
         """Most recently saved version, optionally limited to some names. None means the original."""
@@ -1342,7 +1442,42 @@ def _review_json(photo: sqlite3.Row) -> dict:
     return {"needs_review": json.loads(codes) if codes else None, "doubt": photo["doubt"]}
 
 
-def _photo_json(p: sqlite3.Row) -> dict:
+def _last_use(image: sqlite3.Row, used: bool) -> float:
+    """As _image() records it: using a photo moves its last use to now, at most once a minute."""
+    return time.time() if used and image["last_activity"] < time.time() - 60 else image["last_activity"]
+
+
+def _progress_json(p: sqlite3.Row, queued: bool, ahead: int, has_cutout: bool) -> Optional[dict]:
+    """Where the cutout is, in real steps: queued, finding (the model), edges (the colour clean-up), done or
+    failed. None if no cutout was asked for."""
+    state = p["state"]
+    if state == "working":
+        stage = p["stage"] or "finding"
+    elif state == "waiting":
+        stage = "queued" if queued else None
+    elif state == "failed":
+        stage = "failed"
+    else:
+        stage = "done" if has_cutout else None
+    if stage is None:
+        return None
+    return {"stage": stage, "queue_ahead": ahead if stage == "queued" else 0,
+            "started_at": _iso(p["started"]) if p["started"] and stage != "queued" else None,
+            "stage_started_at": _iso(p["stage_started"]) if stage in ("finding", "edges") and p["stage_started"]
+            else None,
+            "finished_at": _iso(p["finished"]) if stage == "done" and p["finished"] else None}
+
+
+def _guess_json(p: sqlite3.Row) -> dict:
+    guess = p["guess"]
+    if guess is None:
+        return {"guess": None, "guess_state": "pending"}
+    if guess == "none":
+        return {"guess": None, "guess_state": "none"}
+    return {"guess": json.loads(guess), "guess_state": "done"}
+
+
+def _photo_json(p: sqlite3.Row, ahead: Optional[int] = None, active: bool = False) -> dict:
     url = f"/api/batches/{p['batch_id']}/photos/{p['id']}"
     cutout = p["cutout"]
     return {
@@ -1356,6 +1491,8 @@ def _photo_json(p: sqlite3.Row) -> dict:
         "version_revisions": {"nobg": cutout} if cutout else {},
         "edit_revision": p["edit_revision"],
         **_review_json(p),
+        "progress": _progress_json(p, active and p["state"] == "waiting", ahead or 0, cutout is not None),
+        **_guess_json(p),
     }
 
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.common import Lib, Owner
-from backend.services import worker
+from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.library import Library
 from backend.services.taps import get_taps
@@ -28,8 +28,10 @@ async def _replace(library: Library, owner: str, photo_id: str, file: UploadFile
         raise ApiError(413, "file_too_large", f"The file is larger than {MAX_FILE_BYTES >> 20} MB.")
 
     def work() -> dict:
-        result = library.replace_photo(owner, photo_id, len(data), prepare_upload(data), base_revision, batch_id)
+        prepared = prepare_upload(data)
+        result = library.replace_photo(owner, photo_id, len(data), prepared, base_revision, batch_id)
         get_taps().forget(photo_id)
+        guess.queue(library, photo_id, prepared.data)  # the listing keeps what the seller saw
         if result["cutout"] == "queued":  # the retaken photo is the one open: prepare it after its cutout
             get_taps().prepare(owner, photo_id, batch_id, ahead=True)
         return result

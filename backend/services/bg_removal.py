@@ -2,7 +2,7 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageChops
@@ -133,7 +133,9 @@ def remove_background(
     image_path: Path,
     model: str = DEFAULT_MODEL,
     bgcolor: Optional[Tuple[int, int, int, int]] = None,
+    on_stage: Optional[Callable[[str], None]] = None,
 ) -> bytes:
+    """on_stage("edges") is called when the model is done and the edges are cleaned, for honest progress."""
     img = load_image(image_path)
     rgb = flatten(img)
 
@@ -155,6 +157,8 @@ def remove_background(
         mask = ImageChops.darker(mask, img.getchannel("A"))
 
     # Apply mask to original full-res image, without the old background's colour in its edges
+    if on_stage:
+        on_stage("edges")
     cutout = (img if fake_models.enabled() else clean_edges(rgb, mask)).convert("RGBA")
     if img.mode == "RGBA":  # pixels that were already see-through have their own colour, without a background
         cutout.paste(img, mask=img.getchannel("A").point(lambda a: 0 if a == 255 else 255))
