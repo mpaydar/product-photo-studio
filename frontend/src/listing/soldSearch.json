@@ -1,0 +1,26 @@
+{
+  "about": "eBay sold-search settings per category, for 'See sold prices on eBay'. Market research tunes this file. category: eBay US category id (_sacat). exclude: words left out of results (a phrase in quotes stays one phrase). minPrice: US dollars, cuts accessories; not used for items for parts. Conditions: eBay's LH_ItemCondition codes.",
+  "common": {
+    "exclude": ["box", "empty", "broken", "parts", "\"for parts\"", "\"read\"", "photo", "picture", "replacement", "lot"],
+    "forPartsKeep": ["broken", "parts", "\"for parts\"", "\"read\""]
+  },
+  "conditions": {
+    "new_sealed": ["1000"],
+    "open_box": ["1500"],
+    "used_like_new": ["3000"],
+    "used_good": ["3000"],
+    "used_fair": ["3000"],
+    "for_parts": ["7000"]
+  },
+  "categories": {
+    "laptop": { "category": "177", "exclude": ["charger", "adapter", "keyboard", "screen", "battery", "motherboard", "case", "skin"], "minPrice": 60 },
+    "phone": { "category": "9355", "exclude": ["case", "cover", "screen protector", "charger", "housing", "lcd", "dummy"], "minPrice": 40 },
+    "tablet": { "category": "171485", "exclude": ["case", "cover", "keyboard", "stylus", "pencil", "screen protector", "charger", "lcd"], "minPrice": 40 },
+    "console": { "category": "139971", "exclude": ["controller only", "game only", "games only", "skin", "stand", "faceplate", "shell", "cooling", "charging dock"], "minPrice": 50 },
+    "camera": { "category": "31388", "exclude": ["lens only", "battery", "charger", "strap", "bag", "case", "manual", "cap"], "minPrice": 40 },
+    "headphones": { "category": "112529", "exclude": ["case only", "ear pads", "earpads", "cushions", "cable", "replacement", "left", "right"], "minPrice": 15 },
+    "watch": { "category": "178893", "exclude": ["band", "strap", "charger", "screen protector", "case"], "minPrice": 25 },
+    "monitor": { "category": "80053", "exclude": ["stand only", "base", "power supply", "cable"], "minPrice": 30 },
+    "other": { "exclude": [], "minPrice": null }
+  }
+}
