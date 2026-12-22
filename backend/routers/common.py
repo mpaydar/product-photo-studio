@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, Any, Callable, Literal, Optional
 
 from annotated_types import Ge, Le
-from fastapi import Depends, Response
+from fastapi import Depends, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -23,8 +23,10 @@ def current_owner() -> str:
     return "local"
 
 
-async def send_image(path: Path, preview: bool, cache: str = "private, max-age=3600") -> FileResponse:
-    """`preview` sends a WebP of at most 1600 px a side, for editing on a phone."""
+async def send_image(path: Path, preview: bool, cache: str = "private, max-age=3600",
+                     request: Optional[Request] = None) -> Response:
+    """`preview` sends a WebP of at most 1600 px a side, for editing on a phone. With the request, a browser
+    that already has the file gets 304 Not Modified, so "no-cache" URLs cost a round trip, not the photo."""
     if preview:
         small = preview_path(path)
         if not small.exists():
@@ -33,7 +35,16 @@ async def send_image(path: Path, preview: bool, cache: str = "private, max-age=3
             except FileNotFoundError:  # deleted in the meantime
                 raise not_found("Image") from None
         path = small
-    return FileResponse(path, headers={"Cache-Control": cache, "X-Content-Type-Options": "nosniff"})
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        raise not_found("Image") from None
+    headers = {"Cache-Control": cache, "X-Content-Type-Options": "nosniff"}
+    response = FileResponse(path, headers=headers, stat_result=stat)
+    sent = request.headers.get("if-none-match") if request else None
+    if sent and response.headers["etag"] in [tag.strip() for tag in sent.split(",")]:
+        return Response(status_code=304, headers={**headers, "ETag": response.headers["etag"]})
+    return response
 
 
 class SaveEdit(BaseModel):

@@ -67,6 +67,15 @@ Batch ZIPs take the same `safe` field, and their `warnings` add `{"photo_id", "c
 `error.collages` listing the collage ids. Send the request again with `?collages=keep` (the collages keep their
 copy) or `?collages=delete` (those collages are deleted too). Expiry never asks and never changes a collage.
 
+**Removing a photo for good** (it shows something private): save the collage without it, with
+`"purge": [image ids]` in the PUT. Those photos' copies, their previews and every finished file of the collage
+are deleted at once; there is no undo for them. A photo still in the state is refused: 422 `purge_in_use`.
+Without `purge`, a removed photo's copy is kept 24 hours for undo. To take a photo out of every collage: for
+each id in the 409's `error.collages`, PUT the collage without it and with `purge` (or `DELETE` the collage,
+which removes its folder at once), then delete the photo.
+
+Deleting a photo also deletes the copies a retake kept in collages for its Undo.
+
 ## Covers on single photos
 
 Saved edits may be version 2: version 1 plus `covers`. Saving a version 1 edit over a stored version 2 is
