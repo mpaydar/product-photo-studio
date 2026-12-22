@@ -145,6 +145,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
 
   // The check around the item
   const [confirming, setConfirming] = useState(false);
+  /** After "Yes", until the card or silence. */
+  const [checking, setChecking] = useState(false);
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [cardShown, setCardShown] = useState(false);
   const checked = useRef(false);
@@ -218,12 +220,13 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     if (!checked.current && imageId && !checkDone(photoKey)) runCheck(rev, keepPoints.current);
   };
 
-  const runCheck = (rev: number, points?: TapPoint[]) => {
+  const runCheck = (rev: number, points?: TapPoint[], said = false) => {
     if (!imageId) return;
     checked.current = true;
     setConfirming(false);
+    setChecking(said);
     const started = Date.now();
-    checkAround(imageId, rev, points).then((found) => {
+    checkAround(imageId, rev, points).finally(() => setChecking(false)).then((found) => {
       if (found.length === 0) {
         markCheckDone(photoKey); // Nothing to say, and nothing is said
         return;
@@ -545,7 +548,9 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     covered,
     rings: cardShown && checks ? checks.map((c) => ({ box: c.box, label: c.name === "hand" ? "your hand" : c.name ?? "something" })) : [],
     checks: cardShown ? checks : null,
-    confirming: confirming && !cardShown && usable,
+    // Asked once the photo is prepared, so the card follows "Yes" in about 1.5 s rather than after preparing
+    confirming: confirming && !cardShown && usable && prep === "ready",
+    checking,
     tap,
     step,
     confirm,
@@ -556,7 +561,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     dismissNote: () => setNote(null),
     dismissCovered: () => setCovered(null),
     /** "Yes" on "Is this your item?": the cutout is the item. */
-    confirmItem: () => revision && runCheck(revision),
+    confirmItem: () => revision && runCheck(revision, undefined, true),
     skipConfirm: () => {
       setConfirming(false);
       markCheckDone(photoKey);

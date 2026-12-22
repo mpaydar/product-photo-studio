@@ -165,6 +165,7 @@ export function CoveredNote({ taps, onRetake }: { taps: Taps; onRetake: () => vo
 
 /** "Is this your item?" A light line, never a pop-up; ignoring it changes nothing. */
 export function ConfirmLine({ taps, onTapItem }: { taps: Taps; onTapItem: () => void }) {
+  if (taps.checking) return <div role="status" className={`${line} min-h-11`}><span className="py-1.5 text-muted">Checking around your item…</span></div>;
   if (!taps.confirming) return null;
   return (
     <div className={`${line} min-h-11`}>
