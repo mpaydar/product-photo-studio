@@ -22,6 +22,7 @@ import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
+import { keptInCollages } from "../collage/collages";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
@@ -268,7 +269,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
         <PhotoMenu photo={photo} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
-          if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.`)) void deleteNow();
+          if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void deleteNow();
         }} />
         {original && usesCutout && tool !== "crop" && (
           <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}

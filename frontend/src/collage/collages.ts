@@ -273,3 +273,14 @@ export const useCollages = create<CollagesState>((set, get) => {
     },
   };
 });
+
+/**
+ * Said when a photo is deleted: collages keep their own copy of it (the server is asked to keep them), so the
+ * photo isn't gone everywhere. Empty when no collage here uses it.
+ */
+export function keptInCollages(imageId: string | undefined): string {
+  if (!imageId) return "";
+  const n = useCollages.getState().collages.filter((c) => c.picture?.layers.some((l) => l.photo.imageId === imageId)).length;
+  if (n === 0) return "";
+  return n === 1 ? " The collage that uses it keeps its own copy." : ` The ${n} collages that use it keep their own copy.`;
+}

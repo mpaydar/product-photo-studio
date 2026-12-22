@@ -249,7 +249,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
             </div>
             <p className="text-sm text-muted">
               {size.width} × {size.height}{made && !made.safe && !stretch ? `, ${Math.max(1, Math.round(made.file.size / 1024))} KB` : ""}
-              {stretch && !holding && ". Made from your full photos on the computer, as a photo is shown large."}
+              {stretch && !holding && ". Made on our server from your full-size photos, so large photos stay sharp."}
             </p>
 
             {broken.length > 0 && <RuleNotes broken={broken} />}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useCollages } from "../collage/collages";
+import { keptInCollages, useCollages } from "../collage/collages";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
@@ -265,7 +265,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.`)) void remove(photo.key);
+                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void remove(photo.key);
                   }} />
                 </li>
               ))}
