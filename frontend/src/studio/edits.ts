@@ -104,6 +104,8 @@ export class EditSaver {
    */
   async flush(): Promise<number> {
     for (let i = 0; i < 300 && this.sending; i++) await new Promise((r) => setTimeout(r, 100));
+    // Never a second save beside a slow one, and never a retake from an older look: the caller says it's offline
+    if (this.sending) throw new ApiError("Can't reach the server.", 0);
     if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
     if (local?.unsent) {
