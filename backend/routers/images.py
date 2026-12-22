@@ -10,7 +10,7 @@ from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit
 from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
-from backend.services.library import Library
+from backend.services.library import Library, _iso
 from backend.services.taps import get_taps
 
 router = APIRouter(prefix="/api", tags=["images"])
@@ -130,8 +130,21 @@ async def render_image(image_id: str, req: RenderEdit, owner: Owner, library: Li
 @router.delete("/images/{image_id}")
 async def delete_image(image_id: str, owner: Owner, library: Lib, collages: Optional[Literal["keep", "delete"]] = None):
     """A photo used in a collage needs collages=keep (the collages keep their copy) or collages=delete."""
-    library.delete_image(owner, image_id, collages)
-    return {"status": "deleted"}
+    until = library.delete_image(owner, image_id, collages)
+    return {"status": "deleted", "undo_until": _iso(until)}
+
+
+@router.post("/images/{image_id}/restore")
+async def restore_image(image_id: str, owner: Owner, library: Lib):
+    """Undo a delete within its undo_until. 410 undo_expired once it's gone for good."""
+    library.restore(owner, library.single_batch(owner, image_id))
+    return _entry(library, owner, image_id, library.image_name(owner, image_id), used=True)
+
+
+@router.post("/images/{image_id}/keep")
+async def keep_image(image_id: str, owner: Owner, library: Lib):
+    """Keep it as long as if it had just been opened."""
+    return {"expires_at": library.image_info(owner, image_id, used=True)["expires_at"]}
 
 
 @router.get("/images")

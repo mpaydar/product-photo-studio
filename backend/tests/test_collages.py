@@ -49,7 +49,7 @@ def test_save_reopen_and_conflicts(client, photos):
     assert put.json()["revision"] == 2
     assert_error(client.put(url, json={"state": state(photos[0]), "base_revision": 1}), 409, "edit_conflict")
     assert client.get(f"{url}/files/{photos[0]}/0?size=preview").status_code == 200
-    assert client.delete(url).status_code == 204
+    assert client.delete(url).json()["status"] == "deleted"
     assert_error(client.get(url), 404, "not_found")
 
 

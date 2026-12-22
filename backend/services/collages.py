@@ -32,12 +32,14 @@ class Collages:
 
     def _collage(self, owner: str, collage_id: str, used: bool = True) -> sqlite3.Row:
         row = self.lib._one("SELECT c.*, b.last_activity, b.created FROM collages c JOIN batches b ON b.id = c.id"
-                            " WHERE c.id = ? AND b.owner = ? AND b.kind = 'collage'", collage_id, owner)
+                            f" WHERE c.id = ? AND b.owner = ? AND b.kind = 'collage' AND {library_module._SHOWN}",
+                            collage_id, owner)
         if row is None:
             raise not_found("Collage")
         if used and row["last_activity"] < time.time() - 60:
             with self.lib._tx() as db:
                 db.execute("UPDATE batches SET last_activity = ? WHERE id = ?", (time.time(), collage_id))
+            return self._collage(owner, collage_id, used=False)  # with its new expires_at
         return row
 
     def _json(self, row: sqlite3.Row) -> dict:
@@ -46,7 +48,7 @@ class Collages:
 
     def list_for(self, owner: str) -> list[dict]:
         rows = self.lib._all("SELECT c.*, b.last_activity FROM collages c JOIN batches b ON b.id = c.id"
-                             " WHERE b.owner = ? ORDER BY c.updated DESC", owner)
+                             f" WHERE b.owner = ? AND {library_module._SHOWN} ORDER BY c.updated DESC", owner)
         return [self._json(row) for row in rows]
 
     def get(self, owner: str, collage_id: str) -> dict:
@@ -117,9 +119,14 @@ class Collages:
             (folder / name).unlink(missing_ok=True)
         return self._json(self._collage(owner, collage_id))
 
-    def delete(self, owner: str, collage_id: str) -> None:
+    def delete(self, owner: str, collage_id: str) -> float:
+        """Hidden at once, deleted for good after a few seconds; returns until when it can be restored."""
         self._collage(owner, collage_id, used=False)
-        self.lib._delete_batch(collage_id)
+        return self.lib.delete_later(collage_id)
+
+    def restore(self, owner: str, collage_id: str) -> dict:
+        self.lib.restore(owner, collage_id)
+        return self._json(self._collage(owner, collage_id))
 
     def _read(self, state: dict) -> PictureState:
         if len(_text(state)) > MAX_STATE_BYTES:
