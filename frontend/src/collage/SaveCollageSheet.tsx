@@ -1,0 +1,340 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { request } from "../lib/http";
+import { Button, Chip, IconButton } from "../studio/ui";
+import { PREVIEW_SIDE } from "../studio/pictures";
+import { croppedSize, placeSubject } from "../editor/geometry";
+import { useCollages } from "./collages";
+import { framePixels, type PictureState } from "./pictureState";
+import { exportCollage, type CollagePictures } from "./render";
+import { brokenRules, lastMarket, rememberMarket, ruleLine, ruleLink, safeCopy, safeCopyNote, saveSize, type Broken, type Market, type RulesList } from "./rules";
+
+type Format = "jpg" | "png";
+
+let rulesOnce: Promise<RulesList | undefined> | undefined;
+/** The server's rules list, asked once per visit. Without it there are simply no notes. */
+export const readRules = () => (rulesOnce ??= request("/api/rules").then((r) => r.json() as Promise<RulesList>, () => undefined));
+
+const MARKETS: { id: Market; name: string }[] = [
+  { id: "facebook", name: "Facebook" },
+  { id: "ebay", name: "eBay" },
+  { id: "other", name: "Other sizes" },
+];
+
+/** collage_01.jpg, collage_02.jpg… in the order the collages were made; "-ebay" for the safe copy. */
+export function collageFileName(number: number, format: Format, safe: boolean) {
+  return `collage_${String(number).padStart(2, "0")}${safe ? "-ebay" : ""}.${format}`;
+}
+
+/**
+ * True when a photo would be drawn larger than the phone's 1600 px preview has pixels for, so the computer
+ * should make the file from the full photos. Screenshots already use their full file.
+ */
+export function wouldStretch(picture: PictureState, sizes: Record<string, { width: number; height: number }>): boolean {
+  return picture.layers.some((l) => {
+    if (l.kind === "screenshot") return false;
+    const size = sizes[l.id];
+    if (!size) return false;
+    const scale = Math.min(1, PREVIEW_SIDE / Math.max(size.width, size.height));
+    const preview = croppedSize(l.edit, { width: size.width * scale, height: size.height * scale });
+    const frame = framePixels(l.frame, picture.output);
+    // Drawn exactly as the collage draws it: its fill, zoom and crop
+    const drawn = placeSubject(l.edit, preview, { width: frame.width, height: frame.height });
+    return drawn.width / preview.width > STRETCH;
+  });
+}
+
+/** A fifth larger than the preview's pixels is still sharp on a listing; more than that goes to the computer. */
+const STRETCH = 1.2;
+
+interface Made {
+  url: string;
+  file: File;
+  safe: boolean;
+}
+
+interface ServerFile {
+  id: string;
+  status: "waiting" | "working" | "done" | "failed";
+  download_url: string;
+  safe: boolean;
+}
+
+/** A file the computer is making, kept so it carries on after the seller leaves the page. */
+const JOB = (key: string) => `studio.collageFile.${key}`;
+
+export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, onResize, onWait, onSaved, onClose }: {
+  collageKey: string;
+  picture: PictureState;
+  pictures: CollagePictures;
+  sizes: Record<string, { width: number; height: number }>;
+  /** Photos whose background is still being removed. */
+  waiting: number;
+  /** Puts the chosen size on the collage, so the saved collage and its file agree. */
+  onResize: (output: { width: number; height: number }) => void;
+  /** Closes the sheet and saves once the cutouts are in. */
+  onWait: () => void;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const { collages, sync } = useCollages();
+  const number = Math.max(1, collages.findIndex((c) => c.key === collageKey) + 1);
+  const [market, setMarket] = useState<Market>(() => lastMarket() ?? "facebook");
+  const [format, setFormat] = useState<Format>("jpg");
+  const [rules, setRules] = useState<RulesList>();
+  const [made, setMade] = useState<Made>();
+  const [problem, setProblem] = useState<string>();
+  const [saved, setSaved] = useState<string>();
+  const [anyway, setAnyway] = useState(false);
+  const [job, setJob] = useState<{ serverId: string; file: ServerFile } | undefined>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(JOB(collageKey)) ?? "null") ?? undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  useEffect(() => void readRules().then(setRules), []);
+
+  // The chosen marketplace's size, on the collage itself
+  const size = market === "other" ? picture.output : saveSize(picture.output, market);
+  useEffect(() => {
+    if (size.width !== picture.output.width || size.height !== picture.output.height) onResize(size);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.width, size.height]);
+
+  const broken = useMemo(() => brokenRules(picture, rules, market), [picture, rules, market]);
+  const official = broken.filter((b) => b.rule.source === "official");
+  const stretch = wouldStretch(picture, sizes);
+  const holding = waiting > 0 && !anyway;
+
+  // Made on the phone, at once, whenever that loses nothing
+  const making = useRef(0);
+  const makeHere = async (safe: boolean): Promise<Made | undefined> => {
+    const n = safe ? 0 : ++making.current;
+    try {
+      const blob = await exportCollage(safe ? safeCopy(picture) : picture, pictures, format);
+      if (!safe && n !== making.current) return undefined;
+      const file = new File([blob], collageFileName(number, format, safe), { type: blob.type });
+      const next = { url: URL.createObjectURL(file), file, safe };
+      // The safe copy is a file beside the collage's own, never in its place
+      if (safe) {
+        setTimeout(() => URL.revokeObjectURL(next.url), 60_000);
+        return next;
+      }
+      setMade((old) => {
+        if (old) URL.revokeObjectURL(old.url);
+        return next;
+      });
+      return next;
+    } catch (err) {
+      setProblem((err as Error).message);
+      return undefined;
+    }
+  };
+  useEffect(() => {
+    if (stretch || holding) return;
+    setSaved(undefined);
+    void makeHere(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picture, format, stretch, holding]);
+  useEffect(() => () => setMade((old) => (old && URL.revokeObjectURL(old.url), undefined)), []);
+
+  // Made on the computer from the full photos: it carries on when the page is left
+  const keepJob = (next: typeof job) => {
+    setJob(next);
+    try {
+      if (next && next.file.status !== "done" && next.file.status !== "failed") localStorage.setItem(JOB(collageKey), JSON.stringify(next));
+      else localStorage.removeItem(JOB(collageKey));
+    } catch {
+      // Storage full: it's still followed while the page is open
+    }
+  };
+  const makeThere = async (safe: boolean) => {
+    setProblem(undefined);
+    setSaved(undefined);
+    try {
+      const serverId = await sync(collageKey);
+      if (!serverId) throw new Error("This collage couldn't be saved on the computer.");
+      const res = await request(`/api/collages/${serverId}/exports`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format, marketplace: market === "other" ? null : market, safe }),
+      });
+      keepJob({ serverId, file: (await res.json()) as ServerFile });
+    } catch (err) {
+      setProblem(`${(err as Error).message} You can save a smaller version now.`);
+    }
+  };
+  useEffect(() => {
+    if (!job || job.file.status === "done" || job.file.status === "failed") return;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await request(`/api/collages/${job.serverId}/exports/${job.file.id}`);
+        keepJob({ ...job, file: (await res.json()) as ServerFile });
+      } catch {
+        keepJob({ ...job }); // Asked again shortly
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job]);
+
+  const download = (url: string, name: string, safe: boolean) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    onSaved();
+    setSaved(safe ? safeCopyNote(picture) : "Saved to your downloads.");
+  };
+  // The computer's file, fetched once it is done: then it is saved and shared like one made here, with its own name
+  const [fetched, setFetched] = useState<Made>();
+  useEffect(() => {
+    if (job?.file.status !== "done" || fetched) return;
+    let gone = false;
+    void request(job.file.download_url).then((r) => r.blob()).then((blob) => {
+      if (gone) return;
+      const file = new File([blob], collageFileName(number, format, job.file.safe), { type: blob.type || "image/jpeg" });
+      setFetched({ url: URL.createObjectURL(file), file, safe: job.file.safe });
+    }, () => setProblem("The finished collage couldn't be fetched. Please try again."));
+    return () => { gone = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.file.status]);
+  useEffect(() => () => { if (fetched) URL.revokeObjectURL(fetched.url); }, [fetched]);
+  const shareable = typeof navigator.canShare === "function" && !!made && navigator.canShare({ files: [made.file] });
+  const shareableThere = typeof navigator.canShare === "function" && !!fetched && navigator.canShare({ files: [fetched.file] });
+  const share = async (what = made) => {
+    if (!what) return;
+    try {
+      await navigator.share({ files: [what.file] });
+      setSaved(what.safe ? safeCopyNote(picture) : "Shared.");
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem("Sharing didn't work. Please download the file instead.");
+    }
+  };
+  const saveSafe = async () => {
+    if (stretch) return void makeThere(true);
+    const copy = await makeHere(true);
+    if (copy) download(copy.url, copy.file.name, true);
+  };
+  const shareFirst = shareable && window.matchMedia("(pointer: coarse)").matches;
+  const fileReady = job?.file.status === "done";
+  const working = job && !fileReady && job.file.status !== "failed";
+
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 bg-black/50" />
+        <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }} className="fixed inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
+          <div className="p-4 pt-2 space-y-3">
+            <div className="flex items-center justify-between">
+              <Dialog.Title className="text-lg font-semibold">Save collage</Dialog.Title>
+              <IconButton icon="close" label="Close" onClick={onClose} />
+            </div>
+
+            <div role="group" aria-label="For" className="flex gap-2 *:flex-1">
+              {MARKETS.map((m) => (
+                <Chip key={m.id} active={market === m.id} onClick={() => {
+                  setMarket(m.id);
+                  rememberMarket(m.id);
+                }}>{m.name}</Chip>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Chip active={format === "jpg"} onClick={() => setFormat("jpg")}>JPG, for listings</Chip>
+              <Chip active={format === "png"} onClick={() => setFormat("png")}>PNG</Chip>
+            </div>
+            <p className="text-sm text-muted">
+              {size.width} × {size.height}{made && !made.safe && !stretch ? `, ${Math.max(1, Math.round(made.file.size / 1024))} KB` : ""}
+              {stretch && !holding && ". Made from your full photos on the computer, as a photo is shown large."}
+            </p>
+
+            {broken.length > 0 && <RuleNotes broken={broken} />}
+
+            {problem && <p role="alert" className="text-warn">{problem}</p>}
+
+            {holding ? (
+              <div className="rounded-control bg-paper p-3 space-y-2">
+                <p>{waiting === 1 ? "1 photo still has its background." : `${waiting} photos still have their background.`}</p>
+                <div className="flex gap-2 *:flex-1">
+                  <Button onClick={() => setAnyway(true)}>Save now</Button>
+                  <Button kind="primary" onClick={onWait}>Wait</Button>
+                </div>
+              </div>
+            ) : stretch ? (
+              <div className="space-y-2">
+                {working && (
+                  <p role="status" className="rounded-control bg-paper p-3">
+                    {job.file.status === "waiting" ? "Waiting for the current photo to finish. " : "Making your collage… "}
+                    You can leave this page.
+                  </p>
+                )}
+                {working && job.file.status === "waiting" && (
+                  <Button className="w-full" onClick={() => void makeHere(job.file.safe).then((m) => m && download(m.url, m.file.name, m.safe))}>Save a smaller version now</Button>
+                )}
+                {job?.file.status === "failed" && <p role="alert" className="text-warn">The collage couldn't be made. Please try again.</p>}
+                {fileReady ? (
+                  <>
+                    <p role="status">Your collage is ready.</p>
+                    <div className="flex gap-2 *:flex-1">
+                      <Button kind="primary" icon="download" className="min-h-13" disabled={!fetched} onClick={() => {
+                        if (!fetched) return;
+                        download(fetched.url, fetched.file.name, fetched.safe);
+                        keepJob(undefined);
+                        setFetched(undefined);
+                      }}>Save</Button>
+                      {shareableThere && <Button icon="share" className="min-h-13" onClick={() => void share(fetched)}>Share</Button>}
+                    </div>
+                  </>
+                ) : !working && (
+                  <Button kind="primary" icon="download" className="min-h-13 w-full" onClick={() => void makeThere(false)}>
+                    {official.length > 0 ? "Save as it is" : "Save"}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
+                {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share(made)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+                <Button kind={shareFirst ? "plain" : "primary"} icon="download" className="min-h-13" disabled={!made}
+                  onClick={() => made && download(made.url, made.file.name, false)}>
+                  {official.length > 0 ? "Save as it is" : "Save"}
+                </Button>
+              </div>
+            )}
+            {!holding && official.length > 0 && market === "ebay" && !working && (
+              <Button className="w-full min-h-13" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>
+            )}
+            {saved && <p role="status" className="text-sm text-center">{saved}</p>}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** One line per rule, at most two, the most serious first. Official rules in the calm warning colours; reports in grey. */
+function RuleNotes({ broken }: { broken: Broken[] }) {
+  const shown = broken.slice(0, 2);
+  const more = broken.length - shown.length;
+  return (
+    <div className="space-y-2">
+      {shown.map((b) => (
+        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm" : "text-sm text-muted"}>
+          {b.rule.source === "official" ? `${ruleLine(b)} ${b.what}` : reportLine(b)}{" "}
+          <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
+        </p>
+      ))}
+      {more > 0 && <p className="text-sm text-muted">and {more} more</p>}
+    </div>
+  );
+}
+
+/** "Sellers report that Facebook may reject listings with a phone number in the photo. Facebook has published no such rule." */
+function reportLine(b: Broken) {
+  const where = b.rule.marketplace === "facebook" ? "Facebook" : b.rule.marketplace;
+  const found = /phone number/.test(b.what) ? "a phone number" : /web address/.test(b.what) ? "a link" : "contact details";
+  return `Reported by sellers: ${where} may reject listings with ${found} in the photo. ${where} has published no such rule.`;
+}

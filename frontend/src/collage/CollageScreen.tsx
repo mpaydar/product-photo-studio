@@ -13,7 +13,8 @@ import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes,
 import { useCollages } from "./collages";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
-import { CollageRenderer, exportCollage, type CollagePictures } from "./render";
+import { CollageRenderer, type CollagePictures } from "./render";
+import { SaveCollageSheet } from "./SaveCollageSheet";
 
 /** The layout once the seller has moved or resized a frame by hand. */
 export const CUSTOM = "custom";
@@ -141,14 +142,21 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   // Pictures: previews, except screenshots, which stay sharp from their full file
   const [loaded, setLoaded] = useState<Record<string, Picture>>({});
+  // A photo deleted or expired since: the collage's own copy on the server is used instead
+  const serverId = useCollages((s) => s.collages.find((c) => c.key === collageKey)?.serverId);
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const urls = picture.layers.map((l) => {
     const cut = l.edit.source.removeBackground && l.edit.source.cutoutRevision;
-    return { id: l.id, url: photoUrl(l.photo.imageId, { revision: cut ? l.edit.source.cutoutRevision : null, preview: l.kind !== "screenshot" }), size: sizes[l.id] };
+    const preview = l.kind !== "screenshot";
+    const url = serverId && gone.has(l.photo.imageId)
+      ? `/api/collages/${serverId}/files/${l.photo.imageId}/${cut ? l.edit.source.cutoutRevision : 0}${preview ? "?size=preview" : ""}`
+      : photoUrl(l.photo.imageId, { revision: cut ? l.edit.source.cutoutRevision : null, preview });
+    return { id: l.id, imageId: l.photo.imageId, url, size: sizes[l.id] };
   });
   const urlKey = urls.map((u) => u.url).join("|");
   const asked = useRef(new Set<string>());
   useEffect(() => {
-    for (const { url, size } of urls) {
+    for (const { url, size, imageId } of urls) {
       if (loaded[url] || asked.current.has(url)) continue;
       asked.current.add(url);
       // Kept by address, so a picture that arrives after the collage moved on is still used later
@@ -156,12 +164,13 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         (p) => setLoaded((l) => ({ ...l, [url]: p })),
         (err: Error) => {
           asked.current.delete(url);
-          setProblem(err.message);
+          if (serverId && !url.startsWith("/api/collages/") && !gone.has(imageId)) setGone((g) => new Set(g).add(imageId));
+          else setProblem(err.message);
         },
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlKey]);
+  }, [urlKey, serverId]);
   // Until a photo's new picture arrives (its cutout, say), the one shown before stays, never a blank frame
   const lastShown = useRef(new Map<string, Picture>());
   for (const u of urls) if (loaded[u.url]) lastShown.current.set(u.id, loaded[u.url]);
@@ -849,29 +858,12 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   }, [saveWhenReady, allLoaded, waitingAny]);
   const wanting = picture.layers.filter((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo"));
 
-  const save = async (force = false) => {
-    // Not ready yet: say so, and save by itself once everything has arrived
-    if (!force && (!allLoaded || waitingAny)) {
-      setSaveWhenReady(true);
-      return;
-    }
+  const [sheet, setSheet] = useState(false);
+  /** Opens the Save sheet; after Wait, it opens again by itself once the photos are in (or after 2 minutes). */
+  const save = (_force = false) => {
     setSaveWhenReady(false);
     savingSince.current = undefined;
-    // Saving anyway after the wait: name the photos that kept their background
-    const unfinished = picture.layers.flatMap((l, i) => (waitingFor(l) && !failedCut(l) ? [i + 1] : []));
-    if (force && unfinished.length > 0)
-      setProblem(`Saved. ${unfinished.length === 1 ? `Photo ${unfinished[0]} kept its background` : `Photos ${unfinished.join(" and ")} kept their backgrounds`}: removing ${unfinished.length === 1 ? "it" : "them"} was taking too long.`);
-    try {
-      const blob = await exportCollage(picture, pictures, "jpg");
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "collage.jpg";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-      if (storageFull) setFullDownloaded(true);
-    } catch (err) {
-      setProblem((err as Error).message);
-    }
+    setSheet(true);
   };
 
   const shapes = picture.layers.map((l) => (sizes[l.id].width / sizes[l.id].height));
@@ -880,7 +872,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   const message = problem
     ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
-    ?? (saveWhenReady ? "Finishing the photos. It will save by itself in a moment." : undefined)
+    ?? (saveWhenReady ? "Finishing the photos. Save opens again when they're ready." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
     ?? removed
     ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined);
@@ -1045,7 +1037,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           <button type="button" aria-pressed={selected === l.id} aria-label={`Select ${l.kind === "screenshot" ? "screenshot" : "photo"} ${i + 1}`}
             onClick={() => { setSelected(l.id); setMode(undefined); }}
             className={`block size-11 lg:size-14 rounded-control overflow-hidden border bg-panel ${selected === l.id ? "ring-[3px] ring-accent" : ""}`}>
-            <img src={photoUrl(l.photo.imageId, { revision: l.edit.source.removeBackground ? l.edit.source.cutoutRevision : null, preview: true })} alt="" className="size-full object-contain" />
+            <img src={urls.find((u) => u.id === l.id)?.url} alt="" className="size-full object-contain" />
           </button>
         </li>
       ))}
@@ -1059,7 +1051,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
-        <Button kind="primary" className="ml-1" onClick={() => void save()}>Save</Button>
+        <Button kind="primary" className="ml-1" onClick={() => save()}>Save</Button>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -1159,6 +1151,16 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </nav>
         )}
       </div>
+      {sheet && (
+        <SaveCollageSheet
+          collageKey={collageKey} picture={picture} pictures={pictures} sizes={sizes}
+          waiting={removing.filter((l) => !failedCut(l)).length + picture.layers.filter((l) => !removing.includes(l) && !loaded[urls.find((u) => u.id === l.id)?.url ?? ""]).length}
+          onResize={(output) => setHistory((h) => mapHistory(h, (p) => ({ ...p, output })))}
+          onWait={() => { setSheet(false); setSaveWhenReady(true); }}
+          onSaved={() => { if (storageFull) setFullDownloaded(true); }}
+          onClose={() => setSheet(false)}
+        />
+      )}
     </div>
   );
 

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { readEditState, type EditState } from "../editor/editState";
+import { ApiError, postJson, request } from "../lib/http";
 import { readPictureState, type PictureState } from "./pictureState";
 
 export interface SavedCollage {
@@ -11,7 +12,36 @@ export interface SavedCollage {
   /** Small picture for the start screen. */
   thumb?: string;
   updatedAt: number;
+  /** Its id on the server, once saved there (so another device, and the server's files, have it). */
+  serverId?: string;
+  /** The server's revision this browser's copy started from. */
+  revision?: number;
+  /** Changed here and not yet on the server. */
+  unsent?: boolean;
+  /** Why the server refused it; kept here meanwhile, never sent again in a loop. */
+  serverProblem?: string;
 }
+
+interface ServerCollage {
+  id: string;
+  revision: number;
+  title?: string | null;
+  updated_at?: string;
+  state?: unknown;
+}
+
+const json = async <T,>(res: Response) => (await res.json()) as T;
+const api = {
+  create: async (state: PictureState) => json<ServerCollage>(await postJson("/api/collages", { state })),
+  put: async (id: string, state: PictureState, base: number) =>
+    json<ServerCollage>(await request(`/api/collages/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, base_revision: base }) })),
+  get: async (id: string) => json<ServerCollage>(await request(`/api/collages/${id}`)),
+  list: async () => (await json<{ collages: ServerCollage[] }>(await request("/api/collages"))).collages,
+  remove: async (id: string) => void (await request(`/api/collages/${id}`, { method: "DELETE" })),
+};
+/** How soon after the last change a collage goes to the server. */
+export const SYNC_MS = 1500;
+const RETRY_MS = 10_000;
 
 const LIST = "studio.collages";
 
@@ -66,6 +96,10 @@ interface CollagesState {
   update: (key: string, picture: PictureState) => void;
   setThumb: (key: string, thumb: string) => void;
   remove: (key: string) => void;
+  /** Sends a collage's changes to the server now (before an export reads it). Answers its server id. */
+  sync: (key: string) => Promise<string | undefined>;
+  /** Collages saved from another device or before storage was cleared. */
+  pull: () => Promise<void>;
   /**
    * A photo was retaken: its layers lose what fitted the old pixels (the cutout, brush strokes and covers),
    * as the server does for its collages; frames and labels stay. The layers before are kept for Undo.
@@ -79,7 +113,7 @@ const retakeKey = (imageId: string) => `studio.retake.${imageId}`;
 type Before = { until: number; layers: Record<string, Record<string, EditState>> };
 
 /** The seller's collages. Kept in this browser until they are saved on the server. */
-export const useCollages = create<CollagesState>((set) => {
+export const useCollages = create<CollagesState>((set, get) => {
   // Every change is made to what is stored now, so two open tabs never undo each other's collages
   const change = (update: (list: SavedCollage[]) => SavedCollage[], key?: string) => {
     const raw = stored();
@@ -94,6 +128,55 @@ export const useCollages = create<CollagesState>((set) => {
   });
   const patch = (key: string, changes: Partial<SavedCollage>) =>
     change((list) => list.map((c) => (c.key === key ? { ...c, ...changes } : c)), key);
+
+  // ---- The server's copy: shortly after the last change, one request at a time per collage ----
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const sending = new Map<string, Promise<string | undefined>>();
+  const attempts = new Map<string, number>();
+  const later = (key: string, ms = SYNC_MS) => {
+    clearTimeout(timers.get(key));
+    timers.set(key, setTimeout(() => void get().sync(key).catch(() => undefined), ms));
+  };
+  const send = async (key: string): Promise<string | undefined> => {
+    const c = get().collages.find((x) => x.key === key);
+    if (!c?.picture) return c?.serverId;
+    if (!c.unsent && c.serverId) return c.serverId;
+    if (c.serverProblem && !c.unsent) throw new ApiError(c.serverProblem, 422);
+    const sent = JSON.stringify(c.picture);
+    try {
+      let saved: ServerCollage;
+      if (!c.serverId) saved = await api.create(c.picture);
+      else {
+        try {
+          saved = await api.put(c.serverId, c.picture, c.revision ?? 0);
+        } catch (err) {
+          // Changed on another device meanwhile: what the seller sees here wins, as for listings
+          if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
+          saved = await api.put(c.serverId, c.picture, (await api.get(c.serverId)).revision);
+        }
+      }
+      attempts.delete(key);
+      const now = get().collages.find((x) => x.key === key);
+      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined });
+      if (now && JSON.stringify(now.picture) !== sent) later(key);
+      return saved.id;
+    } catch (err) {
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+        // Refused (a photo gone, or out of range): kept here, and said once
+        patch(key, { unsent: false, serverProblem: err.message });
+        return c.serverId;
+      }
+      // Offline or restarting: tried again later, a limited number of times
+      const n = (attempts.get(key) ?? 0) + 1;
+      attempts.set(key, n);
+      if (n <= 20) later(key, RETRY_MS);
+      throw err;
+    }
+  };
+  // Sent when back online, and anything left unsent from an earlier visit (also collages from before the server kept them)
+  const waiting = () => get().collages.filter((c) => c.picture && !c.serverProblem && (c.unsent || !c.serverId));
+  window.addEventListener("online", () => waiting().forEach((c) => later(c.key, 0)));
+  setTimeout(() => waiting().forEach((c) => later(c.key, 0)), 0);
   return {
     collages: read(),
     full: false,
@@ -102,9 +185,48 @@ export const useCollages = create<CollagesState>((set) => {
       change((list) => [{ key, pending, updatedAt: Date.now() }, ...list], key);
       return key;
     },
-    update: (key, picture) => patch(key, { picture, pending: undefined, updatedAt: Date.now() }),
+    update: (key, picture) => {
+      patch(key, { picture, pending: undefined, updatedAt: Date.now(), unsent: true });
+      later(key);
+    },
     setThumb: (key, thumb) => patch(key, { thumb }),
-    remove: (key) => change((list) => list.filter((c) => c.key !== key)),
+    remove: (key) => {
+      const serverId = get().collages.find((c) => c.key === key)?.serverId;
+      change((list) => list.filter((c) => c.key !== key));
+      if (serverId) void api.remove(serverId).catch(() => undefined);
+    },
+
+    sync: async (key) => {
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+      while (sending.has(key)) await sending.get(key);
+      const run = send(key);
+      sending.set(key, run);
+      try {
+        return await run;
+      } finally {
+        sending.delete(key);
+      }
+    },
+
+    pull: async () => {
+      let server: ServerCollage[];
+      try {
+        server = await api.list();
+      } catch {
+        return; // Offline or an older server: this browser's collages are all there is
+      }
+      const known = new Set(get().collages.map((c) => c.serverId).filter(Boolean));
+      for (const s of server.filter((c) => !known.has(c.id))) {
+        try {
+          const full = await api.get(s.id);
+          const picture = readPictureState(full.state);
+          change((list) => (list.some((c) => c.serverId === s.id) ? list : [...list, { key: `c-${s.id}`, picture, serverId: s.id, revision: full.revision, updatedAt: Date.parse(full.updated_at ?? "") || Date.now() }]));
+        } catch {
+          // Saved by a newer app, or gone meanwhile: skipped
+        }
+      }
+    },
 
     retake: (imageId, until) => {
       const before: Before = { until, layers: {} };

@@ -59,7 +59,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const library = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const collagePicker = useRef<HTMLInputElement>(null);
-  const { collages, start, remove: removeCollage } = useCollages();
+  const { collages, start, remove: removeCollage, pull } = useCollages();
+  // Collages saved on another device, or before this browser's storage was cleared
+  useEffect(() => void pull(), [pull]);
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
