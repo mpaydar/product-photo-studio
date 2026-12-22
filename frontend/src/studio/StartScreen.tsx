@@ -235,6 +235,10 @@ export function StartScreen({ missing }: { missing: boolean }) {
           Need to combine photos or export many at once?{" "}
           <a href="#/classic" className="underline underline-offset-2 inline-block py-3">Open the earlier version</a>
         </p>
+        <p className="text-sm text-muted">
+          <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3">Licences</a>
+          <span> for the fonts, libraries and AI models this app uses.</span>
+        </p>
       </main>
     </div>
   );
