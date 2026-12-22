@@ -112,8 +112,9 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
   per field, so there is no `base_revision`. `null` clears a field. Unknown fields or values out of range:
   422 `invalid_listing`, and nothing is saved.
 - Titles and descriptions hold only the seller's own edits; the app builds the rest from the answers.
-- Kept with the photo: through a Retake and its Undo, deleted with the photo, and with a single photo's
-  expiry (`expires_at` on the image: 24 hours after its last use, `STUDIO_RETENTION_HOURS`). An item's
+- Kept with the photo: through a Retake and its Undo, deleted with the photo (`DELETE /api/images/{id}`),
+  and with a single photo's expiry: `expires_at` on the image, `retention_hours` in `GET /api/rules`
+  after its last use (`STUDIO_RETENTION_HOURS`). Opening the photo again starts the time over. An item's
   listing stays with the item id that survives a regrouping and goes when the item does.
 - Free text is the seller's content: stored only in the library, never logged.
 
