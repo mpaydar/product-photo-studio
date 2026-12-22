@@ -111,6 +111,19 @@ export function ruleLine(b: Broken): string {
   return `${b.rule.name}: ${b.rule.rule}.`;
 }
 
+/**
+ * "Why this matters", in plain words, from the rule's own page. A report's line is only a seller tip, said so;
+ * a rule without a checked line shows none.
+ */
+export function whyLine(rule: Rule): { label?: string; text: string } | undefined {
+  const text = rule.why?.trim();
+  if (!text) return undefined;
+  if (rule.source === "official") return { text };
+  // Only reports with a tip of their own reach here (Facebook's); Amazon's report has none
+  const where = rule.marketplace === "facebook" ? "Facebook" : rule.marketplace;
+  return { label: `Seller tip, not a ${where} rule:`, text };
+}
+
 /** "Read the rule on ebay.com", named after where it goes. */
 export function ruleLink(rule: Rule): string {
   if (rule.source === "reported") return "Where this comes from";

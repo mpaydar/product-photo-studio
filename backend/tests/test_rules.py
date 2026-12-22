@@ -39,10 +39,11 @@ def test_contact_details_are_recognised_by_their_shape():
         assert found(text) == set(), text
 
 
-def test_why_lines_only_on_official_rules():
-    """Sellers see a "why this matters" line only for rules read on the marketplace's own page."""
+def test_why_lines():
+    """Every official rule says why it matters. Reports have one only as a seller tip; Amazon's has none."""
     for rule in RULES["rules"]:
         if rule["source"] == "official":
             assert rule.get("why", "").strip(), rule["id"]
-        else:
-            assert "why" not in rule, rule["id"]
+    by_id = {rule["id"]: rule for rule in RULES["rules"]}
+    assert by_id["facebook-contact-reported"]["why"].strip()
+    assert "why" not in by_id["amazon-main-text-reported"]

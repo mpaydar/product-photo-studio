@@ -1,0 +1,42 @@
+import { useState } from "react";
+
+/** eBay's picture policy (id=4370), checked by Market research [S]. */
+export const EBAY_SIZE_TIP =
+  "eBay needs photos at least 500 px on the longest side and recommends about 1600 px. Ours are saved at 1600 px, sharp when buyers zoom. Up to 24 photos per listing.";
+
+const SEEN = "studio.ebaySizeTip";
+
+const seen = () => {
+  try {
+    return localStorage.getItem(SEEN) === "1";
+  } catch {
+    return false;
+  }
+};
+
+/** Once per device, the first time eBay is chosen; after "Got it" only an ⓘ that opens the same words. */
+export function EbaySizeTip() {
+  const [open, setOpen] = useState(() => !seen());
+  const close = () => {
+    setOpen(false);
+    try {
+      localStorage.setItem(SEEN, "1");
+    } catch {
+      // Shown again next time, which costs nothing
+    }
+  };
+  if (!open) {
+    return (
+      <button type="button" aria-label="eBay photo sizes" title="eBay photo sizes" onClick={() => setOpen(true)}
+        className="grid place-items-center size-11 rounded-control text-muted outline-none focus-visible:ring-2 ring-accent">
+        <span aria-hidden className="grid place-items-center size-5 rounded-full border border-current text-[13px] font-semibold leading-none">i</span>
+      </button>
+    );
+  }
+  return (
+    <div role="note" className="flex items-start gap-2 rounded-control bg-warn-soft text-warn px-3 py-2 text-sm">
+      <p className="flex-1 py-1.5">{EBAY_SIZE_TIP}</p>
+      <button type="button" className="min-h-11 px-1 font-semibold shrink-0" onClick={close}>Got it</button>
+    </div>
+  );
+}

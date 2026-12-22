@@ -27,6 +27,7 @@ import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
 import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
+import { RuleWhy } from "../collage/RuleBox";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
 function startState(): EditState {
@@ -197,7 +198,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
   const notice = ruleNote && (
     <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
-      <p>{ruleLine(ruleNote)} {ruleNote.what}</p>
+      <p>{ruleLine(ruleNote)} {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
         <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
         <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
