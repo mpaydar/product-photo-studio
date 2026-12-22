@@ -52,6 +52,8 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
   const imageId = photo.imageId;
   say(key, { kind: "sending", sent: 0, size: file.size });
   try {
+    // The look the seller sees, even if its save was still waiting (600 ms), so the server keeps that one
+    saver?.save(current);
     const base = saver ? await saver.flush() : 0;
     let shown = 0;
     const answer = await replacePhoto(imageId, file, base, (sent, size) => {

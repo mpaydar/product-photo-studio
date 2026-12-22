@@ -103,7 +103,7 @@ export class EditSaver {
    * Throws what the save threw, such as an edit conflict.
    */
   async flush(): Promise<number> {
-    for (let i = 0; i < 50 && this.sending; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 300 && this.sending; i++) await new Promise((r) => setTimeout(r, 100));
     if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
     if (local?.unsent) {
