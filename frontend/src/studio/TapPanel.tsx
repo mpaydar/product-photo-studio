@@ -131,7 +131,7 @@ const Close = ({ taps }: { taps: Taps }) => <IconButton icon="close" label="Clos
 /** Beside the gap a removed thing left in the item. Calm: panel colours, nothing is wrong. */
 export function CoveredNote({ taps, onRetake }: { taps: Taps; onRetake: () => void }) {
   return (
-    <div role="status" className="w-64 max-w-[80vw] rounded-control bg-panel text-ink shadow-sheet border p-3 text-sm pointer-events-auto rise-in">
+    <div role="status" className="w-full rounded-control bg-panel text-ink shadow-sheet border p-3 text-sm pointer-events-auto rise-in">
       <p>Something was in front of or attached to the item here. If it can be moved, move it and retake the photo for the most honest listing.</p>
       <div className="flex gap-2 mt-2">
         <Button className="text-sm!" onClick={taps.dismissCovered}>Got it</Button>
@@ -149,7 +149,7 @@ export function ConfirmLine({ taps, onTapItem }: { taps: Taps; onTapItem: () => 
   if (!taps.confirming) return null;
   return (
     <div className={`${line} min-h-11`}>
-      <span className="mr-auto py-1.5"><span className="font-semibold">Is this your item?</span> <span className="text-muted hidden sm:inline">We'll check what's around it.</span></span>
+      <span className="mr-auto py-1.5"><span className="font-semibold">Is this your item?</span> <span className="text-muted hidden sm:inline">Check the edges, and we'll check what's around it.</span></span>
       <Button className="text-sm! shrink-0 px-3!" onClick={() => taps.confirmItem()}>Yes</Button>
       <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onTapItem}>Tap your item</Button>
       <IconButton icon="close" label="Skip the check" className="-mr-2" onClick={taps.skipConfirm} />

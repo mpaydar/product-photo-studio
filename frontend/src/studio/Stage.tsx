@@ -96,6 +96,7 @@ export function Stage(props: StageProps) {
     ? { ...given, background: { kind: "color", color: "#ffffff" }, shadow: null, ...(wholePhoto && { source: { ...given.source, removeBackground: false } }) }
     : given;
   const marksCanvas = useRef<HTMLCanvasElement>(null);
+  const calloutSize = useRef({ height: 0 });
   const [marksDrawn, setMarksDrawn] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -462,10 +463,24 @@ export function Stage(props: StageProps) {
   };
   const calloutAt = callout && placeNow && (() => {
     const b = boxOnScreen(callout.box);
-    const room = { right: area.width - (b.left + b.width), left: b.left };
-    const side = room.right >= room.left ? "right" : "left";
-    const top = Math.max(8, Math.min(area.height - 190, b.top + b.height / 2 - 80));
-    return { ring: b, side, top, x: side === "right" ? Math.min(b.left + b.width + 12, area.width - 264) : Math.max(8, b.left - 268) };
+    // Beside the gap where there is room, else above or below it, never on it
+    const w = Math.min(256, area.width * 0.8);
+    const h = calloutSize.current.height || 170;
+    const gap = 14;
+    const clampX = (x: number) => Math.max(8, Math.min(area.width - w - 8, x));
+    const clampY = (y: number) => Math.max(8, Math.min(area.height - h - 8, y));
+    const middleY = clampY(b.top + b.height / 2 - h / 2);
+    const middleX = clampX(b.left + b.width / 2 - w / 2);
+    const options = [
+      { room: area.width - (b.left + b.width + gap) - 8 - w, x: b.left + b.width + gap, y: middleY },
+      { room: b.left - gap - 8 - w, x: b.left - gap - w, y: middleY },
+      { room: area.height - (b.top + b.height + gap) - 8 - h, x: middleX, y: b.top + b.height + gap },
+      { room: b.top - gap - 8 - h, x: middleX, y: b.top - gap - h },
+    ];
+    const fits = options.find((o) => o.room >= 0);
+    // Nowhere free: the side with the most room, overlapping the least
+    const best = fits ?? options.toSorted((p, q) => q.room - p.room)[0];
+    return { ring: b, x: clampX(best.x), top: clampY(best.y) };
   })();
 
   return (
@@ -499,7 +514,9 @@ export function Stage(props: StageProps) {
       {calloutAt && (
         <>
           <div aria-hidden className="absolute rounded-full border-2 border-dashed border-ink pointer-events-none" style={{ left: calloutAt.ring.left - 8, top: calloutAt.ring.top - 8, width: calloutAt.ring.width + 16, height: calloutAt.ring.height + 16 }} />
-          <div className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>
+          <div ref={(el) => {
+            if (el) calloutSize.current.height = el.offsetHeight;
+          }} className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top, width: Math.min(256, area.width * 0.8) }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>
         </>
       )}
       {sweeping && !cropping && (

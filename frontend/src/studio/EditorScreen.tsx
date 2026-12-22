@@ -255,7 +255,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </main>
         {/* One message place, right above the panel */}
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
-          <StatusPill photo={photo} problem={problem} />
+          <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} />
           <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
           <ConfirmLine taps={taps} onTapItem={() => {
             openFix();
@@ -291,7 +291,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 /** Says what is happening to the background, in one corner so that it never hides the photo. */
-function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }) {
+/** `quietDone`: another line already follows up on the finished cutout, so "Done" isn't said twice. */
+function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean }) {
   const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
   const { key, status, startedAt = now } = photo;
@@ -327,7 +328,7 @@ function StatusPill({ photo, problem }: { photo: StudioPhoto; problem?: string }
     else if (elapsed >= 180_000) hint = "Taking longer than usual. You can leave this photo and come back.";
     else if (photo.safe && elapsed >= 10_000 && window.matchMedia("(pointer: coarse)").matches) hint = "You can lock your phone. We'll keep going.";
     else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
-  } else if (recent && finished.key === key) text = "Done. Check the edges.";
+  } else if (recent && finished.key === key && !quietDone) text = "Done. Check the edges.";
 
   const done = text !== "" && status === "ready" && !problem;
   const failed = problem !== undefined || status === "failed";
