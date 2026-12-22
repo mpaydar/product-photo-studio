@@ -53,6 +53,15 @@ def fake_models(request, monkeypatch):
     monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout": True)
 
 
+@pytest.fixture(autouse=True)
+def roomy_disk(monkeypatch):
+    """Tests never depend on the machine's free space: /tmp is often a small memory disk. The test that
+    checks the free-space refusal sets its own limit."""
+    from backend.services import library as library_module
+
+    monkeypatch.setattr(library_module, "MIN_FREE_BYTES", 0)
+
+
 @pytest.fixture
 def library(tmp_path_factory, monkeypatch):
     from backend.services import library as module
