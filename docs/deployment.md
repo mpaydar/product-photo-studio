@@ -4,16 +4,20 @@ For when hosting is chosen. The local preview runs from a development environmen
 
 ## Python environment
 
-Make one virtual environment for the server, owned by its service user, from the locked, hashed files:
+Make one virtual environment for the server, owned by its service user, from the locked, hashed server set
+(`backend/requirements-server.txt`: the backend, rembg on onnxruntime, and the detector runtime, pinned to the
+versions the preview runs):
 
 ```sh
 python3.12 -m venv /srv/photo-studio/venv
-/srv/photo-studio/venv/bin/pip install --require-hashes -r backend/requirements.txt
-# The smart camera check's names (optional): the detector runtime, ai-edge-litert.
-# --no-deps is needed: the lock is complete, and ai-edge-litert asks for a package that refuses Python 3.11+.
-/srv/photo-studio/venv/bin/pip install --require-hashes --no-deps -r backend/requirements-detector.txt
-/srv/photo-studio/venv/bin/python -c "import ai_edge_litert.interpreter"  # must not fail
+# --no-deps is needed: the lock is complete, and ai-edge-litert asks for a package that refuses Python 3.11+
+/srv/photo-studio/venv/bin/pip install --require-hashes --no-deps -r backend/requirements-server.txt
+/srv/photo-studio/venv/bin/python -c "import ai_edge_litert.interpreter, onnxruntime, rembg"  # must not fail
 ```
+
+`pip check` then reports that ai-edge-litert wants backports-strenum: expected, it is only used below 3.11.
+`requirements.txt` lists the backend's direct needs without versions; it is not for servers. Tested on this
+project's computer (no AVX) with Python 3.12.16: a real cutout and the detector, in both processes.
 
 - Install the runtime into the server's own environment, not via `PYTHONPATH` to another folder. Both
   processes import it: the server checks it is there, and the spawned model process runs the detector. A
