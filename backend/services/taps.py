@@ -39,6 +39,9 @@ WAIT_FOR_PREPARING = 40.0  # a tap before the photo is prepared waits this long 
 BORDER_SHARE = 0.15  # areas covering this much of the photo's border are the background
 SCORE_SHARE = 0.5  # removing: only areas scoring at least half the best
 MAX_TAKEN = 0.40  # removing never takes more than this share of the kept item, nor any place tapped to keep
+# Removing: a larger area than one the model rates higher is chosen only if what it adds takes less than this share
+# of the kept item. Else a tap on a shadow under the item also took a bite of the item (11.5% in Accuracy's test)
+EXTRA_BITE = 0.02
 COVER_CONTACT = 0.01  # the covered note: share of the item's outline the area touches...
 COVER_INSIDE = 0.05  # ...and share of the area inside the item's outer shape
 NEAR_DUPLICATE = 0.95
@@ -156,6 +159,9 @@ def choose(masks: list[np.ndarray], scores: list[float], kept: np.ndarray, actio
     for i in candidates:
         if any(masks[i][y, x] for x, y in keep_at) or (item and (masks[i] & kept).sum() > MAX_TAKEN * item):
             continue
+        if item and any(scores[j] > scores[i] and sizes[j] < sizes[i]
+                        and (masks[i] & kept & ~masks[j]).sum() > EXTRA_BITE * item for j in candidates):
+            continue  # a smaller area the model prefers, without the bite: offered first instead
         return {"order": order, "suggested": order.index(i), "note": "covered" if covered(masks[i], kept) else None}
     return {"order": order, "suggested": None, "note": "tap_closer"}
 
