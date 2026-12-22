@@ -52,7 +52,7 @@ function newCanvas({ width, height }: Size) {
 }
 
 /** Lets later drawing use the photo's own pixels, with 0, 0 at its center. */
-function usePhotoSpace(ctx: CanvasRenderingContext2D, { crop, orient }: EditState, photo: Size) {
+function enterPhotoSpace(ctx: CanvasRenderingContext2D, { crop, orient }: EditState, photo: Size) {
   const turned = turnedSize(photo, orient);
   // Read from the last step to the first: turn around the center, mirror, then crop and scale
   ctx.scale(ctx.canvas.width / (turned.width * crop.width), ctx.canvas.height / (turned.height * crop.height));
@@ -81,7 +81,7 @@ function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, { width, hei
 /** The photo turned, cropped and brushed, drawn at the given size. */
 function drawCropped(state: EditState, { photo, original }: Pictures, size: Size) {
   const { canvas, ctx } = newCanvas(size);
-  usePhotoSpace(ctx, state, photo);
+  enterPhotoSpace(ctx, state, photo);
   drawPhoto(ctx, photo.image, photo);
   const strokes = state.source.removeBackground ? state.brush : [];
   for (let i = 0; i < strokes.length; ) {
@@ -95,7 +95,7 @@ function drawCropped(state: EditState, { photo, original }: Pictures, size: Size
       for (const stroke of run) paintStroke(ctx, stroke, photo);
     } else if (original) {
       const patch = newCanvas(canvas);
-      usePhotoSpace(patch.ctx, state, photo);
+      enterPhotoSpace(patch.ctx, state, photo);
       for (const stroke of run) paintStroke(patch.ctx, stroke, photo);
       patch.ctx.globalCompositeOperation = "source-in";
       drawPhoto(patch.ctx, original.image, photo);
@@ -285,7 +285,7 @@ export class Renderer {
       }
       // After light, so the ink stays solid. They don't count for the product's box
       if (covers?.length) {
-        usePhotoSpace(ctx, state, pictures.photo);
+        enterPhotoSpace(ctx, state, pictures.photo);
         for (const cover of covers) paintCover(ctx, cover, pictures.photo);
         ctx.resetTransform();
       }
