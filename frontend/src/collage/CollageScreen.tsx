@@ -76,6 +76,13 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     sessionStorage.removeItem("studio.collageNote");
     return note;
   });
+  // Out of space: say so until the seller hides it; after a download, say what is and isn't safe
+  const storageFull = useCollages((s) => s.full);
+  const [fullDownloaded, setFullDownloaded] = useState(false);
+  const [fullHidden, setFullHidden] = useState(false);
+  useEffect(() => {
+    if (!storageFull) setFullDownloaded(false);
+  }, [storageFull]);
   const [fontsReady, setFontsReady] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -852,6 +859,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       a.download = "collage.jpg";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      if (storageFull) setFullDownloaded(true);
     } catch (err) {
       setProblem((err as Error).message);
     }
@@ -862,6 +870,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const covered = layer?.edit.covers?.length ?? 0;
 
   const message = problem
+    ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
     ?? (saveWhenReady ? "Finishing the photos. It will save by itself in a moment." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
     ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined);
@@ -1079,9 +1088,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               )}
             </div>
           </div>
-          <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
+          <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem || message === STORAGE_FULL || message === STORAGE_FULL_DOWNLOADED ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
             {message}
             {problem && <button type="button" className="ml-2 underline min-h-11" onClick={() => setProblem(undefined)}>OK</button>}
+            {!problem && message === STORAGE_FULL && <Button className="ml-2 my-1" onClick={() => void save()}>Download picture</Button>}
+            {!problem && message === STORAGE_FULL_DOWNLOADED && <IconButton icon="close" label="Hide this message" className="ml-1 align-middle" onClick={() => setFullHidden(true)} />}
           </p>
           {strip}
         </div>
@@ -1137,6 +1148,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return arrange({ ...p, layers }, sizes, { kind: "group" });
   }
 }
+
+/** Until the server keeps collages, they live in this browser; when it's full, the seller must know before closing. */
+const STORAGE_FULL = "This browser is out of space, so this collage won't be kept after you close the page. Download the picture to keep it.";
+const STORAGE_FULL_DOWNLOADED = "Picture downloaded. The collage itself still can't be kept for editing later.";
 
 /** Grows or shrinks an item around its middle, staying at least partly in the collage. */
 function resize(l: Layer, factor: number): Layer {
