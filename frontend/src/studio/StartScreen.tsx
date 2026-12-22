@@ -3,6 +3,7 @@ import { useCollages } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
 import { DeleteDialog } from "./DeleteDialog";
+import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
@@ -58,6 +59,17 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, clearProblem } = usePhotos();
+  // Photos taken on another device show up when this page comes back into view
+  useEffect(() => {
+    const look = () => document.visibilityState === "visible" && void usePhotos.getState().refresh();
+    look();
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("focus", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("focus", look);
+    };
+  }, []);
   const [dragging, setDragging] = useState(false);
   const [askDelete, setAskDelete] = useState<string>();
   const deleting = photos.find((p) => p.key === askDelete);
@@ -299,7 +311,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         )}
 
         <p className="text-sm text-muted hidden lg:block">
-          Need to combine photos or export many at once?{" "}
+          Need to export many photos at once?{" "}
           <a href="#/classic" className="underline underline-offset-2 inline-block py-3">Open the earlier version</a>
         </p>
         <p className="text-sm text-muted">
@@ -328,7 +340,11 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [photo.thumb, photo.file]);
-  const src = photo.thumb ?? url;
+  // Not opened on this device yet (or added for a collage): the server's small copy, the cutout where there is one
+  const server = photo.imageId && !photo.file
+    ? photoUrl(photo.imageId, { revision: photo.stopped ? undefined : photo.cutoutRevision, preview: true })
+    : undefined;
+  const src = photo.thumb ?? url ?? server;
   return (
     <span className="block aspect-square checkerboard">
       {src && <img src={src} alt="" className="size-full object-contain" />}

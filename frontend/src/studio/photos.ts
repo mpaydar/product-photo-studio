@@ -70,6 +70,34 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   return out;
 };
 
+/**
+ * The server's list decides which photos there are, the same on every device: newest first, with what this
+ * browser knows about each kept. A photo from another device gets a key of its own; with a cutout it's ready, while
+ * the server works on it it's followed, and otherwise it was kept whole, so no cutout is started from here.
+ */
+function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], images: ServerPhoto[], keepStatus = false): StudioPhoto[] {
+  const out: StudioPhoto[] = [];
+  for (const image of [...images].reverse()) {
+    const photo = known.find((p) => p.imageId === image.image_id);
+    const cutout = image.version_revisions?.nobg;
+    if (photo) {
+      const merged = photo.stopped ? { ...photo, ...extras(image), heldCutout: cutout } : { ...photo, ...extras(image), cutoutRevision: cutout ?? photo.cutoutRevision };
+      const fromCache = merged.cutoutRevision || merged.stopped ? "ready" : "waiting";
+      // A page keeps a photo's own state; one waiting here that got its cutout elsewhere is ready
+      const kept = keepStatus && "status" in photo ? photo.status : fromCache;
+      out.push({ ...merged, status: kept === "waiting" && merged.cutoutRevision ? "ready" : kept } as StudioPhoto);
+      continue;
+    }
+    const base = { key: `s-${image.image_id}`, name: image.filename || "Photo", imageId: image.image_id, width: image.width, height: image.height, ...extras(image) };
+    if (cutout) out.push({ ...base, status: "ready", cutoutRevision: cutout });
+    else if (image.processing) out.push({ ...base, status: "waiting" });
+    else out.push({ ...base, status: "ready", stopped: true });
+  }
+  // Deleted on another device, or its time ran out: its edits here go too
+  for (const p of known) if (p.imageId && !images.some((i) => i.image_id === p.imageId)) forgetEdit(p.key);
+  return out;
+}
+
 const LIST = "studio.photos";
 /** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
 const REMOVAL_LIMIT_MS = 5 * 60_000;
@@ -245,6 +273,8 @@ interface PhotosState {
   /** About adding photos, such as files that can't be used. */
   problem?: string;
   load: () => Promise<void>;
+  /** Brings in what changed on other devices: their new photos, and those deleted there. */
+  refresh: () => Promise<void>;
   /** Shows the photos at once and uploads them in the background. Returns their keys. */
   /** With cutout false, as for a collage's Layout, the photo is sent to the AI only once asked with retry. */
   add: (files: File[], options?: { cutout?: boolean }) => string[];
@@ -523,33 +553,43 @@ export const usePhotos = create<PhotosState>((set, get) => {
     load: () =>
       (loading ??= (async () => {
         const saved = read(LIST);
-        let known = (Array.isArray(saved) ? saved : []) as Omit<StudioPhoto, "status">[];
+        const known = (Array.isArray(saved) ? saved : []) as Omit<StudioPhoto, "status">[];
+        let images: ServerPhoto[] | undefined;
         try {
-          const images: ServerPhoto[] = known.length > 0 ? await listImages() : [];
-          const before = known.length;
-          known = known.flatMap((photo) => {
-            const image = images.find((i) => i.image_id === photo.imageId);
-            if (!image) {
-              forgetEdit(photo.key);
-              return [];
-            }
-            const cutout = image.version_revisions?.nobg;
-            return [photo.stopped ? { ...photo, ...extras(image), heldCutout: cutout } : { ...photo, ...extras(image), cutoutRevision: cutout ?? photo.cutoutRevision }];
-          });
-          const lost = before - known.length;
-          if (lost > 0) {
-            set({ problem: `The server no longer has ${lost === 1 ? "1 of your photos" : `${lost} of your photos`}. Please add ${lost === 1 ? "it" : "them"} again.` });
-          }
+          images = await listImages();
         } catch (err) {
           set({ problem: messageOf(err) });
         }
-        const photos = known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
+        const gone = images ? known.filter((p) => p.imageId && !images.some((i) => i.image_id === p.imageId)).length : 0;
+        if (gone > 0) set({ problem: `${gone === 1 ? "1 photo is" : `${gone} photos are`} no longer here: deleted on another device, or kept past their 7 days.` });
+        // Offline: this browser's own list, until the server answers
+        const photos = images ? mergeServer(known, images) : known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
         for (const p of photos) if (p.imageId) setOriginalStamp(p.imageId, p.stamp);
         // Photos may have been added while the list was loading
         set({ photos: [...get().photos, ...photos], loaded: true });
         remember();
         for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
       })()),
+
+    refresh: async () => {
+      if (!get().loaded) return;
+      let images: ServerPhoto[];
+      try {
+        images = await listImages();
+      } catch {
+        return; // Offline: what's here stays
+      }
+      const now = get().photos;
+      // Photos still being added here aren't on the server's list yet; nor is anything this page works on
+      const busy = now.filter((p) => !p.imageId || p.status === "uploading" || p.status === "removing" || followed.has(p.key));
+      const merged = mergeServer(now.filter((p) => !busy.includes(p)), images, true);
+      const fresh = merged.filter((p) => !now.some((x) => x.key === p.key));
+      const next = [...busy, ...merged.filter((p) => !busy.some((b) => b.key === p.key))];
+      if (next.length === now.length && fresh.length === 0) return;
+      set({ photos: next });
+      remember();
+      for (const photo of fresh) if (photo.status === "waiting") startRemoval(photo.key);
+    },
 
     add: (files, { cutout = true } = {}) => {
       const addedAt = Date.now();

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from backend.errors import ApiError
-from backend.services.image_io import clear_hidden_pixels, flatten, load_image, paste_layer, to_png
+from backend.services.image_io import clear_hidden_pixels, flatten, load_image, paste_layer, save_plain, to_png
 
 
 SHADOW_OPACITY = 40  # out of 255, before blurring
@@ -54,13 +54,13 @@ def export_image(
 
     buf = io.BytesIO()
     if fmt == "jpg":
-        flatten(img).save(buf, format="JPEG", quality=quality)
+        save_plain(flatten(img), buf, "JPEG", quality=quality)
         return buf.getvalue(), "image/jpeg"
     elif fmt == "webp":
-        img.save(buf, format="WEBP", quality=quality)
+        save_plain(img, buf, "WEBP", quality=quality)
         return buf.getvalue(), "image/webp"
     else:
-        img.save(buf, format="PNG")
+        save_plain(img, buf, "PNG")
         return buf.getvalue(), "image/png"
 
 
