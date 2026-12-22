@@ -5,6 +5,7 @@ A single photo is a private batch of one (kind "single"), which the batch worker
 This is the only module that reads or writes batch data. Every method called for a user takes
 the owner and checks it. Files go through _path/_put only, so they could move to object storage.
 """
+import io
 import json
 import logging
 import os
@@ -43,7 +44,7 @@ _SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
 # A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
 _HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
          " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -90,8 +91,10 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE TABLE IF NOT EXISTS revisions (
     photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, name TEXT NOT NULL,
-    file TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
+    file TEXT NOT NULL, bytes INTEGER NOT NULL, edge_check TEXT, PRIMARY KEY (photo_id, number)
 );
+-- How often sellers chose "Check the edges" or "Keep as is": plain counts, nothing about photos or people
+CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS edits (
     photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, revision INTEGER NOT NULL, state TEXT NOT NULL
 );
@@ -143,9 +146,13 @@ ALTER TABLE photos ADD COLUMN guess TEXT DEFAULT 'none';
 """,  # and the listings table
     # No table changes: thumbnails and previews of wide-gamut photos are remade (batch_work.repair_colours)
     6: "SELECT 1;",
+    7: """
+ALTER TABLE revisions ADD COLUMN edge_check TEXT;
+""",  # and the counters table
 }
 
-_PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
+_PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision,"
+           " (SELECT edge_check FROM revisions r WHERE r.photo_id = photos.id AND r.number = photos.cutout) AS edge_check"
            " FROM photos")
 
 
@@ -695,6 +702,7 @@ class Library:
     def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
         file = _new_file_name(job.photo_id)
         files = {file: cutout, _thumb_name(file): thumb}
+        edges = _edges(job.source, cutout)
         saved = False
         try:
             for name, data in files.items():
@@ -703,7 +711,7 @@ class Library:
                 photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
                 if photo is None:
                     return  # removed while it was being processed
-                number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb))
+                number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb), edges)
                 self._share_cutout(db, job.photo_id, number, self._path(job.batch_id, file))
                 db.execute(
                     "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
@@ -722,11 +730,13 @@ class Library:
         db.execute("UPDATE photos SET needs_review = ?, doubt = ? WHERE id = ?",
                    (json.dumps(review.codes) if review else None, review.doubt if review else None, photo_id))
 
-    def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int) -> int:
+    def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int,
+                      edges: Optional[str] = None) -> int:
         number = db.execute(
             "UPDATE photos SET last_number = last_number + 1, stored_bytes = stored_bytes + ? WHERE id = ?"
             " RETURNING last_number", (size, photo_id)).fetchone()[0]
-        db.execute("INSERT INTO revisions VALUES (?, ?, ?, ?, ?)", (photo_id, number, name, file, size))
+        db.execute("INSERT INTO revisions (photo_id, number, name, file, bytes, edge_check) VALUES (?, ?, ?, ?, ?, ?)",
+                   (photo_id, number, name, file, size, edges))
         return number
 
     def release(self, job: Job) -> None:
@@ -868,8 +878,10 @@ class Library:
                       thumb: Optional[bytes] = None, review: Optional[Review] = None) -> int:
         """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
         assert batch is None or (name == "nobg" and thumb is not None)
-        batch_id, file = self._editable(owner, image_id, batch)["batch_id"], _new_file_name(image_id)
+        photo = self._editable(owner, image_id, batch)
+        batch_id, file = photo["batch_id"], _new_file_name(image_id)
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
+        edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data) if name == "nobg" else None
         size = sum(len(content) for content in files.values())
         try:
             self._check_disk(size)
@@ -881,7 +893,7 @@ class Library:
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 dropped = self._make_room(batch_id, image_id, size)
                 self._drop(db, dropped)
-                number = self._add_revision(db, image_id, name, file, size)
+                number = self._add_revision(db, image_id, name, file, size, edges)
                 if name == "nobg":
                     self._share_cutout(db, image_id, number, self._path(batch_id, file))
                 revision = self._bump(batch_id)
@@ -1170,7 +1182,24 @@ class Library:
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
-                **_review_json(image)}
+                **_review_json(image), "edge_check": self._edges_of(image)}
+
+    def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
+        """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
+        current = photo["cutout"] if photo["kind"] != "single" else -1
+        row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
+                        " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
+        return _edges_json(row["edge_check"], row["number"]) if row else None
+
+    def count_choice(self, name: str) -> dict:
+        """"Check the edges" or "Keep as is" was chosen: one more, and nothing else is kept."""
+        with self._tx() as db:
+            db.execute("INSERT INTO counters VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1", (name,))
+        return self.choices()
+
+    def choices(self) -> dict:
+        counts = {r["name"]: r["n"] for r in self._all("SELECT * FROM counters WHERE name LIKE 'edges.%'")}
+        return {k: counts.get(f"edges.{k}", 0) for k in ("check_edges", "keep_as_is")}
 
     def set_processing(self, owner: str, image_id: str, active: bool, error: Optional[str] = None) -> None:
         """Record background removal, so a client that lost its connection can see how it went."""
@@ -1533,6 +1562,31 @@ def _error_json(code: Optional[str]) -> Optional[dict]:
     return {"code": code, "message": MESSAGES[code], "retryable": code in RETRYABLE} if code else None
 
 
+def _edges(original: Path, cutout: bytes) -> Optional[str]:
+    """The edge check ("Check the edges") of a new cutout against its photo. A hint only: never stops a save."""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        from backend.services.edge_check import edge_check
+        from backend.services.image_io import load_image
+
+        with load_image(original) as photo, load_image(io.BytesIO(cutout)) as cut:
+            rgb = np.asarray(photo.convert("RGB"))
+            alpha = cut.getchannel("A") if "A" in cut.getbands() else Image.new("L", cut.size, 255)
+            if alpha.size != photo.size:
+                alpha = alpha.resize(photo.size, Image.Resampling.BILINEAR)
+            return json.dumps(edge_check(rgb, np.asarray(alpha)), separators=(",", ":"))
+    except Exception:
+        logger.exception("Edge check of %s failed", original.name)
+        return None
+
+
+def _edges_json(text: Optional[str], revision: Optional[int]) -> Optional[dict]:
+    """With the cutout revision it belongs to, the same number as version_revisions["nobg"]."""
+    return {**json.loads(text), "revision": revision} if text else None
+
+
 def _review_json(photo: sqlite3.Row) -> dict:
     """needs_review is null if the cutout was never checked, and empty if nothing looked doubtful."""
     codes = photo["needs_review"]
@@ -1588,6 +1642,7 @@ def _photo_json(p: sqlite3.Row, ahead: Optional[int] = None, active: bool = Fals
         "version_revisions": {"nobg": cutout} if cutout else {},
         "edit_revision": p["edit_revision"],
         **_review_json(p),
+        "edge_check": _edges_json(p["edge_check"], cutout) if "edge_check" in p.keys() else None,
         "progress": _progress_json(p, active and p["state"] == "waiting", ahead or 0, cutout is not None),
         **_guess_json(p),
     }
