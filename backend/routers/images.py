@@ -1,13 +1,13 @@
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, File, Form, Response, UploadFile
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
-from backend.services import worker
+from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import Library
@@ -30,6 +30,8 @@ async def _store(library: Library, owner: str, file: UploadFile, kind: str = "si
         prepared = prepare_upload(data)
         name = (file.filename or "image")[:255]
         image_id = library.add_image(owner, name, len(data), prepared, kind)
+        if kind == "single":  # the listing cards' first question, in about a second
+            guess.queue(library, image_id, prepared.data)
         return image_id, prepared.width, prepared.height
 
     return await worker.images.run(work)
@@ -77,13 +79,14 @@ async def upload_background(owner: Owner, library: Lib, file: Annotated[UploadFi
 
 
 @router.get("/images/{image_id}")
-async def get_image(image_id: str, owner: Owner, library: Lib, version: Optional[str] = None,
+async def get_image(image_id: str, owner: Owner, library: Lib, request: Request, version: Optional[str] = None,
                     revision: Optional[int] = None, size: Literal["full", "preview"] = "full"):
     """size=preview is a WebP of at most 1600 px a side, for editing on a phone."""
     path = library.image_path(owner, image_id, version, revision)
-    # A numbered revision never changes. A version keeps its URL when it is edited.
-    cache = "private, no-cache" if version and revision is None else "private, max-age=3600"
-    return await send_image(path, size == "preview", cache)
+    # A numbered revision never changes. A version keeps its URL when it is edited, and the original when the
+    # photo is retaken: those are checked each time (cheap, by ETag)
+    cache = "private, max-age=3600" if revision is not None else "private, no-cache"
+    return await send_image(path, size == "preview", cache, request)
 
 
 @router.get("/images/{image_id}/status")

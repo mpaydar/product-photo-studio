@@ -58,6 +58,16 @@ export function fileName(photoName: string, state: EditState, format: FileFormat
   return `${base}-${sizeOf(state)?.slug ?? "edited"}.${format}`;
 }
 
+/** The eBay-safe copy's name, always ending "-ebay-safe": laptop-ebay-safe.jpg, laptop-square-ebay-safe.jpg. */
+export function safeName(normal: string): string {
+  const dot = normal.lastIndexOf(".");
+  const base = normal.slice(0, dot);
+  return `${base}${base.endsWith("-ebay") ? "-safe" : "-ebay-safe"}${normal.slice(dot)}`;
+}
+
+/** Where the photo is going: eBay when its size or the seller's last choice says so. Notes are only for eBay. */
+export const photoMarket = (state: EditState, last: string | undefined) => (sizeOf(state)?.slug === "ebay" || last === "ebay" ? "ebay" : "other");
+
 const EBAY_MAX_BYTES = 12_000_000;
 const SMALL_SIDE = 500;
 
@@ -72,7 +82,6 @@ export function saveCheck(
   const ebay = sizeOf(state)?.slug === "ebay";
   const { width, height } = croppedSize(state, photo);
   if (removing) return warn("The background is still being removed. This file shows the original background.");
-  if (ebay && state.texts.some((t) => t.text.trim())) return warn("eBay doesn't allow added text on listing photos.");
   // The file itself is always 1600 pixels, so what matters is how far the photo was enlarged
   if (ebay && Math.max(width, height) < SMALL_SIDE) return warn("This photo is small and may look blurry on eBay.");
   if (ebay && file.bytes > EBAY_MAX_BYTES) return warn("Too large for eBay, which allows 12 MB. Choose JPG.");
@@ -80,5 +89,6 @@ export function saveCheck(
   if (file.format === "jpg" && state.source.removeBackground && state.background.kind === "transparent") {
     return { text: "Transparent parts become white.", warn: false };
   }
-  return ebay ? { text: "Good for eBay.", warn: false } : undefined;
+  // Added text gets its own note, naming eBay's rule, in the Save sheet
+  return ebay && !state.texts.some((t) => t.text.trim()) ? { text: "Good for eBay.", warn: false } : undefined;
 }

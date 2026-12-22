@@ -52,7 +52,8 @@ export function StudioApp() {
   const key = path.startsWith("/photo/") ? path.slice("/photo/".length) : undefined;
   const from = new URLSearchParams(query).get("from") ?? undefined;
   const photo = photos.find((p) => p.key === key);
-  if (photo) return <EditorScreen key={photo.key} photo={photo} from={from} />;
+  // A retaken photo opens afresh: new pixels, history, cutout and check
+  if (photo) return <EditorScreen key={`${photo.key}:${photo.stamp ?? 0}`} photo={photo} from={from} />;
   if (key && !loaded) return <p className="p-6 text-muted">Opening your photo…</p>;
   return <StartScreen missing={key !== undefined} />;
 }

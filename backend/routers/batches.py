@@ -2,7 +2,7 @@ import os
 from typing import Annotated, Literal, Optional
 
 from annotated_types import Len
-from fastapi import APIRouter, File, Form, Response, UploadFile
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -10,7 +10,7 @@ from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
-from backend.services import worker
+from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import MAX_PHOTOS, MAX_SKU, not_found
@@ -138,8 +138,13 @@ async def add_photo(
         name = (file.filename or "photo")[:255]
 
         def work():
-            return library.add_photo(owner, batch_id, client_key, len(data), name, relative_path,
-                                     prepare_upload(data), replaces)
+            prepared = prepare_upload(data)
+            photo, new = library.add_photo(owner, batch_id, client_key, len(data), name, relative_path, prepared,
+                                           replaces)
+            if new:
+                guess.queue(library, photo["id"], prepared.data)
+                photo = {**photo, "guess": None, "guess_state": "pending"} if guess.available() else photo
+            return photo, new
 
         photo, is_new = await worker.images.run(work)
     if not is_new:
@@ -176,10 +181,13 @@ async def render_photo(batch_id: str, photo_id: str, req: RenderEdit, owner: Own
 @router.get("/{batch_id}/photos/{photo_id}/{kind}")
 async def photo_file(
     batch_id: str, photo_id: str, kind: Literal["original", "thumb", "cutout", "cutout-thumb"],
-    owner: Owner, library: Lib, revision: Optional[int] = None, size: Literal["full", "preview"] = "full",
+    owner: Owner, library: Lib, request: Request, revision: Optional[int] = None,
+    size: Literal["full", "preview"] = "full",
 ):
     path = library.photo_file(owner, batch_id, photo_id, kind, revision)
-    return await send_image(path, size == "preview" and kind in ("original", "cutout"))
+    # The original and its thumbnail keep their URLs through a retake; cutout URLs carry their revision (?v=)
+    cache = "private, no-cache" if kind in ("original", "thumb") else "private, max-age=3600"
+    return await send_image(path, size == "preview" and kind in ("original", "cutout"), cache, request)
 
 
 @router.post("/{batch_id}/exports", status_code=202)

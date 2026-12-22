@@ -22,6 +22,7 @@ const PATHS = {
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
   compare: "M4 5h16v14H4zM12 3v18M7 9l2 2-2 2",
+  listing: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
 };
 export type IconName = keyof typeof PATHS;
 

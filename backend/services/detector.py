@@ -1,7 +1,7 @@
 """Names for clutter around the item: EfficientDet-Lite2 (int8, TFLite), for the check after each photo.
 
 Ported from the accuracy work (photo-studio-models/efficientdet-lite/dec.py): the model's raw anchors are
-decoded here, then per-class NMS. Runs inside the model process only. Needs Google's `ai-edge-litert`; without
+decoded here, then per-class NMS. Runs inside the model process for checks, and in the server for the first guess (guess.py). Needs Google's `ai-edge-litert`; without
 it the check still runs, with nothing named.
 """
 import io
@@ -47,12 +47,12 @@ def _anchors(side: int) -> np.ndarray:
     return np.array(out, np.float32)
 
 
-def _load() -> dict:
+def _load(threads: int = 4) -> dict:
     if not _model:
         from ai_edge_litert.interpreter import Interpreter
 
         path = _checked(Path(DETECTOR_FILE), SHA256)
-        interpreter = Interpreter(model_path=path, num_threads=4)
+        interpreter = Interpreter(model_path=path, num_threads=threads)
         interpreter.allocate_tensors()
         source = interpreter.get_input_details()[0]
         outputs = interpreter.get_output_details()
@@ -76,11 +76,11 @@ def labels() -> list[str]:
     return zipfile.ZipFile(DETECTOR_FILE).read("labels.txt").decode().splitlines()
 
 
-def detect(rgb: np.ndarray) -> np.ndarray:
+def detect(rgb: np.ndarray, threads: int = 4) -> np.ndarray:
     """rgb: HxWx3 uint8. Returns rows of (x, y, width, height, score, class) in the photo's pixels."""
     from PIL import Image
 
-    model = _load()
+    model = _load(threads)
     h, w = rgb.shape[:2]
     side = model["side"]
     square = np.asarray(Image.fromarray(rgb).resize((side, side), Image.BILINEAR), np.uint8)  # stretched, as in the app

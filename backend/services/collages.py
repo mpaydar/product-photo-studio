@@ -16,7 +16,7 @@ from backend.errors import ApiError
 from backend.services.edit_state import Picture
 from backend.services import library as library_module
 from backend.services import rules
-from backend.services.library import Library, _iso, copy_file, not_found
+from backend.services.library import Library, _iso, copy_file, not_found, preview_path
 from backend.services.picture_state import PictureState, read_picture_state
 from backend.services.render import Sources
 
@@ -85,15 +85,37 @@ class Collages:
                        (collage_id, _text(state), title, now))
         return self._json(self._collage(owner, collage_id))
 
-    def save(self, owner: str, collage_id: str, state: dict, base_revision: int, title: Optional[str] = None) -> dict:
+    def save(self, owner: str, collage_id: str, state: dict, base_revision: int, title: Optional[str] = None,
+             purge: Optional[list[str]] = None) -> dict:
+        """`purge`: photos removed for good, such as one that shows something private. Their copies, previews
+        and every finished file of this collage are deleted at once; there is no undo for them."""
         picture = self._read(state)
+        purge = sorted(set(purge or []))
+        if set(purge) & picture.image_ids():
+            raise ApiError(422, "purge_in_use", "A photo to remove is still in the collage.")
         with self.lib._tx() as db:
             row = self._collage(owner, collage_id)
             if row["revision"] != base_revision:
                 raise ApiError(409, "edit_conflict", "This collage was changed somewhere else. Load it again.")
             self._keep_copies(db, owner, collage_id, picture)
+            files = []
+            if purge:
+                marks = ",".join("?" * len(purge))
+                db.execute(f"DELETE FROM collage_files WHERE collage_id = ? AND image_id IN ({marks})",
+                           (collage_id, *purge))
+                # Finished files were drawn from earlier states, which had the photo; one being made is
+                # discarded when it finishes (finish_export)
+                for export in self.lib._all("SELECT id, plan FROM exports WHERE batch_id = ?", collage_id):
+                    files.append(f"export-{export['id']}.{json.loads(export['plan'])['format']}")
+                db.execute("DELETE FROM exports WHERE batch_id = ?", (collage_id,))
             db.execute("UPDATE collages SET revision = revision + 1, state = ?, title = COALESCE(?, title), updated = ?"
                        " WHERE id = ?", (_text(state), title, time.time(), collage_id))
+        folder = self.lib.root / collage_id
+        for image_id in purge:  # copies, their previews, and a retake's kept copy: all named after the photo
+            for path in folder.glob(f"{image_id}-*"):
+                path.unlink(missing_ok=True)
+        for name in files:
+            (folder / name).unlink(missing_ok=True)
         return self._json(self._collage(owner, collage_id))
 
     def delete(self, owner: str, collage_id: str) -> None:
@@ -237,7 +259,9 @@ class Collages:
             with self.lib._tx() as db:
                 db.execute("DELETE FROM collage_files WHERE collage_id = ? AND image_id = ? AND number = ?",
                            (row["collage_id"], row["image_id"], row["number"]))
-            self.lib._path(row["collage_id"], row["file"]).unlink(missing_ok=True)
+            path = self.lib._path(row["collage_id"], row["file"])
+            path.unlink(missing_ok=True)
+            preview_path(path).unlink(missing_ok=True)
 
 
 def _text(state: dict) -> str:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 RULES_FILE = Path(__file__).parents[1] / "rules" / "marketplaces.json"
 SURFACES_FILE = Path(__file__).parents[1] / "rules" / "surfaces.json"
+GUESS_FILE = Path(__file__).parents[1] / "rules" / "guess_categories.json"
 
 
 @lru_cache(maxsize=1)
@@ -18,6 +19,12 @@ def marketplace_rules() -> dict:
 def surfaces() -> frozenset[str]:
     """What things stand on, shared with the live camera."""
     return frozenset(json.loads(SURFACES_FILE.read_text())["surfaces"])
+
+
+@lru_cache(maxsize=1)
+def guess_categories() -> dict[str, str]:
+    """Detector class name to listing category, shared with the client."""
+    return json.loads(GUESS_FILE.read_text())["categories"]
 
 
 def _contact(lines: list[str]) -> set[str]:
