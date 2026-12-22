@@ -14,7 +14,7 @@ function tileStatus(photo: StudioPhoto): string {
     case "uploading":
       return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
     case "waiting":
-      return photo.waitReason === "low_memory" ? "Waiting for room" : "Waiting";
+      return photo.waitReason === "low_memory" ? "Waiting for room" : (photo.ahead ?? 0) > 0 ? "Waiting" : "Starting…";
     case "removing":
       return photo.stage === "finding" ? "Finding the item…" : photo.stage === "edges" ? "Cleaning the edges…" : "Removing background…";
     case "failed":

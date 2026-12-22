@@ -68,7 +68,8 @@ export function progressLine(photo: StudioPhoto, now: number, arrivedAt?: number
         if (photo.waitReason === "low_memory") return line(`Waiting for the server to have room… ${duration(elapsed)}`, { kind: "dots" }, "Waiting for the server to have room");
         const ahead = photo.ahead ?? 0;
         if (ahead > 0) return line(`Waiting: ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead`, { kind: "dots" });
-        return line("Waiting…", { kind: "dots" });
+        // Nothing ahead: it's about to start, and "Waiting…" alone reads as stuck
+        return line("Starting…", { kind: "dots" });
       }
       if (photo.stage === "finding") return line(`Finding the item… ${duration(elapsed)}`, { kind: "moving" }, "Finding the item");
       if (photo.stage === "edges") return line(`Cleaning the edges… ${duration(elapsed)}`, { kind: "moving" }, "Cleaning the edges");

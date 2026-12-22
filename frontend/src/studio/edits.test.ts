@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS } from "./edits";
+import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS, setSavedEdit } from "./edits";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
 vi.mock("./server", () => server);
@@ -104,4 +104,20 @@ it("saves everything again after a photo was uploaded anew", async () => {
   await saver().newer();
   await settle();
   expect(server.putEdit).toHaveBeenLastCalledWith("id", bright(0.1), 0);
+});
+
+describe("flush before a retake", () => {
+  it("sends the waiting edit and answers the new revision", async () => {
+    server.putEdit.mockResolvedValueOnce(5);
+    const saver = new EditSaver("k", "id", () => {});
+    setSavedEdit("k", newEditState(), 4, true);
+    await expect(saver.flush()).resolves.toBe(5);
+    expect(server.putEdit).toHaveBeenCalledWith("id", expect.anything(), 4);
+  });
+  it("fails, without a retake, when the save can't be sent", async () => {
+    server.putEdit.mockRejectedValueOnce(new ApiError("Can't reach the server.", 0));
+    const saver = new EditSaver("k", "id", () => {});
+    setSavedEdit("k", newEditState(), 4, true);
+    await expect(saver.flush()).rejects.toMatchObject({ status: 0 });
+  });
 });
