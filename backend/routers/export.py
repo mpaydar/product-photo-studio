@@ -1,14 +1,24 @@
+import io
+import logging
+import zipfile
+from pathlib import Path
+
+from annotated_types import Len
 from fastapi import APIRouter
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from backend.errors import ApiError
 from backend.limits import Colour, ImageIds, Offset, Side
 from backend.routers.common import Lib, Owner, save_edit
 from backend.services import worker
 from backend.services.image_utils import PLATFORM_PRESETS, crop_and_resize, export_image, export_zip, marketplace_enhance
-from backend.services.library import PIXEL_EDITS, not_found
+from backend.services.edit_state import read_edit_state
+from backend.services.library import PIXEL_EDITS, not_found, safe_name
+from backend.services.render import encode, render
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["export"])
 
@@ -56,6 +66,16 @@ class ExportBatchRequest(OutputSize):
     version: Optional[str] = None
     format: Literal["png", "jpg", "webp"] = "png"
     quality: int = Field(95, ge=1, le=100)
+    # Each photo drawn from its saved edit, as POST /images/{id}/render does; one without an edit as it is
+    edits: bool = False
+    # A file name stem for each photo (e.g. from its listing): stem_1, stem_2, ...; empty: the photo's own name
+    names: Optional[list[Annotated[str, Len(0, 120)]]] = None
+
+    @model_validator(mode="after")
+    def _one_name_each(self) -> "ExportBatchRequest":
+        if self.names is not None and len(self.names) != len(self.image_ids):
+            raise ValueError("names needs one entry for each image id")
+        return self
 
 
 class EnhanceRequest(BaseModel):
@@ -111,19 +131,51 @@ async def export_single(req: ExportRequest, owner: Owner, library: Lib):
 
 @router.post("/export/batch")
 async def export_batch(req: ExportBatchRequest, owner: Owner, library: Lib):
-    paths = []
-    for image_id in req.image_ids:
-        try:
-            version = req.version or library.latest_version(owner, image_id)
-            paths.append(library.image_path(owner, image_id, version))
-        except ApiError:
-            continue
-    if not paths:
-        raise not_found("Images")
+    """Photos that are missing or whose edit can't be drawn are left out, and named in X-Skipped-Images."""
+    if not req.edits and req.names is None:  # as it always was
+        paths = []
+        for image_id in req.image_ids:
+            try:
+                version = req.version or library.latest_version(owner, image_id)
+                paths.append(library.image_path(owner, image_id, version))
+            except ApiError:
+                continue
+        if not paths:
+            raise not_found("Images")
+        zip_bytes = await worker.images.run(export_zip, paths, req.format, req.quality, req.size)
+        return Response(content=zip_bytes, media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="product_photos.zip"'})
 
-    zip_bytes = await worker.images.run(export_zip, paths, req.format, req.quality, req.size)
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="product_photos.zip"'},
-    )
+    def build() -> tuple[bytes, list[str]]:
+        buf, skipped, counts = io.BytesIO(), [], {}
+        ext = {"jpg": "jpg", "webp": "webp"}.get(req.format, "png")
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:  # the images are compressed already
+            for i, image_id in enumerate(req.image_ids):
+                try:
+                    name = library.image_name(owner, image_id)
+                    saved = library.edit(owner, image_id)["state"] if req.edits else None
+                    if saved is not None:
+                        state = read_edit_state(saved)
+                        data, _ = encode(render(state, library.edit_sources(owner, image_id, state)),
+                                         req.format, req.quality)
+                    else:
+                        version = req.version or library.latest_version(owner, image_id)
+                        data, _ = export_image(library.image_path(owner, image_id, version), req.format,
+                                               req.quality, req.size)
+                except Exception as exc:  # missing, or an edit that can't be drawn: the others still go
+                    if not isinstance(exc, ApiError):
+                        logger.warning("Could not draw photo %s for a ZIP", image_id, exc_info=exc)
+                    skipped.append(image_id)
+                    continue
+                stem = safe_name((req.names[i] if req.names else "") or Path(name or "").stem) or "photo"
+                counts[stem.lower()] = counts.get(stem.lower(), 0) + 1
+                zf.writestr(f"{stem}_{counts[stem.lower()]}.{ext}", data)
+        return buf.getvalue(), skipped
+
+    zip_bytes, skipped = await worker.images.run(build)
+    if len(skipped) == len(req.image_ids):
+        raise not_found("Images")
+    return Response(content=zip_bytes, media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="product_photos.zip"',
+                             "X-Skipped-Images": ",".join(skipped),
+                             "Access-Control-Expose-Headers": "X-Skipped-Images"})
