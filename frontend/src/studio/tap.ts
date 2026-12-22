@@ -64,6 +64,26 @@ export const withTapResult = (state: EditState, revision: number): EditState => 
   brush: [],
 });
 
+/**
+ * A tap's result on the edit as it is now, so changes made while the tap was out are kept. The server drew
+ * the strokes that were `sent` into the new cutout, so only those go; strokes painted since stay.
+ */
+export function applyTapResult(latest: EditState, revision: number, sent: EditState["brush"]): EditState {
+  const drawn = new Set(sent.map((s) => JSON.stringify(s)));
+  return {
+    ...latest,
+    source: { ...latest.source, removeBackground: true, cutoutRevision: revision },
+    brush: latest.brush.filter((s) => !drawn.has(JSON.stringify(s))),
+  };
+}
+
+/** A short fingerprint of a long string, such as a mask's data URL. */
+export function fingerprint(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return `${text.length}-${(h >>> 0).toString(36)}`;
+}
+
 const plural = (name: string) => name.endsWith("s") && !name.endsWith("ss");
 
 /** "a cup", "an earbud", "some papers", "something". */

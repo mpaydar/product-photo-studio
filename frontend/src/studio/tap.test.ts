@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newEditState, type EditState } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import type { Check } from "./select";
-import { checkMessage, isThin, photoToOutput, withTapResult } from "./tap";
+import { applyTapResult, checkMessage, fingerprint, isThin, photoToOutput, withTapResult } from "./tap";
 
 const place = { x: 30, y: 20, width: 400, height: 300 };
 const check = (kind: Check["kind"], name: string | null): Check => ({
@@ -38,6 +38,30 @@ describe("withTapResult", () => {
     expect(next.source.cutoutRevision).toBe(7);
     expect(next.brush).toEqual([]);
     expect(state.brush).toHaveLength(1);
+  });
+});
+
+describe("applyTapResult", () => {
+  const a = { mode: "erase" as const, size: 0.02, points: [0.1, 0.1, 0.2, 0.2] };
+  const b = { mode: "restore" as const, size: 0.03, points: [0.5, 0.5, 0.6, 0.6] };
+  it("keeps changes made while the tap was out and drops only the strokes drawn in", () => {
+    const before: EditState = { ...newEditState(3), brush: [a] };
+    // Meanwhile the seller painted another stroke and turned the light up
+    const latest: EditState = { ...before, brush: [a, b], adjust: { brightness: 0.2, contrast: 0 } };
+    const next = applyTapResult(latest, 8, before.brush);
+    expect(next.source.cutoutRevision).toBe(8);
+    expect(next.brush).toEqual([b]);
+    expect(next.adjust.brightness).toBe(0.2);
+  });
+  it("Less and More after a tap keep strokes painted since", () => {
+    const afterTap: EditState = { ...newEditState(8), brush: [b] };
+    expect(applyTapResult(afterTap, 9, [a]).brush).toEqual([b]);
+  });
+});
+
+describe("fingerprint", () => {
+  it("tells masks of the same length apart", () => {
+    expect(fingerprint("data:image/png;base64,AAAAxyz")).not.toBe(fingerprint("data:image/png;base64,AAABxyz"));
   });
 });
 

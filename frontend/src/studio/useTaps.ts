@@ -5,7 +5,7 @@ import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { HIGHLIGHT_MS, isThin, MOST_OF_PICTURE, SAME_STEP_MS, withTapResult } from "./tap";
+import { applyTapResult, HIGHLIGHT_MS, isThin, MOST_OF_PICTURE, SAME_STEP_MS } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
 export interface Mark {
@@ -248,7 +248,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       instead_of: chosen.revision ?? null,
     });
     const applied: Chosen = { ...chosen, index, revision: area, group, at: Date.now() };
-    latest.current.onEdit(withTapResult(chosen.before, area), group);
+    latest.current.onEdit(applyTapResult(latest.current.state, area, chosen.before.brush), group);
     return applied;
   };
 
@@ -484,7 +484,6 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     const group = nextGroup();
     const removed: string[] = [];
     const skipped: string[] = [];
-    let current = before;
     let last: Chosen | undefined;
     setFlow({ kind: "working" });
     for (const [i, check] of found.entries()) {
@@ -493,7 +492,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       let selection: Selection;
       try {
         selection = await select(imageId!, {
-          revision: current.source.cutoutRevision!, points: [check.point], action: "remove",
+          revision: latest.current.state.source.cutoutRevision!, points: [check.point], action: "remove",
           ...(keepPoints.current.length > 0 && { keep_points: keepPoints.current }),
         });
       } catch (err) {
@@ -507,9 +506,9 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
         skipped.push(label);
         continue;
       }
-      const revision = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: current.brush });
-      current = withTapResult(current, revision);
-      latest.current.onEdit(current, group);
+      const sent = latest.current.state.brush;
+      const revision = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
+      latest.current.onEdit(applyTapResult(latest.current.state, revision, sent), group);
       removed.push(label);
       last = { action: "remove", points: [check.point], selection, index: selection.suggested, before, revision, group, at: Date.now() };
       if (selection.note === "covered" && !coveredShown.current) {

@@ -7,7 +7,7 @@ import {
 import { Renderer, textBounds, type Pictures } from "../editor/render";
 import { PREVIEW_SIDE } from "./pictures";
 import type { Box, TapPoint } from "./select";
-import { boxToOutput, photoToOutput, TAP_MOVE_PX, TAP_MS } from "./tap";
+import { boxToOutput, fingerprint, photoToOutput, TAP_MOVE_PX, TAP_MS } from "./tap";
 import { drawMarks } from "./tapMarks";
 import type { ToolName } from "./tools";
 import type { Mark, Ring, Tap } from "./useTaps";
@@ -175,7 +175,7 @@ export function Stage(props: StageProps) {
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   // Highlights are drawn on their own canvas, so the photo isn't drawn again for them
-  const marksKey = marks.map((m) => m.style + m.mask.length + m.mask.slice(-24)).join();
+  const marksKey = marks.map((m) => m.style + fingerprint(m.mask)).join();
   useLayoutEffect(() => {
     const target = marksCanvas.current;
     if (!target || rect.width < 1) return;
