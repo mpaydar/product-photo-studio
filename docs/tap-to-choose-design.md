@@ -102,7 +102,7 @@ after 40 s). UX's smart camera spec, stage 1.
 
 ```jsonc
 "checks": [{                       // at most two, most important first
-  "kind": "in_front",              // in_front, touching or near (within 5% of the photo's width)
+  "kind": "in_front",              // in_front, touching, near (within 5% of the photo's width) or also
   "name": "spoon",                 // or null: the app says "Something here". "hand" means "Your hand"
   "box":  {"x": 0.4, "y": 0.6, "width": 0.1, "height": 0.2},   // fractions of the unturned photo
   "point": [0.45, 0.7],            // a tap there selects it: Tap to erase sends it as a remove point
@@ -110,7 +110,10 @@ after 40 s). UX's smart camera spec, stage 1.
 }]
 ```
 
-- **Order:** in front, then touching, then near; named before unnamed, then larger first.
+- **Also in the photo:** a sure (0.4), allow-listed thing anywhere else is `also`, always named (never a
+  person, a surface or an unnamed piece). eBay buyers read anything shown as included; the app says "There's
+  also a phone in the photo. Buyers may think it's included."
+- **Order:** in front, then touching, then near, then also; named before unnamed, then larger first.
 - **Names** come from EfficientDet-Lite2 (int8) at a score of 0.4 or more, from an allow-list of 23 COCO
   classes, each with the word shown (cup, bowl, spoon, phone, papers, ...). What things stand on (table,
   bed, couch, chair, bench, toilet; `backend/rules/surfaces.json`, served as `surfaces` in `GET /api/rules` so the

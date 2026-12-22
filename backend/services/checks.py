@@ -31,7 +31,8 @@ TOUCHING = 0.01  # of the photo's diagonal
 NEAR = 0.05  # of the photo's width
 PIECE = 0.0008  # pieces of the cutout smaller than this share of the photo are left alone (a 4 px cable is thin)
 MAX_SHOWN = 2
-KIND_ORDER = {"in_front": 0, "touching": 1, "near": 2}
+# "also": a sure, allow-listed thing elsewhere in the photo. eBay buyers read anything shown as included
+KIND_ORDER = {"in_front": 0, "touching": 1, "near": 2, "also": 3}
 
 Decode = Callable[[tuple[int, int]], list[np.ndarray]]  # a point to the tap model's areas there, small to large
 
@@ -151,8 +152,12 @@ def find(item: np.ndarray, cutout: np.ndarray, detections: np.ndarray, names: li
     named = []
     for thing in found:
         thing["kind"] = _kind(thing["mask"], item)
-        if thing["kind"] and not (thing["name"] == "hand" and thing["kind"] == "near"):
-            named.append(thing)
+        if thing["name"] == "hand":  # a hand only at the item; people elsewhere are never mentioned
+            if thing["kind"] in ("in_front", "touching"):
+                named.append(thing)
+            continue
+        thing["kind"] = thing["kind"] or "also"
+        named.append(thing)
     found = named
     # What the background removal kept besides the item and the named things: often a cable or a tissue
     smallest = PIECE * item.size

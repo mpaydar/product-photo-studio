@@ -44,7 +44,7 @@ def test_a_sure_thing_touching_is_named_and_the_item_never_is():
 def test_unsure_surfaces_and_far_things_are_left_out():
     assert run([[141, 40, 20, 20, 0.39, CUP]]) == []  # not sure enough
     assert run([[0, 80, 200, 20, 0.9, TABLE]]) == []  # what the item stands on
-    assert run([[175, 0, 20, 10, 0.9, BOWL]]) == []  # far from the item
+    assert run([[175, 0, 20, 10, 0.39, BOWL]]) == []  # far from the item and not sure
 
 
 def test_in_front_comes_first_and_only_two_are_shown():
@@ -53,6 +53,14 @@ def test_in_front_comes_first_and_only_two_are_shown():
     # As in a real photo, the item's area doesn't include what lies in front of it
     found = run([[141, 40, 20, 20, 0.7, CUP], [30, 40, 20, 20, 0.8, BOWL]], cutout=cutout, item=ITEM & ~cable)
     assert [(t["kind"], t["name"]) for t in found] == [("in_front", None), ("touching", "cup")]
+
+
+def test_a_sure_thing_elsewhere_is_also_in_the_photo_and_comes_last():
+    far_bowl = [175, 0, 20, 10, 0.9, BOWL]
+    assert [(t["kind"], t["name"]) for t in run([far_bowl])] == [("also", "bowl")]
+    found = run([far_bowl, [141, 40, 20, 20, 0.7, CUP], [35, 40, 20, 20, 0.8, BOWL]])  # 6 px away: near
+    assert [(t["kind"], t["name"]) for t in found] == [("touching", "cup"), ("near", "bowl")], "two at most"
+    assert run([[0, 0, 200, 15, 0.9, TABLE]]) == [], "a surface never is"
 
 
 def test_a_person_at_the_item_is_only_ever_a_hand():
