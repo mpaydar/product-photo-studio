@@ -39,6 +39,16 @@ def test_contact_details_are_recognised_by_their_shape():
         assert found(text) == set(), text
 
 
+def test_why_lines():
+    """Every official rule says why it matters. Reports have one only as a seller tip; Amazon's has none."""
+    for rule in RULES["rules"]:
+        if rule["source"] == "official":
+            assert rule.get("why", "").strip(), rule["id"]
+    by_id = {rule["id"]: rule for rule in RULES["rules"]}
+    assert by_id["facebook-contact-reported"]["why"].strip()
+    assert "why" not in by_id["amazon-main-text-reported"]
+
+
 def test_ebay_picture_policy_rules_warn_and_never_block():
     from backend.services.rules import warnings
 
