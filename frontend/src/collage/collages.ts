@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { readEditState, type EditState } from "../editor/editState";
 import { ApiError, postJson, request } from "../lib/http";
 import { readPictureState, type PictureState } from "./pictureState";
+import { arrange } from "./build";
 
 export interface SavedCollage {
   key: string;
@@ -20,6 +21,8 @@ export interface SavedCollage {
   unsent?: boolean;
   /** Why the server refused it; kept here meanwhile, never sent again in a loop. */
   serverProblem?: string;
+  /** Photos taken out for good: sent with the next save so the server deletes its copies at once. */
+  purge?: string[];
 }
 
 interface ServerCollage {
@@ -33,12 +36,20 @@ interface ServerCollage {
 const json = async <T,>(res: Response) => (await res.json()) as T;
 const api = {
   create: async (state: PictureState) => json<ServerCollage>(await postJson("/api/collages", { state })),
-  put: async (id: string, state: PictureState, base: number) =>
-    json<ServerCollage>(await request(`/api/collages/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, base_revision: base }) })),
+  put: async (id: string, state: PictureState, base: number, purge?: string[]) =>
+    json<ServerCollage>(await request(`/api/collages/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state, base_revision: base, ...(purge?.length ? { purge } : {}) }) })),
   get: async (id: string) => json<ServerCollage>(await request(`/api/collages/${id}`)),
   list: async () => (await json<{ collages: ServerCollage[] }>(await request("/api/collages"))).collages,
   remove: async (id: string) => void (await request(`/api/collages/${id}`, { method: "DELETE" })),
 };
+/** How taking a photo out of its collages went. */
+export interface TakeOut {
+  done: number;
+  total: number;
+  /** "offline": some didn't reach the server; "conflict": changed elsewhere meanwhile. */
+  problem?: "offline" | "conflict";
+}
+const fileJob = (key: string) => `studio.collageFile.${key}`;
 /** How soon after the last change a collage goes to the server. */
 export const SYNC_MS = 1500;
 const RETRY_MS = 10_000;
@@ -107,6 +118,12 @@ interface CollagesState {
   retake: (imageId: string, until: number) => { collages: string[]; coversDropped: number };
   /** Undo of a retake: the layers as they were. */
   undoRetake: (imageId: string) => void;
+  /**
+   * Takes a photo out of every collage here for good: the rest is laid out again (a collage left with one photo is
+   * deleted), and the server deletes its copies and the collage's finished files at once. Called again, it carries
+   * on with the collages that didn't reach the server.
+   */
+  takeOut: (imageId: string, sizeOf: (imageId: string) => { width: number; height: number } | undefined) => Promise<TakeOut>;
 }
 
 const retakeKey = (imageId: string) => `studio.retake.${imageId}`;
@@ -148,16 +165,16 @@ export const useCollages = create<CollagesState>((set, get) => {
       if (!c.serverId) saved = await api.create(c.picture);
       else {
         try {
-          saved = await api.put(c.serverId, c.picture, c.revision ?? 0);
+          saved = await api.put(c.serverId, c.picture, c.revision ?? 0, c.purge);
         } catch (err) {
           // Changed on another device meanwhile: what the seller sees here wins, as for listings
           if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
-          saved = await api.put(c.serverId, c.picture, (await api.get(c.serverId)).revision);
+          saved = await api.put(c.serverId, c.picture, (await api.get(c.serverId)).revision, c.purge);
         }
       }
       attempts.delete(key);
       const now = get().collages.find((x) => x.key === key);
-      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined });
+      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined, purge: undefined });
       if (now && JSON.stringify(now.picture) !== sent) later(key);
       return saved.id;
     } catch (err) {
@@ -253,6 +270,53 @@ export const useCollages = create<CollagesState>((set, get) => {
         // Storage full: Undo brings back the photo, and these layers keep the new one
       }
       return { collages: Object.keys(before.layers), coversDropped };
+    },
+
+    takeOut: async (imageId, sizeOf) => {
+      const uses = (c: SavedCollage) => !!c.picture?.layers.some((l) => l.photo.imageId === imageId) || !!c.purge?.includes(imageId);
+      const todo = get().collages.filter(uses).map((c) => c.key);
+      let done = 0;
+      let problem: TakeOut["problem"];
+      for (const key of todo) {
+        const c = get().collages.find((x) => x.key === key);
+        if (!c?.picture) continue;
+        // Its finished file has the photo: the server deletes it, and "ready" isn't said any more
+        try {
+          localStorage.removeItem(fileJob(key));
+        } catch {
+          // Nothing kept
+        }
+        const rest = c.picture.layers.filter((l) => l.photo.imageId !== imageId);
+        if (rest.length < 2) {
+          if (c.serverId) {
+            try {
+              await api.remove(c.serverId);
+            } catch (err) {
+              if (!(err instanceof ApiError && err.status === 404)) {
+                problem ??= "offline";
+                continue;
+              }
+            }
+          }
+          change((list) => list.filter((x) => x.key !== key));
+          done++;
+          continue;
+        }
+        if (rest.length < c.picture.layers.length) {
+          const sizes = Object.fromEntries(rest.map((l) => [l.id, sizeOf(l.photo.imageId) ?? { width: 1000, height: 1000 }]));
+          const picture = arrange({ ...c.picture, layers: rest }, sizes);
+          patch(key, { picture, purge: [...new Set([...(c.purge ?? []), imageId])], unsent: true, thumb: undefined, updatedAt: Date.now() });
+        } else if (!c.unsent) patch(key, { unsent: true, serverProblem: undefined });
+        try {
+          await get().sync(key);
+        } catch {
+          // Said below
+        }
+        const now = get().collages.find((x) => x.key === key);
+        if (now && !now.purge?.length && !now.serverProblem) done++;
+        else problem ??= now?.serverProblem && /another|conflict|changed/i.test(now.serverProblem) ? "conflict" : "offline";
+      }
+      return { done, total: todo.length, problem };
     },
 
     undoRetake: (imageId) => {
