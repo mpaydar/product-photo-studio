@@ -1,0 +1,78 @@
+"""Saved collages. See docs/collages-api.md."""
+from typing import Annotated, Any, Literal, Optional
+
+from annotated_types import Ge, Le, Len
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from backend.routers.common import Owner, send_image
+from backend.services.collages import Collages, get_collages
+
+router = APIRouter(prefix="/api", tags=["collages"])
+Store = Annotated[Collages, Depends(get_collages)]
+
+
+class NewCollage(BaseModel):
+    state: dict[str, Any]
+    title: Optional[Annotated[str, Len(0, 120)]] = None
+
+
+class SaveCollage(NewCollage):
+    base_revision: Annotated[int, Ge(0)]
+
+
+@router.post("/collages", status_code=201)
+async def create_collage(req: NewCollage, owner: Owner, store: Store):
+    return store.create(owner, req.state, req.title)
+
+
+@router.get("/collages")
+async def list_collages(owner: Owner, store: Store):
+    return {"collages": store.list_for(owner)}
+
+
+@router.get("/collages/{collage_id}")
+async def get_collage(collage_id: str, owner: Owner, store: Store):
+    return store.get(owner, collage_id)
+
+
+@router.put("/collages/{collage_id}")
+async def save_collage(collage_id: str, req: SaveCollage, owner: Owner, store: Store):
+    return store.save(owner, collage_id, req.state, req.base_revision, req.title)
+
+
+@router.delete("/collages/{collage_id}", status_code=204)
+async def delete_collage(collage_id: str, owner: Owner, store: Store):
+    store.delete(owner, collage_id)
+
+
+@router.get("/collages/{collage_id}/files/{image_id}/{number}")
+async def get_copy(collage_id: str, image_id: str, number: Annotated[int, Ge(0)], owner: Owner, store: Store,
+                   size: Literal["full", "preview"] = "full"):
+    """The collage's own copy of a photo: number 0 is the original, others are revision numbers."""
+    return await send_image(store.copy_path(owner, collage_id, image_id, number), size == "preview")
+
+
+class MakeFile(BaseModel):
+    format: Literal["jpg", "png", "webp"] = "jpg"
+    quality: Annotated[int, Ge(1), Le(100)] = 92
+    marketplace: Optional[Literal["ebay", "facebook", "poshmark", "amazon"]] = None  # for its rule notes
+    safe: bool = False  # an eBay-safe copy: no text, labels or coloured panels; covers stay
+
+
+@router.post("/collages/{collage_id}/exports", status_code=202)
+async def make_file(collage_id: str, req: MakeFile, owner: Owner, store: Store):
+    """The full-quality file, made in the background. Follow its status, then download it."""
+    return store.create_file(owner, collage_id, req.format, req.quality, req.marketplace, req.safe)
+
+
+@router.get("/collages/{collage_id}/exports/{export_id}")
+async def file_status(collage_id: str, export_id: str, owner: Owner, store: Store):
+    return store.file_status(owner, collage_id, export_id)
+
+
+@router.get("/collages/{collage_id}/exports/{export_id}/download")
+async def download_file(collage_id: str, export_id: str, owner: Owner, store: Store):
+    path, name = store.file_path(owner, collage_id, export_id)
+    return FileResponse(path, filename=name, headers={"Cache-Control": "private, no-store"})

@@ -3,3 +3,5 @@ uvicorn
 python-multipart
 pillow>=9.5.0
 numpy
+opencv-python-headless
+pymatting
