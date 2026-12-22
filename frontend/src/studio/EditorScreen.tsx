@@ -354,7 +354,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 ${tool === "text" ? "max-h-[52dvh]" : tool === "touchup" ? "h-[min(21rem,46dvh)] lg:h-auto" : "max-h-[64dvh]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
