@@ -43,3 +43,23 @@ describe("collage format", () => {
     expect(() => readPictureState({ version: 2 })).toThrow("newer version");
   });
 });
+
+describe("Group frames (rule v1.1)", () => {
+  const group = (frame: unknown) => readPictureState({ version: 1, kind: "group", layers: [{ id: "a", photo: { imageId: "x" }, frame }] }).layers[0].frame;
+  it("keeps an item hanging off the edges where it is, with its shape", () => {
+    expect(group({ x: -0.2, y: 0.7, width: 0.5, height: 0.5 })).toEqual({ x: -0.2, y: 0.7, width: 0.5, height: 0.5 });
+  });
+  it("keeps a sliver inside an item that was wholly outside", () => {
+    expect(group({ x: -2, y: 1.5, width: 0.5, height: 0.25 })).toEqual({ x: -0.5, y: 1, width: 0.5, height: 0.25 });
+  });
+  it("shrinks an item over 4 times the collage around its centre, keeping its shape", () => {
+    const f = group({ x: -3, y: -1, width: 8, height: 2 });
+    expect(f.width).toBeCloseTo(4);
+    expect(f.height).toBeCloseTo(1);
+    expect(f.x + f.width / 2).toBeCloseTo(1);
+  });
+  it("still keeps Layout frames inside", () => {
+    const f = readPictureState({ version: 1, kind: "layout", layers: [{ id: "a", photo: { imageId: "x" }, frame: { x: -0.2, y: 0, width: 0.5, height: 0.5 } }] }).layers[0].frame;
+    expect(f.x).toBe(0);
+  });
+});
