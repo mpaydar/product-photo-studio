@@ -170,14 +170,15 @@ def test_the_file_is_made_in_the_background(client, library, photos):
     collage = client.post("/api/collages", json={"state": labelled(photos[0]), "title": "iMac kit"}).json()["id"]
     body = make_file(client, library, collage, format="png", marketplace="ebay")
     assert body["status"] == "done" and body["revision"] == 1
-    assert body["warnings"] == [{"rule": "ebay-added-text", "count": 1}, {"rule": "ebay-contact", "count": 1}]
+    assert body["warnings"] == [{"rule": "ebay-added-text", "count": 1}, {"rule": "ebay-contact", "count": 1},
+                                {"rule": "ebay-min-size", "count": 1}]  # a 200 x 100 collage
     res = client.get(body["download_url"])
     assert res.status_code == 200 and 'filename="iMac-kit.png"' in res.headers["content-disposition"]
     with_label = Image.open(__import__("io").BytesIO(res.content))
     assert with_label.size == (200, 100)
 
     safe = make_file(client, library, collage, format="png", marketplace="ebay", safe=True)
-    assert safe["warnings"] == [] and safe["safe"] is True
+    assert safe["warnings"] == [{"rule": "ebay-min-size", "count": 1}] and safe["safe"] is True  # size stays
     res = client.get(safe["download_url"])
     assert 'filename="iMac-kit-ebay.png"' in res.headers["content-disposition"]
     without = Image.open(__import__("io").BytesIO(res.content))

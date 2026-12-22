@@ -16,7 +16,7 @@ from backend.errors import ApiError
 from backend.services.edit_state import Picture
 from backend.services import library as library_module
 from backend.services import rules
-from backend.services.library import Library, _iso, copy_file, not_found, preview_path
+from backend.services.library import Library, _iso, copy_file, drop_small_copies, not_found
 from backend.services.picture_state import PictureState, read_picture_state
 from backend.services.render import Sources
 
@@ -261,7 +261,7 @@ class Collages:
                            (row["collage_id"], row["image_id"], row["number"]))
             path = self.lib._path(row["collage_id"], row["file"])
             path.unlink(missing_ok=True)
-            preview_path(path).unlink(missing_ok=True)
+            drop_small_copies(path)
 
 
 def _text(state: dict) -> str:

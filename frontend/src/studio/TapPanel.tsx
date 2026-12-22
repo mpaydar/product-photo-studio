@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { checkMessage } from "./tap";
+import { MARK_COLOURS } from "./tapMarks";
 import { Button, Chip, IconButton } from "./ui";
 import type { TapNote, Taps } from "./useTaps";
 
@@ -39,9 +40,19 @@ export function FixModes({ mode, onMode, taps }: { mode: FixMode; onMode: (mode:
 
 const line = "flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
 
-function Line({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
-  return <div role={alert ? "alert" : "status"} className={`${line} min-h-11`}>{children}</div>;
+function Line({ children, alert = false, legend }: { children: ReactNode; alert?: boolean; legend?: ReactNode }) {
+  return (
+    <div role={alert ? "alert" : "status"} className={`${line} min-h-11`}>
+      {children}
+      {legend && <span className="basis-full pb-1 text-muted">{legend}</span>}
+    </div>
+  );
 }
+
+/** What the colours on the photo mean, in the colours themselves. */
+const swatch = "inline-block size-3 rounded-sm align-[-1px] mr-1.5";
+const Blue = () => <span aria-hidden className={swatch} style={{ background: MARK_COLOURS.keep }} />;
+const Red = () => <span aria-hidden className={swatch} style={{ background: MARK_COLOURS.remove }} />;
 
 /** Short messages keep their buttons beside them; long ones put the buttons on the next line. */
 const Text = ({ children }: { children: ReactNode }) => <span className="mr-auto py-1.5 font-semibold">{children}</span>;
@@ -79,7 +90,7 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
       );
     case "ask-add":
       return (
-        <Line>
+        <Line legend={<><Blue />Blue will be added. Tap more to add to it.</>}>
           <Text>{note.parts > 1 ? `Add ${note.parts} parts?` : "Add this?"}</Text>
           <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Add</Button>
           {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
@@ -89,7 +100,7 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
       );
     case "ask-most":
       return (
-        <Line>
+        <Line legend={<><Red />Red will be removed.</>}>
           <Text>This is most of your picture. Remove it?</Text>
           <Button className={small} onClick={() => void taps.confirm()}>Remove</Button>
           <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
@@ -97,7 +108,7 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
       );
     case "ask-erase":
       return (
-        <Line>
+        <Line legend={<><Red />Red will be removed.</>}>
           <Text>{note.things > 1 ? `Remove the ${note.things} things?` : "Remove it?"}</Text>
           <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Remove</Button>
           <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
-from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
+from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, Size, render_edit, send_image
 from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
@@ -182,12 +182,12 @@ async def render_photo(batch_id: str, photo_id: str, req: RenderEdit, owner: Own
 async def photo_file(
     batch_id: str, photo_id: str, kind: Literal["original", "thumb", "cutout", "cutout-thumb"],
     owner: Owner, library: Lib, request: Request, revision: Optional[int] = None,
-    size: Literal["full", "preview"] = "full",
+    size: Size = "full",
 ):
     path = library.photo_file(owner, batch_id, photo_id, kind, revision)
     # The original and its thumbnail keep their URLs through a retake; cutout URLs carry their revision (?v=)
     cache = "private, no-cache" if kind in ("original", "thumb") else "private, max-age=3600"
-    return await send_image(path, size == "preview" and kind in ("original", "cutout"), cache, request)
+    return await send_image(path, size if kind in ("original", "cutout") else "full", cache, request)
 
 
 @router.post("/{batch_id}/exports", status_code=202)
