@@ -225,9 +225,9 @@ def test_previews_asked_for_at_once_are_all_answered(client, upload, monkeypatch
 
     real, both = batch_work.make_preview, threading.Barrier(2)
 
-    def in_step(source, target):  # both requests get as far as making it before either finishes
+    def in_step(source, target, *size):  # both requests get as far as making it before either finishes
         both.wait(5)
-        real(source, target)
+        real(source, target, *size)
 
     monkeypatch.setattr(batch_work, "make_preview", in_step)
     from backend.routers import common
