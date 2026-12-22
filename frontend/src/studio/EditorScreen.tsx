@@ -9,6 +9,10 @@ import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
+import { Cards } from "../listing/Cards";
+import { DraftSheet } from "../listing/DraftSheet";
+import { CARDS } from "../listing/listing";
+import { useListings } from "../listing/listings";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -27,7 +31,12 @@ function startState(): EditState {
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
-  const { retry, keepBackground, setThumb, unreadable, add } = usePhotos();
+  const { retry, keepBackground, setThumb, unreadable, add, remove } = usePhotos();
+  const listingEntry = useListings((s) => s.entries[photo.key]);
+  const [cardsHidden, setCardsHidden] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const retentionHours = useListings((s) => s.retentionHours);
+  useEffect(() => useListings.getState().readRules(), []);
   const [history, setHistory] = useState(() =>
     startHistory<EditState>(
       loadLocalEdit(photo.key) ?? startState(),
@@ -48,7 +57,30 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [touching, setTouching] = useState(false);
   const [fixMode, setFixMode] = useState<FixMode>("tap");
   const { key, imageId, file, cutoutRevision, width, height } = photo;
-
+  // The quick listing cards use the wait for the first cutout; a photo opened when ready doesn't ask
+  useEffect(() => {
+    if (photo.status !== "ready") useListings.getState().start(key);
+    // Only when the photo opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // Answers given while uploading go once the server has the photo; a draft made elsewhere is read
+  useEffect(() => {
+    if (!imageId) return;
+    void useListings.getState().load(key, imageId).then(() => useListings.getState().flush(key, imageId));
+  }, [key, imageId]);
+  const askStop = useListings((s) => s.askStopFor === key);
+  const cardsShown = (!!listingEntry?.open || askStop) && !cardsHidden;
+  const cardsLeft = listingEntry ? CARDS.filter((c) => !listingEntry.listing.cards_done.includes(c)).length : 0;
+  const askAgain = () => {
+    useListings.getState().reopen(key);
+    setCardsHidden(false);
+    setDraftOpen(false);
+  };
+  const deleteNow = async () => {
+    useListings.getState().forget(key);
+    await remove(key);
+    window.location.hash = "/";
+  };
   // The picked file shows at once; after a reload the photo comes from the server
   const source = file ?? (imageId ? photoUrl(imageId, { preview: true }) : undefined);
   useEffect(() => {
@@ -231,13 +263,22 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <Icon name="compare" />
           </button>
         )}
+        <IconButton icon="listing" label="Listing draft" onClick={() => setDraftOpen(true)} />
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
+      {cardsShown && !wide ? (
+        <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+      ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
-        {original && (
+        {cardsShown && wide && (
+          <aside aria-label="Your listing" className="shrink-0 w-88 overflow-y-auto bg-panel border-l px-6 py-5">
+            <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+          </aside>
+        )}
+        {original && !(cardsShown && wide) && (
           <aside key={tool} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 max-h-[64dvh] lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
@@ -268,6 +309,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         {/* One message place, right above the panel */}
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
           <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} />
+          {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
+            <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
+              <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
+            </div>
+          )}
           <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
           {!wide && <CoveredNote inline taps={taps} onRetake={() => retake.current?.click()} />}
           <ConfirmLine taps={taps} onTapItem={() => {
@@ -296,6 +342,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           ))}
         </nav>
       </div>
+      )}
+      {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={() => void deleteNow()} onAsk={askAgain} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );

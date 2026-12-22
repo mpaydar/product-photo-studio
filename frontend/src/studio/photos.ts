@@ -49,7 +49,20 @@ export interface StudioPhoto {
   waitReason?: string;
   /** When its cutout was finished, in ms, by the server's word where it gives one. */
   finishedAt?: number;
+  /** The detector's listing word for the item, when it has one. Only ever a hint. */
+  guess?: string;
+  /** When the server keeps the photo until, in ms. */
+  expiresAt?: number;
 }
+
+/** What the server's status says beyond the cutout: the guess and the expiry. */
+const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
+  const out: Partial<StudioPhoto> = {};
+  if (image.guess_state === "done" && image.guess?.category) out.guess = image.guess.category;
+  const expires = Date.parse(image.expires_at ?? "");
+  if (!Number.isNaN(expires)) out.expiresAt = expires;
+  return out;
+};
 
 const LIST = "studio.photos";
 /** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
@@ -267,7 +280,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
     if (find(key)?.stopped) {
       patch(key, { ...done, heldCutout: cutoutRevision });
     } else if (find(key)) {
-      patch(key, { ...done, status: "ready", cutoutRevision });
+      patch(key, { ...done, ...(image ? extras(image) : {}), status: "ready", cutoutRevision });
       set({ finished: { key, at: Date.now() } });
     }
   };
@@ -323,6 +336,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       safe: true,
       ahead: running ? undefined : (image.progress?.queue_ahead ?? image.ahead ?? undefined),
       stage: step === "queued" || step === "finding" || step === "edges" ? step : undefined,
+      ...extras(image),
     };
     if (running && (photo.status !== "removing" || !photo.startedAt)) {
       // The server's clock may differ from the phone's, so the clock never starts in the future
@@ -459,7 +473,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       }
       if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
       const image: ServerPhoto = images[0];
-      patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined });
+      patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined, ...extras(image) });
       if (!wanted) {
         keepWhole.delete(key);
         patch(key, { status: "ready", stopped: true });
@@ -508,7 +522,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
               return [];
             }
             const cutout = image.version_revisions?.nobg;
-            return [photo.stopped ? { ...photo, heldCutout: cutout } : { ...photo, cutoutRevision: cutout ?? photo.cutoutRevision }];
+            return [photo.stopped ? { ...photo, ...extras(image), heldCutout: cutout } : { ...photo, ...extras(image), cutoutRevision: cutout ?? photo.cutoutRevision }];
           });
           const lost = before - known.length;
           if (lost > 0) {

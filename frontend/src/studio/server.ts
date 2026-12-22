@@ -18,6 +18,9 @@ export interface ServerPhoto extends ImageEntry {
   error?: { code: string; message: string; retryable: boolean } | null;
   /** The cutout's real step, on servers that report steps. "working" is never sent. */
   progress?: { stage: "queued" | "finding" | "edges" | "done" | "failed"; queue_ahead?: number | null; started_at?: string | null; stage_started_at?: string | null; finished_at?: string | null } | null;
+  /** The detector's first guess at the item, once per upload. */
+  guess?: { label: string; category: string | null; score: number } | null;
+  guess_state?: "pending" | "done" | "none";
   /** Kept until then; measured from its last use. */
   expires_at?: string | null;
 }
