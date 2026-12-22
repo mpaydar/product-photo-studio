@@ -46,7 +46,8 @@ jobs:
               *) echo "::error::Change detection failed for $name" >&2; return 1 ;;
             esac
           }
-          frontend=$(detect frontend frontend)
+          # The frontend build reads the root licence notices (frontend/licences.ts).
+          frontend=$(detect frontend frontend THIRD_PARTY_NOTICES.md LICENSES)
           # backend/tests/test_picture.py reads the shared collage cases.
           backend=$(detect backend backend start.py frontend/src/collage/pictureCases.json)
           printf '%s\n' "$frontend" "$backend" | tee -a "$GITHUB_OUTPUT"
