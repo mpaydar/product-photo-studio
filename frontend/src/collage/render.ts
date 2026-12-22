@@ -32,10 +32,38 @@ export class CollageRenderer {
     for (const layer of picture.layers) {
       const layerPictures = pictures.layers[layer.id];
       if (!layerPictures) continue; // Still loading
-      this.renderer(layer.id).drawInto(ctx, layer.edit, layerPictures, framePixels(layer.frame, out), {
-        clip: layer.clip,
-        shadow: shadowFor(layer, picture, light),
-      });
+      const area = framePixels(layer.frame, out);
+      const shadow = shadowFor(layer, picture, light);
+      if (!layer.rotate) {
+        this.renderer(layer.id).drawInto(ctx, layer.edit, layerPictures, area, { clip: layer.clip, shadow });
+        continue;
+      }
+      // Turned: drawn unturned on its own canvas, then placed turned around the frame's centre. The shadow is cast
+      // afterwards, so the one light still falls straight down; the frame's own background casts none, as unturned.
+      const turn = (part: "background" | "subject", cast: PixelShadow | null | undefined) => {
+        const flat = this.scratch(out);
+        const fctx = flat.getContext("2d")!;
+        fctx.clearRect(0, 0, flat.width, flat.height);
+        this.renderer(layer.id).drawInto(fctx, layer.edit, layerPictures, area, { clip: layer.clip, shadow: null, part });
+        ctx.save();
+        if (cast) {
+          ctx.shadowColor = cast.color;
+          ctx.shadowBlur = cast.blur;
+          ctx.shadowOffsetX = cast.x;
+          ctx.shadowOffsetY = cast.y;
+        }
+        const cx = area.x + area.width / 2;
+        const cy = area.y + area.height / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate((layer.rotate! * Math.PI) / 180);
+        ctx.translate(-cx, -cy);
+        ctx.drawImage(flat, 0, 0);
+        ctx.restore();
+      };
+      turn("background", null);
+      // undefined means the edit's own shadow, as drawInto would use
+      const own = layer.edit.source.removeBackground && layer.edit.shadow ? pixelShadow(layer.edit.shadow, Math.min(area.width, area.height)) : null;
+      turn("subject", shadow === undefined ? own : shadow);
     }
     for (const layer of picture.layers) if (layer.label) drawLabel(ctx, layer.label, picture.labels.style, out);
     for (const text of picture.texts) drawText(ctx, text, out);
@@ -48,6 +76,17 @@ export class CollageRenderer {
     const frame = framePixels(layer.frame, out);
     const place = this.renderer(layer.id).place(layer.edit, pictures, { width: frame.width, height: frame.height });
     return { frame, place: { ...place, x: place.x + frame.x, y: place.y + frame.y } };
+  }
+
+  private flat?: HTMLCanvasElement;
+  /** One spare canvas of the output's size, for drawing turned layers. */
+  private scratch(out: { width: number; height: number }): HTMLCanvasElement {
+    this.flat ??= document.createElement("canvas");
+    if (this.flat.width !== out.width || this.flat.height !== out.height) {
+      this.flat.width = out.width;
+      this.flat.height = out.height;
+    }
+    return this.flat;
   }
 
   private renderer(id: string): Renderer {

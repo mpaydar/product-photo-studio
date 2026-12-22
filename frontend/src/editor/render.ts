@@ -195,21 +195,25 @@ export class Renderer {
    */
   drawInto(
     ctx: CanvasRenderingContext2D, state: EditState, pictures: Pictures, area: Rect,
-    { clip = true, shadow }: { clip?: boolean; shadow?: PixelShadow | null } = {},
+    { clip = true, shadow, part = "both" }: { clip?: boolean; shadow?: PixelShadow | null; part?: "both" | "background" | "subject" } = {},
   ): void {
     const out = { width: area.width, height: area.height };
     ctx.save();
     ctx.beginPath();
     ctx.rect(area.x, area.y, area.width, area.height);
     // The layer's own background always stays in its frame; the photo only when clipped
-    ctx.save();
-    ctx.clip();
-    ctx.translate(area.x, area.y);
-    drawBackground(ctx, state, out, pictures.background);
-    ctx.restore();
-    if (clip) ctx.clip();
-    ctx.translate(area.x, area.y);
-    this.drawSubject(ctx, state, out, pictures, false, shadow);
+    if (part !== "subject") {
+      ctx.save();
+      ctx.clip();
+      ctx.translate(area.x, area.y);
+      drawBackground(ctx, state, out, pictures.background);
+      ctx.restore();
+    }
+    if (part !== "background") {
+      if (clip) ctx.clip();
+      ctx.translate(area.x, area.y);
+      this.drawSubject(ctx, state, out, pictures, false, shadow);
+    }
     ctx.restore();
   }
 

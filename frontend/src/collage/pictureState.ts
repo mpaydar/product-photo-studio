@@ -42,6 +42,15 @@ export interface Layer {
   /** The photo's edit revision when it was added, to offer its newer version later. */
   copiedFrom: number;
   label: Label | null;
+  /** Degrees clockwise around the frame's centre, -180 < r <= 180; frame stays the unturned box. Group only. */
+  rotate?: number;
+}
+
+/** A turn as the format stores it: -180 < r <= 180, and 0 when missing or not a number. */
+export function normalRotate(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  const r = ((value % 360) + 360) % 360;
+  return r > 180 ? r - 360 : r;
 }
 
 export interface Label {
@@ -106,9 +115,16 @@ export function readPictureState(value: unknown): PictureState {
       label: readLabel(l.label),
     }];
   }).slice(0, MAX_LAYERS);
+  const kind = v.kind === "group" ? "group" : "layout";
+  // Only a Group turns its items; the field is left out when 0, as Backend writes it
+  for (const l of layers) {
+    const raw = asObject((Array.isArray(v.layers) ? v.layers : []).find((x) => asObject(x).id === l.id)).rotate;
+    const turn = kind === "group" ? normalRotate(raw) : 0;
+    if (turn !== 0) l.rotate = turn;
+  }
   return {
     version: 1,
-    kind: v.kind === "group" ? "group" : "layout",
+    kind,
     output: { width: Math.round(number(output.width, 1200, 16, MAX_OUTPUT_SIDE)), height: Math.round(number(output.height, 1200, 16, MAX_OUTPUT_SIDE)) },
     background: readBackground(v.background),
     shadow: readShadow(v.shadow),
