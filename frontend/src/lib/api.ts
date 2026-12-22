@@ -1,4 +1,4 @@
-import { ApiError, postJson, request } from "./http";
+import { ApiError, postFormWithProgress, postJson, request } from "./http";
 import type { ImageEntry } from "./types";
 
 const BASE = "";
@@ -22,7 +22,10 @@ export interface UploadResult {
 }
 
 /** Uploads what it can. Unusable files don't stop the others. */
-export async function uploadFiles(files: File[], options: { removeBackground?: boolean } = {}): Promise<UploadResult> {
+export async function uploadFiles(
+  files: File[],
+  options: { removeBackground?: boolean; onProgress?: (sent: number, total: number) => void } = {},
+): Promise<UploadResult> {
   const refused: { filename: string; message: string }[] = [];
   const form = new FormData();
   for (const file of files) {
@@ -34,8 +37,10 @@ export async function uploadFiles(files: File[], options: { removeBackground?: b
   if (options.removeBackground) form.append("remove_bg", "true");
   let images: ImageEntry[] = [];
   if (refused.length < files.length) {
-    const res = await request(`${BASE}/api/upload`, { method: "POST", body: form });
-    const data = await res.json();
+    // With onProgress the real bytes sent are reported, for the seller's progress line
+    const data = (options.onProgress
+      ? await postFormWithProgress(`${BASE}/api/upload`, form, options.onProgress)
+      : await (await request(`${BASE}/api/upload`, { method: "POST", body: form })).json()) as { images: ImageEntry[]; errors?: { filename: string; message: string }[] };
     images = data.images;
     refused.push(...(data.errors ?? []));
   }

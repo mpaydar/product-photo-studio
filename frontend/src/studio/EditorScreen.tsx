@@ -5,7 +5,9 @@ import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
 import { EditSaver, loadLocalEdit } from "./edits";
-import { photosAhead, usePhotos, type StudioPhoto } from "./photos";
+import { usePhotos, type StudioPhoto } from "./photos";
+import { progressLine } from "./progress";
+import { ProgressBar } from "./ProgressBar";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
@@ -299,16 +301,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   );
 }
 
-const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-
 /** Says what is happening to the background, in one corner so that it never hides the photo. */
 /** `quietDone`: another line already follows up on the finished cutout, so "Done" isn't said twice. */
 function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean }) {
   const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
-  const { key, status, startedAt = now } = photo;
+  const { key, status } = photo;
   const recent = finished && now - finished.at < 5000;
-  const ticking = status === "removing" || recent;
+  const ticking = status === "uploading" || status === "waiting" || status === "removing" || recent;
   useEffect(() => {
     setNow(Date.now());
     if (!ticking) return;
@@ -316,61 +316,42 @@ function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto;
     return () => clearInterval(timer);
   }, [ticking, finished]);
 
-  const elapsed = Math.max(0, now - startedAt);
-  const ahead = photosAhead(photos, photo);
-  let text = "";
-  let hint = "";
-  let announce = "";
-  if (problem) text = problem;
-  else if (status === "failed") text = photo.error ?? "Something went wrong.";
-  else if (status === "uploading") text = "Uploading…";
-  else if (status === "waiting") {
-    // The server's count includes batch photos and the one running, so it isn't shown as a place in line
-    if (photo.ahead !== undefined) text = ahead > 0 ? "Waiting for other photos…" : "Waiting…";
-    else text = ahead > 0 ? `Waiting, ${ahead} ${ahead === 1 ? "photo" : "photos"} ahead` : "Waiting…";
-    // With the server's queue the photo is safe also while it waits for memory
-    const canLock = photo.safe && window.matchMedia("(pointer: coarse)").matches;
-    hint = [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ");
-  }
-  else if (status === "removing") {
-    announce = "Removing background";
-    text = elapsed < 10_000 ? announce : `${announce} ${clock(elapsed)}`;
-    if (photo.note) hint = photo.note;
-    else if (elapsed >= 180_000) hint = "Taking longer than usual. You can leave this photo and come back.";
-    else if (photo.safe && elapsed >= 10_000 && window.matchMedia("(pointer: coarse)").matches) hint = "You can lock your phone. We'll keep going.";
-    else if (elapsed >= 30_000) hint = "You can choose a background and size now.";
-  } else if (recent && finished.key === key && !quietDone) text = "Done. Check the edges.";
-
-  const done = text !== "" && status === "ready" && !problem;
-  const failed = problem !== undefined || status === "failed";
+  // Honest progress: the server's real step, real counts, the time since the photo was added
+  const line = problem
+    ? { text: problem, bar: { kind: "none" as const }, warn: true, actions: [], announce: problem }
+    : progressLine(photo, now, finished?.key === key && !quietDone ? finished.at : undefined);
+  const working = status === "uploading" || status === "waiting" || status === "removing";
+  // The phone may be locked once the server has the photo; a lost connection says so
+  const canLock = photo.safe && working && status !== "uploading" && window.matchMedia("(pointer: coarse)").matches;
+  const hint = !problem && working ? [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ") : "";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
-  const line = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
+  const base = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
   // One line at a time: this photo's own news first, then another photo that finished
-  if (!text && !other) return null;
+  if (!line && !other) return null;
   return (
     <div>
-      {!text && other && (
-        <div role="status" className={`${line} min-h-11`}>
+      {!line && other && (
+        <div role="status" className={`${base} min-h-11`}>
           <span className="truncate">{other.name} is ready.</span>
           <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-sm! underline underline-offset-4 ml-auto`}>Open</a>
         </div>
       )}
-      {text && (
-        <div className={`${line} min-h-11 ${done ? "fade-late" : ""} ${failed ? "text-warn" : ""}`}>
+      {line && (
+        <div className={`${base} min-h-11 flex-wrap ${status === "ready" && !problem ? "fade-late" : ""} ${line.warn ? "text-warn" : ""}`}>
+          {line.bar.kind === "dots" && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />}
           {/* The clock is hidden from screen readers, which would otherwise read it out every second */}
-          {(status === "waiting" || status === "removing") && !problem && <span aria-hidden className="size-2 shrink-0 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />}
-          <span aria-hidden={!failed} role={failed ? "alert" : undefined} className="flex-1 min-w-0 py-2 tabular-nums">
-            <span className="font-semibold">{text}</span>
+          <span aria-hidden={!line.warn} role={line.warn ? "alert" : undefined} className="flex-1 min-w-40 py-2 tabular-nums">
+            <span className="font-semibold">{line.text}</span>
             {hint && <span className="text-muted"> {hint}</span>}
+            <ProgressBar bar={line.bar} className="mt-1.5" />
           </span>
-          {!failed && <span role="status" className="sr-only">{announce || text}</span>}
-          {(status === "waiting" || status === "removing") && !problem && (
-            <Button className="text-sm! my-1 shrink-0 whitespace-nowrap" onClick={() => keepBackground(key)}>Stop waiting</Button>
-          )}
-          {status === "failed" && !problem && (
-            <span className="flex flex-col sm:flex-row">
-              <Button kind="quiet" className="text-sm!" onClick={() => retry(key)}>Try again</Button>
-              {photo.imageId && <Button kind="quiet" className="text-sm!" onClick={() => keepBackground(key)}>Keep background</Button>}
+          {!line.warn && <span role="status" className="sr-only">{line.announce}</span>}
+          {line.actions.length > 0 && !problem && (
+            <span className="flex flex-wrap gap-x-1 shrink-0">
+              {line.actions.includes("retry") && <Button kind="quiet" className="text-sm!" onClick={() => retry(key)}>Try again</Button>}
+              {line.actions.includes("keep") && photo.imageId && (
+                <Button kind={line.warn ? "quiet" : "plain"} className="text-sm! my-1 whitespace-nowrap" onClick={() => keepBackground(key)}>Keep the original background</Button>
+              )}
             </span>
           )}
         </div>

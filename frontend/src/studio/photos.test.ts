@@ -336,7 +336,7 @@ describe("with the server's queue", () => {
     const { store, photo } = await openApp();
     store.getState().add([file()]);
     await vi.advanceTimersByTimeAsync(10);
-    expect(api.uploadFiles).toHaveBeenCalledWith([expect.any(File)], { removeBackground: true });
+    expect(api.uploadFiles).toHaveBeenCalledWith([expect.any(File)], expect.objectContaining({ removeBackground: true }));
     expect(photo()).toMatchObject({ status: "waiting", ahead: 2, safe: true });
     await vi.advanceTimersByTimeAsync(3000);
     expect(photo()).toMatchObject({ status: "waiting", ahead: 1 });
@@ -354,9 +354,9 @@ describe("with the server's queue", () => {
     const { store, photo } = await openApp();
     store.getState().add([file()]);
     await vi.advanceTimersByTimeAsync(10);
-    expect(photo()).toMatchObject({ status: "waiting", note: "Waiting for free memory on the computer. Closing other programs there helps.", safe: true });
+    expect(photo()).toMatchObject({ status: "waiting", waitReason: "low_memory", safe: true });
     await vi.runAllTimersAsync();
-    expect(photo()).toMatchObject({ status: "ready", note: undefined });
+    expect(photo()).toMatchObject({ status: "ready", waitReason: undefined });
     expect(api.removeBg).not.toHaveBeenCalled();
   });
 
