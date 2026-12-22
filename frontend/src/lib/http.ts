@@ -66,3 +66,33 @@ export function postJson(url: string, body: unknown): Promise<Response> {
     body: JSON.stringify(body),
   });
 }
+
+/**
+ * POST of a form that reports the bytes sent, which fetch can't. Same errors as request.
+ * Returns the parsed JSON answer.
+ */
+export function postFormWithProgress(url: string, form: FormData, onProgress: (sent: number, total: number) => void): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded, e.total);
+    };
+    xhr.onerror = () => reject(new ApiError("Can't reach the server. Is the backend running?", 0));
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // Not JSON: handled below
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
+      const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+      reject(new ApiError(errorMessage(xhr.status, body), xhr.status, {
+        code: typeof code === "string" ? code : undefined,
+        retryAfterMs: parseRetryAfter(xhr.getResponseHeader("Retry-After")),
+      }));
+    };
+    xhr.send(form);
+  });
+}

@@ -20,6 +20,8 @@ export interface BrushSettings {
 
 interface StageProps {
   state: EditState;
+  /** eBay's rule on added text applies: each text gets a small "eBay" marker, which shows the note again. Never drawn into files. */
+  ruleMarker?: () => void;
   pictures: Pictures;
   tool: ToolName | null;
   brush: BrushSettings;
@@ -532,6 +534,17 @@ export function Stage(props: StageProps) {
       )}
       {guides.x && <div className="absolute w-px bg-accent pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
       {guides.y && <div className="absolute h-px bg-accent pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
+      {props.ruleMarker && !cropping && !painting && fontsReady && state.texts.filter((t) => t.text.trim()).map((t) => {
+        const b = textBounds(t, out);
+        const at = place({ x: b.x, y: b.y, width: b.width, height: b.height }, out);
+        return (
+          <button key={`rule-${t.id}`} type="button" data-rule-marker aria-label="eBay: no added text. Show the note"
+            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-[#fff1c7] text-[#8a3b12] text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+            style={{ left: Math.max(4, at.left), top: Math.max(18, at.top - 2) }} onClick={props.ruleMarker}>
+            <span aria-hidden className="size-1.5 rounded-full bg-[#8a3b12]" />eBay
+          </button>
+        );
+      })}
       {outline && <div className="absolute border-2 border-dashed border-accent rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)} />}
       {cropping && (
         <div className="absolute border-2 border-white pointer-events-none" style={{ ...place(state.crop, { width: 1, height: 1 }), boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.55)" }}>

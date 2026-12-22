@@ -1,5 +1,5 @@
 import { requestZoom } from "./zoom";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
 import { chooseSize, SIZES, sizeOf } from "./saving";
@@ -12,6 +12,8 @@ import { Button, Chip, ColorPicker, Icon, IconButton, Slider, Swatch, Switch } f
 
 export interface PanelProps {
   state: EditState;
+  /** A marketplace note about the texts, shown at the top of the Text panel. */
+  notice?: ReactNode;
   /** The background is being removed, or waiting for it. */
   pending: boolean;
   /** Starts removing the background when there is no cutout yet. */
@@ -225,7 +227,16 @@ function LightPanel({ state, onEdit, onEnd }: PanelProps) {
   );
 }
 
-function TextPanel({ state, selectedText, onSelectText, onEdit, onEnd }: PanelProps) {
+function TextPanel(props: PanelProps) {
+  return (
+    <div className="space-y-3">
+      {props.notice}
+      <TextControls {...props} />
+    </div>
+  );
+}
+
+function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: PanelProps) {
   const text = state.texts.find((t) => t.id === selectedText);
   const add = () => {
     const added = newText("Your text");

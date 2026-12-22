@@ -357,3 +357,22 @@ function readOutput(value: unknown): EditState["output"] {
   const side = (n: number) => Math.round(number(n, 1, 1, MAX_OUTPUT_SIDE));
   return { width: side(v.width), height: side(v.height) };
 }
+
+/**
+ * A retaken photo's edit, as the server makes it (`_keep_look`): the look stays; what fitted the old pixels
+ * (turns, crop, brush strokes, covers, its revisions and a dragged position) goes. Also returns how many covers
+ * went, which the seller is told about, as they may have hidden private details.
+ */
+export function keepLook(state: EditState): { state: EditState; coversDropped: number } {
+  const coversDropped = state.covers?.length ?? 0;
+  const kept = readEditState({
+    ...state,
+    orient: undefined,
+    crop: undefined,
+    brush: [],
+    ...(state.covers !== undefined && { covers: [] }),
+    source: { removeBackground: state.source.removeBackground, originalRevision: null, cutoutRevision: null },
+    subject: state.subject.mode === "manual" ? { mode: "fit" } : state.subject,
+  });
+  return { state: kept, coversDropped };
+}
