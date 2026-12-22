@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 from backend.errors import ApiError
 from backend.limits import MAX_IMAGE_PIXELS
@@ -46,14 +46,38 @@ _TOO_MANY_PIXELS = f"The image is larger than {MAX_IMAGE_PIXELS // 1_000_000} me
 
 
 def load_image(image_path: Path | BinaryIO) -> Image.Image:
-    """Load an image upright, as RGBA if it has transparency and RGB otherwise."""
+    """Load an image upright, in sRGB, as RGBA if it has transparency and RGB otherwise."""
     with Image.open(image_path) as source:
         img = ImageOps.exif_transpose(source)
     if img.mode.startswith("I"):
         # 16-bit greyscale: Pillow would clip instead of scaling down to 8 bits.
         img = Image.fromarray((np.array(img) >> 8).clip(0, 255).astype(np.uint8))
     has_alpha = "A" in img.getbands() or "a" in img.getbands() or "transparency" in img.info
-    return img.convert("RGBA" if has_alpha else "RGB")
+    profile = img.info.get("icc_profile")
+    img = img.convert("RGBA" if has_alpha else "RGB")
+    return to_srgb(img, profile) if profile else img
+
+
+_SRGB = ImageCms.createProfile("sRGB")
+
+
+def to_srgb(img: Image.Image, profile: bytes) -> Image.Image:
+    """iPhones save in Display P3 by default. Files are saved without a profile, which means sRGB, so the
+    colours are converted here; dropping the profile alone would shift them. A broken profile is ignored."""
+    try:
+        source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        if ImageCms.getProfileDescription(source).strip() in ("sRGB", "sRGB IEC61966-2.1", "sRGB IEC61966-2-1"):
+            return img
+        return ImageCms.profileToProfile(img, source, _SRGB, outputMode=img.mode)
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        return img
+
+
+def save_plain(img: Image.Image, fp, format: str, **options) -> None:
+    """Every image the app writes goes through here: no EXIF (location, camera, time), XMP, IPTC, comments or
+    colour profile, whatever the format's defaults. The pixels are sRGB (load_image converts them)."""
+    img.info = {}
+    img.save(fp, format=format, exif=b"", **options)
 
 
 def flatten(img: Image.Image, bgcolor: tuple[int, int, int] = WHITE) -> Image.Image:
@@ -83,5 +107,5 @@ def paste_layer(canvas: Image.Image, layer: Image.Image, x: int, y: int) -> Imag
 def to_png(img: Image.Image) -> bytes:
     """For stored results. On a 20 MP cutout, level 3 writes in about half the time and is 11% larger."""
     buf = io.BytesIO()
-    img.save(buf, format="PNG", compress_level=3)
+    save_plain(img, buf, "PNG", compress_level=3)
     return buf.getvalue()
