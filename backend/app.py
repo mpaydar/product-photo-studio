@@ -37,6 +37,8 @@ async def _cleanup_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_library().recover()
+    if get_library().made_before_colours:
+        batch_work.repair_colours(get_library())
     from backend.services import bg_removal, inpainter
 
     for line in (bg_removal.describe_model(), inpainter.describe_model()):

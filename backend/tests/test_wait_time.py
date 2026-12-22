@@ -202,6 +202,7 @@ def test_an_older_library_is_upgraded(tmp_path):
                           " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; PRAGMA user_version = 5;")
     lib.close()
     lib = library_module.Library(tmp_path)
-    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 6
+    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 7
+    assert lib.made_before_colours
     assert lib._one("SELECT COUNT(*) n FROM listings")["n"] == 0
     lib.close()
