@@ -76,6 +76,13 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     sessionStorage.removeItem("studio.collageNote");
     return note;
   });
+  // "Photo 3 removed." with Undo, for a few seconds or until the next change
+  const [removed, setRemoved] = useState<string>();
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [removed]);
   const [fontsReady, setFontsReady] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -93,7 +100,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const turned = l.edit.orient.rotate % 180 ? height / width : width / height;
     return [l.id, (turned * l.edit.crop.width) / l.edit.crop.height];
   })));
-  const commit = (next: PictureState, group?: string) => setHistory((h) => change(h, next, group));
+  const commit = (next: PictureState, group?: string) => { setRemoved(undefined); setHistory((h) => change(h, next, group)); };
 
   // Saved as it changes, in this browser
   useEffect(() => update(collageKey, picture), [collageKey, picture, update]);
@@ -692,11 +699,13 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === "z") {
       e.preventDefault();
+      setRemoved(undefined);
       setHistory(e.shiftKey ? redo : undo);
       return;
     }
     if (mod && e.key.toLowerCase() === "y") {
       e.preventDefault();
+      setRemoved(undefined);
       setHistory(redo);
       return;
     }
@@ -864,6 +873,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const message = problem
     ?? (saveWhenReady ? "Finishing the photos. It will save by itself in a moment." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
+    ?? removed
     ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined);
   const allCut = picture.layers.filter((l) => l.kind === "photo").every((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id));
   const look = LOOKS.find((l) => JSON.stringify(l.changes.background) === JSON.stringify(picture.background) && JSON.stringify(l.changes.shadow) === JSON.stringify(picture.shadow));
@@ -906,7 +916,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   const lookRow = (
     <div className="space-y-1 lg:space-y-2">
-      <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 py-1 lg:py-0 lg:grid lg:grid-cols-3 lg:overflow-visible">
+      <div className="relative">
+      {/* Phones: a fade says the strip goes on */}
+      <span aria-hidden className="lg:hidden pointer-events-none absolute -right-1 inset-y-0 w-6 z-10 bg-linear-to-l from-panel to-transparent" />
+      <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 pr-6 lg:pr-1 py-1 lg:py-0 lg:grid lg:grid-cols-3 lg:overflow-visible">
         {LOOKS.filter((l) => l.id !== "ebay").map((l) => (
           <li key={l.id} className="shrink-0 min-w-16 lg:w-auto">
             <button type="button" aria-pressed={l === look} onClick={() => commit({ ...picture, background: l.changes.background, shadow: l.changes.shadow })}
@@ -917,6 +930,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </li>
         ))}
       </ul>
+      </div>
       <Switch label="Remove backgrounds" checked={allCut} onChange={(on) => { for (const l of picture.layers) if (l.kind === "photo") setCut(l, on); }} />
     </div>
   );
@@ -994,7 +1008,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     </>
                   )}
                   <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
-                  {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => { commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes)); setSelected(undefined); }}>Remove</Chip>}
+                  {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => {
+                    commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
+                    setSelected(undefined); setMore(false);
+                    setRemoved(`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} removed.`);
+                  }}>Remove</Chip>}
                 </>)}
               </>
             );
@@ -1005,7 +1023,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       {/* Phones: Done always at the top right, More under it */}
       <div className="lg:hidden shrink-0 flex flex-col gap-2">
         <Chip active={false} onClick={() => { setSelected(undefined); setMode(undefined); setMore(false); }}>Done</Chip>
-        {mode !== "label" && <Chip active={more} aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Back" : "More"}</Chip>}
+        {mode !== "label" && <Chip active={false} aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Back" : "More"}</Chip>}
       </div>
       </div>
     </section>
@@ -1030,8 +1048,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control"><Icon name="back" /></a>
         <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
-        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
-        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
+        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
+        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
         <Button kind="primary" className="ml-1" onClick={() => void save()}>Save</Button>
       </header>
 
@@ -1092,6 +1110,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
             {message}
             {problem && <button type="button" className="ml-2 underline min-h-11" onClick={() => setProblem(undefined)}>OK</button>}
+            {!problem && removed && message === removed && <button type="button" className="ml-2 underline min-h-11 font-semibold text-accent" onClick={() => { setHistory(undo); setRemoved(undefined); }}>Undo</button>}
           </p>
           {strip}
         </div>
