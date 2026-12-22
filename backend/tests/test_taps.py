@@ -268,3 +268,17 @@ def test_nothing_is_prepared_ahead_without_the_tap_model(client, upload, library
     image = upload(png(product_photo()))
     client.post(f"/api/images/{image}/cutout")
     assert client.get(f"/api/images/{image}/select").json()["status"] == "not_prepared"
+
+
+def test_remove_does_not_take_a_bite_the_model_rates_lower():
+    """Accuracy's shadow wedge: the best area is the wedge; a larger, lower-scoring one also took 11.5% of the item."""
+    wedge = box(30, 70, 70, 78)
+    kept = ITEM | wedge  # the cutout kept the shadow
+    wedge_and_bite = box(30, 64, 70, 78)  # the wedge and the item's bottom strip
+    picked = choose([wedge, wedge_and_bite], [0.78, 0.46], kept, "remove")
+    assert picked["order"][picked["suggested"]] == 0
+    # The larger area is still offered, to pick by hand
+    assert set(picked["order"]) == {0, 1}
+    # A larger area that adds only what isn't kept (or a sliver of it) is still chosen, as before
+    wider = wedge | box(70, 70, 90, 78)
+    assert choose([wedge, wider], [0.78, 0.46], kept, "remove")["suggested"] == 1

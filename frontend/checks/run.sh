@@ -20,7 +20,7 @@ case $check in cards) export FAKE_GUESS=${FAKE_GUESS:-laptop};; esac
 python frontend/checks/serve.py > "$OUT/server.log" 2>&1 & server=$!
 trap 'kill $server 2>/dev/null; wait $server 2>/dev/null' EXIT
 for i in $(seq 120); do curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null && break; sleep .5; done
-node "frontend/checks/$check.mjs" "http://127.0.0.1:$PORT" "${sizes[@]}"; code=$?
+node "frontend/checks/$check.mjs" "http://127.0.0.1:$PORT" ${sizes[@]+"${sizes[@]}"}; code=$?
 echo "server errors:"; grep -E " 5[0-9][0-9] |Traceback" "$OUT/server.log" | head -5
 if [ "${SHOTS:-0}" = 1 ]; then echo "===SHOTS==="; (cd "$OUT" && tar czf - ./*.png 2>/dev/null | base64 -w0); echo; echo "===SHOTS==="; fi
 exit $code

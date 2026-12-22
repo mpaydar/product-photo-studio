@@ -71,9 +71,13 @@ function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, { width, hei
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.beginPath();
+  if (points.length === 2) {
+    // A single tap is a dot. Browsers drop a line of no length before drawing it, so it's a filled circle
+    ctx.arc((points[0] - 0.5) * width, (points[1] - 0.5) * height, ctx.lineWidth / 2, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
   ctx.moveTo((points[0] - 0.5) * width, (points[1] - 0.5) * height);
-  // A line back to the start also draws a dot for a single tap
-  if (points.length === 2) ctx.lineTo((points[0] - 0.5) * width, (points[1] - 0.5) * height);
   for (let i = 2; i < points.length; i += 2) ctx.lineTo((points[i] - 0.5) * width, (points[i + 1] - 0.5) * height);
   ctx.stroke();
 }
