@@ -62,6 +62,50 @@ def prepare_upload(data: bytes) -> PreparedPhoto:
     return PreparedPhoto(data, ext, _thumb(img), img.width, img.height, taken_at)
 
 
+def repair_colours(library: Library) -> int:
+    """Once, after an update from before colours were converted (schema 7): small copies made from a photo or
+    cutout with a wide-gamut profile (an iPhone's Display P3) had that profile dropped without converting, so
+    they looked dull. Thumbnails are made again; previews are deleted and made again when asked for. The
+    photos and cutouts themselves were right: they kept their profile. Returns how many were fixed."""
+    fixed = 0
+    for folder in (p for p in library.root.iterdir() if p.is_dir()):
+        for small in folder.glob("*.webp"):
+            if not small.name.endswith(("-thumb.webp", "-preview.webp")):  # an upload that is a WebP
+                continue
+            stem = small.name.removesuffix("-thumb.webp").removesuffix("-preview.webp")
+            source = next((p for p in (folder / f"{stem}{ext}" for ext in (".png", ".jpg", ".webp")) if p.exists()),
+                          None)
+            try:
+                if source is None or not _wide_gamut(source):
+                    continue
+                if small.name.endswith("-preview.webp"):
+                    small.unlink(missing_ok=True)
+                else:
+                    temp = small.with_name(f"{small.name}.{secrets.token_hex(4)}.tmp")
+                    temp.write_bytes(_thumb(load_image(source)))
+                    os.replace(temp, small)
+                fixed += 1
+            except Exception:
+                logger.warning("Could not remake %s", small.name, exc_info=True)
+    if fixed:
+        logger.info("Remade %d thumbnails and previews of wide-gamut photos", fixed)
+    return fixed
+
+
+def _wide_gamut(path: Path) -> bool:
+    """Reads the header only."""
+    from PIL import ImageCms
+
+    with Image.open(path) as img:
+        icc = img.info.get("icc_profile")
+    if not icc:
+        return False
+    try:
+        return not ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(icc))).strip().startswith("sRGB")
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        return False
+
+
 def _thumb(img: Image.Image) -> bytes:
     img = img.copy()
     img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)

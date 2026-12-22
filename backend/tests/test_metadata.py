@@ -9,7 +9,7 @@ from PIL import Image, ImageCms
 
 from backend.services import batch_work
 
-from .conftest import product_photo
+from .conftest import png, product_photo
 from .test_collages import make_file, state as collage_state
 
 FORMATS = ["jpg", "png", "webp"]
@@ -24,7 +24,7 @@ def tagged_jpeg() -> bytes:
     exif = Image.Exif()
     exif[0x0112] = 6
     exif[0x010F] = "TestCam"
-    exif[0x8825] = {1: "N", 2: (40.0, 44.0, 0.0), 3: "W", 4: (73.0, 59.0, 0.0)}
+    exif[0x8825] = {1: "N", 2: (1.0, 2.0, 0.0), 3: "E", 4: (3.0, 4.0, 0.0)}
     buf = io.BytesIO()
     img.save(buf, format="JPEG", exif=exif, xmp=XMP, quality=92)
     data = buf.getvalue()
@@ -156,7 +156,7 @@ def _with_exif(fmt: str, **save) -> tuple[bytes, Image.Image]:
     exif = Image.Exif()
     exif[0x0112] = 6
     exif[0x0110] = "Model X"
-    exif[0x8825] = {1: "N", 2: (40.0, 44.0, 0.0), 3: "W", 4: (73.0, 59.0, 0.0)}
+    exif[0x8825] = {1: "N", 2: (1.0, 2.0, 0.0), 3: "E", 4: (3.0, 4.0, 0.0)}
     exif[0x8769] = {0x9003: "2026:12:20 10:00:00", 0x927C: b"Apple iOS\0maker note with a place",
                     0xA431: "SERIAL123"}
     buf = io.BytesIO()
@@ -186,7 +186,7 @@ def test_the_stored_original_has_no_location_and_is_otherwise_untouched(client, 
 
 def test_the_extra_pictures_of_a_phone_mpo_are_dropped(client, upload):
     exif = Image.Exif()
-    exif[0x8825] = {1: "N", 2: (40.0, 44.0, 0.0)}
+    exif[0x8825] = {1: "N", 2: (1.0, 2.0, 0.0)}
     first, second = product_photo((200, 100)), Image.new("RGB", (50, 50), (9, 9, 9))
     buf = io.BytesIO()
     first.save(buf, format="MPO", save_all=True, append_images=[second], exif=exif, quality=90)
@@ -205,3 +205,33 @@ def test_a_file_that_cannot_be_parsed_is_kept_as_sent():
     from backend.services.private_metadata import strip_location
 
     assert strip_location(b"not a picture", ".jpg") == b"not a picture"
+
+
+def test_small_copies_made_before_the_colour_fix_are_remade(client, library, upload):
+    p3_id, plain_id = upload(p3_jpeg(), "p3.jpg"), upload(png(product_photo()), "plain.png")
+    folder = {i: library.root / library._image("local", i)["batch_id"] for i in (p3_id, plain_id)}
+    # As the old code left them: the P3 numbers kept, the profile dropped
+    dull = io.BytesIO()
+    Image.new("RGB", (60, 120), P3_COLOUR).save(dull, format="WEBP", quality=90)
+    for i in (p3_id, plain_id):
+        (folder[i] / f"{i}-thumb.webp").write_bytes(dull.getvalue())
+        (folder[i] / f"{i}-preview.webp").write_bytes(dull.getvalue())
+    assert batch_work.repair_colours(library) == 2
+    with Image.open(folder[p3_id] / f"{p3_id}-thumb.webp") as thumb:
+        assert np.abs(np.asarray(thumb.convert("RGB"), int)[30, 30] - _in_srgb()).max() <= 4
+    assert not (folder[p3_id] / f"{p3_id}-preview.webp").exists(), "made again when asked for"
+    assert (folder[plain_id] / f"{plain_id}-thumb.webp").read_bytes() == dull.getvalue(), "sRGB photos untouched"
+    assert (folder[plain_id] / f"{plain_id}-preview.webp").exists()
+    preview = client.get(f"/api/images/{p3_id}", params={"size": "preview"})
+    with Image.open(io.BytesIO(preview.content)) as img:
+        assert np.abs(np.asarray(img.convert("RGB"), int)[60, 30] - _in_srgb()).max() <= 4
+
+
+def test_only_a_library_from_before_the_fix_is_repaired(tmp_path):
+    from backend.services.library import Library
+
+    fresh = Library(tmp_path / "new")
+    assert not fresh.made_before_colours
+    fresh._db.execute("PRAGMA user_version = 6")
+    fresh.close()
+    assert Library(tmp_path / "new").made_before_colours
