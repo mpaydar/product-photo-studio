@@ -36,7 +36,33 @@ export interface StudioPhoto {
   saved?: boolean;
   /** Small picture of the edited photo. */
   thumb?: string;
+  /** When the seller added it, in ms: the one clock for its progress line. */
+  addedAt?: number;
+  /** Photos added together share this, to count them as one batch. */
+  group?: string;
+  /** Upload progress in bytes. */
+  sent?: number;
+  size?: number;
+  /** The server's step, when it reports steps. */
+  stage?: "queued" | "finding" | "edges";
+  /** Why the server holds it back, such as "low_memory". */
+  waitReason?: string;
+  /** When its cutout was finished, in ms, by the server's word where it gives one. */
+  finishedAt?: number;
+  /** The detector's listing word for the item, when it has one. Only ever a hint. */
+  guess?: string;
+  /** When the server keeps the photo until, in ms. */
+  expiresAt?: number;
 }
+
+/** What the server's status says beyond the cutout: the guess and the expiry. */
+const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
+  const out: Partial<StudioPhoto> = {};
+  if (image.guess_state === "done" && image.guess?.category) out.guess = image.guess.category;
+  const expires = Date.parse(image.expires_at ?? "");
+  if (!Number.isNaN(expires)) out.expiresAt = expires;
+  return out;
+};
 
 const LIST = "studio.photos";
 /** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
@@ -240,23 +266,26 @@ export const usePhotos = create<PhotosState>((set, get) => {
       LIST,
       get()
         .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved }) => ({
-          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved,
+        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group }) => ({
+          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group,
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
 
-  const finish = (key: string, cutoutRevision: number) => {
-    const done = { startedAt: undefined, note: undefined, safe: undefined, ahead: undefined };
+  const finish = (key: string, cutoutRevision: number, image?: ServerPhoto) => {
+    // The server's finish time, never later than now (its clock may differ from the phone's)
+    const said = Date.parse(image?.progress?.finished_at ?? "");
+    const finishedAt = Number.isNaN(said) ? Date.now() : Math.min(Date.now(), Math.max(said, find(key)?.addedAt ?? 0));
+    const done = { startedAt: undefined, note: undefined, safe: undefined, ahead: undefined, stage: undefined, waitReason: undefined, finishedAt };
     if (find(key)?.stopped) {
       patch(key, { ...done, heldCutout: cutoutRevision });
     } else if (find(key)) {
-      patch(key, { ...done, status: "ready", cutoutRevision });
+      patch(key, { ...done, ...(image ? extras(image) : {}), status: "ready", cutoutRevision });
       set({ finished: { key, at: Date.now() } });
     }
   };
   const fail = (key: string, error: string) =>
-    patch(key, { status: "failed", error, startedAt: undefined, note: undefined, safe: undefined, ahead: undefined });
+    patch(key, { status: "failed", error, startedAt: undefined, note: undefined, safe: undefined, ahead: undefined, stage: undefined, waitReason: undefined });
   /** The server no longer has the photo, for example because it restarted. */
   const lost = (key: string) => {
     if (find(key)?.file) {
@@ -297,12 +326,17 @@ export const usePhotos = create<PhotosState>((set, get) => {
   const showWork = (key: string, image: ServerPhoto) => {
     const photo = find(key);
     if (!photo || photo.stopped) return;
-    const running = !image.waiting_reason;
+    // The agreed steps when the server reports them; otherwise what the older fields say
+    const step = image.progress?.stage;
+    const running = step ? step === "finding" || step === "edges" : !image.waiting_reason;
     const changes: Partial<StudioPhoto> = {
       status: running ? "removing" : "waiting",
-      note: image.waiting_reason === "low_memory" ? MEMORY_NOTE : undefined,
+      note: undefined,
+      waitReason: image.waiting_reason === "low_memory" ? "low_memory" : undefined,
       safe: true,
-      ahead: running ? undefined : (image.ahead ?? undefined),
+      ahead: running ? undefined : (image.progress?.queue_ahead ?? image.ahead ?? undefined),
+      stage: step === "queued" || step === "finding" || step === "edges" ? step : undefined,
+      ...extras(image),
     };
     if (running && (photo.status !== "removing" || !photo.startedAt)) {
       // The server's clock may differ from the phone's, so the clock never starts in the future
@@ -320,7 +354,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const image = await queueCutout(imageId);
       serverQueue = true;
       const cutout = image.version_revisions?.nobg;
-      if (cutout && !image.processing) return finish(key, cutout);
+      if (cutout && !image.processing) return finish(key, cutout, image);
       showWork(key, image);
       follow(key, sent);
     } catch (err) {
@@ -364,7 +398,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       } else {
         followed.delete(key);
         const cutout = image.version_revisions?.nobg;
-        if (cutout) finish(key, cutout);
+        if (cutout) finish(key, cutout, image);
         else if (photo.stopped) patch(key, { startedAt: undefined, note: undefined, safe: undefined, ahead: undefined });
         else if (image.error) fail(key, image.error.message);
         else if (sent < MAX_ATTEMPTS) void send(key, sent + 1);
@@ -421,10 +455,17 @@ export const usePhotos = create<PhotosState>((set, get) => {
   const upload = async (key: string) => {
     const file = find(key)?.file;
     if (!file) return;
-    patch(key, { status: "uploading", error: undefined });
+    patch(key, { status: "uploading", error: undefined, sent: 0, size: file.size });
     try {
       const wanted = !keepWhole.has(key);
-      const { images, problem } = await uploadFiles([file], { removeBackground: wanted && serverQueue !== false });
+      // Real bytes, a few times a second at most
+      let shown = 0;
+      const onProgress = (sent: number, size: number) => {
+        if (Date.now() - shown < 250 && sent < size) return;
+        shown = Date.now();
+        patch(key, { sent, size });
+      };
+      const { images, problem } = await uploadFiles([file], { removeBackground: wanted && serverQueue !== false, onProgress });
       if (images.length === 0) {
         // Unusable file: nothing to edit, so it leaves the list and the start screen explains why
         set({ photos: get().photos.filter((p) => p.key !== key), problem });
@@ -432,7 +473,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       }
       if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
       const image: ServerPhoto = images[0];
-      patch(key, { imageId: image.image_id, width: image.width, height: image.height });
+      patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined, ...extras(image) });
       if (!wanted) {
         keepWhole.delete(key);
         patch(key, { status: "ready", stopped: true });
@@ -481,7 +522,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
               return [];
             }
             const cutout = image.version_revisions?.nobg;
-            return [photo.stopped ? { ...photo, heldCutout: cutout } : { ...photo, cutoutRevision: cutout ?? photo.cutoutRevision }];
+            return [photo.stopped ? { ...photo, ...extras(image), heldCutout: cutout } : { ...photo, ...extras(image), cutoutRevision: cutout ?? photo.cutoutRevision }];
           });
           const lost = before - known.length;
           if (lost > 0) {
@@ -498,8 +539,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
       })()),
 
     add: (files, { cutout = true } = {}) => {
+      const addedAt = Date.now();
+      const group = files.length > 1 ? `g-${addedAt}` : undefined;
       const added = files.map(
-        (file): StudioPhoto => ({ key: crypto.getRandomValues(new Uint32Array(2)).join("-"), name: file.name, file, status: "uploading" }),
+        (file): StudioPhoto => ({ key: crypto.getRandomValues(new Uint32Array(2)).join("-"), name: file.name, file, status: "uploading", addedAt, group }),
       );
       if (!cutout) for (const { key } of added) keepWhole.add(key);
       set({ photos: [...added, ...get().photos], problem: undefined });

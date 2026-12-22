@@ -1,18 +1,57 @@
 import { useEffect, useRef, useState } from "react";
 import { useCollages } from "../collage/collages";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
+import { batchLine } from "./progress";
+import { Segments } from "./ProgressBar";
 import { hasStartPicture, StartPicture } from "./StartPicture";
 import { Button, IconButton, Notice } from "./ui";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
-const STATUS: Record<StudioPhoto["status"], string> = {
-  uploading: "Uploading…",
-  waiting: "Waiting its turn",
-  removing: "Removing background…",
-  ready: "",
-  failed: "Needs attention",
-};
+/** A tile's state in a few words: the server's real step where it reports one. */
+function tileStatus(photo: StudioPhoto): string {
+  switch (photo.status) {
+    case "uploading":
+      return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
+    case "waiting":
+      return photo.waitReason === "low_memory" ? "Waiting for room" : "Waiting";
+    case "removing":
+      return photo.stage === "finding" ? "Finding the item…" : photo.stage === "edges" ? "Cleaning the edges…" : "Removing background…";
+    case "failed":
+      return photo.imageId ? "Couldn't remove the background" : "Not uploaded";
+    case "ready":
+      return photo.stopped && !photo.cutoutRevision ? "Background kept" : "Ready to edit";
+  }
+}
+
+/** The latest photos added together, while any of them is unfinished or failed. */
+function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
+  const { keepBackground } = usePhotos();
+  const group = photos.find((p) => p.group && batchLine(photos.filter((q) => q.group === p.group)))?.group;
+  const members = photos.filter((p) => p.group === group);
+  const line = group ? batchLine(members) : null;
+  if (!line) return null;
+  const ready = line.segments.filter((x) => x === "ready").length;
+  const stop = () => {
+    if (!window.confirm(`Stop the remaining ${line.waiting}? The ${ready} done are kept.`)) return;
+    for (const p of members) if (p.status === "waiting") keepBackground(p.key);
+  };
+  return (
+    // A compact row under the header, above the fold on any phone; tapping it goes to the photos
+    <div className="flex items-center gap-2 min-h-14 rounded-control border bg-panel pl-3 pr-1">
+      <button type="button" className="flex-1 min-w-0 min-h-11 py-1.5 text-left space-y-1.5 outline-none focus-visible:ring-2 ring-accent rounded-control"
+        onClick={() => document.getElementById("your-photos")?.scrollIntoView({ behavior: "smooth" })}>
+        <span role="status" className="block text-sm font-semibold truncate">
+          {line.text.split(" · ").map((part, i) => <span key={i} className={i > 0 ? "text-warn" : ""}>{i > 0 ? " · " : ""}{part}</span>)}
+          {line.text.includes("failed") && <span className="text-warn"> · See it</span>}
+        </span>
+        <Segments segments={line.segments} />
+      </button>
+      <span aria-hidden className="text-muted text-lg shrink-0 pr-2">›</span>
+      {line.waiting > 0 && <Button kind="quiet" className="text-sm! shrink-0" onClick={stop}>Stop</Button>}
+    </div>
+  );
+}
 
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, clearProblem } = usePhotos();
@@ -112,6 +151,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {/* Only set for trial versions */}
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
+        <BatchProgress photos={photos} />
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
@@ -187,7 +227,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         )}
 
         {photos.length > 0 && (
-          <section>
+          <section id="your-photos" className="scroll-mt-4">
             <div className="flex items-center justify-between mb-3 gap-2">
               <h2 className="text-lg font-semibold">Your photos</h2>
               {photos.length > 1 && (selecting ? (
@@ -218,12 +258,12 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">{photo.name}</span>
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>
-                        {STATUS[photo.status] || (photo.stopped && !photo.cutoutRevision ? "Background kept" : "Ready to edit")}
+                        {tileStatus(photo)}
                       </span>
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm(`Delete ${photo.name} and its edits?`)) void remove(photo.key);
+                    if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.`)) void remove(photo.key);
                   }} />
                 </li>
               ))}
