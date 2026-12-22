@@ -22,7 +22,7 @@ describe("one photo", () => {
   it("counts the photos really ahead, without a clock", () => {
     expect(progressLine(photo({ status: "waiting", ahead: 1 }), T + 5000)!.text).toBe("Waiting: 1 photo ahead");
     expect(progressLine(photo({ status: "waiting", ahead: 3 }), T)!.text).toBe("Waiting: 3 photos ahead");
-    expect(progressLine(photo({ status: "waiting" }), T)!.text).toBe("Waiting…");
+    expect(progressLine(photo({ status: "waiting" }), T)!.text).toBe("Starting…");
   });
   it("waits for room without a count", () => {
     expect(progressLine(photo({ status: "waiting", waitReason: "low_memory", ahead: 2 }), T + 12_000)!.text).toBe("Waiting for the server to have room… 12 s");

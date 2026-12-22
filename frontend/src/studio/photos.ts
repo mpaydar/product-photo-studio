@@ -57,6 +57,8 @@ export interface StudioPhoto {
   stamp?: number;
   /** Until when the photo before the latest retake can be brought back, in ms. */
   undoUntil?: number;
+  /** The file name before the latest retake, which Undo brings back. */
+  nameBefore?: string;
 }
 
 /** What the server's status says beyond the cutout: the guess and the expiry. */
@@ -276,8 +278,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
       LIST,
       get()
         .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil }) => ({
-          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil,
+        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore }) => ({
+          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore,
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
@@ -585,7 +587,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
+        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
         stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
       });
       // The server queued it already; asking again is harmless and starts the usual following
@@ -598,7 +600,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
+        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
         error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
       });
     },

@@ -330,7 +330,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         {/* One message place, right above the panel */}
         <div className="order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none">
           <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} />
-          <RetakeMessage photoKey={key} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
+          <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
           {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
             <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
               <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
@@ -470,23 +470,24 @@ function PhotoMenu({ photo, onRetake, onBringBack, onDelete }: { photo: StudioPh
 }
 
 /** Retake's one line, in the editor's message place. */
-function RetakeMessage({ photoKey, onUndo, onAgain }: { photoKey: string; onUndo: () => void; onAgain: (file: File) => void }) {
+function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: string; cutting: boolean; onUndo: () => void; onAgain: (file: File) => void }) {
   const line = useRetakes((s) => s.lines[photoKey]);
   const clear = () => useRetakes.getState().set(photoKey, undefined);
   // A plain "done" or "back" goes by itself; the covers line stays until dismissed or the seller leaves
   const lasting = line?.kind === "problem" || (line?.kind === "done" && (line.coversDropped > 0 || line.collageCovers > 0));
   useEffect(() => {
-    if (!line || lasting || line.kind === "sending" || line.kind === "undoing") return;
+    // "Done" counts its 12 s from when the look shows
+    if (!line || lasting || line.kind === "sending" || line.kind === "undoing" || (line.kind === "done" && cutting)) return;
     const timer = setTimeout(clear, line.kind === "done" ? 12_000 : 5000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [line, lasting]);
+  }, [line, lasting, cutting]);
   // Leaving the photo ends the line; the editor opening afresh on the retaken photo doesn't
   useEffect(() => () => {
     if (!window.location.hash.startsWith(`#/photo/${photoKey}`)) clear();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!line) return null;
-  const { strong, text } = retakeText(line);
+  const { strong, text } = retakeText(line, cutting);
   const warn = line.kind === "problem" || (line.kind === "done" && line.coversDropped > 0);
   return (
     <div role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">

@@ -13,7 +13,7 @@ import { forgetCheck } from "./useTaps";
  */
 export type RetakeLine =
   | { kind: "sending"; sent: number; size: number }
-  | { kind: "done"; coversDropped: number; collages: string[]; collageCovers: number }
+  | { kind: "done"; coversDropped: number; collages: string[]; collageCovers: number; queued: boolean }
   | { kind: "undoing" }
   | { kind: "undone" }
   | { kind: "problem"; text: string; again?: File };
@@ -70,6 +70,7 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
       coversDropped: kept.coversDropped,
       collages: [...serverCollages, ...local.collages],
       collageCovers: answer.collages.reduce((n, c) => n + c.covers_dropped, 0) + local.coversDropped,
+      queued: answer.cutout === "queued",
     });
     // Last: the editor opens afresh on the new photo
     usePhotos.getState().replaced(key, file, { width: answer.width, height: answer.height, cutout: answer.cutout, undoUntil: answer.undo_until * 1000 });
@@ -101,8 +102,8 @@ export async function undoRetake(key: string, saver: EditSaver | null) {
   }
 }
 
-/** The line's words, as UX wrote them. */
-export function retakeText(line: RetakeLine): { strong?: string; text?: string } {
+/** The line's words, as UX wrote them. `cutting`: the new photo's cutout hasn't landed yet. */
+export function retakeText(line: RetakeLine, cutting = false): { strong?: string; text?: string } {
   if (line.kind === "sending") return { text: "Replacing the photo…" };
   if (line.kind === "undoing") return { text: "Bringing back the earlier photo…" };
   if (line.kind === "undone") return { text: "Earlier photo back, with its edits." };
@@ -115,5 +116,7 @@ export function retakeText(line: RetakeLine): { strong?: string; text?: string }
     const covers = line.coversDropped === 1 ? "Your cover was removed because the photo changed." : `Your ${line.coversDropped} covers were removed because the photo changed.`;
     return { strong: `New photo in. ${covers}`, text: `Check it for private details again.${inCollages}` };
   }
-  return { strong: "New photo in. Its look is kept.", text: inCollages.trim() || undefined };
+  // Over the raw photo "kept" would read as false: the look shows once the background is removed
+  const strong = line.queued && cutting ? "New photo in. Its look comes back once the background is removed." : "New photo in. Its look is kept.";
+  return { strong, text: inCollages.trim() || undefined };
 }
