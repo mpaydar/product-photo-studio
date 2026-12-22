@@ -1,83 +1,166 @@
-import io
+import hashlib
+import logging
+import os
 from pathlib import Path
 from typing import Optional, Tuple
 
-import cv2
 import numpy as np
-from PIL import Image, ImageFile
-from rembg import remove, new_session
+from PIL import Image, ImageChops
 
-ImageFile.LOAD_TRUNCATED_IMAGES = True
+from backend.errors import ApiError
+from backend.services import fake_models, model_process
+from backend.services.edge_colour import clean_edges
+from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
 
+# Only models whose weights are published under a license that allows commercial use.
+# bria-rmbg (CC BY-NC 4.0) needs a paid agreement with BRIA. The u2net, silueta and isnet
+# weights have no confirmed license. BiRefNet is tagged MIT; its training-data terms are
+# an open question.
+DEFAULT_MODEL = "birefnet-general-lite"
 AVAILABLE_MODELS = [
+    DEFAULT_MODEL,
     "birefnet-general",
-    "bria-rmbg",
     "birefnet-portrait",
-    "birefnet-general-lite",
-    "u2net",
-    "u2netp",
-    "u2net_human_seg",
-    "isnet-general-use",
-    "silueta",
 ]
 
+# The default model exported again at ONNX opset 22 by the accuracy work: the same weights and cutouts
+# (99.96% overlap), but native deformable convolutions, so a photo needs about 2.1 GB instead of 6.4 GB.
+# Kept out of git; set STUDIO_MODEL_FILE to its path. Without it rembg's own, larger file is used.
+LITE_FILE = os.environ.get("STUDIO_MODEL_FILE") or None
+MODEL_UNAVAILABLE = "Background removal isn't set up correctly on this computer."
+LITE_SHA256 = "80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954"
+
 _sessions: dict[str, object] = {}
+logger = logging.getLogger(__name__)
+
+
+def _checked(path: Path, expected: str = "") -> str:
+    """Never load a model file other than the one that was measured."""
+    digest = hashlib.sha256()
+    if not path.is_file():
+        logger.error("The model file %s does not exist", path)
+        raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != (expected or LITE_SHA256):
+        logger.error("%s is not the expected model file (sha256 %s), so it is not loaded", path, digest.hexdigest())
+        raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
+    return str(path)
+
+
+def describe_model() -> str:
+    """For the start-up log: which cutout model file will be used."""
+    if LITE_FILE:
+        return f"Cutout model: {LITE_FILE} (must have sha256 {LITE_SHA256}; checked when loaded)"
+    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
+    return (f"Cutout model: STUDIO_MODEL_FILE is not set, so rembg's own {DEFAULT_MODEL} download in {home} "
+            "is used: a different, larger file than the one tested, not checked. Set STUDIO_MODEL_FILE in production")
+
+
+def _lite_session(options):
+    from rembg.sessions.birefnet_general_lite import BiRefNetSessionGeneralLite
+
+    path = _checked(Path(LITE_FILE))
+
+    class Local(BiRefNetSessionGeneralLite):
+        @classmethod
+        def download_models(cls, *args, **kwargs):
+            return path
+
+    return Local(DEFAULT_MODEL, options)
 
 
 def get_session(model_name: str):
+    if model_name not in AVAILABLE_MODELS:
+        raise ValueError(f"Unsupported background removal model: {model_name}")
     if model_name not in _sessions:
-        _sessions[model_name] = new_session(model_name)
+        # Heavy imports, deferred until a model is needed
+        import onnxruntime as ort
+        from rembg import new_session
+
+        # Return memory after each image. By default ONNX Runtime keeps its peak
+        # allocation, and a second BiRefNet run can then exhaust an 11 GB machine.
+        options = ort.SessionOptions()
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        if model_name == DEFAULT_MODEL and LITE_FILE:
+            _sessions[model_name] = _lite_session(options)
+        else:
+            _sessions[model_name] = new_session(model_name, sess_opts=options)
+            _log_rembg_file(model_name)
     return _sessions[model_name]
 
 
-def _load_image(image_path: Path) -> Image.Image:
-    """Load image using OpenCV (handles progressive JPEGs better) then convert to PIL."""
-    bgr = cv2.imread(str(image_path))
-    if bgr is not None and bgr.mean() > 0:
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        return Image.fromarray(rgb)
-    # Fallback to PIL
-    return Image.open(image_path).convert("RGB")
+def _log_rembg_file(model_name: str) -> None:
+    """rembg's own download is not checked: at least record which file it was."""
+    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
+    path = Path(home) / f"{model_name}.onnx"
+    if path.is_file():
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                digest.update(block)
+        logger.warning("Loaded rembg's own %s, not a checked file: %s, sha256 %s", model_name, path, digest.hexdigest())
+
+
+def _stretch_levels(value: int) -> int:
+    """Make near-solid areas solid and near-empty areas empty, keeping soft edges between.
+
+    BiRefNet marks solid areas as about 254 and leaves faint traces in the background.
+    """
+    low, high = 8, 247
+    return max(0, min(255, round((value - low) * 255 / (high - low))))
+
+
+def run_model(rgb: np.ndarray, model: str) -> np.ndarray:
+    """The raw mask. Runs in the model process."""
+    from rembg import remove
+
+    # Not post_process_mask: it thresholds the mask, leaving jagged edges and no fine hair
+    mask = remove(Image.fromarray(rgb), session=get_session(model), only_mask=True)
+    return np.array(mask.convert("L"))
+
+
+def _predict_mask(img: Image.Image, model: str) -> Image.Image:
+    if fake_models.enabled():
+        return fake_models.background_mask(img)
+    mask = model_process.models.run("mask", {"model": model}, np.array(img))
+    return Image.fromarray(mask).point(_stretch_levels)
 
 
 def remove_background(
     image_path: Path,
-    model: str = "birefnet-general",
+    model: str = DEFAULT_MODEL,
     bgcolor: Optional[Tuple[int, int, int, int]] = None,
 ) -> bytes:
-    img = _load_image(image_path)
-    original_size = img.size
+    img = load_image(image_path)
+    rgb = flatten(img)
 
     # Resize for model processing if too large
     MAX_MODEL_SIZE = 2048
-    ratio = min(MAX_MODEL_SIZE / max(img.size), 1.0)
+    ratio = min(MAX_MODEL_SIZE / max(rgb.size), 1.0)
     if ratio < 1.0:
-        processing_size = (int(img.width * ratio), int(img.height * ratio))
-        img_small = img.resize(processing_size, Image.LANCZOS)
+        small_size = (max(int(rgb.width * ratio), 1), max(int(rgb.height * ratio), 1))
+        model_input = rgb.resize(small_size, Image.LANCZOS)
     else:
-        img_small = img
+        model_input = rgb
 
-    session = get_session(model)
-    # Get mask at processing resolution
-    mask = remove(img_small, session=session, only_mask=True, post_process_mask=True, decontaminate=True)
+    mask = _predict_mask(model_input, model).convert("L")
+    if mask.size != rgb.size:
+        mask = mask.resize(rgb.size, Image.LANCZOS)
 
-    # Resize mask back to original size
-    if ratio < 1.0:
-        mask = mask.resize(original_size, Image.LANCZOS)
+    # Areas that were already transparent in the upload stay transparent
+    if img.mode == "RGBA":
+        mask = ImageChops.darker(mask, img.getchannel("A"))
 
-    # Apply mask to original full-res image
-    img_rgba = img.convert("RGBA")
-    img_rgba.putalpha(mask)
+    # Apply mask to original full-res image, without the old background's colour in its edges
+    cutout = (img if fake_models.enabled() else clean_edges(rgb, mask)).convert("RGBA")
+    if img.mode == "RGBA":  # pixels that were already see-through have their own colour, without a background
+        cutout.paste(img, mask=img.getchannel("A").point(lambda a: 0 if a == 255 else 255))
+    cutout.putalpha(mask)
 
-    # Apply bgcolor if specified
     if bgcolor:
-        bg = Image.new("RGBA", img.size, bgcolor)
-        bg.paste(img_rgba, mask=img_rgba)
-        result = bg.convert("RGB")
-    else:
-        result = img_rgba
-
-    buf = io.BytesIO()
-    fmt = "PNG"
-    result.save(buf, format=fmt)
-    return buf.getvalue()
+        bg = Image.new("RGBA", cutout.size, bgcolor)
+        return to_png(Image.alpha_composite(bg, cutout).convert("RGB"))
+    return to_png(clear_hidden_pixels(cutout))

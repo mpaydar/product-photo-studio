@@ -1,0 +1,163 @@
+"""Retake: a new photo in place of one, keeping its look; Undo brings the old one back for 24 hours."""
+import io
+
+from PIL import Image
+
+from backend.services import batch_work, library as library_module
+
+from .conftest import png, product_photo
+
+
+def run_all(library):
+    while batch_work.process_next_photo(library):
+        pass
+
+
+def _cut_out_photo(client, upload, library):
+    image = upload(png(product_photo((200, 160))))
+    client.post(f"/api/images/{image}/cutout")
+    run_all(library)
+    status = client.get(f"/api/images/{image}/status").json()
+    return image, status["version_revisions"]["nobg"]
+
+
+EDIT = {"version": 2, "background": {"kind": "color", "color": "#eef0f3"}, "adjust": {"brightness": 0.2},
+        "crop": {"x": 0.1, "y": 0.1, "width": 0.5, "height": 0.5}, "orient": {"turn": 90},
+        "subject": {"mode": "manual", "x": 0.3, "y": 0.4, "scale": 1.4},
+        "brush": [{"mode": "erase", "points": [0.1, 0.1, 0.2, 0.2]}],
+        "covers": [{"x": 0.2, "y": 0.2, "width": 0.1, "height": 0.05}, {"x": 0.5, "y": 0.5, "width": 0.1, "height": 0.1}]}
+
+
+def _save(client, image, state, base):
+    res = client.put(f"/api/images/{image}/edit", json={"state": state, "base_revision": base})
+    assert res.status_code == 200, res.text
+    return res.json()["revision"]
+
+
+def _replace(client, image, base, size=(320, 240), url=None):
+    return client.post(url or f"/api/images/{image}/replace", files={"file": ("new.png", png(product_photo(size)))},
+                       data={"base_revision": str(base)})
+
+
+def _original_size(client, image):
+    return Image.open(io.BytesIO(client.get(f"/api/images/{image}").content)).size
+
+
+def test_a_retake_keeps_the_look_and_drops_what_fitted_the_old_pixels(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    revision = _save(client, image, {**EDIT, "source": {"removeBackground": True, "cutoutRevision": cut}}, 0)
+    res = _replace(client, image, revision)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    state = body["edit"]["state"]
+    assert body["edit"]["revision"] == revision + 1 and (body["width"], body["height"]) == (320, 240)
+    assert body["cutout"] == "queued" and body["covers_dropped"] == 2 and body["undo_until"] > 0
+    assert state["background"] == EDIT["background"] and state["adjust"] == EDIT["adjust"], "the look stays"
+    assert state["subject"] == {"mode": "fit"}, "a dragged position fitted the old photo"
+    assert state["brush"] == [] and state["covers"] == [] and state["version"] == 2
+    assert "crop" not in state and "orient" not in state
+    assert state["source"] == {"removeBackground": True}, "the new cutout comes from the queue"
+    assert _original_size(client, image) == (320, 240)
+    assert client.get(f"/api/images/{image}/edit").json()["state"] == state
+    assert client.get(f"/api/images/{image}/status").json()["processing"]
+    run_all(library)
+    status = client.get(f"/api/images/{image}/status").json()
+    assert status["version_revisions"]["nobg"] > cut and "replaced" not in status["versions"]
+
+
+def test_undo_brings_back_the_photo_and_its_edit_exactly(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    old_state = {**EDIT, "source": {"removeBackground": True, "cutoutRevision": cut}}
+    revision = _save(client, image, old_state, 0)
+    before = library._one("SELECT stored_bytes FROM photos WHERE id = ?", image)["stored_bytes"]
+    replaced = _replace(client, image, revision).json()
+    run_all(library)
+    res = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": replaced["edit"]["revision"]})
+    assert res.status_code == 200, res.text
+    assert res.json()["edit"]["state"] == old_state and (res.json()["width"], res.json()["height"]) == (200, 160)
+    assert _original_size(client, image) == (200, 160)
+    assert client.get(f"/api/images/{image}/edit").json()["state"] == old_state
+    assert client.get(f"/api/images/{image}/status").json()["processing"] is False
+    new_cutout = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    revision_bytes = library._one("SELECT bytes FROM revisions WHERE photo_id = ? AND number = ?", image,
+                                  new_cutout)["bytes"]
+    after = library._one("SELECT stored_bytes FROM photos WHERE id = ?", image)["stored_bytes"]
+    assert after == before + revision_bytes, "only the new cutout is left over"
+    again = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": res.json()["edit"]["revision"]})
+    assert again.status_code == 410 and again.json()["error"]["code"] == "replace_expired", "one level only"
+
+
+def test_a_photo_without_an_edit_or_cutout_is_simply_swapped(client, upload, library):
+    image = upload(png(product_photo((200, 160))))
+    body = _replace(client, image, 0).json()
+    assert body["edit"] == {"revision": 0, "state": None} and body["cutout"] == "none" and body["covers_dropped"] == 0
+    assert client.get(f"/api/images/{image}/status").json()["processing"] is False
+    assert client.post(f"/api/images/{image}/replace/undo", json={"base_revision": 0}).status_code == 200
+    assert _original_size(client, image) == (200, 160)
+
+
+def test_stale_edits_and_running_cutouts_are_refused(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    revision = _save(client, image, {"version": 1, "source": {"removeBackground": True, "cutoutRevision": cut}}, 0)
+    stale = _replace(client, image, revision - 1)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "edit_conflict"
+    library._db.execute("UPDATE photos SET state = 'working' WHERE id = ?", (image,))
+    busy = _replace(client, image, revision)
+    assert busy.status_code == 409 and busy.json()["error"]["code"] == "busy"
+    assert _original_size(client, image) == (200, 160), "nothing changed"
+
+
+def test_undo_ends_after_24_hours_and_the_old_photo_is_deleted(client, upload, library, monkeypatch):
+    image = upload(png(product_photo((200, 160))))
+    _replace(client, image, 0)
+    folder = library._one("SELECT batch_id FROM photos WHERE id = ?", image)["batch_id"]
+    assert len(list((library.root / folder).glob(f"{image}-*-was*"))) == 3  # photo, thumbnail and note
+    monkeypatch.setattr(library_module.time, "time", lambda real=library_module.time.time: real() + 25 * 3600)
+    library.cleanup_expired()
+    assert list((library.root / folder).glob(f"{image}-*-was*")) == []
+    assert client.post(f"/api/images/{image}/replace/undo", json={"base_revision": 0}).status_code in (404, 410)
+
+
+def test_a_batch_photo_is_cut_out_again(client, library):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo((200, 160))))},
+                        data={"client_key": "k1"}).json()["id"]
+    run_all(library)
+    url = f"/api/batches/{batch}/photos/{photo}/replace"
+    body = _replace(client, photo, 0, url=url).json()
+    assert body["cutout"] == "queued"
+    run_all(library)
+    listed = next(p for p in client.get(f"/api/batches/{batch}").json()["photos"] if p["id"] == photo)
+    assert listed["state"] == "done" and (listed["width"], listed["height"]) == (320, 240)
+    assert client.post(f"{url}/undo", json={"base_revision": 0}).status_code == 200
+
+
+def test_collages_show_the_new_photo_and_undo_puts_them_back(client, upload, library):
+    from .test_collages import state as collage_state
+
+    image, cut = _cut_out_photo(client, upload, library)
+    other = upload(png(product_photo()))
+    layout = collage_state(image, other, cutouts={image: cut})
+    layout["layers"][0]["edit"].update(version=2, brush=[{"mode": "erase", "points": [0.1, 0.1, 0.2, 0.2]}],
+                                       covers=[{"x": 0.2, "y": 0.2, "width": 0.1, "height": 0.05}])
+    layout["layers"][0]["label"] = {"text": "Box", "lines": ["Box"], "corner": "below",
+                                    "box": {"x": 0, "y": 0.8, "width": 0.5, "height": 0.2}, "size": 0.1}
+    collage = client.post("/api/collages", json={"state": layout}).json()["id"]
+    url = f"/api/collages/{collage}"
+
+    body = _replace(client, image, 0).json()
+    assert body["collages"] == [{"id": collage, "covers_dropped": 1}]
+    after = client.get(url).json()
+    layer = after["state"]["layers"][0]
+    assert after["revision"] == 2 and layer["edit"]["source"] == {"removeBackground": True}
+    assert layer["edit"]["brush"] == [] and layer["edit"]["covers"] == [], "they fitted the old pixels"
+    assert layer["label"] == layout["layers"][0]["label"], "the label stays"
+    assert after["state"]["layers"][1] == layout["layers"][1], "other photos are untouched"
+    copy = Image.open(io.BytesIO(client.get(f"{url}/files/{image}/0").content))
+    assert copy.size == (320, 240), "the collage's own copy is the new photo"
+
+    undone = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": 0}).json()
+    assert undone["collages"] == [collage]
+    back = client.get(url).json()
+    assert back["state"]["layers"] == layout["layers"] and back["revision"] == 3
+    assert Image.open(io.BytesIO(client.get(f"{url}/files/{image}/0").content)).size == (200, 160)

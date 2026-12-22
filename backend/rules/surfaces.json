@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "about": "What things stand on: never clutter, never named, in the check around the item and in the live camera. COCO class names, as EfficientDet-Lite and the phone's detector give them. Served in GET /api/rules as 'surfaces'.",
+  "surfaces": ["bed", "couch", "chair", "bench", "dining table", "toilet"]
+}
