@@ -45,11 +45,16 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg"]});
  for(let i=0;i<60&&!(await id());i++)await sleep(250);await sleep(3000);
  if(await has("Not now",500))await click("Not now ×");await sleep(500);
+ // eBay's photo sizes, once (A3): the first photo opens eBay ready
+ ok("eBay size tip",await has("eBay needs photos at least 500 px on the longest side",3000));await shot("0-ebay-tip");
+ await click("Got it");await sleep(300);ok("tip closed",!(await body()).includes("eBay needs photos"));
+ await ev("document.querySelector('[aria-label=\"eBay photo sizes\"]')?.click()");await sleep(250);ok("ⓘ opens it again",(await body()).includes("eBay needs photos"));await click("Got it");await sleep(200);
  await click("Text");await sleep(300);await click("Add text");await sleep(300);
 
  await ev(`(()=>{const i=document.querySelector('textarea[aria-label=Text]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(i,'Call 555-123-4567');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
  await sleep(700);ok("no note while typing",!(await body()).includes("would break it"));
- ok("note after typing stops",await has("eBay picture policy: no added text. This text would break it.",4000));ok("one marker",await markers()===1);await shot("1-note");
+ ok("note after typing stops",await has("eBay picture policy: no added text. This text would break it.",4000));ok("one marker",await markers()===1);
+ ok("why it matters, under the rule",(await body()).includes("Put labels like \"with mouse\" in the title or description instead."));await shot("1-note");
  const photoH=await ev("Math.max(...[...document.querySelectorAll('canvas')].map(c=>c.getBoundingClientRect().height))");console.log(W,"photo height with the note open:",Math.round(photoH));ok("photo at least 200 px tall: "+Math.round(photoH),photoH>=200);
  ok("no item question while a tool is open",!(await body()).includes("Is this your item?"));
  await click("Got it");await sleep(300);let t=await body();
@@ -58,7 +63,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  ok("marker stays",await markers()===1);await ev("document.querySelector('[data-rule-marker]').click()");await sleep(300);ok("marker shows the note",(await body()).includes("would break it"));await shot("2-marker");
  await click("Got it");await sleep(200);if((await body()).includes("would break it"))await click("Got it");
  await click("Save");await sleep(2500);t=await ev("document.querySelector('[role=dialog]')?.innerText||''");
- ok("merged box: "+t.replace(/\n/g," | ").slice(0,400),t.includes("eBay's picture rules: this text breaks 2 of them.")&&t.includes("No added text.")&&t.includes("No contact details: it has a phone number.")&&t.includes("Read the rules on ebay.com"));
+ ok("merged box: "+t.replace(/\n/g," | ").slice(0,400),t.includes("eBay's picture rules: this text breaks 2 of them.")&&t.includes("No added text: eBay's picture policy doesn't allow")&&t.includes("Buyers must contact you through eBay.")&&t.includes("No contact details: it has a phone number.")&&t.includes("Read the rules on ebay.com"));
  ok("no item question over the sheet",!(await body()).includes("Is this your item?"));
  const fit=await ev("(()=>{const b=[...document.querySelectorAll('[role=dialog] button, [role=dialog] a')].filter(e=>/Save as it is|Make an eBay-safe copy/.test(e.textContent));return b.map(e=>Math.round(e.getBoundingClientRect().bottom))})()");ok("both buttons visible "+JSON.stringify(fit)+" of "+H,fit.length===2&&fit.every(y=>y<=H));
  ok("no Good for eBay",!t.includes("Good for eBay"));ok("Save as it is",t.includes("Save as it is"));await shot("3-sheet");
