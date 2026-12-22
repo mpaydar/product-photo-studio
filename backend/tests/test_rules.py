@@ -37,3 +37,12 @@ def test_contact_details_are_recognised_by_their_shape():
     for text in ("16 GB RAM, 512 GB SSD", "A1419 2560x1440", "2019 1440 2560", "model 820-3302-A", "4032 x 3024",
                  "Included: keyboard, mouse, cable", "Battery 84%, 107 cycles"):
         assert found(text) == set(), text
+
+
+def test_why_lines_only_on_official_rules():
+    """Sellers see a "why this matters" line only for rules read on the marketplace's own page."""
+    for rule in RULES["rules"]:
+        if rule["source"] == "official":
+            assert rule.get("why", "").strip(), rule["id"]
+        else:
+            assert "why" not in rule, rule["id"]

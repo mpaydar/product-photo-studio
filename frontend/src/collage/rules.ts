@@ -17,6 +17,8 @@ export interface Rule {
   url: string;
   checked: string;
   matches?: string[];
+  /** "Why this matters", in plain words. Official rules only. */
+  why?: string;
 }
 
 export interface RulesList {

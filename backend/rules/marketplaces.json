@@ -28,7 +28,8 @@
       ],
       "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
       "checked": "2026-12-21",
-      "verified": true
+      "verified": true,
+      "why": "eBay's picture policy doesn't allow added text, artwork or marketing material on listing photos. Put labels like \"with mouse\" in the title or description instead."
     },
     {
       "id": "ebay-borders",
@@ -42,7 +43,8 @@
       ],
       "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
       "checked": "2026-12-21",
-      "verified": true
+      "verified": true,
+      "why": "eBay's picture policy lists photos with added borders as not allowed. Save the eBay version without the frame."
     },
     {
       "id": "ebay-contact",
@@ -61,7 +63,8 @@
         "phone",
         "email",
         "web"
-      ]
+      ],
+      "why": "eBay doesn't allow contact information, web links, URLs or calls to action in listing images or text. Buyers must contact you through eBay."
     },
     {
       "id": "ebay-personal-details",
@@ -75,7 +78,8 @@
       ],
       "url": "https://www.ebay.com/help/policies/listing-policies/images-text-policy?id=4240",
       "checked": "2026-12-21",
-      "verified": true
+      "verified": true,
+      "why": "eBay rejects images that publish personally identifiable information, such as a name, address or account screen. Cover it before saving."
     },
     {
       "id": "facebook-contact-reported",
@@ -111,7 +115,8 @@
       ],
       "url": "https://poshmark.com/community_guidelines",
       "checked": "2026-12-21",
-      "verified": true
+      "verified": true,
+      "why": "Poshmark doesn't allow your email address, phone number or other personal details in listings."
     },
     {
       "id": "poshmark-off-platform",
@@ -128,7 +133,8 @@
       ],
       "url": "https://poshmark.com/community_guidelines",
       "checked": "2026-12-21",
-      "verified": true
+      "verified": true,
+      "why": "Poshmark doesn't allow posting or promoting a URL or other off-platform location."
     },
     {
       "id": "amazon-main-text-reported",
