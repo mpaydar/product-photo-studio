@@ -2,7 +2,7 @@
 from typing import Annotated, Any, Literal, Optional
 
 from annotated_types import Ge, Le, Len
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -51,9 +51,11 @@ async def delete_collage(collage_id: str, owner: Owner, store: Store):
 
 @router.get("/collages/{collage_id}/files/{image_id}/{number}")
 async def get_copy(collage_id: str, image_id: str, number: Annotated[int, Ge(0)], owner: Owner, store: Store,
-                   size: Literal["full", "preview"] = "full"):
+                   request: Request, size: Literal["full", "preview"] = "full"):
     """The collage's own copy of a photo: number 0 is the original, others are revision numbers."""
-    return await send_image(store.copy_path(owner, collage_id, image_id, number), size == "preview")
+    # Copy 0, the original, is replaced when its photo is retaken; numbered copies never change
+    cache = "private, no-cache" if number == 0 else "private, max-age=3600"
+    return await send_image(store.copy_path(owner, collage_id, image_id, number), size == "preview", cache, request)
 
 
 class MakeFile(BaseModel):
