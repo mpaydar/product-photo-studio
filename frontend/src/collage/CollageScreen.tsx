@@ -893,25 +893,26 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const layoutsRow = picture.kind === "layout" && (
     <>
     {isCustom && (
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 max-lg:hidden">
         <span className="min-h-11 px-4 rounded-control border-2 border-accent text-accent font-semibold grid place-items-center">Custom</span>
         <Button onClick={() => commit(arrange(asCustom(picture), sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Button>
       </div>
     )}
     <LayoutChoices picture={picture} sizes={sizes} pictures={pictures} offered={offered.map((o) => o.template.id)} current={design.template}
+      reset={isCustom ? () => commit(arrange(asCustom(picture), sizes, { template: offered[0]?.template.id ?? null })) : undefined}
       onChoose={(id) => commit(arrange(picture, sizes, { template: id }))} />
     </>
   );
 
   const lookRow = (
-    <div className="space-y-2">
-      <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 lg:grid lg:grid-cols-3 lg:overflow-visible">
+    <div className="space-y-1 lg:space-y-2">
+      <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 py-1 lg:py-0 lg:grid lg:grid-cols-3 lg:overflow-visible">
         {LOOKS.filter((l) => l.id !== "ebay").map((l) => (
-          <li key={l.id} className="shrink-0 w-21 lg:w-auto">
+          <li key={l.id} className="shrink-0 min-w-16 lg:w-auto">
             <button type="button" aria-pressed={l === look} onClick={() => commit({ ...picture, background: l.changes.background, shadow: l.changes.shadow })}
               className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2">
-              <span className={`block aspect-[4/3] rounded-control border ${l === look ? "ring-[3px] ring-accent" : ""}`} style={{ background: swatch(l.changes.background) }} />
-              <span className={`block mt-1 text-[13px] font-semibold whitespace-nowrap ${l === look ? "text-accent" : ""}`}>{l.label}</span>
+              <span className={`block max-lg:h-12 lg:aspect-[4/3] rounded-control border ${l === look ? "ring-[3px] ring-accent" : ""}`} style={{ background: swatch(l.changes.background) }} />
+              <span className={`block mt-1 text-xs lg:text-[13px] font-semibold whitespace-nowrap ${l === look ? "text-accent" : ""}`}>{l.label}</span>
             </button>
           </li>
         ))}
@@ -933,11 +934,14 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   );
 
   const photoBar = layer && (
-    <section aria-label="Selected photo" className="space-y-2">
-      <div className="flex items-center justify-between">
+    <section aria-label={`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} settings`} data-photo-bar className="lg:space-y-2">
+      {/* Phones show which photo by its outline on the collage; the title would cost a row */}
+      <div className="flex items-center justify-between max-lg:hidden">
         <h2 className="font-semibold">{layer.kind === "screenshot" ? "Screenshot" : "Photo"} {picture.layers.indexOf(layer) + 1}</h2>
         <Button kind="quiet" onClick={() => { setSelected(undefined); setMode(undefined); }}>Done</Button>
       </div>
+      <div className="flex gap-2">
+      <div className="flex-1 min-w-0">
       {mode === "label" ? (
         <div className="space-y-2">
           <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 lg:flex-wrap">
@@ -992,12 +996,18 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                   <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
                   {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => { commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes)); setSelected(undefined); }}>Remove</Chip>}
                 </>)}
-                <Chip className="shrink-0 lg:hidden" active={more} aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Back" : "More"}</Chip>
               </>
             );
           })()}
         </div>
       )}
+      </div>
+      {/* Phones: Done always at the top right, More under it */}
+      <div className="lg:hidden shrink-0 flex flex-col gap-2">
+        <Chip active={false} onClick={() => { setSelected(undefined); setMode(undefined); setMore(false); }}>Done</Chip>
+        {mode !== "label" && <Chip active={more} aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Back" : "More"}</Chip>}
+      </div>
+      </div>
     </section>
   );
 
@@ -1027,7 +1037,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         <div className="flex-1 min-h-0 flex flex-col">
-          <div ref={box} className="flex-1 min-h-0 grid place-items-center p-3 relative">
+          <div ref={box} className="flex-1 min-h-0 grid place-items-center px-3 py-2 lg:p-3 relative">
             <div className="relative" style={shown}>
               <canvas
                 ref={canvas} data-collage aria-label="Your collage" role="img"
@@ -1087,10 +1097,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         </div>
 
         {/* Same height whatever it shows, so the picture never jumps under the finger */}
-        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-3 lg:p-5 space-y-4 max-lg:h-[13.25rem]">
+        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-2 lg:p-5 lg:space-y-4 max-lg:h-36 max-lg:overflow-y-auto">
           {layer ? photoBar : (
             <>
-              <div className={tab === "layout" ? "space-y-3" : "max-lg:hidden space-y-3"}>
+              <div className={tab === "layout" ? "space-y-1.5 lg:space-y-3" : "max-lg:hidden space-y-3"}>
                 <h2 className="max-lg:hidden font-semibold">Layout</h2>
                 {kindRow}
                 {layoutsRow}
@@ -1111,7 +1121,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           <nav aria-label="Tools" className="lg:hidden flex shrink-0 bg-panel safe-bottom px-1">
             {([["layout", "Layout", "crop"], ["look", "Look", "looks"], ["labels", "Labels", "text"]] as const).map(([t, label, icon]) => (
               <button key={t} type="button" aria-pressed={!layer && tab === t} onClick={() => { setTab(t); setSelected(undefined); setMode(undefined); }}
-                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-15 rounded-control text-[13px] font-semibold ${!layer && tab === t ? "text-accent" : "text-muted"}`}>
+                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-13 rounded-control text-[13px] font-semibold ${!layer && tab === t ? "text-accent" : "text-muted"}`}>
                 <Icon name={icon} />
                 {label}
               </button>
@@ -1155,9 +1165,11 @@ function swatch(background: PictureState["background"]): string {
 }
 
 /** The layouts for this many photos, each drawn small with the seller's own photos. The suggestion is first. */
-function LayoutChoices({ picture, sizes, pictures, offered, current, onChoose }: {
+function LayoutChoices({ picture, sizes, pictures, offered, current, reset, onChoose }: {
   picture: PictureState; sizes: Record<string, { width: number; height: number }>; pictures: CollagePictures;
   offered: string[]; current: string | null; onChoose: (id: string) => void;
+  /** On phones a moved layout gets a tile to undo it, in place of the row computers show. */
+  reset?: () => void;
 }) {
   const canvases = useRef(new Map<string, HTMLCanvasElement>());
   const renderer = useMemo(() => new CollageRenderer(), []);
@@ -1176,17 +1188,29 @@ function LayoutChoices({ picture, sizes, pictures, offered, current, onChoose }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offered.join(), ready, picture.output.width, picture.output.height, JSON.stringify(picture.layers.map((l) => l.edit.source)), picture.background]);
   return (
-    <ul aria-label="Layouts" className="flex gap-3 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 pb-1 lg:grid lg:grid-cols-3 lg:overflow-visible">
+    <ul aria-label="Layouts" className="flex gap-3 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 pt-1 pb-0.5 lg:pt-0 lg:pb-1 lg:grid lg:grid-cols-3 lg:overflow-visible">
+      {reset && (
+        <li className="shrink-0 w-16 lg:hidden">
+          <button type="button" onClick={reset} className="grid place-items-center size-16 rounded-control border-2 border-accent text-accent text-xs font-semibold leading-tight text-center outline-none focus-visible:ring-2 ring-accent ring-offset-2">
+            Custom<br />Reset
+          </button>
+        </li>
+      )}
       {offered.map((id, i) => {
         const t = TEMPLATES.find((x) => x.id === id)!;
         const active = id === current;
+        const name = i === 0 ? "Suggested" : t.name;
         return (
-          <li key={id} className="shrink-0 w-24 lg:w-auto">
-            <button type="button" aria-pressed={active} onClick={() => onChoose(id)} className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 text-left">
-              <span className={`grid place-items-center aspect-square rounded-control border bg-canvas p-1 ${active ? "ring-[3px] ring-accent" : ""}`}>
+          <li key={id} className="shrink-0 w-16 lg:w-auto">
+            <button type="button" aria-pressed={active} title={name} onClick={() => onChoose(id)}
+              className="group relative block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 text-left">
+              <span className={`relative grid place-items-center aspect-square rounded-control border bg-canvas p-1 overflow-hidden ${active ? "ring-[3px] ring-accent" : ""}`}>
                 <canvas ref={(el) => { if (el) canvases.current.set(id, el); else canvases.current.delete(id); }} aria-hidden className="max-w-full max-h-full" />
+                {/* Phones show the name only while the tile is held or focused */}
+                <span aria-hidden className="lg:hidden absolute inset-x-0 bottom-0 bg-ink/85 text-white text-[11px] font-semibold leading-tight px-1 py-0.5 opacity-0 group-active:opacity-100 group-focus-visible:opacity-100 transition-opacity">{name}</span>
               </span>
-              <span className={`block mt-1 text-[13px] font-semibold leading-tight ${active ? "text-accent" : ""}`}>{i === 0 ? "Suggested" : t.name}</span>
+              {active && <span aria-hidden className="lg:hidden absolute -top-1 -right-1 grid place-items-center size-5 rounded-full bg-accent text-accent-ink text-xs font-bold shadow-float">✓</span>}
+              <span className={`max-lg:sr-only block mt-1 text-[13px] font-semibold leading-tight ${active ? "text-accent" : ""}`}>{name}</span>
             </button>
           </li>
         );
