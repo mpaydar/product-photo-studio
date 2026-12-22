@@ -34,6 +34,10 @@ async def _cleanup_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     get_library().recover()
+    from backend.services import bg_removal, inpainter
+
+    for line in (bg_removal.describe_model(), inpainter.describe_model()):
+        (logger.info if "not set" not in line else logger.warning)(line)
     model_process.models.open()
     tasks = [
         asyncio.create_task(_cleanup_loop()),

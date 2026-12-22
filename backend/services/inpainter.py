@@ -1,5 +1,7 @@
 import io
 import base64
+import logging
+import os
 from pathlib import Path
 from typing import Any, Optional, Tuple
 
@@ -12,6 +14,35 @@ from backend.services import fake_models, model_process
 from backend.services.image_io import check_upload, clear_hidden_pixels, flatten, load_image, to_png
 
 _model_manager: Any = None
+logger = logging.getLogger(__name__)
+
+# The LaMa weights IOPaint uses, pinned: IOPaint itself only checks an md5 of what it downloaded.
+# STUDIO_LAMA_FILE points to a copy; unset, IOPaint downloads it to torch's cache, and it is checked there.
+LAMA_URL = "https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt"
+LAMA_MD5 = "e3aa4aaa15225a33ec84f9f4bc47e500"  # IOPaint's own check
+LAMA_SHA256 = "344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9"  # 205,669,692 bytes
+LAMA_FILE = os.environ.get("STUDIO_LAMA_FILE") or None
+
+
+def lama_file() -> str:
+    """The checked weights file. A different file is refused (503 model_unavailable)."""
+    from backend.services.bg_removal import _checked
+
+    if LAMA_FILE:
+        path = Path(LAMA_FILE)
+    else:
+        from iopaint.helper import download_model, get_cache_path_by_url
+
+        path = Path(get_cache_path_by_url(LAMA_URL))
+        if not path.is_file():
+            download_model(LAMA_URL, LAMA_MD5)
+    return _checked(path, LAMA_SHA256)
+
+
+def describe_model() -> str:
+    """For the start-up log: which inpainting weights will be used."""
+    where = LAMA_FILE or f"torch's cache, downloaded from {LAMA_URL} when first needed"
+    return f"Inpainting model: LaMa from {where} (must have sha256 {LAMA_SHA256}; checked when loaded)"
 
 
 def get_model_manager() -> Any:
@@ -27,6 +58,10 @@ def get_model_manager() -> Any:
             device = torch.device("mps")
         else:
             device = torch.device("cpu")
+        # IOPaint read its LAMA_MODEL_URL setting when imported, and takes a local path there as is
+        import iopaint.model.lama as lama_module
+
+        lama_module.LAMA_MODEL_URL, lama_module.LAMA_MODEL_MD5 = lama_file(), LAMA_MD5
         _model_manager = ModelManager(name="lama", device=device)
     return _model_manager
 
