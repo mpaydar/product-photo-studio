@@ -156,13 +156,15 @@ class Job:
 def copy_file(source: Path, target: Path) -> None:
     """A hard link where possible: instant, and no extra space while the original exists."""
     target.parent.mkdir(exist_ok=True)
-    temp = target.with_name(target.name + ".tmp")
-    temp.unlink(missing_ok=True)
+    temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")  # its own: two saves may copy at once
     try:
-        os.link(source, temp)
-    except OSError:
-        shutil.copyfile(source, temp)
-    os.replace(temp, target)
+        try:
+            os.link(source, temp)
+        except OSError:
+            shutil.copyfile(source, temp)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def not_found(what: str) -> ApiError:
@@ -250,9 +252,12 @@ class Library:
     def _put(self, batch_id: str, name: str, data: bytes) -> None:
         path = self._path(batch_id, name)
         path.parent.mkdir(exist_ok=True)
-        temp = path.with_name(path.name + ".tmp")
-        temp.write_bytes(data)
-        os.replace(temp, path)
+        temp = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
+        try:
+            temp.write_bytes(data)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
 
     def _discard(self, batch_id: str, *names: str) -> None:
         """Remove files that did not get a record, and the folder if its batch is gone."""

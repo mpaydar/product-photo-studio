@@ -215,3 +215,30 @@ def test_a_browser_that_has_the_file_gets_304(client, upload):
     assert again.status_code == 304 and not again.content and again.headers["etag"] == first.headers["etag"]
     assert again.headers["cache-control"] == "private, no-cache"
     assert client.get(url, headers={"If-None-Match": '"other"'}).status_code == 200
+
+
+def test_previews_asked_for_at_once_are_all_answered(client, upload, monkeypatch):
+    """Two requests making the same preview used to share one temporary file: the slower got 404."""
+    import threading
+
+    from backend.services import batch_work
+
+    real, both = batch_work.make_preview, threading.Barrier(2)
+
+    def in_step(source, target):  # both requests get as far as making it before either finishes
+        both.wait(5)
+        real(source, target)
+
+    monkeypatch.setattr(batch_work, "make_preview", in_step)
+    from backend.routers import common
+
+    monkeypatch.setattr(common, "make_preview", in_step)
+    url = f"/api/images/{upload(png(product_photo()))}"
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(client.get(url, params={"size": "preview"}).status_code))
+               for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert answers == [200, 200]
