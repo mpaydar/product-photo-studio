@@ -157,6 +157,23 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
         <BatchProgress photos={photos} />
+        {(() => {
+          // A collage file the server made or is making: above the fold, like the batch row
+          const doneKey = collages.find((c) => files[c.key] === "done")?.key;
+          const makingKey = collages.find((c) => files[c.key] === "making")?.key;
+          const key = doneKey ?? makingKey;
+          if (!key) return null;
+          const n = collages.length - collages.findIndex((c) => c.key === key);
+          return (
+            <a href={`#/collage/${key}`} onClick={() => { if (doneKey) sessionStorage.setItem("studio.openSave", key); }}
+              className="flex items-center gap-2 min-h-14 rounded-control border bg-panel pl-3 pr-1 outline-none focus-visible:ring-2 ring-accent">
+              <span role="status" className="flex-1 min-w-0 truncate text-sm font-semibold">
+                {doneKey ? <>Your collage is ready<span className="text-accent"> · Save it</span></> : `Making your collage… (Collage ${n})`}
+              </span>
+              <span aria-hidden className="text-muted text-lg shrink-0 pr-2">›</span>
+            </a>
+          );
+        })()}
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>

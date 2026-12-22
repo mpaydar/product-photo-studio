@@ -878,7 +878,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const settled = mode !== "label";
   const breaks = settled ? brokenRules(picture, rules, market === "ebay" ? "ebay" : "other").filter((b) => b.rule.source === "official") : [];
   const hasAdded = picture.layers.some((l) => l.label) || picture.texts.length > 0 || brokenRules(picture, rules, "ebay").some((b) => b.rule.id === "ebay-borders");
-  const question = settled && (asking || (!market && !skipped && hasAdded));
+  // One prompt at a time: the one-time move hint goes first
+  const question = settled && !hint && (asking || (!market && !skipped && hasAdded));
   // Each rule's full note once per collage; after that only the marker, which shows it again
   const seenKey = `studio.ruleNotes.${collageKey}`;
   const [seen] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
@@ -892,6 +893,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstNew?.rule.id]);
   const note: Broken | undefined = breaks.find((b) => b.rule.id === open);
+  const wide = useWide();
   /** Opens the Save sheet; after Wait, it opens again by itself once the photos are in (or after 2 minutes). */
   const save = (_force = false) => {
     setSaveWhenReady(false);
@@ -1077,11 +1079,39 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     </ul>
   );
 
+  const prompts = (question || note) ? (
+    <div className="space-y-2 max-lg:pointer-events-none">
+        {question && (
+          <div role="group" aria-label="Where will you sell this?" className="flex flex-wrap items-center gap-2 rounded-control bg-panel shadow-float lg:shadow-none lg:border px-3 py-1 pointer-events-auto">
+            <p className="text-sm font-semibold basis-full pt-1">Where will you sell this?</p>
+            {(["ebay", "facebook", "other"] as const).map((m) => (
+              <Chip key={m} active={market === m} className="min-h-11 px-3" onClick={() => chooseMarket(m)}>{m === "ebay" ? "eBay" : m === "facebook" ? "Facebook" : "Other"}</Chip>
+            ))}
+            <IconButton icon="close" label="Not now" onClick={() => {
+              setAsking(false);
+              setSkipped(true);
+              try { localStorage.setItem(askedKey, "1"); } catch { /* asked again next time */ }
+            }} />
+          </div>
+        )}
+        {!question && note && (
+          <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
+            <p>{ruleLine(note)} {note.what}</p>
+            <div className="flex items-center gap-x-3 whitespace-nowrap">
+              <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
+              <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
+              <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpen(undefined)}>Got it</button>
+            </div>
+          </div>
+        )}
+    </div>
+  ) : null;
+
   return (
     <div className="h-dvh flex flex-col safe-top overflow-hidden bg-canvas">
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control"><Icon name="back" /></a>
-        <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
+        <p className="flex-1 min-w-0 truncate font-semibold"><span className="max-[379px]:hidden">Collage</span></p>
         {market && market !== "other" && (
           <button type="button" className="min-h-11 px-3 rounded-full border text-sm font-semibold whitespace-nowrap" aria-label={`For ${market === "ebay" ? "eBay" : "Facebook"}. Change where you sell`} onClick={() => setAsking(true)}>
             For {market === "ebay" ? "eBay" : "Facebook"}
@@ -1160,30 +1190,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               )}
             </div>
             {/* Floats over the picture's area, so the photo never moves (§5) */}
-            <div className="absolute inset-x-3 bottom-2 z-40 pointer-events-none lg:max-w-lg lg:mx-auto">
-              {question && (
-                <div role="group" aria-label="Where will you sell this?" className="flex flex-wrap items-center gap-2 rounded-control bg-panel shadow-float px-3 py-1 pointer-events-auto">
-                  <p className="text-sm font-semibold basis-full pt-1">Where will you sell this?</p>
-                  {(["ebay", "facebook", "other"] as const).map((m) => (
-                    <Chip key={m} active={market === m} className="min-h-11 px-3" onClick={() => chooseMarket(m)}>{m === "ebay" ? "eBay" : m === "facebook" ? "Facebook" : "Other"}</Chip>
-                  ))}
-                  <IconButton icon="close" label="Not now" onClick={() => {
-                    setAsking(false);
-                    setSkipped(true);
-                    try { localStorage.setItem(askedKey, "1"); } catch { /* asked again next time */ }
-                  }} />
-                </div>
-              )}
-              {!question && note && (
-                <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] shadow-float px-3 py-2 text-sm space-y-1 pointer-events-auto">
-                  <p>{ruleLine(note)} {note.what}</p>
-                  <div className="flex items-center gap-x-3 whitespace-nowrap">
-                    <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
-                    <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
-                    <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpen(undefined)}>Got it</button>
-                  </div>
-                </div>
-              )}
+            <div className="absolute inset-x-3 bottom-2 z-40 pointer-events-none lg:hidden">
+              {!wide && prompts}
             </div>
           </div>
           <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem || message === STORAGE_FULL || message === STORAGE_FULL_DOWNLOADED ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
@@ -1198,6 +1206,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
         {/* Same height whatever it shows, so the picture never jumps under the finger */}
         <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-2 lg:p-5 lg:space-y-4 max-lg:h-36 max-lg:overflow-y-auto">
+          {/* On a computer the panel has room: the prompts go at its top, over nothing */}
+          {wide && prompts}
           {layer ? photoBar : (
             <>
               <div className={tab === "layout" ? "space-y-1.5 lg:space-y-3" : "max-lg:hidden space-y-3"}>
@@ -1344,4 +1354,16 @@ function resizeTo(l: Layer, start: Rect, k: number, moved: { x: number; y: numbe
   const x = Math.min(Math.max(cx - width / 2, -width / 2), 1 - width / 2);
   const y = Math.min(Math.max(cy - height / 2, -height / 2), 1 - height / 2);
   return { ...l, frame: { x, y, width, height } };
+}
+
+/** A computer-sized window (1024 px and wider), followed as it changes. */
+function useWide() {
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const m = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
 }
