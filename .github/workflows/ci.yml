@@ -47,7 +47,8 @@ jobs:
             esac
           }
           frontend=$(detect frontend frontend)
-          backend=$(detect backend backend start.py)
+          # backend/tests/test_picture.py reads the shared collage cases.
+          backend=$(detect backend backend start.py frontend/src/collage/pictureCases.json)
           printf '%s\n' "$frontend" "$backend" | tee -a "$GITHUB_OUTPUT"
 
   frontend:
