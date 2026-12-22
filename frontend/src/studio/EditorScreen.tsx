@@ -15,6 +15,7 @@ import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
+import { DeleteDialog } from "./DeleteDialog";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode } from "./TapPanel";
@@ -22,7 +23,6 @@ import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
-import { keptInCollages } from "../collage/collages";
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
 import { photoMarket } from "./saving";
@@ -59,6 +59,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [cropShape, setCropShape] = useState<number>();
   const [selectedText, setSelectedText] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [askDelete, setAskDelete] = useState(false);
   const [touching, setTouching] = useState(false);
   const [fixMode, setFixMode] = useState<FixMode>("tap");
   const { key, imageId, file, cutoutRevision, width, height } = photo;
@@ -310,7 +311,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
         <PhotoMenu photo={photo} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
-          if (window.confirm(`Delete ${photo.name} and its listing draft? This can't be undone.${keptInCollages(photo.imageId)}`)) void deleteNow();
+          setAskDelete(true);
         }} />
         {original && usesCutout && tool !== "crop" && (
           <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
@@ -408,6 +409,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       </div>
       )}
       {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={() => void deleteNow()} onAsk={askAgain} />}
+      {askDelete && <DeleteDialog name={photo.name} imageId={photo.imageId} onDelete={() => void deleteNow()} onClose={() => setAskDelete(false)} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
