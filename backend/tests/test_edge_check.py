@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 
 from backend.services.edge_check import DARK, TRIGGER, edge_check
@@ -97,3 +99,8 @@ def test_stretches_come_longest_first():
     out = edge_check(rgb, alpha)
     lengths = [s["box"]["width"] + s["box"]["height"] for s in out["stretches"]]
     assert lengths == sorted(lengths, reverse=True)
+
+
+def test_result_is_plain_json():
+    out = edge_check(*_photo(left_bg=70, right_bg=240))
+    assert json.loads(json.dumps(out)) == out

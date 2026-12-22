@@ -115,8 +115,8 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
 def _box(points: list, W: int, H: int) -> dict:
     """Bounding box in the photo's pixels, and as fractions of its size."""
     pts = np.array(points, float)
-    x0, y0 = pts.min(0)
-    x1, y1 = pts.max(0)
+    x0, y0 = (float(v) for v in pts.min(0))  # plain floats, so the result serialises to JSON
+    x1, y1 = (float(v) for v in pts.max(0))
     return {"x": int(x0), "y": int(y0), "width": int(x1 - x0), "height": int(y1 - y0),
             "fraction": {"x": round(x0 / W, 4), "y": round(y0 / H, 4),
                          "width": round((x1 - x0) / W, 4), "height": round((y1 - y0) / H, 4)}}
