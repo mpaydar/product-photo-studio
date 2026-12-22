@@ -19,6 +19,11 @@ Collages combine several photos in one picture. The saved format (PictureState v
 - **Frames (rule v1.1):** a layout's frames stay inside the collage. A group's items may hang off its edges:
   width and height up to 4, x from -width to 1, y from -height to 1. They are cut off at the edges, never moved
   or squashed, and a turned item's outside parts turn into view. An item wholly outside is refused.
+- **Shadows (rule v1.2):** a collage's shadow is never cut at a frame's edge. In a layout, every layer's
+  shadow is drawn before any layer: it is cast by what the frame shows of the product (all of it when clip is
+  false), may fall past the frame onto the collage, and never over a product; where two meet, the later one
+  is laid over the earlier. In a group, each item's shadow is drawn just before the item, so a front item's
+  shadow falls on the one behind it. Shared cases: "rule v1.2: ..." in pictureCases.json.
 - **Owners:** every photo and background picture must be the owner's. A missing photo or someone else's
   gives 404 `not_found` for the whole request, without saying which. Single photos and photos in batches can
   be mixed.

@@ -116,6 +116,9 @@ def render_picture(picture, sources: dict[str, Sources], background: Optional[Pa
             check_texts([Text(id="label", text=layer.label.text, lines=layer.label.lines, bold=True)])
     out = (picture.output.width, picture.output.height)
     canvas = _background(picture, out, background)
+    if picture.kind == "layout" and picture.shadow:  # rule v1.2: shadows first, never cut at a frame's edge
+        for layer in picture.layers:
+            _draw_layout_shadow(canvas, picture, layer, sources[layer.id])
     for layer in picture.layers:
         _draw_layer(canvas, picture, layer, sources[layer.id])
     for layer in picture.layers:
@@ -170,6 +173,41 @@ def _turned_back(size: Size, frame: tuple[int, int, int, int], degrees: float) -
     return Rect(min(xs) - 3, min(ys) - 3, max(xs) - min(xs) + 6, max(ys) - min(ys) + 6)
 
 
+def _draw_layout_shadow(canvas: Image.Image, picture, layer, sources: Sources) -> None:
+    """The collage's shadow of one layout layer, drawn before every layer. It is cast by what the frame shows of
+    the product (all of it when clip is false), and falls past the frame's edges onto the collage, so a product
+    filling its frame has no straight shadow edge; drawn first, it never darkens another product."""
+    state, shadow = layer.edit, picture.shadow
+    if not (layer.is_cutout and state.background.kind == "transparent"):
+        return
+    left, top, right, bottom = frame_pixels(layer.frame, canvas.size)
+    if right <= left or bottom <= top:
+        return
+    side, size = min(canvas.size), (right - left, bottom - top)
+    whole = Rect(0, 0, *canvas.size)
+    # Everything the shadow of what the frame shows can reach, and no more
+    reach_x = 3 * shadow.blur * side + abs(shadow.offsetX) * side + 2
+    reach_y = 3 * shadow.blur * side + abs(shadow.offsetY) * side + 2
+    region = whole if not layer.clip else _intersect(
+        whole, Rect(left - reach_x, top - reach_y, size[0] + 2 * reach_x, size[1] + 2 * reach_y))
+    if region is None:
+        return
+    region = Rect(math.floor(region.x), math.floor(region.y), math.ceil(region.x + region.width) - math.floor(region.x),
+                  math.ceil(region.y + region.height) - math.floor(region.y))
+    photo, crop, cropped = _prepare(state, sources)
+    local = _place(state, photo, crop, cropped, size)
+    place = Rect(local.x + left - region.x, local.y + top - region.y, local.width, local.height)
+    out = (int(region.width), int(region.height))
+    alpha = photo.getchannel("A")
+    del photo
+    if layer.clip:  # only what the frame shows casts a shadow: the visible product, at the output's pixels
+        seen = Rect(left - region.x, top - region.y, *size)
+        shown = Image.new("L", out)
+        shown.paste(_view(alpha, crop, place, seen, size), (int(seen.x), int(seen.y)))
+        alpha, crop, place = shown, Rect(0, 0, *out), Rect(0, 0, *out)
+    canvas.alpha_composite(_shadow(shadow, alpha, crop, place, out, side), (int(region.x), int(region.y)))
+
+
 def _draw_layer_on(canvas: Image.Image, picture, layer, sources: Sources, frame: tuple[int, int, int, int],
                    collage_side: int) -> None:
     """`frame` in the canvas's pixels; it may reach outside it (group items). Only what the canvas shows is
@@ -197,7 +235,8 @@ def _draw_layer_on(canvas: Image.Image, picture, layer, sources: Sources, frame:
         _draw_turned(canvas, picture, layer, state, photo, crop, place, region, drawn, frame, collage_side)
         return
     if picture.shadow and layer.is_cutout and transparent:
-        drawn.alpha_composite(_shadow(picture.shadow, photo.getchannel("A"), crop, place, out, collage_side))
+        if picture.kind != "layout":  # a layout's were drawn first (_draw_layout_shadow)
+            drawn.alpha_composite(_shadow(picture.shadow, photo.getchannel("A"), crop, place, out, collage_side))
     elif state.shadow and layer.is_cutout:
         drawn.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out, min(size)))
     subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size

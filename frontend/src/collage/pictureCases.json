@@ -3407,6 +3407,291 @@
      ]
     }
    ]
+  },
+  {
+   "name": "rule v1.2: a product filling its frame casts its shadow past the frame's edge; hidden parts cast none",
+   "photos": {
+    "a": {
+     "width": 100,
+     "height": 50,
+     "rects": [
+      [
+       0,
+       0,
+       100,
+       50,
+       [
+        200,
+        30,
+        30,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "note": "Frame 0..100 of a 200 x 100 collage. The 100 x 50 photo fits at 100 x 50, scale 2 makes it 200 x 100 at x -50..150, so the frame shows x 0..100. Shadow: opacity 0.5, no blur, 10 px right, from what the frame shows only: x 10..110. Not cut at the frame: x 105 is grey. The hidden part x 100..150 casts nothing: x 130 is white.",
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 200,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": {
+     "opacity": 0.5,
+     "blur": 0,
+     "offsetX": 0.1,
+     "offsetY": 0
+    },
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "a",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 0.5,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 2
+       },
+       "source": {
+        "removeBackground": true,
+        "originalRevision": null,
+        "cutoutRevision": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 50,
+     "y": 50,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 105,
+     "y": 50,
+     "rgba": [
+      128,
+      128,
+      128,
+      255
+     ],
+     "tolerance": 4
+    },
+    {
+     "x": 130,
+     "y": 50,
+     "rgba": [
+      255,
+      255,
+      255,
+      255
+     ]
+    },
+    {
+     "x": 150,
+     "y": 50,
+     "rgba": [
+      255,
+      255,
+      255,
+      255
+     ]
+    }
+   ]
+  },
+  {
+   "name": "rule v1.2: shadows are drawn first; where two meet, the second is laid over the first",
+   "photos": {
+    "a": {
+     "width": 100,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       100,
+       100,
+       [
+        200,
+        30,
+        30,
+        255
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "width": 100,
+     "height": 100,
+     "rects": [
+      [
+       0,
+       0,
+       100,
+       100,
+       [
+        20,
+        40,
+        220,
+        255
+       ]
+      ]
+     ]
+    }
+   },
+   "note": "Collage 220 x 100, frames x 0..100 and 120..220, both filled. Shadow opacity 1, blur 0.1 x 100 = sigma 10 px, no offset. In the gap at x 110, 10 px from each product: each shadow is Phi(-1) = 0.1587; together 1 - (1 - 0.1587)^2 = 0.2921, so 181. One shadow alone would be 215; cut at the frames, white. Each product is unshaded: no shadow is drawn over a product.",
+   "picture": {
+    "version": 1,
+    "kind": "layout",
+    "output": {
+     "width": 220,
+     "height": 100
+    },
+    "background": {
+     "kind": "color",
+     "color": "#ffffff"
+    },
+    "shadow": {
+     "opacity": 1,
+     "blur": 0.1,
+     "offsetX": 0,
+     "offsetY": 0
+    },
+    "labels": {
+     "style": "plain"
+    },
+    "layers": [
+     {
+      "id": "layer-1",
+      "photo": {
+       "imageId": "a",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0,
+       "y": 0,
+       "width": 0.45454545454545453,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       },
+       "source": {
+        "removeBackground": true,
+        "originalRevision": null,
+        "cutoutRevision": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     },
+     {
+      "id": "layer-2",
+      "photo": {
+       "imageId": "b",
+       "batchId": null
+      },
+      "kind": "photo",
+      "frame": {
+       "x": 0.5454545454545454,
+       "y": 0,
+       "width": 0.45454545454545453,
+       "height": 1
+      },
+      "clip": true,
+      "edit": {
+       "version": 1,
+       "subject": {
+        "mode": "manual",
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1
+       },
+       "source": {
+        "removeBackground": true,
+        "originalRevision": null,
+        "cutoutRevision": 1
+       }
+      },
+      "copiedFrom": 0,
+      "label": null
+     }
+    ],
+    "texts": [],
+    "design": null
+   },
+   "probes": [
+    {
+     "x": 110,
+     "y": 50,
+     "rgba": [
+      181,
+      181,
+      181,
+      255
+     ],
+     "tolerance": 5
+    },
+    {
+     "x": 99,
+     "y": 50,
+     "rgba": [
+      200,
+      30,
+      30,
+      255
+     ]
+    },
+    {
+     "x": 120,
+     "y": 50,
+     "rgba": [
+      20,
+      40,
+      220,
+      255
+     ]
+    }
+   ]
   }
  ],
  "refused": [
