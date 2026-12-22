@@ -39,26 +39,27 @@ describe("swipe", () => {
 const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: null, ...more });
 
 describe("shortcuts", () => {
-  it("maps the agreed keys", () => {
-    expect(shortcutFor(press("e"))).toEqual({ kind: "erase" });
-    expect(shortcutFor(press("B", { shiftKey: false }))).toEqual({ kind: "restore" });
-    expect(shortcutFor(press("t"))).toEqual({ kind: "tap" });
-    expect(shortcutFor(press("["))).toEqual({ kind: "brush", step: -1 });
-    expect(shortcutFor(press("]", { repeat: true }))).toEqual({ kind: "brush", step: 1 });
+  it("maps the spec's keys", () => {
     expect(shortcutFor(press("z", { ctrlKey: true }))).toEqual({ kind: "undo" });
     expect(shortcutFor(press("Z", { ctrlKey: true, shiftKey: true }))).toEqual({ kind: "redo" });
     expect(shortcutFor(press("z", { metaKey: true, shiftKey: true }))).toEqual({ kind: "redo" });
     expect(shortcutFor(press("y", { ctrlKey: true }))).toEqual({ kind: "redo" });
     expect(shortcutFor(press("s", { metaKey: true }))).toEqual({ kind: "save" });
+    expect(shortcutFor(press("b"))).toEqual({ kind: "compare" });
+    expect(shortcutFor(press("1"))).toEqual({ kind: "look", index: 0 });
+    expect(shortcutFor(press("4"))).toEqual({ kind: "look", index: 3 });
+    expect(shortcutFor(press("l"))).toEqual({ kind: "listing" });
+    expect(shortcutFor(press("Delete"))).toEqual({ kind: "delete" });
+    expect(shortcutFor(press("Backspace"))).toEqual({ kind: "delete" });
     expect(shortcutFor(press("?", { shiftKey: true }))).toEqual({ kind: "help" });
-    expect(shortcutFor(press("ArrowRight"))).toEqual({ kind: "photo", step: 1 });
-    expect(shortcutFor(press("ArrowLeft"))).toEqual({ kind: "photo", step: -1 });
+    expect(shortcutFor(press("[", { code: "BracketLeft" }))).toEqual({ kind: "brush", step: -1 });
+    expect(shortcutFor(press("ü", { code: "BracketRight", repeat: true }))).toEqual({ kind: "brush", step: 1 });
   });
   it("leaves other keys and held letters alone", () => {
-    expect(shortcutFor(press("x"))).toBeUndefined();
-    expect(shortcutFor(press("e", { repeat: true }))).toBeUndefined();
-    expect(shortcutFor(press("e", { altKey: true }))).toBeUndefined();
-    expect(shortcutFor(press("E", { shiftKey: true }))).toBeUndefined();
+    for (const k of ["e", "t", "5", "x", "ArrowLeft", "PageDown", "Escape"]) expect(shortcutFor(press(k))).toBeUndefined();
+    expect(shortcutFor(press("b", { repeat: true }))).toBeUndefined();
+    expect(shortcutFor(press("l", { altKey: true }))).toBeUndefined();
+    expect(shortcutFor(press("L", { shiftKey: true }))).toBeUndefined();
     expect(shortcutFor(press("c", { ctrlKey: true }))).toBeUndefined();
   });
   it("never fires while typing in a field", () => {
@@ -73,12 +74,13 @@ describe("shortcuts", () => {
     const slider = element("SPAN", ["[role=slider]"]);
     for (const target of [text, area]) {
       expect(busyTarget(target)).toBe(true);
-      expect(shortcutFor(press("e", { target }))).toBeUndefined();
+      expect(shortcutFor(press("l", { target }))).toBeUndefined();
+      expect(shortcutFor(press("Backspace", { target }))).toBeUndefined();
       expect(shortcutFor(press("z", { ctrlKey: true, target }))).toBeUndefined();
-      expect(shortcutFor(press("ArrowLeft", { target }))).toBeUndefined();
     }
     expect(busyTarget(box)).toBe(false);
-    expect(shortcutFor(press("ArrowLeft", { target: slider }))).toBeUndefined();
+    expect(shortcutFor(press("1", { target: slider }))).toBeUndefined();
+    expect(shortcutFor(press("b", { target: element("DIV", ["[role=dialog]"]) }))).toBeUndefined();
   });
   it("steps the brush along the slider's sizes, from any size", () => {
     expect(nextBrushSize(36, 1)).toBe(48);
@@ -109,5 +111,20 @@ describe("item names", () => {
     expect(itemName({ brand: "Dell", model: "Latitude 7490", category: "laptop", category_other: null }, "x.jpg", name)).toBe("Dell Latitude 7490");
     expect(itemName({ brand: null, model: null, category: "laptop", category_other: null }, "x.jpg", name)).toBe("Laptop");
     expect(itemName(undefined, "headphones.jpg", name)).toBe("headphones");
+  });
+});
+
+describe("the whole listing as text", () => {
+  it("title, condition, specifics and description, in that order", async () => {
+    const { listingText } = await import("../listing/listingText");
+    const { emptyListing } = await import("../listing/listing");
+    const listing = { ...emptyListing(), category: "laptop" as const, brand: "Dell", model: "Latitude 7490", condition: "used_good" as const, tested: "yes" as const, included: ["Charger"] };
+    const text = listingText(listing);
+    const [title, condition, specifics, description] = text.trim().split("\n\n");
+    expect(title).toContain("Dell Latitude 7490");
+    expect(condition).toMatch(/^Condition: /);
+    expect(specifics).toBe("Brand: Dell\nModel: Latitude 7490\nType: Laptop");
+    expect(description.length).toBeGreaterThan(10);
+    expect(listingText({ ...listing, title: { ebay: "My own title" } }).startsWith("My own title\n\n")).toBe(true);
   });
 });

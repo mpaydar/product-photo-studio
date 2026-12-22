@@ -46,9 +46,11 @@ export type PhotoSwitch = ReturnType<typeof usePhotoSwitch>;
  * The stage, which follows a sideways swipe with the neighbour's saved look beside it, and the chevrons at its
  * edges. `active`: no tool but Looks is open and nothing covers the stage. Logic and layout only.
  */
-export function SwitchingStage({ switcher, active, children }: {
+export function SwitchingStage({ switcher, active, keys = true, children }: {
   switcher: PhotoSwitch;
   active: boolean;
+  /** Off while a sheet is open, so PageUp and PageDown never switch photo behind it. */
+  keys?: boolean;
   children: (swipe: StageSwipe | undefined) => ReactNode;
 }) {
   const { prev, next, prevName, nextName, go } = switcher;
@@ -111,7 +113,7 @@ export function SwitchingStage({ switcher, active, children }: {
   // ← → with no tool open; PageUp and PageDown always. Never in a text field.
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || busyTarget(e.target)) return;
+      if (!keys || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || busyTarget(e.target)) return;
       const step = e.key === "PageDown" || (active && e.key === "ArrowRight") ? 1 : e.key === "PageUp" || (active && e.key === "ArrowLeft") ? -1 : undefined;
       if (!step) return;
       e.preventDefault();

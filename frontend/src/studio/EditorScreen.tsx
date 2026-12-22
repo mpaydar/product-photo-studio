@@ -29,6 +29,9 @@ import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 import { SwitchingStage, usePhotoSwitch, type PhotoSwitch } from "./PhotoSwitch";
 import { RuleWhy } from "../collage/RuleBox";
+import { nextBrushSize, shortcutFor } from "./shortcuts";
+import { ShortcutHint, ShortcutsSheet, touchOnly } from "./ShortcutsSheet";
+import { applyLook, LOOKS } from "../editor/looks";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
 function startState(): EditState {
@@ -64,6 +67,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [askDelete, setAskDelete] = useState(false);
   const [touching, setTouching] = useState(false);
   const [fixMode, setFixMode] = useState<FixMode>("tap");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpFrom = useRef<HTMLElement | null>(null);
   const { key, imageId, file, cutoutRevision, width, height } = photo;
   // The quick listing cards use the wait for the first cutout; a photo opened when ready doesn't ask
   useEffect(() => {
@@ -253,16 +258,66 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, []);
 
+  // Keyboard shortcuts (quick wins A2); next and previous photo are PhotoSwitch's. Never in a field or under a sheet.
+  const sheetOpen = saving || draftOpen || askDelete || helpOpen;
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  onKey.current = (e) => {
+    const shortcut = sheetOpen ? undefined : shortcutFor(e);
+    if (!shortcut) return;
+    switch (shortcut.kind) {
+      case "undo":
+      case "redo":
+        // As the header buttons: a waiting "Add 2 parts?" goes with the step
+        taps.dropQuestion();
+        setHistory(shortcut.kind === "undo" ? undo : redo);
+        break;
+      case "save":
+        if (pictures && imageId) setSaving(true);
+        break;
+      case "compare":
+        if (!original || !usesCutout || tool === "crop") return;
+        setComparing(true);
+        break;
+      case "look":
+        if (!original) return;
+        onEnd();
+        onEdit(applyLook(state, LOOKS[shortcut.index]));
+        onEnd();
+        break;
+      case "listing":
+        setDraftOpen(true);
+        break;
+      case "delete":
+        // With a text chosen, Delete is about the text, never the whole photo
+        if (tool === "text" && selectedText) return;
+        setAskDelete(true);
+        break;
+      case "brush":
+        if (tool !== "touchup" || fixMode === "tap") return;
+        setBrush((b) => ({ ...b, size: nextBrushSize(b.size, shortcut.step) }));
+        break;
+      case "help":
+        helpFrom.current = null;
+        setHelpOpen(true);
+        break;
+    }
+    // Also stops the browser's own Save and Back
+    e.preventDefault();
+  };
   useEffect(() => {
-    const press = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || (e.target as Element).closest("textarea, input[type=text]")) return;
-      const letter = e.key.toLowerCase();
-      if (letter !== "z" && letter !== "y") return;
-      e.preventDefault();
-      setHistory(letter === "y" || e.shiftKey ? redo : undo);
-    };
+    const press = (e: KeyboardEvent) => onKey.current(e);
+    // B shows the original only while it is held
+    const release = (e: KeyboardEvent) => e.key.toLowerCase() === "b" && setComparing(false);
     window.addEventListener("keydown", press);
-    return () => window.removeEventListener("keydown", press);
+    // A key let go in another window never arrives
+    const away = () => setComparing(false);
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", away);
+    return () => {
+      window.removeEventListener("keydown", press);
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", away);
+    };
   }, []);
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
@@ -324,7 +379,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
       <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
         <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
-        <PhotoMenu photo={photo} switcher={switcher} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
+        <PhotoMenu photo={photo} switcher={switcher} onShortcuts={(from) => {
+          helpFrom.current = from;
+          setHelpOpen(true);
+        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
           setAskDelete(true);
         }} />
         {original && usesCutout && tool !== "crop" && (
@@ -373,7 +431,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         )}
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
-          <SwitchingStage switcher={switcher} active={tool === "looks" && !saving && !draftOpen && !askDelete && !comparing}>{(swipe) => pictures ? (
+          <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
             <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
@@ -406,6 +464,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             openFix();
             taps.startOver();
           }} />}
+          {wide && <ShortcutHint />}
           <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
             openFix();
             void taps.eraseChecks();
@@ -428,6 +487,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       </div>
       )}
       {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={() => void deleteNow()} onAsk={askAgain} />}
+      {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
       {askDelete && <DeleteDialog name={photo.name} imageId={photo.imageId} onDelete={() => void deleteNow()} onClose={() => setAskDelete(false)} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
@@ -495,9 +555,10 @@ function StatusPill({ photo, problem, quietDone = false }: { photo: StudioPhoto;
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, switcher, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => !menu.current?.contains(e.target as Node) && setOpen(false);
@@ -518,7 +579,7 @@ function PhotoMenu({ photo, switcher, onRetake, onBringBack, onDelete }: { photo
   );
   return (
     <div ref={menu} className="relative flex-1 min-w-11">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
+      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
         className="flex items-center justify-center min-[380px]:justify-start gap-1 max-w-full min-h-11 min-w-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
         <span className="truncate max-[379px]:hidden">{photo.name}</span>
         <span aria-hidden className="shrink-0 text-xs max-[379px]:hidden">▾</span>
@@ -531,6 +592,7 @@ function PhotoMenu({ photo, switcher, onRetake, onBringBack, onDelete }: { photo
           {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}
           {canBringBack && item("Bring back the earlier photo", onBringBack)}
+          {!touchOnly() && item("Keyboard shortcuts", () => onShortcuts(trigger.current))}
           {item("Delete photo", onDelete, true)}
         </div>
       )}
