@@ -1,9 +1,13 @@
+import hashlib
+import logging
+import os
 from pathlib import Path
 from typing import Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageChops
 
+from backend.errors import ApiError
 from backend.services import fake_models, model_process
 from backend.services.edge_colour import clean_edges
 from backend.services.image_io import clear_hidden_pixels, flatten, load_image, to_png
@@ -19,7 +23,52 @@ AVAILABLE_MODELS = [
     "birefnet-portrait",
 ]
 
+# The default model exported again at ONNX opset 22 by the accuracy work: the same weights and cutouts
+# (99.96% overlap), but native deformable convolutions, so a photo needs about 2.1 GB instead of 6.4 GB.
+# Kept out of git; set STUDIO_MODEL_FILE to its path. Without it rembg's own, larger file is used.
+LITE_FILE = os.environ.get("STUDIO_MODEL_FILE") or None
+MODEL_UNAVAILABLE = "Background removal isn't set up correctly on this computer."
+LITE_SHA256 = "80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954"
+
 _sessions: dict[str, object] = {}
+logger = logging.getLogger(__name__)
+
+
+def _checked(path: Path, expected: str = "") -> str:
+    """Never load a model file other than the one that was measured."""
+    digest = hashlib.sha256()
+    if not path.is_file():
+        logger.error("The model file %s does not exist", path)
+        raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != (expected or LITE_SHA256):
+        logger.error("%s is not the expected model file (sha256 %s), so it is not loaded", path, digest.hexdigest())
+        raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
+    return str(path)
+
+
+def describe_model() -> str:
+    """For the start-up log: which cutout model file will be used."""
+    if LITE_FILE:
+        return f"Cutout model: {LITE_FILE} (must have sha256 {LITE_SHA256}; checked when loaded)"
+    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
+    return (f"Cutout model: STUDIO_MODEL_FILE is not set, so rembg's own {DEFAULT_MODEL} download in {home} "
+            "is used: a different, larger file than the one tested, not checked. Set STUDIO_MODEL_FILE in production")
+
+
+def _lite_session(options):
+    from rembg.sessions.birefnet_general_lite import BiRefNetSessionGeneralLite
+
+    path = _checked(Path(LITE_FILE))
+
+    class Local(BiRefNetSessionGeneralLite):
+        @classmethod
+        def download_models(cls, *args, **kwargs):
+            return path
+
+    return Local(DEFAULT_MODEL, options)
 
 
 def get_session(model_name: str):
@@ -35,8 +84,24 @@ def get_session(model_name: str):
         options = ort.SessionOptions()
         options.enable_cpu_mem_arena = False
         options.enable_mem_pattern = False
-        _sessions[model_name] = new_session(model_name, sess_opts=options)
+        if model_name == DEFAULT_MODEL and LITE_FILE:
+            _sessions[model_name] = _lite_session(options)
+        else:
+            _sessions[model_name] = new_session(model_name, sess_opts=options)
+            _log_rembg_file(model_name)
     return _sessions[model_name]
+
+
+def _log_rembg_file(model_name: str) -> None:
+    """rembg's own download is not checked: at least record which file it was."""
+    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
+    path = Path(home) / f"{model_name}.onnx"
+    if path.is_file():
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                digest.update(block)
+        logger.warning("Loaded rembg's own %s, not a checked file: %s, sha256 %s", model_name, path, digest.hexdigest())
 
 
 def _stretch_levels(value: int) -> int:

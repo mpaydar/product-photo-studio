@@ -84,6 +84,15 @@ def test_runs_and_reuses_one_process(process):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
+def test_each_run_logs_its_time_and_memory(process, caplog):
+    caplog.set_level("INFO")
+    process.run("ok", {}, IMAGE)
+    ended = [r.getMessage() for r in caplog.records if "Model run ended" in r.getMessage()]
+    assert len(ended) == 1 and "(ok) after" in ended[0] and " MB available" in ended[0]
+    assert int(ended[0].split("held at most ")[1].split()[0]) > 0
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
 def test_the_kernel_would_stop_the_model_first(process):
     process.run("ok", {}, IMAGE)
     with open(f"/proc/{process.pid}/oom_score_adj") as f:
@@ -202,3 +211,33 @@ def test_shutdown_does_not_wait_for_memory(process, monkeypatch):
     started = time.time()
     process.stop()
     assert result() is None and time.time() - started < 5
+
+
+def test_only_the_measured_model_file_is_loaded(tmp_path, monkeypatch):
+    from backend.services import bg_removal
+
+    wrong = tmp_path / "model.onnx"
+    wrong.write_bytes(b"not the model")
+    for path in (wrong, tmp_path / "missing.onnx"):
+        with pytest.raises(ApiError) as exc:
+            bg_removal._checked(path)
+        assert exc.value.code == "model_unavailable"
+    monkeypatch.setattr(bg_removal, "LITE_SHA256", __import__("hashlib").sha256(b"not the model").hexdigest())
+    assert bg_removal._checked(wrong) == str(wrong)
+
+
+def test_a_wrong_model_file_fails_the_photo_at_once_with_a_clear_error(client, library, upload, monkeypatch):
+    from backend.services import batch_work, bg_removal
+
+    def wrong_file(*args, **kwargs):
+        raise ApiError(503, "model_unavailable", bg_removal.MODEL_UNAVAILABLE)
+
+    monkeypatch.setattr(batch_work, "remove_background", wrong_file)
+    photo = f"/api/images/{upload(png(product_photo()))}"
+    client.post(f"{photo}/cutout")
+    assert batch_work.process_next_photo(library) is True
+    assert batch_work.process_next_photo(library) is False, "not tried again by itself"
+    body = client.get(f"{photo}/status").json()
+    assert body["processing"] is False
+    assert body["error"] == {"code": "model_unavailable", "retryable": True,
+                             "message": "Background removal isn't set up correctly on this computer."}

@@ -43,7 +43,7 @@ PIXEL_EDITS = ("nobg", "inpainted")
 MAX_PIXEL_REVISIONS = 20
 EDIT_VERSIONS = {1}
 MAX_EDIT_BYTES = 2 * 1024**2
-RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded"}  # by the user
+RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded", "model_unavailable"}  # by the user
 AUTO_RETRY = {"processing_failed"}
 MESSAGES = {
     "processing_failed": "Processing this photo failed.",
@@ -52,6 +52,7 @@ MESSAGES = {
     "low_memory": "There was not enough free memory to process this photo.",
     "overloaded": "The server was busy. Try again shortly.",
     "source_unreadable": "The stored photo could not be read. Upload it again.",
+    "model_unavailable": "Background removal isn't set up correctly on this computer.",
 }
 
 _SCHEMA = """

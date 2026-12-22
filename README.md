@@ -63,7 +63,9 @@ STUDIO_FAKE_MODELS=1 uvicorn backend.app:app --port 8000 --reload
 |---|---|
 | `STUDIO_FAKE_MODELS` | Set to `1` to replace the AI models with fakes |
 | `STUDIO_UPLOAD_DIR` | Where images are stored (default `backend/uploads`) |
-| `STUDIO_MODEL_MEMORY_MB` | Free memory needed before an AI model runs (default 7500, measured for the default model) |
+| `STUDIO_MODEL_FILE` | The default model exported at ONNX opset 22 (`lite_opset22_1024.onnx`, checked by its sha256). Same cutouts, about 2.1 GB per photo instead of 6.4 GB. Needs onnxruntime 1.20 or later. **Required in production**: unset, rembg's own download of a different, larger file is used unchecked, and the start-up log says so |
+| `STUDIO_LAMA_FILE` | The LaMa inpainting weights, `big-lama.pt` (205,669,692 bytes, sha256 `344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9`) from `https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt`. Unset, IOPaint downloads it to torch's cache; either way a different file is refused (503 `model_unavailable`) |
+| `STUDIO_MODEL_MEMORY_MB` | Free memory needed before an AI model runs (default 2800 with `STUDIO_MODEL_FILE`, otherwise 7500; measured peak plus a margin) |
 | `STUDIO_MODEL_TIMEOUT` | Seconds before a model run is stopped (default 600) |
 | `STUDIO_LIST_BATCHES` | Set to `0` to turn off the list of batches |
 | `STUDIO_RETENTION_HOURS` | Single images are deleted this long after they were last used (default 24) |
