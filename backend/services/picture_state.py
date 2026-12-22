@@ -29,6 +29,22 @@ class Box(_Part):
         return self
 
 
+class ItemBox(_Part):
+    """A layer's frame. A layout's frames stay inside the collage; a group's items may hang off its edges, so
+    they are checked by the picture (rule v1.1)."""
+    x: Annotated[Number, Ge(-4), Le(1)]
+    y: Annotated[Number, Ge(-4), Le(1)]
+    width: Annotated[Number, Ge(0.0001), Le(4)]
+    height: Annotated[Number, Ge(0.0001), Le(4)]
+
+    def inside(self) -> bool:
+        return self.x >= 0 and self.y >= 0 and self.x + self.width <= EDGE and self.y + self.height <= EDGE
+
+    def reachable(self) -> bool:
+        """At least its edge touches the collage: x in [-width, 1], y in [-height, 1]."""
+        return self.x + self.width >= -(EDGE - 1) and self.y + self.height >= -(EDGE - 1)
+
+
 class PhotoRef(_Part):
     imageId: Annotated[str, Len(1, 100)]
     batchId: Optional[str] = None  # ignored: image ids are unique
@@ -46,7 +62,7 @@ class Layer(_Part):
     id: Annotated[str, Len(1, 64)]
     photo: PhotoRef
     kind: Literal["photo", "screenshot"] = "photo"
-    frame: Box
+    frame: ItemBox
     clip: bool = True
     edit: EditState = EditState()
     copiedFrom: Annotated[int, Ge(0)] = 0
@@ -94,6 +110,10 @@ class PictureState(_Part):
         ids = [layer.id for layer in self.layers]
         if len(set(ids)) != len(ids):
             raise ValueError("layer ids must be unique")
+        if self.kind == "layout" and not all(layer.frame.inside() for layer in self.layers):
+            raise ValueError("a layout's frames must be inside the collage")
+        if not all(layer.frame.reachable() for layer in self.layers):
+            raise ValueError("a group's item must reach the collage: x at least -width, y at least -height")
         if self.kind == "layout" and any(layer.rotate for layer in self.layers):
             raise ValueError("only a group's items can be turned")
         if self.design is not None and len(json.dumps(self.design)) > 4096:
