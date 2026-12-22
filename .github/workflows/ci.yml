@@ -16,12 +16,15 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job runs on the self-hosted runner on moeserver (repository-level, one job at a
+# time). The runner's job hooks take moeserver's shared lock for the whole job, so CI never
+# overlaps a `remote` run; TMPDIR is on disk and CHROME points at the runner's own Chrome.
 jobs:
   # Pull requests and merges to main only run the jobs for the areas they touch.
   # Manual runs, the weekly run, and any push that is not one commit on top of the
   # previous main run everything.
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, moeserver]
     timeout-minutes: 5
     outputs:
       frontend: ${{ steps.detect.outputs.frontend }}
@@ -73,7 +76,7 @@ jobs:
   frontend:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, moeserver]
     timeout-minutes: 15
     defaults:
       run:
@@ -102,7 +105,7 @@ jobs:
   render-check:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, moeserver]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +120,7 @@ jobs:
         working-directory: frontend
       - name: Run the render cases in headless Chrome
         run: |
-          google-chrome --version
+          "${CHROME:-google-chrome}" --version
           (cd frontend && exec npx vite --host 127.0.0.1 --port 5179 --strictPort > "$RUNNER_TEMP/vite.log" 2>&1) &
           for i in $(seq 60); do curl -sf http://127.0.0.1:5179/render-check.html > /dev/null && break; sleep 1; done
           node .github/scripts/render-check.mjs http://127.0.0.1:5179/render-check.html || { cat "$RUNNER_TEMP/vite.log"; exit 1; }
@@ -126,7 +129,7 @@ jobs:
   backend:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, moeserver]
     timeout-minutes: 15
     defaults:
       run:
@@ -152,7 +155,7 @@ jobs:
   backend-detector:
     needs: changes
     if: needs.changes.outputs.detector == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, moeserver]
     timeout-minutes: 15
     env:
       DETECTOR_URL: https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/int8/latest/efficientdet_lite2.tflite
@@ -192,7 +195,7 @@ jobs:
   ci-ok:
     if: always()
     needs: [changes, frontend, render-check, backend, backend-detector]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, moeserver]
     timeout-minutes: 5
     steps:
       - name: Check job results
