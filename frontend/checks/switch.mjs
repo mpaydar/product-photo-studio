@@ -43,7 +43,10 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const label=s=>ev(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent&&(b.ariaLabel||'').match(${s})).map(b=>b.ariaLabel+(b.disabled?' (off)':'')).join('|')`);
  // y: high on the stage, above the item (the empty stage); mid: the middle, on the item
  const stage=()=>ev("(()=>{const r=document.querySelector('main').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*0.12,mid:r.y+r.height/2,w:r.width}})()");
- await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
+ await c("Page.navigate",{url:U+"/"});await sleep(600);
+ // Photos now come back from the server (#34), so each size starts with none there either
+ await ev("fetch('/api/images').then(r=>r.json()).then(d=>Promise.all(d.images.map(i=>fetch('/api/images/'+i.image_id+'?collages=keep',{method:'DELETE'}))))");
+ await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
  await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg",P+"headphones.jpg",P+"watch.jpg"]});
  let keys=[];for(let i=0;i<120;i++){keys=await stored();if(keys.length===3&&keys.every(k=>!k.endsWith("|")))break;await sleep(250)}
