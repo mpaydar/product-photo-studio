@@ -142,7 +142,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           {/* A plain link: we show none of eBay's data. On a phone only once uploaded, as leaving may pause this page */}
           {(!phone || photo.imageId) && builtTitle && (
             <p className="text-sm">
-              <a href={soldSearchUrl(title)} target="_blank" rel="noopener noreferrer" className="inline-block py-3 underline underline-offset-4 font-semibold">See sold prices on eBay ↗</a>
+              <a href={soldSearchUrl(listing, title)} target="_blank" rel="noopener noreferrer" className="inline-block py-3 underline underline-offset-4 font-semibold">See sold prices on eBay ↗</a>
               {phone && photo.status !== "ready" && <span className="block text-muted">Opens eBay. Your photo keeps processing here.</span>}
             </p>
           )}
