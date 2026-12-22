@@ -7,7 +7,7 @@ from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, render_edit, send_image
-from backend.services import worker
+from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import Library
@@ -30,6 +30,8 @@ async def _store(library: Library, owner: str, file: UploadFile, kind: str = "si
         prepared = prepare_upload(data)
         name = (file.filename or "image")[:255]
         image_id = library.add_image(owner, name, len(data), prepared, kind)
+        if kind == "single":  # the listing cards' first question, in about a second
+            guess.queue(library, image_id, prepared.data)
         return image_id, prepared.width, prepared.height
 
     return await worker.images.run(work)

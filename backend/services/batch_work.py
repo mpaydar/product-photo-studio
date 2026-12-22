@@ -115,7 +115,8 @@ def process_next_photo(library: Library) -> bool:
         library.fail(job, "source_unreadable")
         return True
     try:
-        cutout = remove_background(job.source, model=job.model)
+        cutout = remove_background(job.source, model=job.model,
+                                   on_stage=lambda stage: library.set_stage(job.photo_id, stage))
         thumb = _thumb(load_image(io.BytesIO(cutout)))
         library.submit(job, cutout, thumb, time.monotonic() - started)
     except model_process.LowMemory:  # another program took the memory just now

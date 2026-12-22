@@ -92,6 +92,7 @@ export function readPictureState(value: unknown): PictureState {
   const v = asObject(value);
   if (v.version !== undefined && v.version !== 1) throw new Error("This collage was made in a newer version of the app.");
   const output = asObject(v.output);
+  const pictureKind = v.kind === "group" ? "group" : "layout";
   const seen = new Set<string>();
   const layers = (Array.isArray(v.layers) ? v.layers : []).flatMap((raw): Layer[] => {
     const l = asObject(raw);
@@ -108,23 +109,22 @@ export function readPictureState(value: unknown): PictureState {
       id,
       photo: { imageId: photo.imageId, batchId: typeof photo.batchId === "string" ? photo.batchId : null },
       kind,
-      frame: readFrame(l.frame),
+      frame: pictureKind === "group" ? readGroupFrame(l.frame) : readFrame(l.frame),
       clip: l.clip !== false,
       edit,
       copiedFrom: Math.round(number(l.copiedFrom, 0, 0, Number.MAX_SAFE_INTEGER)),
       label: readLabel(l.label),
     }];
   }).slice(0, MAX_LAYERS);
-  const kind = v.kind === "group" ? "group" : "layout";
   // Only a Group turns its items; the field is left out when 0, as Backend writes it
   for (const l of layers) {
     const raw = asObject((Array.isArray(v.layers) ? v.layers : []).find((x) => asObject(x).id === l.id)).rotate;
-    const turn = kind === "group" ? normalRotate(raw) : 0;
+    const turn = pictureKind === "group" ? normalRotate(raw) : 0;
     if (turn !== 0) l.rotate = turn;
   }
   return {
     version: 1,
-    kind,
+    kind: pictureKind,
     output: { width: Math.round(number(output.width, 1200, 16, MAX_OUTPUT_SIDE)), height: Math.round(number(output.height, 1200, 16, MAX_OUTPUT_SIDE)) },
     background: readBackground(v.background),
     shadow: readShadow(v.shadow),
@@ -135,7 +135,25 @@ export function readPictureState(value: unknown): PictureState {
   };
 }
 
-/** Inside the output, and never empty. */
+/**
+ * A Group item may hang off the edges (rule v1.1): never moved or squashed when read.
+ * Width and height up to 4 times the collage; at least a sliver inside. Too large keeps its shape and centre.
+ */
+function readGroupFrame(value: unknown): Rect {
+  const f = asObject(value);
+  let width = number(f.width, 1, 0.001, Number.MAX_VALUE);
+  let height = number(f.height, 1, 0.001, Number.MAX_VALUE);
+  const cx = number(f.x, 0, -Number.MAX_VALUE, Number.MAX_VALUE) + width / 2;
+  const cy = number(f.y, 0, -Number.MAX_VALUE, Number.MAX_VALUE) + height / 2;
+  const k = Math.min(1, 4 / width, 4 / height);
+  width = Math.max(0.001, width * k);
+  height = Math.max(0.001, height * k);
+  const x = Math.min(Math.max(cx - width / 2, -width), 1);
+  const y = Math.min(Math.max(cy - height / 2, -height), 1);
+  return { x, y, width, height };
+}
+
+/** Inside the output, and never empty. Layout frames. */
 function readFrame(value: unknown): Rect {
   const f = asObject(value);
   const x = number(f.x, 0, 0, 0.999);
