@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
 import { inpaint, getImageUrl } from "../lib/api";
+import { latestRetouchable } from "../lib/versions";
 import { InpaintCanvas } from "../components/InpaintCanvas";
 
 export function TouchUpPage() {
@@ -20,18 +21,8 @@ export function TouchUpPage() {
 
   const activeImage = images.find((img) => img.image_id === activeImageId) ?? images[0] ?? null;
 
-  // Use latest available version: inpainted > nobg > bg_removed > original
-  function getSourceVersion(versions: string[]): string | undefined {
-    if (versions.includes("inpainted")) return "inpainted";
-    if (versions.includes("nobg")) return "nobg";
-    if (versions.includes("bg_removed")) return "bg_removed";
-    return undefined;
-  }
-
-  const sourceVersion = activeImage ? getSourceVersion(activeImage.versions ?? []) : undefined;
-  // Add cache-busting timestamp so the canvas reloads after inpainting
-  const [cacheKey, setCacheKey] = useState(0);
-  const imageSrc = activeImage ? getImageUrl(activeImage.image_id, sourceVersion) + `&_t=${cacheKey}` : null;
+  const sourceVersion = activeImage ? latestRetouchable(activeImage) : undefined;
+  const imageSrc = activeImage ? getImageUrl(activeImage, sourceVersion) : null;
 
   async function handleErase() {
     const mask = maskCanvasRef.current;
@@ -46,8 +37,7 @@ export function TouchUpPage() {
 
       const result = await inpaint(activeImage.image_id, base64, sourceVersion);
       if (result.versions) {
-        updateImageVersions(activeImage.image_id, result.versions);
-        setCacheKey((k) => k + 1); // force canvas to reload with new image
+        updateImageVersions(activeImage.image_id, result);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Inpainting failed.");

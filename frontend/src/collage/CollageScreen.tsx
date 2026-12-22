@@ -1,0 +1,1267 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
+import { outputToPhoto } from "../editor/geometry";
+import { FONT_FAMILY, loadFonts, type Picture } from "../editor/render";
+import { change, endGroup, mapHistory, redo, startHistory, undo, type History } from "../lib/history";
+import { usePhotos, type StudioPhoto } from "../studio/photos";
+import { loadPicture, PREVIEW_SIDE } from "../studio/pictures";
+import { photoUrl } from "../studio/server";
+import { LOOKS } from "../editor/looks";
+import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
+import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
+import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
+import { useCollages } from "./collages";
+import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
+import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
+import { CollageRenderer, exportCollage, type CollagePictures } from "./render";
+
+/** The layout once the seller has moved or resized a frame by hand. */
+export const CUSTOM = "custom";
+/** How long Save waits for photos still finishing before saving with what's there. */
+export const SAVE_WAIT_MS = 120_000;
+const HINT_SEEN = "studio.collageHintSeen";
+
+const LABELS = ["Front", "Back", "Ports", "Works", "Included", "Scratch", "Dent", "Crack", "Broken"];
+const EMOJI = /\p{Extended_Pictographic}/u;
+
+type Mode = "label" | "cover" | "move" | undefined;
+
+/** Opens a collage, or makes it as soon as its photos are uploaded. */
+export function CollageRoute({ collageKey }: { collageKey: string }) {
+  const saved = useCollages((s) => s.collages.find((c) => c.key === collageKey));
+  const { update } = useCollages();
+  const { photos } = usePhotos();
+  const pending = saved?.pending;
+  const chosen = pending?.flatMap((key) => photos.filter((p) => p.key === key)) ?? [];
+  const ready = chosen.filter((p) => p.imageId && p.width && p.height);
+  useEffect(() => {
+    if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2) return;
+    update(collageKey, newCollage(ready.map((p) => ({
+      key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, cutoutRevision: p.cutoutRevision ?? null, editRevision: 0,
+      screenshot: looksLikeScreenshot(p),
+    }))));
+  });
+  if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
+  if (!saved.picture) {
+    const failed = chosen.length < (pending?.length ?? 0) || chosen.some((p) => p.status === "failed" && !p.imageId);
+    return (
+      <div className="h-dvh grid place-items-center p-6 text-center">
+        <div className="space-y-3">
+          <p className="font-semibold text-lg">{failed ? "Some photos couldn't be added." : "Adding your photos…"}</p>
+          <p className="text-muted">{ready.length} of {pending?.length ?? 0} ready</p>
+          <a href="#/" className="inline-block underline min-h-11 py-3">All photos</a>
+        </div>
+      </div>
+    );
+  }
+  return <CollageScreen collageKey={collageKey} start={saved.picture} />;
+}
+
+/** A PNG is most likely a screenshot; the seller can change that with one tap. */
+const looksLikeScreenshot = (p: StudioPhoto) => /\.png$/i.test(p.name) || p.file?.type === "image/png";
+
+function CollageScreen({ collageKey, start }: { collageKey: string; start: PictureState }) {
+  const { update, setThumb } = useCollages();
+  const { photos, retry } = usePhotos();
+  const [history, setHistory] = useState<History<PictureState>>(() => startHistory(start));
+  const picture = history.present;
+  const design = designOf(picture);
+  const [selected, setSelected] = useState<string>();
+  const [mode, setMode] = useState<Mode>();
+  const [tab, setTab] = useState<"layout" | "look" | "labels">("layout");
+  const [ownWords, setOwnWords] = useState("");
+  // Said once, after more photos were chosen than a collage holds
+  const [problem, setProblem] = useState<string | undefined>(() => {
+    const note = sessionStorage.getItem("studio.collageNote") ?? undefined;
+    sessionStorage.removeItem("studio.collageNote");
+    return note;
+  });
+  // "Photo 3 removed." with Undo, for a few seconds or until the next change
+  const [removed, setRemoved] = useState<string>();
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [removed]);
+  // Out of space: say so until the seller hides it; after a download, say what is and isn't safe
+  const storageFull = useCollages((s) => s.full);
+  const [fullDownloaded, setFullDownloaded] = useState(false);
+  const [fullHidden, setFullHidden] = useState(false);
+  useEffect(() => {
+    if (!storageFull) setFullDownloaded(false);
+  }, [storageFull]);
+  const [fontsReady, setFontsReady] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const renderer = useMemo(() => new CollageRenderer(), []);
+  const [view, setView] = useState({ width: 300, height: 300 });
+
+  const photoOf = (layer: Layer): StudioPhoto | undefined => photos.find((p) => p.key === design.photoKeys[layer.id]);
+  const sizes = Object.fromEntries(picture.layers.map((l) => {
+    const p = photoOf(l);
+    return [l.id, { width: p?.width ?? 1000, height: p?.height ?? 1000 }];
+  }));
+
+  setPhotoShapes(Object.fromEntries(picture.layers.map((l) => {
+    const { width, height } = sizes[l.id];
+    const turned = l.edit.orient.rotate % 180 ? height / width : width / height;
+    return [l.id, (turned * l.edit.crop.width) / l.edit.crop.height];
+  })));
+  const commit = (next: PictureState, group?: string) => { setRemoved(undefined); setHistory((h) => change(h, next, group)); };
+
+  // Saved as it changes, in this browser
+  useEffect(() => update(collageKey, picture), [collageKey, picture, update]);
+
+  useEffect(() => {
+    void loadFonts().then(() => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      setTextMeasure((text, size) => {
+        ctx.font = `700 ${size}px "${FONT_FAMILY}"`;
+        return ctx.measureText(text).width;
+      });
+      setFontsReady(true);
+      setHistory((h) => mapHistory(h, placeLabels));
+    }, () => setFontsReady(true));
+  }, []);
+
+  // A cutout that arrives is used by the layers that want it, without an undo step
+  useEffect(() => {
+    setHistory((h) => mapHistory(h, (p) => {
+      let changed = false;
+      const layers = p.layers.map((l) => {
+        const revision = photos.find((ph) => ph.key === designOf(p).photoKeys[l.id])?.cutoutRevision;
+        if (!revision || l.edit.source.cutoutRevision === revision) return l;
+        changed = true;
+        const removeBackground = l.edit.source.removeBackground || (p.kind === "group" && l.kind === "photo" && l.edit.source.cutoutRevision === null);
+        return { ...l, edit: edit(withCutout(l.edit, revision), { source: { ...l.edit.source, cutoutRevision: revision, removeBackground } }) };
+      });
+      return changed ? { ...p, layers } : p;
+    }));
+  }, [photos]);
+
+  // Pictures: previews, except screenshots, which stay sharp from their full file
+  const [loaded, setLoaded] = useState<Record<string, Picture>>({});
+  const urls = picture.layers.map((l) => {
+    const cut = l.edit.source.removeBackground && l.edit.source.cutoutRevision;
+    return { id: l.id, url: photoUrl(l.photo.imageId, { revision: cut ? l.edit.source.cutoutRevision : null, preview: l.kind !== "screenshot" }), size: sizes[l.id] };
+  });
+  const urlKey = urls.map((u) => u.url).join("|");
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const { url, size } of urls) {
+      if (loaded[url] || asked.current.has(url)) continue;
+      asked.current.add(url);
+      // Kept by address, so a picture that arrives after the collage moved on is still used later
+      loadPicture(url, url.includes("size=preview") ? PREVIEW_SIDE : Infinity, size).then(
+        (p) => setLoaded((l) => ({ ...l, [url]: p })),
+        (err: Error) => {
+          asked.current.delete(url);
+          setProblem(err.message);
+        },
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
+  // Until a photo's new picture arrives (its cutout, say), the one shown before stays, never a blank frame
+  const lastShown = useRef(new Map<string, Picture>());
+  for (const u of urls) if (loaded[u.url]) lastShown.current.set(u.id, loaded[u.url]);
+  const pictures: CollagePictures = { layers: Object.fromEntries(urls.flatMap((u) => {
+    const p = loaded[u.url] ?? lastShown.current.get(u.id);
+    return p ? [[u.id, { photo: p }]] : [];
+  })) };
+  /** Every photo shows its own current picture, so a saved file is exactly what the seller asked for. */
+  const allLoaded = urls.every((u) => loaded[u.url]);
+
+  // The canvas fits the space, at the screen's own pixel density
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setView({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const out = picture.output;
+  const aspect = out.width / out.height;
+  const scale = Math.min(view.width / out.width, view.height / out.height);
+  const shown = { width: Math.max(1, Math.floor(out.width * scale)), height: Math.max(1, Math.floor(out.height * scale)) };
+
+  useEffect(() => {
+    if (!canvas.current || !fontsReady) return;
+    const frame = requestAnimationFrame(() => {
+      try {
+        renderer.render(canvas.current!, picture, pictures, { maxSide: Math.max(shown.width, shown.height) * devicePixelRatio });
+      } catch (err) {
+        setProblem((err as Error).message);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // Small picture for the start screen
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (canvas.current && Object.keys(pictures.layers).length === picture.layers.length) setThumb(collageKey, canvas.current.toDataURL("image/webp", 0.6));
+    }, 800);
+    return () => clearTimeout(timer);
+  });
+
+  const layer = picture.layers.find((l) => l.id === selected);
+  const setLayer = (id: string, change: (l: Layer) => Layer, group?: string) =>
+    commit(placeLabels({ ...picture, layers: picture.layers.map((l) => (l.id === id ? change(l) : l)) }), group);
+
+  // ---- Touch ----
+  const toCollage = (e: ReactPointerEvent) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  };
+  const inside = (p: { x: number; y: number }, b: Rect) => p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+  /** What is visible at a point, from the top down: labels, then items whose pixel there isn't empty. */
+  const under = (p: { x: number; y: number }) => {
+    const items: { id: string; label: boolean }[] = [];
+    for (const l of [...picture.layers].reverse()) if (l.label && inside(p, l.label.box)) items.push({ id: l.id, label: true });
+    for (const l of [...picture.layers].reverse()) {
+      // A turned item is found where it is drawn
+      const q = unturn(p, l.frame, l.rotate, out.width / out.height);
+      if (!inside(q, l.frame)) continue;
+      // In a Group, a tap through an empty part of a cutout reaches what is behind it
+      if (picture.kind === "group" && l.edit.source.removeBackground && !opaqueAt(l, q)) continue;
+      items.push({ id: l.id, label: false });
+    }
+    if (items.length === 0 && picture.kind === "group") {
+      // Nothing exactly there: the nearest item within 24 px, so thin cables can be hit
+      const reach = 24 / Math.max(shown.width, 1);
+      const near = picture.layers.map((l) => ({ l, d: Math.hypot(Math.max(l.frame.x - p.x, 0, p.x - l.frame.x - l.frame.width), Math.max(l.frame.y - p.y, 0, p.y - l.frame.y - l.frame.height) * (shown.height / shown.width)) }))
+        .filter((n) => n.d <= reach).sort((a, b) => a.d - b.d)[0];
+      if (near) items.push({ id: near.l.id, label: false });
+    }
+    return items;
+  };
+  const hit = (p: { x: number; y: number }) => under(p)[0];
+  const lastTap = useRef<{ x: number; y: number; id: string }>(undefined);
+  /** Tapping the same spot again selects the item below, then back to the top one. */
+  const tapAt = (p: { x: number; y: number }) => {
+    const items = under(p).filter((i) => !i.label || picture.kind === "group");
+    if (items.length === 0) return undefined;
+    const t = lastTap.current;
+    const again = t && Math.hypot((t.x - p.x) * shown.width, (t.y - p.y) * shown.height) < 12;
+    const i = again ? (items.findIndex((x) => x.id === t.id) + 1) % items.length : 0;
+    lastTap.current = { ...p, id: items[i].id };
+    return items[i].id;
+  };
+  /** Whether the shown collage has a non-transparent pixel of this item there, read from the canvas itself. */
+  const opaqueAt = (l: Layer, p: { x: number; y: number }) => {
+    const c = canvas.current;
+    const pics = pictures.layers[l.id];
+    if (!c || !pics) return true;
+    try {
+      const { place } = renderer.placeOf(l, pics, out);
+      const q = outputToPhoto({ x: p.x * out.width, y: p.y * out.height }, place, l.edit);
+      if (q.x < 0 || q.y < 0 || q.x > 1 || q.y > 1) return false;
+      const img = pics.photo;
+      const probe = probeCanvas.current ??= document.createElement("canvas");
+      probe.width = probe.height = 1;
+      const ctx = probe.getContext("2d", { willReadFrequently: true })!;
+      ctx.clearRect(0, 0, 1, 1);
+      // The image may be a smaller copy than the size it reports
+      const source = img.image as HTMLImageElement | HTMLCanvasElement;
+      const w = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+      const h = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+      ctx.drawImage(img.image, Math.floor(q.x * w), Math.floor(q.y * h), 1, 1, 0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3] > 20;
+    } catch {
+      return true;
+    }
+  };
+  const probeCanvas = useRef<HTMLCanvasElement>(undefined);
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ id: string; d0: number; mid0: { x: number; y: number }; frame: Rect; subject: EditState["subject"] }>(undefined);
+  const spread = () => {
+    const [a, b] = [...fingers.current.values()];
+    return { d: Math.hypot((a.x - b.x) * shown.width, (a.y - b.y) * shown.height), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
+  // ---- Gestures (ux-collage-move-resize-2026-12-21.md, section 1) ----
+  type Gesture =
+    | { kind: "select"; id?: string; start: { x: number; y: number } }
+    | { kind: "pan"; id: string; start: { x: number; y: number }; subject: EditState["subject"]; frame: Rect }
+    | { kind: "lift"; id: string; start: { x: number; y: number }; frame: Rect }
+    | { kind: "move"; id: string; start: { x: number; y: number }; frame: Rect }
+    | { kind: "label"; id: string; start: { x: number; y: number }; box: Rect }
+    | { kind: "cover"; id: string; start: { x: number; y: number } };
+  const gesture = useRef<Gesture & { moved: boolean }>(undefined);
+  const holdTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastTapTime = useRef(0);
+  const [lifted, setLiftedState] = useState<{ id: string; frame: Rect; target?: string }>();
+  // Also kept outside React's state, so letting go always sees the last position
+  const liftedNow = useRef<{ id: string; frame: Rect; target?: string }>(undefined);
+  const setLifted = (next: { id: string; frame: Rect; target?: string } | undefined) => {
+    liftedNow.current = next;
+    setLiftedState(next);
+  };
+  const [guides, setGuides] = useState<Guide[]>([]);
+  const touchReach = () => (matchMedia("(pointer: coarse)").matches ? 8 : 6);
+  const reach = () => ({ width: touchReach() / Math.max(shown.width, 1), height: touchReach() / Math.max(shown.height, 1) });
+  const isCustom = design.template === CUSTOM;
+  const stopHold = () => {
+    clearTimeout(holdTimer.current);
+    holdTimer.current = undefined;
+  };
+  const endGesture = () => {
+    stopHold();
+    gesture.current = undefined;
+    setLifted(undefined);
+    setGhost(undefined);
+    // Guides fade shortly after letting go
+    setTimeout(() => setGuides([]), 150);
+    setHistory(endGroup);
+  };
+  /** Starts lifting a frame, from the grip or after holding. */
+  const lift = (id: string, start: { x: number; y: number }) => {
+    const l = picture.layers.find((x) => x.id === id);
+    if (!l) return;
+    gesture.current = { kind: "lift", id, start, frame: l.frame, moved: true };
+    setLifted({ id, frame: l.frame });
+    navigator.vibrate?.(10);
+  };
+
+  const onDown = (e: ReactPointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    fingers.current.set(e.pointerId, toCollage(e));
+    if (fingers.current.size === 2) {
+      // Two fingers: zoom the photo in its frame (Layout), or resize the item (Group)
+      const { d, mid } = spread();
+      const target = layer ?? picture.layers.find((l) => l.id === hit(mid)?.id);
+      stopHold();
+      gesture.current = undefined;
+      setLifted(undefined);
+      setGhost(undefined);
+      if (target) {
+        setSelected(target.id);
+        const subject = target.edit.subject.mode === "manual" ? target.edit.subject : { mode: "manual" as const, x: 0.5, y: 0.5, scale: 1 };
+        pinch.current = { id: target.id, d0: Math.max(d, 1), mid0: mid, frame: target.frame, subject };
+      }
+      return;
+    }
+    const p = toCollage(e);
+    if (mode === "cover" && layer) {
+      gesture.current = { kind: "cover", id: layer.id, start: p, moved: false };
+      return;
+    }
+    const h = hit(p);
+    const target = h && picture.layers.find((l) => l.id === h.id);
+    if (picture.kind === "group") {
+      if (h?.label && target?.label) gesture.current = { kind: "label", id: h.id, start: p, box: target.label.box, moved: false };
+      else if (target) gesture.current = { kind: "move", id: target.id, start: p, frame: target.frame, moved: false };
+      else gesture.current = { kind: "select", start: p, moved: false };
+      return;
+    }
+    if (target && target.id === selected) {
+      // Inside the selected frame: a drag pans the photo, holding lifts the frame
+      const subject = target.edit.subject.mode === "manual" ? target.edit.subject : { mode: "manual" as const, x: 0.5, y: 0.5, scale: 1 };
+      gesture.current = { kind: "pan", id: target.id, start: p, subject, frame: target.frame, moved: false };
+      holdTimer.current = setTimeout(() => {
+        if (gesture.current?.kind === "pan" && !gesture.current.moved) lift(target.id, p);
+      }, 400);
+      return;
+    }
+    // An unselected frame: a drag changes nothing but the selection
+    gesture.current = { kind: "select", id: target?.id, start: p, moved: false };
+  };
+
+  const onMove = (e: ReactPointerEvent) => {
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, toCollage(e));
+    const pc = pinch.current;
+    if (pc && fingers.current.size === 2) {
+      const { d: dist, mid } = spread();
+      const k = dist / pc.d0;
+      if (picture.kind === "layout") {
+        const f = pc.frame;
+        const scale = Math.min(6, Math.max(1, pc.subject.mode === "manual" ? pc.subject.scale * k : k));
+        const x = (pc.subject.mode === "manual" ? pc.subject.x : 0.5) + (mid.x - pc.mid0.x) / f.width;
+        const y = (pc.subject.mode === "manual" ? pc.subject.y : 0.5) + (mid.y - pc.mid0.y) / f.height;
+        setLayer(pc.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(scale, x, y) }) }), `zoom-${pc.id}`);
+      } else {
+        setLayer(pc.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, pc.frame, k, { x: mid.x - pc.mid0.x, y: mid.y - pc.mid0.y }).frame, l.rotate, aspect) }), `size-${pc.id}`);
+      }
+      return;
+    }
+    const g = gesture.current;
+    if (!g) return;
+    const p = toCollage(e);
+    const dx = p.x - g.start.x;
+    const dy = p.y - g.start.y;
+    // A drag starts after 8 px, so taps stay taps
+    if (!g.moved && Math.hypot(dx * shown.width, dy * shown.height) < 8) return;
+    if (!g.moved) {
+      g.moved = true;
+      stopHold();
+      dismissHint();
+    }
+    switch (g.kind) {
+      case "select":
+        return;
+      case "cover":
+        setGhost({ x: Math.min(p.x, g.start.x), y: Math.min(p.y, g.start.y), width: Math.abs(dx), height: Math.abs(dy) });
+        return;
+      case "pan": {
+        const s = g.subject.mode === "manual" ? g.subject : { x: 0.5, y: 0.5, scale: 1 };
+        setLayer(g.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(s.scale, s.x + dx / g.frame.width, s.y + dy / g.frame.height) }) }), `pan-${g.id}`);
+        return;
+      }
+      case "lift": {
+        const others = picture.layers.filter((l) => l.id !== g.id).map((l) => l.frame);
+        const { frame, guides: caught } = moveWithSnap(g.frame, dx, dy, others, reach(), GAP);
+        setGuides(caught);
+        setLifted({ id: g.id, frame: insidePicture(frame), target: frameAt(picture.layers, p, g.id)?.id });
+        return;
+      }
+      case "move": {
+        setSelected(g.id);
+        const others = picture.layers.filter((l) => l.id !== g.id).map((l) => l.frame);
+        const { frame, guides: caught } = moveWithSnap(g.frame, dx, dy, others, reach());
+        if (caught.length > guides.length) navigator.vibrate?.(5);
+        setGuides(caught);
+        setLayer(g.id, (l) => ({ ...l, frame: keepInside(frame, l.rotate, aspect) }), `move-${g.id}`);
+        return;
+      }
+      case "label": {
+        const next = { ...picture, design: { ...design, placed: [...new Set([...design.placed, g.id])] }, layers: picture.layers.map((x) => (x.id === g.id && x.label ? { ...x, label: { ...x.label, corner: "free" as const, box: { ...g.box, x: g.box.x + dx, y: g.box.y + dy } } } : x)) };
+        commit(placeLabels(next), `label-${g.id}`);
+        return;
+      }
+    }
+  };
+  const [ghost, setGhost] = useState<Rect>();
+
+  const onUp = (e: ReactPointerEvent) => {
+    fingers.current.delete(e.pointerId);
+    if (pinch.current) {
+      if (fingers.current.size === 0) {
+        pinch.current = undefined;
+        setHistory(endGroup);
+      }
+      return;
+    }
+    const g = gesture.current;
+    const dropped = liftedNow.current;
+    const p = toCollage(e);
+    endGesture();
+    if (!g) return;
+    if (g.kind === "cover") {
+      if (g.moved && layer) addCover(layer, { x: Math.min(p.x, g.start.x), y: Math.min(p.y, g.start.y), width: Math.abs(p.x - g.start.x), height: Math.abs(p.y - g.start.y) });
+      return;
+    }
+    if (g.kind === "lift") {
+      if (dropped?.target) return dropOn(g.id, dropped.target);
+      if (dropped && g.moved) moveFrameTo(g.id, dropped.frame);
+      return;
+    }
+    // A drag on an unselected frame only selects it
+    if (g.kind === "select" && g.moved) {
+      if (g.id) setSelected(g.id);
+      return;
+    }
+    if (g.moved) return;
+    // A tap
+    if (mode === "move" && layer && picture.kind === "layout") {
+      const target = hit(p);
+      if (target && target.id !== layer.id) dropOn(layer.id, target.id);
+      setMode(undefined);
+      return;
+    }
+    const now = Date.now();
+    if (g.kind === "pan" && now - lastTapTime.current < 320) {
+      // Double tap: the whole photo, or filling the frame
+      lastTapTime.current = 0;
+      const l = picture.layers.find((x) => x.id === g.id)!;
+      const fill = fillScale(l);
+      const current = l.edit.subject.mode === "manual" ? l.edit.subject.scale : 1;
+      setLayer(g.id, (x) => ({ ...x, edit: edit(x.edit, { subject: { mode: "manual", x: 0.5, y: 0.5, scale: Math.abs(current - 1) < 0.01 ? fill : 1 } }) }));
+      return;
+    }
+    lastTapTime.current = now;
+    const id = tapAt(p);
+    if (id && id !== selected) showHintOnce();
+    setSelected(id);
+    if (mode !== "cover") setMode(undefined);
+  };
+
+  /** A photo's pan and zoom, never showing an empty edge unless zoomed out to whole. */
+  const panned = (scale: number, x: number, y: number): EditState["subject"] => {
+    if (scale <= 1) return { mode: "manual", x: 0.5, y: 0.5, scale };
+    const room = (scale - 1) / 2 + 0.5;
+    const clampTo = (v: number) => Math.min(Math.max(v, 1 - room), room);
+    return { mode: "manual", x: clampTo(x), y: clampTo(y), scale };
+  };
+  /** The zoom at which a photo just fills its frame. */
+  const fillScale = (l: Layer) => {
+    if (l.kind === "screenshot" || l.edit.source.removeBackground) return 1;
+    const shape = shapes[picture.layers.findIndex((x) => x.id === l.id)] ?? 1;
+    const frameShape = (l.frame.width * out.width) / (l.frame.height * out.height);
+    return Math.max(shape / frameShape, frameShape / shape);
+  };
+  /** After a frame changes size by hand, its photo fills it again. */
+  const refit = (l: Layer): Layer => {
+    if (l.kind === "screenshot" || l.edit.source.removeBackground) return l;
+    return { ...l, edit: edit(l.edit, { subject: { mode: "manual", x: 0.5, y: 0.5, scale: fillScale(l) } }) };
+  };
+  /** Layout frames stay wholly inside the picture. */
+  const insidePicture = (f: Rect): Rect => ({ ...f, x: Math.min(Math.max(f.x, 0), 1 - f.width), y: Math.min(Math.max(f.y, 0), 1 - f.height) });
+  const asCustom = (p: PictureState): PictureState => ({ ...p, design: { ...designOf(p), template: CUSTOM } });
+
+  const dropOn = (id: string, target: string) => {
+    if (!isCustom) return swap(id, target);
+    // In Custom the frames stay where they are and only trade places
+    const a = picture.layers.find((l) => l.id === id)!;
+    const b = picture.layers.find((l) => l.id === target)!;
+    const traded = { ...picture, layers: picture.layers.map((l) => (l.id === id ? refit({ ...l, frame: b.frame }) : l.id === target ? refit({ ...l, frame: a.frame }) : l)) };
+    commit(placeLabels(reorder(traded, id, target)));
+  };
+  const moveFrameTo = (id: string, frame: Rect) =>
+    commit(placeLabels(asCustom({ ...picture, layers: picture.layers.map((l) => (l.id === id ? { ...l, frame } : l)) })));
+
+  // One-time hint on the first selection, once per device
+  const [hint, setHint] = useState(false);
+  const [more, setMore] = useState(false);
+  // Back to the main actions after choosing another photo
+  useEffect(() => setMore(false), [selected]);
+  const wheelEnd = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showHintOnce = () => {
+    if (picture.kind !== "layout" || localStorage.getItem(HINT_SEEN)) return;
+    localStorage.setItem(HINT_SEEN, "1");
+    setHint(true);
+    setTimeout(() => setHint(false), 5000);
+  };
+  const dismissHint = () => setHint(false);
+
+  /** Pointer handlers for a handle: it reports how far it moved, as collage fractions, and ends as one undo step. */
+  // The handle being dragged, with the collage as it was when the drag began; kept across renders
+  const handleDragging = useRef<{ key: string; x: number; y: number; picture: PictureState }>(undefined);
+  const handleDrag = (key: string, onDelta: (dx: number, dy: number, from: PictureState, e: ReactPointerEvent) => void) => ({
+    onPointerDown: (e: ReactPointerEvent) => {
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      handleDragging.current = { key, x: e.clientX, y: e.clientY, picture };
+      dismissHint();
+    },
+    onPointerMove: (e: ReactPointerEvent) => {
+      const d = handleDragging.current;
+      if (!d || d.key !== key) return;
+      onDelta((e.clientX - d.x) / shown.width, (e.clientY - d.y) / shown.height, d.picture, e);
+    },
+    onPointerUp: () => {
+      handleDragging.current = undefined;
+      setTimeout(() => setGuides([]), 150);
+      setHistory(endGroup);
+    },
+    onPointerCancel: () => {
+      handleDragging.current = undefined;
+      setGuides([]);
+      setHistory(endGroup);
+    },
+  });
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  /** A layer with this turn; the field is left out at 0, as the format writes it. */
+  const withTurn = (l: Layer, rotate: number): Layer => {
+    const { rotate: _old, ...rest } = l;
+    void _old;
+    return rotate ? { ...rest, rotate } : rest;
+  };
+  const onPicture = (r: Rect): Rect => {
+    const x = Math.max(r.x, 0);
+    const y = Math.max(r.y, 0);
+    return { x, y, width: Math.max(Math.min(r.x + r.width, 1) - x, 0), height: Math.max(Math.min(r.y + r.height, 1) - y, 0) };
+  };
+  const px = (r: Rect) => ({ left: r.x * shown.width, top: r.y * shown.height, width: r.width * shown.width, height: r.height * shown.height });
+
+  /** Handles for the selected frame or item, drawn over the picture. */
+  const handles = () => {
+    if (!layer || mode === "cover") return null;
+    const f = layer.frame;
+    const turned = layer.rotate ?? 0;
+    // Only the part on the picture gets handles, so they never cover the panels beside it; a turned item's follow its corners
+    const box = px(turned ? f : onPicture(f));
+    // Turning is always around the item's true centre, even when part of it is off the picture
+    const whole = px(f);
+    const centre = { left: whole.left + whole.width / 2, top: whole.top + whole.height / 2 };
+    const turnPoint = (left: number, top: number) => {
+      if (!turned) return { left, top };
+      const a = (turned * Math.PI) / 180;
+      const x = left - centre.left;
+      const y = top - centre.top;
+      return { left: centre.left + x * Math.cos(a) - y * Math.sin(a), top: centre.top + x * Math.sin(a) + y * Math.cos(a) };
+    };
+    const items: ReactNode[] = [];
+    const dot = coarse ? "size-3.5" : "size-2.5";
+    const area = coarse ? "size-11" : "size-6";
+    // Corners: resize the frame (Layout, which turns it Custom) or the item keeping its shape (Group)
+    for (const corner of ["top-left", "top-right", "bottom-left", "bottom-right"] as const) {
+      const left = corner.endsWith("left");
+      const top = corner.startsWith("top");
+      items.push(
+        <div key={corner} role="presentation" data-handle={corner}
+          className={`absolute ${area} -translate-1/2 grid place-items-center touch-none z-20 ${corner === "top-left" || corner === "bottom-right" ? "cursor-nwse-resize" : "cursor-nesw-resize"}`}
+          style={turnPoint(box.left + (left ? 0 : box.width), box.top + (top ? 0 : box.height))}
+          {...handleDrag(`corner-${corner}`, (dx, dy, from) => {
+            const group = from.kind === "group";
+            const startFrame = from.layers.find((l) => l.id === layer.id)!.frame;
+            let next = resizeCorner(startFrame, corner, dx, dy, { keepShape: group, aspect, min: group ? MIN_ITEM : MIN_FRAME });
+            if (group && turned) {
+              // A turned item grows or shrinks around its centre, by how far the corner moved from it
+              const start = turnPoint(box.left + (left ? 0 : box.width), box.top + (top ? 0 : box.height));
+              const d0 = Math.hypot(start.left - centre.left, start.top - centre.top);
+              const d1 = Math.hypot(start.left + dx * shown.width - centre.left, start.top + dy * shown.height - centre.top);
+              const k = Math.max(d1 / Math.max(d0, 1), MIN_ITEM / Math.min(startFrame.width, startFrame.height));
+              const cx = startFrame.x + startFrame.width / 2;
+              const cy = startFrame.y + startFrame.height / 2;
+              next = { x: cx - (startFrame.width * k) / 2, y: cy - (startFrame.height * k) / 2, width: startFrame.width * k, height: startFrame.height * k };
+            }
+            const changed = { ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? (group ? { ...l, frame: keepInside(next, l.rotate, aspect) } : refit({ ...l, frame: next })) : l)) };
+            commit(placeLabels(group ? changed : asCustom(changed)), `corner-${layer.id}`);
+          })}>
+          <span className={`${dot} rounded-full bg-white ring-2 ring-accent shadow`} />
+        </div>,
+      );
+    }
+    if (picture.kind === "group") {
+      // The turn handle, above the item and turning with it. Shift turns in steps of 15 degrees
+      const reachOut = whole.height / 2 + (coarse ? 34 : 26);
+      const a = (turned * Math.PI) / 180;
+      const at = { left: centre.left + reachOut * Math.sin(a), top: centre.top - reachOut * Math.cos(a) };
+      items.push(
+        <div key="turn" role="presentation" data-handle="turn" aria-label="Turn this item" title="Turn (Shift: steps of 15°)"
+          className="absolute size-11 -translate-1/2 grid place-items-center touch-none cursor-grab z-20" style={at}
+          {...handleDrag("turn", (dx, dy, from, e) => {
+            // Measured from where the handle was when the drag began: the handle itself moves as the item turns
+            const start = from.layers.find((l) => l.id === layer.id)!;
+            const startFrame = start.frame;
+            const w0 = px(startFrame);
+            const a0 = ((start.rotate ?? 0) * Math.PI) / 180;
+            const r0 = w0.height / 2 + (coarse ? 34 : 26);
+            const at0 = { left: w0.left + w0.width / 2 + r0 * Math.sin(a0), top: w0.top + w0.height / 2 - r0 * Math.cos(a0) };
+            const p = { x: (at0.left + dx * shown.width) / shown.width, y: (at0.top + dy * shown.height) / shown.height };
+            // Fingers get a wider pull to the straight angles than a mouse
+            const rotate = turnAt(p, startFrame, aspect, { fine: e.shiftKey, snap: coarse ? 6 : 4 });
+            setLayer(layer.id, (l) => withTurn({ ...l, frame: keepInside(l.frame, rotate, aspect) }, rotate), `turn-${layer.id}`);
+          })}>
+          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent shadow text-accent ${coarse ? "size-7" : "size-5.5"}`}>
+            <svg viewBox="0 0 24 24" className={coarse ? "size-4.5" : "size-3.5"} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />
+            </svg>
+          </span>
+        </div>,
+      );
+    }
+    if (picture.kind === "layout") {
+      // Dividers on the gaps beside the selected frame
+      for (const d of dividersOf(picture.layers, layer.id)) {
+        const mid = (d.from + d.to) / 2;
+        const pos = d.axis === "x" ? { left: d.at * shown.width, top: mid * shown.height } : { left: mid * shown.width, top: d.at * shown.height };
+        items.push(
+          <div key={`div-${d.axis}-${d.before.join()}`} role="presentation" data-handle="divider"
+            className={`absolute size-11 -translate-1/2 grid place-items-center touch-none z-20 ${d.axis === "x" ? "cursor-col-resize" : "cursor-row-resize"}`}
+            style={pos}
+            {...handleDrag(`divider-${d.axis}-${d.before.join()}`, (dx, dy, from) => {
+              const snap = touchReach() / (d.axis === "x" ? shown.width : shown.height);
+              // The divider as it was when the drag began, so moving it never compounds
+              const first = dividersOf(from.layers, layer.id).find((x) => x.axis === d.axis && x.before.join() === d.before.join()) ?? d;
+              const moved = moveDivider(from.layers, first, d.axis === "x" ? dx : dy, snap);
+              setGuides(moved.snapped !== undefined ? [{ axis: d.axis, at: moved.snapped }] : []);
+              const layers = moved.layers.map((l) => ([...d.before, ...d.after].includes(l.id) ? refit(l) : l));
+              commit(placeLabels(asCustom({ ...picture, layers })), `divider-${d.axis}-${d.before.join()}`);
+            })}>
+            <span className={`block rounded-full bg-white ring-2 ring-accent shadow ${d.axis === "x" ? "w-1.5 h-7" : "h-1.5 w-7"}`} />
+          </div>,
+        );
+      }
+      // The move grip, centred on the top edge, half outside; just below it when the frame touches the top
+      const atTop = f.y * shown.height < 16;
+      items.push(
+        <div key="grip" role="presentation" data-handle="move" aria-label="Move this photo"
+          className="absolute size-11 -translate-x-1/2 -translate-y-1/2 grid place-items-center touch-none cursor-move z-20"
+          style={{ left: box.left + box.width / 2, top: box.top + (atTop ? (coarse ? 18 : 14) : 0) }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dismissHint();
+            lift(layer.id, toCollage(e));
+          }}
+          onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => endGesture()}>
+          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent shadow text-accent ${coarse ? "size-7" : "size-5.5"}`}>
+            <svg viewBox="0 0 24 24" className={coarse ? "size-4.5" : "size-3.5"} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />
+            </svg>
+          </span>
+        </div>,
+      );
+    }
+    return items;
+  };
+
+  // Keyboard on a computer: arrows move the selected item in a Group or the selection in a Layout,
+  // Delete removes it, Escape lets go, Ctrl+Z and Ctrl+Shift+Z undo and redo
+  const keys = useRef<(e: KeyboardEvent) => void>(undefined);
+  keys.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("input, textarea, [contenteditable]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      setRemoved(undefined);
+      setHistory(e.shiftKey ? redo : undo);
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      setRemoved(undefined);
+      setHistory(redo);
+      return;
+    }
+    if (e.key === "Escape") {
+      setSelected(undefined);
+      setMode(undefined);
+      return;
+    }
+    if (!layer) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && picture.layers.length > 2) {
+      e.preventDefault();
+      commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
+      setSelected(undefined);
+      return;
+    }
+    if (e.key === "Tab" && !e.altKey) {
+      e.preventDefault();
+      const i = picture.layers.indexOf(layer);
+      setSelected(picture.layers[(i + (e.shiftKey ? -1 : 1) + picture.layers.length) % picture.layers.length].id);
+      return;
+    }
+    // [ and ] turn a Group item 1 degree, 15 with Shift
+    if (picture.kind === "group" && (e.code === "BracketLeft" || e.code === "BracketRight")) {
+      e.preventDefault();
+      const by = (e.code === "BracketLeft" ? -1 : 1) * (e.shiftKey ? 15 : 1);
+      setLayer(layer.id, (l) => {
+        const rotate = normalRotate((l.rotate ?? 0) + by);
+        return withTurn({ ...l, frame: keepInside(l.frame, rotate, aspect) }, rotate);
+      }, `key-turn-${layer.id}`);
+      return;
+    }
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    // 1% a press, 5% with Shift; presses join into one undo step until a pause
+    const by = e.shiftKey ? 0.05 : 0.01;
+    const moved = (f: Rect) => ({ ...f, x: f.x + step[0] * by, y: f.y + step[1] * by });
+    if (picture.kind === "group") setLayer(layer.id, (l) => ({ ...l, frame: keepInside(moved(l.frame), l.rotate, aspect) }), `key-${layer.id}`);
+    else commit(placeLabels(asCustom({ ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? { ...l, frame: insidePicture(moved(l.frame)) } : l)) })), `key-${layer.id}`);
+  };
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => keys.current?.(e);
+    let pause: ReturnType<typeof setTimeout> | undefined;
+    const settle = (e: KeyboardEvent) => {
+      if (!e.key.startsWith("Arrow")) return;
+      clearTimeout(pause);
+      pause = setTimeout(() => setHistory(endGroup), 1000);
+    };
+    window.addEventListener("keydown", listen);
+    window.addEventListener("keyup", settle);
+    return () => {
+      window.removeEventListener("keydown", listen);
+      window.removeEventListener("keyup", settle);
+    };
+  }, []);
+
+  const swap = (a: string, b: string) => {
+    const la = picture.layers.find((l) => l.id === a)!;
+    const lb = picture.layers.find((l) => l.id === b)!;
+    const swapped = { ...picture, layers: picture.layers.map((l) => (l.id === a ? { ...l, frame: lb.frame } : l.id === b ? { ...l, frame: la.frame } : l)) };
+    commit(arrange(reorder(swapped, a, b), sizes, { template: design.template }));
+  };
+  // The first layer is the main photo, so swapping also swaps their places in the list
+  const reorder = (p: PictureState, a: string, b: string): PictureState => {
+    const ia = p.layers.findIndex((l) => l.id === a);
+    const ib = p.layers.findIndex((l) => l.id === b);
+    const layers = [...p.layers];
+    [layers[ia], layers[ib]] = [layers[ib], layers[ia]];
+    return { ...p, layers };
+  };
+
+  const addCover = (l: Layer, r: Rect) => {
+    const pics = pictures.layers[l.id];
+    if (!pics) return;
+    const { place } = renderer.placeOf(l, pics, out);
+    const toPhoto = (x: number, y: number) => outputToPhoto({ x: x * out.width, y: y * out.height }, place, l.edit);
+    const a = toPhoto(r.x, r.y);
+    const b = toPhoto(r.x + r.width, r.y + r.height);
+    const cover = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y), color: "#14161a" as const };
+    const covers = [...(l.edit.covers ?? []), cover];
+    if (covers.length > OFFERED_COVERS) return setProblem(`A photo can have up to ${OFFERED_COVERS} covers.`);
+    setLayer(l.id, (x) => ({ ...x, edit: edit(x.edit, { covers: covers.slice(0, MAX_COVERS) }) }));
+  };
+
+  const setLabel = (text: string | null) => {
+    if (!layer) return;
+    if (text && EMOJI.test(text)) return setProblem("Emoji can't be used in labels.");
+    setLayer(layer.id, (l) => ({ ...l, label: text ? { text, lines: [text], corner: l.label?.corner ?? "bottom-left", box: l.label?.box ?? { x: 0, y: 0, width: 0, height: 0 }, size: LABEL_SIZE } : null }));
+    setMode(undefined);
+    setOwnWords("");
+  };
+
+  const setCut = (l: Layer, on: boolean) => {
+    const photo = photoOf(l);
+    if (on && !l.edit.source.cutoutRevision && photo) retry(photo.key);
+    setLayer(l.id, (x) => ({ ...x, edit: edit(x.edit, { source: { ...x.edit.source, removeBackground: on && x.edit.source.cutoutRevision !== null } }) }));
+    if (on && !l.edit.source.cutoutRevision) pendingCut.current.add(l.id);
+  };
+  const pendingCut = useRef(new Set<string>());
+  // A photo set to Cut out uses its cutout as soon as it arrives
+  useEffect(() => {
+    for (const id of pendingCut.current) {
+      const l = picture.layers.find((x) => x.id === id);
+      if (l?.edit.source.cutoutRevision) {
+        pendingCut.current.delete(id);
+        setHistory((h) => mapHistory(h, (p) => ({ ...p, layers: p.layers.map((x) => (x.id === id ? { ...x, edit: edit(x.edit, { source: { ...x.edit.source, removeBackground: true } }) } : x)) })));
+      }
+    }
+  });
+
+  const removing = picture.layers.filter((l) => {
+    const p = photoOf(l);
+    return pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo" && !l.edit.source.cutoutRevision && p && (p.status === "waiting" || p.status === "removing"));
+  });
+  /** A photo set to Cut out whose cutout isn't there yet. */
+  const waitingFor = (l: Layer) => removing.includes(l) || !loaded[urls.find((u) => u.id === l.id)?.url ?? ""];
+  const failedCut = (l: Layer) => (l.edit.source.removeBackground || pendingCut.current.has(l.id)) && !l.edit.source.cutoutRevision && photoOf(l)?.status === "failed";
+  // A cutout that failed doesn't hold saving up; the photo bar offers Try again
+  const waitingAny = removing.some((l) => !failedCut(l));
+  const [saveWhenReady, setSaveWhenReady] = useState(false);
+  const savingSince = useRef<number>(undefined);
+  useEffect(() => {
+    if (!saveWhenReady) return;
+    if (allLoaded && !waitingAny) {
+      void save();
+      return;
+    }
+    // Never waits for ever: after 2 minutes it saves with what's there
+    // counted from the tap, not from the last photo that finished
+    savingSince.current ??= Date.now();
+    const giveUp = setTimeout(() => void save(true), Math.max(savingSince.current + SAVE_WAIT_MS - Date.now(), 0));
+    return () => clearTimeout(giveUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveWhenReady, allLoaded, waitingAny]);
+  const wanting = picture.layers.filter((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo"));
+
+  const save = async (force = false) => {
+    // Not ready yet: say so, and save by itself once everything has arrived
+    if (!force && (!allLoaded || waitingAny)) {
+      setSaveWhenReady(true);
+      return;
+    }
+    setSaveWhenReady(false);
+    savingSince.current = undefined;
+    // Saving anyway after the wait: name the photos that kept their background
+    const unfinished = picture.layers.flatMap((l, i) => (waitingFor(l) && !failedCut(l) ? [i + 1] : []));
+    if (force && unfinished.length > 0)
+      setProblem(`Saved. ${unfinished.length === 1 ? `Photo ${unfinished[0]} kept its background` : `Photos ${unfinished.join(" and ")} kept their backgrounds`}: removing ${unfinished.length === 1 ? "it" : "them"} was taking too long.`);
+    try {
+      const blob = await exportCollage(picture, pictures, "jpg");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "collage.jpg";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      if (storageFull) setFullDownloaded(true);
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+  };
+
+  const shapes = picture.layers.map((l) => (sizes[l.id].width / sizes[l.id].height));
+  const offered = picture.kind === "layout" ? suggest(shapes, design.shape, { inset: true }) : [];
+  const covered = layer?.edit.covers?.length ?? 0;
+
+  const message = problem
+    ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
+    ?? (saveWhenReady ? "Finishing the photos. It will save by itself in a moment." : undefined)
+    ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
+    ?? removed
+    ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined);
+  const allCut = picture.layers.filter((l) => l.kind === "photo").every((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id));
+  const look = LOOKS.find((l) => JSON.stringify(l.changes.background) === JSON.stringify(picture.background) && JSON.stringify(l.changes.shadow) === JSON.stringify(picture.shadow));
+
+  const kindRow = (
+    <div className="flex items-center gap-2">
+      <div role="group" aria-label="Kind" className="flex rounded-control border p-0.5 shrink-0">
+        {(["layout", "group"] as const).map((k) => (
+          <button key={k} type="button" aria-pressed={picture.kind === k} className={`min-h-11 px-4 rounded-[calc(var(--radius-control)-2px)] font-semibold ${picture.kind === k ? "bg-accent text-accent-ink" : ""}`}
+            onClick={() => commit(k === "group" ? toGroup(picture) : arrange(picture, sizes, { kind: "layout" }))}>
+            {k === "layout" ? "Layout" : "Group"}
+          </button>
+        ))}
+      </div>
+      <div role="group" aria-label="Shape" className="flex ml-auto">
+        {(Object.keys(SHAPES) as Shape[]).map((sh) => (
+          <button key={sh} type="button" aria-pressed={design.shape === sh} title={SHAPES[sh].name} aria-label={SHAPES[sh].name}
+            className={`grid place-items-center size-11 rounded-control ${design.shape === sh ? "text-accent bg-accent-soft" : "text-muted"}`}
+            onClick={() => commit(arrange(picture, sizes, { shape: sh }))}>
+            <span aria-hidden className="block border-2 border-current rounded-[3px]" style={{ width: SHAPES[sh].width / 75, height: SHAPES[sh].height / 75 }} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const layoutsRow = picture.kind === "layout" && (
+    <>
+    {isCustom && (
+      <div className="flex items-center gap-2 max-lg:hidden">
+        <span className="min-h-11 px-4 rounded-control border-2 border-accent text-accent font-semibold grid place-items-center">Custom</span>
+        <Button onClick={() => commit(arrange(asCustom(picture), sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Button>
+      </div>
+    )}
+    <LayoutChoices picture={picture} sizes={sizes} pictures={pictures} offered={offered.map((o) => o.template.id)} current={design.template}
+      reset={isCustom ? () => commit(arrange(asCustom(picture), sizes, { template: offered[0]?.template.id ?? null })) : undefined}
+      onChoose={(id) => commit(arrange(picture, sizes, { template: id }))} />
+    </>
+  );
+
+  const lookRow = (
+    <div className="space-y-1 lg:space-y-2">
+      <div className="relative">
+      {/* Phones: a fade says the strip goes on */}
+      <span aria-hidden className="lg:hidden pointer-events-none absolute -right-1 inset-y-0 w-6 z-10 bg-linear-to-l from-panel to-transparent" />
+      <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 pr-6 lg:pr-1 py-1 lg:py-0 lg:grid lg:grid-cols-3 lg:overflow-visible">
+        {LOOKS.filter((l) => l.id !== "ebay").map((l) => (
+          <li key={l.id} className="shrink-0 min-w-16 lg:w-auto">
+            <button type="button" aria-pressed={l === look} onClick={() => commit({ ...picture, background: l.changes.background, shadow: l.changes.shadow })}
+              className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2">
+              <span className={`block max-lg:h-12 lg:aspect-[4/3] rounded-control border ${l === look ? "ring-[3px] ring-accent" : ""}`} style={{ background: swatch(l.changes.background) }} />
+              <span className={`block mt-1 text-xs lg:text-[13px] font-semibold whitespace-nowrap ${l === look ? "text-accent" : ""}`}>{l.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      </div>
+      <Switch label="Remove backgrounds" checked={allCut} onChange={(on) => { for (const l of picture.layers) if (l.kind === "photo") setCut(l, on); }} />
+    </div>
+  );
+
+  const labelsRow = (
+    <div role="group" aria-label="Label style" className="flex gap-2">
+      {(["plain", "highlight"] as const).map((st) => (
+        <button key={st} type="button" aria-pressed={picture.labels.style === st} onClick={() => commit({ ...picture, labels: { style: st } })}
+          className={`flex-1 min-h-11 rounded-control border font-semibold flex items-center justify-center gap-2 ${picture.labels.style === st ? "border-accent ring-2 ring-accent" : ""}`}>
+          <span className={`px-2 py-0.5 text-sm font-bold ${st === "plain" ? "bg-white text-ink border rounded-md" : "bg-[#c62828] text-white rounded-full"}`}>Scratch</span>
+          {st === "plain" ? "Plain" : "Highlight"}
+        </button>
+      ))}
+    </div>
+  );
+
+  const photoBar = layer && (
+    <section aria-label={`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} settings`} data-photo-bar className="lg:space-y-2">
+      {/* Phones show which photo by its outline on the collage; the title would cost a row */}
+      <div className="flex items-center justify-between max-lg:hidden">
+        <h2 className="font-semibold">{layer.kind === "screenshot" ? "Screenshot" : "Photo"} {picture.layers.indexOf(layer) + 1}</h2>
+        <Button kind="quiet" onClick={() => { setSelected(undefined); setMode(undefined); }}>Done</Button>
+      </div>
+      <div className="flex gap-2">
+      <div className="flex-1 min-w-0">
+      {mode === "label" ? (
+        <div className="space-y-2">
+          <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 lg:flex-wrap">
+            {LABELS.map((t) => <Chip key={t} className="shrink-0" active={layer.label?.text === t} onClick={() => setLabel(t)}>{t}</Chip>)}
+          </div>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (ownWords.trim()) setLabel(ownWords.trim()); }}>
+            <input value={ownWords} maxLength={24} onChange={(e) => setOwnWords(e.target.value)} placeholder="Own words" aria-label="Own words, up to 24 characters"
+              className="flex-1 min-w-0 min-h-11 rounded-control border px-3" />
+            <Button type="submit">Use</Button>
+            {layer.label && <Button kind="quiet" onClick={() => setLabel(null)}>Remove</Button>}
+          </form>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {/* On phones the rarer actions sit behind More, so the bar is never more than two rows */}
+          {(() => {
+            const main = (n: ReactNode) => (more ? <span className="contents max-lg:hidden">{n}</span> : n);
+            // After doing anything under More, the main actions come back
+            const extra = (n: ReactNode) => (more ? <span className="contents" onClick={() => setTimeout(() => setMore(false))}>{n}</span> : <span className="contents max-lg:hidden">{n}</span>);
+            const cut = layer.edit.source.removeBackground || pendingCut.current.has(layer.id);
+            return (
+              <>
+                {main(<>
+                  {photoOf(layer) && <a href={`#/photo/${photoOf(layer)!.key}?from=${collageKey}`} className={`${buttonClass("plain")} shrink-0`}>Edit</a>}
+                  {layer.kind === "photo" && <Chip className="shrink-0" active={cut} onClick={() => setCut(layer, !cut)}>{cut ? "Cut out" : "Whole"}</Chip>}
+                  {failedCut(layer) && <Chip className="shrink-0" active={false} onClick={() => retry(photoOf(layer)!.key)}>Try again</Chip>}
+                  <Chip className="shrink-0" active={!!layer.label} onClick={() => setMode("label")}>Label</Chip>
+                  <Chip className="shrink-0" active={mode === "cover"} onClick={() => setMode(mode === "cover" ? undefined : "cover")}>Cover{covered ? ` (${covered})` : ""}</Chip>
+                  {picture.kind === "layout" ? (
+                    <Chip className="shrink-0" active={mode === "move"} onClick={() => setMode(mode === "move" ? undefined : "move")}>Move</Chip>
+                  ) : (
+                    <>
+                      <IconButton icon="minus" label="Smaller" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1 / 1.1).frame, l.rotate, aspect) }))} />
+                      <IconButton icon="plus" label="Larger" onClick={() => setLayer(layer.id, (l) => ({ ...l, frame: keepInside(resize(l, 1.1).frame, l.rotate, aspect) }))} />
+                    </>
+                  )}
+                </>)}
+                {extra(<>
+                  {covered > 0 && <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => ({ ...l, edit: edit(l.edit, { covers: (l.edit.covers ?? []).slice(0, -1) }) }))}>Undo cover</Chip>}
+                  {picture.kind === "layout" ? (
+                    <>
+                      {picture.layers[0].id !== layer.id && <Chip className="shrink-0" active={false} onClick={() => swap(layer.id, picture.layers[0].id)}>Make main</Chip>}
+                      {isCustom && <Chip className="shrink-0" active={false} onClick={() => commit(arrange(picture, sizes, { template: offered[0]?.template.id ?? null }))}>Reset layout</Chip>}
+                    </>
+                  ) : (
+                    <>
+                      {layer.rotate ? <Chip className="shrink-0" active={false} onClick={() => setLayer(layer.id, (l) => withTurn({ ...l, frame: keepInside(l.frame, 0, aspect) }, 0))}>Straighten</Chip> : null}
+                      <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [...picture.layers.filter((l) => l.id !== layer.id), layer] }))}>Bring forward</Chip>
+                      <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
+                    </>
+                  )}
+                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
+                  {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => {
+                    commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
+                    setSelected(undefined); setMore(false);
+                    setRemoved(`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} removed.`);
+                  }}>Remove</Chip>}
+                </>)}
+              </>
+            );
+          })()}
+        </div>
+      )}
+      </div>
+      {/* Phones: Done always at the top right, More under it */}
+      <div className="lg:hidden shrink-0 flex flex-col gap-2">
+        <Chip active={false} onClick={() => { setSelected(undefined); setMode(undefined); setMore(false); }}>Done</Chip>
+        {mode !== "label" && <Chip active={false} aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Back" : "More"}</Chip>}
+      </div>
+      </div>
+    </section>
+  );
+
+  const strip = (
+    <ul aria-label="Photos in this collage" className={`flex gap-2 justify-center px-3 pb-2 ${picture.kind === "group" ? "" : "max-lg:hidden"}`}>
+      {picture.layers.map((l, i) => (
+        <li key={l.id}>
+          <button type="button" aria-pressed={selected === l.id} aria-label={`Select ${l.kind === "screenshot" ? "screenshot" : "photo"} ${i + 1}`}
+            onClick={() => { setSelected(l.id); setMode(undefined); }}
+            className={`block size-11 lg:size-14 rounded-control overflow-hidden border bg-panel ${selected === l.id ? "ring-[3px] ring-accent" : ""}`}>
+            <img src={photoUrl(l.photo.imageId, { revision: l.edit.source.removeBackground ? l.edit.source.cutoutRevision : null, preview: true })} alt="" className="size-full object-contain" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+
+  return (
+    <div className="h-dvh flex flex-col safe-top overflow-hidden bg-canvas">
+      <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
+        <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control"><Icon name="back" /></a>
+        <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
+        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
+        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
+        <Button kind="primary" className="ml-1" onClick={() => void save()}>Save</Button>
+      </header>
+
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        <div className="flex-1 min-h-0 flex flex-col">
+          <div ref={box} className="flex-1 min-h-0 grid place-items-center px-3 py-2 lg:p-3 relative">
+            <div className="relative" style={shown}>
+              <canvas
+                ref={canvas} data-collage aria-label="Your collage" role="img"
+                className="block size-full shadow-float touch-none select-none" style={shown}
+                onWheel={(e) => {
+                  const target = layer ?? picture.layers.find((l) => l.id === hit(toCollage(e as unknown as ReactPointerEvent))?.id);
+                  if (!target) return;
+                  const k = Math.exp(-e.deltaY * 0.002);
+                  if (picture.kind === "layout") {
+                    const sub = target.edit.subject.mode === "manual" ? target.edit.subject : { x: 0.5, y: 0.5, scale: 1 };
+                    setLayer(target.id, (l) => ({ ...l, edit: edit(l.edit, { subject: panned(Math.min(6, Math.max(1, sub.scale * k)), sub.x, sub.y) }) }), `wheel-${target.id}`);
+                  } else {
+                    setLayer(target.id, (l) => ({ ...l, frame: keepInside(resizeTo(l, l.frame, k, { x: 0, y: 0 }).frame, l.rotate, aspect) }), `wheel-${target.id}`);
+                  }
+                  clearTimeout(wheelEnd.current);
+                  wheelEnd.current = setTimeout(() => setHistory(endGroup), 400);
+                }}
+                onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { pinch.current = undefined; fingers.current.delete(e.pointerId); endGesture(); }}
+              />
+              {layer && !lifted && (
+                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]"
+                  style={layer.rotate ? { ...px(layer.frame), transform: `rotate(${layer.rotate}deg)` } : px(onPicture(layer.frame))} />
+              )}
+              {lifted && (
+                <>
+                  {lifted.target && <div aria-hidden className="absolute pointer-events-none border-[3px] border-accent bg-accent/10" style={px(picture.layers.find((l) => l.id === lifted.target)!.frame)} />}
+                  <div aria-hidden className="absolute pointer-events-none border-2 border-accent bg-white/30 shadow-float scale-[1.03]" style={px(lifted.frame)} />
+                </>
+              )}
+              {guides.map((g) => (
+                <div key={`${g.axis}${g.at}`} aria-hidden className="absolute pointer-events-none bg-[#e5177e]"
+                  style={g.axis === "x" ? { left: g.at * shown.width, top: 0, width: 1, height: shown.height } : { top: g.at * shown.height, left: 0, height: 1, width: shown.width }} />
+              ))}
+              {handles()}
+              {hint && (
+                <p role="status" className="absolute left-1/2 -translate-x-1/2 -top-2 -translate-y-full whitespace-nowrap rounded-full bg-ink text-white text-[13px] px-3 py-1.5 pointer-events-none shadow-float">
+                  Drag ✥ to move, drag inside to adjust the photo
+                </p>
+              )}
+              {picture.layers.filter((l) => waitingFor(l)).map((l) => (
+                <div key={l.id} aria-hidden className="absolute pointer-events-none overflow-hidden motion-reduce:hidden"
+                  style={{ left: l.frame.x * shown.width, top: l.frame.y * shown.height, width: l.frame.width * shown.width, height: l.frame.height * shown.height }}>
+                  <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
+                </div>
+              ))}
+              {ghost && (
+                <div aria-hidden className="absolute pointer-events-none bg-ink/80"
+                  style={{ left: ghost.x * shown.width, top: ghost.y * shown.height, width: ghost.width * shown.width, height: ghost.height * shown.height }} />
+              )}
+            </div>
+          </div>
+          <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem || message === STORAGE_FULL || message === STORAGE_FULL_DOWNLOADED ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
+            {message}
+            {problem && <button type="button" className="ml-2 underline min-h-11" onClick={() => setProblem(undefined)}>OK</button>}
+            {!problem && removed && message === removed && <button type="button" className="ml-2 underline min-h-11 font-semibold text-accent" onClick={() => { setHistory(undo); setRemoved(undefined); }}>Undo</button>}
+            {!problem && message === STORAGE_FULL && <Button className="ml-2 my-1" onClick={() => void save()}>Download picture</Button>}
+            {!problem && message === STORAGE_FULL_DOWNLOADED && <IconButton icon="close" label="Hide this message" className="ml-1 align-middle" onClick={() => setFullHidden(true)} />}
+          </p>
+          {strip}
+        </div>
+
+        {/* Same height whatever it shows, so the picture never jumps under the finger */}
+        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-2 lg:p-5 lg:space-y-4 max-lg:h-36 max-lg:overflow-y-auto">
+          {layer ? photoBar : (
+            <>
+              <div className={tab === "layout" ? "space-y-1.5 lg:space-y-3" : "max-lg:hidden space-y-3"}>
+                <h2 className="max-lg:hidden font-semibold">Layout</h2>
+                {kindRow}
+                {layoutsRow}
+              </div>
+              <div className={tab === "look" ? "space-y-2" : "max-lg:hidden space-y-2"}>
+                <h2 className="max-lg:hidden font-semibold">Look</h2>
+                {lookRow}
+              </div>
+              <div className={tab === "labels" ? "space-y-2" : "max-lg:hidden space-y-2"}>
+                <h2 className="max-lg:hidden font-semibold">Labels</h2>
+                {labelsRow}
+                <p className="text-sm text-muted">Tap a photo to give it a label.</p>
+              </div>
+            </>
+          )}
+        </aside>
+        {(
+          <nav aria-label="Tools" className="lg:hidden flex shrink-0 bg-panel safe-bottom px-1">
+            {([["layout", "Layout", "crop"], ["look", "Look", "looks"], ["labels", "Labels", "text"]] as const).map(([t, label, icon]) => (
+              <button key={t} type="button" aria-pressed={!layer && tab === t} onClick={() => { setTab(t); setSelected(undefined); setMode(undefined); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-13 rounded-control text-[13px] font-semibold ${!layer && tab === t ? "text-accent" : "text-muted"}`}>
+                <Icon name={icon} />
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
+      </div>
+    </div>
+  );
+
+  function toGroup(p: PictureState): PictureState {
+    // Group starts with cutouts, except screenshots; photos without one are sent for it
+    const layers = p.layers.map((l) => {
+      if (l.kind !== "photo") return l;
+      const photo = photoOf(l);
+      if (!l.edit.source.cutoutRevision) {
+        if (photo) retry(photo.key);
+        pendingCut.current.add(l.id);
+        return l;
+      }
+      return { ...l, edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: true } }) };
+    });
+    return arrange({ ...p, layers }, sizes, { kind: "group" });
+  }
+}
+
+/** Until the server keeps collages, they live in this browser; when it's full, the seller must know before closing. */
+const STORAGE_FULL = "This browser is out of space, so this collage won't be kept after you close the page. Download the picture to keep it.";
+const STORAGE_FULL_DOWNLOADED = "Picture downloaded. The collage itself still can't be kept for editing later.";
+
+/** Grows or shrinks an item around its middle, staying at least partly in the collage. */
+function resize(l: Layer, factor: number): Layer {
+  const f = l.frame;
+  const fit = Math.min(1 / f.width, 1 / f.height);
+  const width = Math.max(0.05, f.width * Math.min(factor, fit));
+  const height = (f.height * width) / f.width;
+  return { ...l, frame: { x: f.x + (f.width - width) / 2, y: f.y + (f.height - height) / 2, width, height } };
+}
+
+/** A look's background as CSS, for its small swatch. */
+function swatch(background: PictureState["background"]): string {
+  if (background.kind === "color") return background.color;
+  if (background.kind === "gradient") return `linear-gradient(${180 + background.angle}deg, ${background.from}, ${background.to})`;
+  return "#ffffff";
+}
+
+/** The layouts for this many photos, each drawn small with the seller's own photos. The suggestion is first. */
+function LayoutChoices({ picture, sizes, pictures, offered, current, reset, onChoose }: {
+  picture: PictureState; sizes: Record<string, { width: number; height: number }>; pictures: CollagePictures;
+  offered: string[]; current: string | null; onChoose: (id: string) => void;
+  /** On phones a moved layout gets a tile to undo it, in place of the row computers show. */
+  reset?: () => void;
+}) {
+  const canvases = useRef(new Map<string, HTMLCanvasElement>());
+  const renderer = useMemo(() => new CollageRenderer(), []);
+  const ready = Object.keys(pictures.layers).length;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      for (const id of offered) {
+        const c = canvases.current.get(id);
+        if (!c) continue;
+        const small = { ...arrange(picture, sizes, { template: id }), layers: arrange(picture, sizes, { template: id }).layers.map((l) => ({ ...l, label: null })) };
+        renderer.render(c, small, pictures, { maxSide: 180 });
+      }
+    }, 120);
+    return () => clearTimeout(timer);
+    // Redrawn when the photos, their edits or the shape change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offered.join(), ready, picture.output.width, picture.output.height, JSON.stringify(picture.layers.map((l) => l.edit.source)), picture.background]);
+  return (
+    <ul aria-label="Layouts" className="flex gap-3 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 pt-1 pb-0.5 lg:pt-0 lg:pb-1 lg:grid lg:grid-cols-3 lg:overflow-visible">
+      {reset && (
+        <li className="shrink-0 w-16 lg:hidden">
+          <button type="button" onClick={reset} className="grid place-items-center size-16 rounded-control border-2 border-accent text-accent text-xs font-semibold leading-tight text-center outline-none focus-visible:ring-2 ring-accent ring-offset-2">
+            Custom<br />Reset
+          </button>
+        </li>
+      )}
+      {offered.map((id, i) => {
+        const t = TEMPLATES.find((x) => x.id === id)!;
+        const active = id === current;
+        const name = i === 0 ? "Suggested" : t.name;
+        return (
+          <li key={id} className="shrink-0 w-16 lg:w-auto">
+            <button type="button" aria-pressed={active} title={name} onClick={() => onChoose(id)}
+              className="group relative block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 text-left">
+              <span className={`relative grid place-items-center aspect-square rounded-control border bg-canvas p-1 overflow-hidden ${active ? "ring-[3px] ring-accent" : ""}`}>
+                <canvas ref={(el) => { if (el) canvases.current.set(id, el); else canvases.current.delete(id); }} aria-hidden className="max-w-full max-h-full" />
+                {/* Phones show the name only while the tile is held or focused */}
+                <span aria-hidden className="lg:hidden absolute inset-x-0 bottom-0 bg-ink/85 text-white text-[11px] font-semibold leading-tight px-1 py-0.5 opacity-0 group-active:opacity-100 group-focus-visible:opacity-100 transition-opacity">{name}</span>
+              </span>
+              {active && <span aria-hidden className="lg:hidden absolute -top-1 -right-1 grid place-items-center size-5 rounded-full bg-accent text-accent-ink text-xs font-bold shadow-float">✓</span>}
+              <span className={`max-lg:sr-only block mt-1 text-[13px] font-semibold leading-tight ${active ? "text-accent" : ""}`}>{name}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Grows or shrinks an item from its size at the start of a pinch, never larger than the collage nor entirely out of it. */
+function resizeTo(l: Layer, start: Rect, k: number, moved: { x: number; y: number }): Layer {
+  const fit = Math.min(1 / start.width, 1 / start.height);
+  const factor = Math.min(Math.max(k, 0.1 / start.width), fit);
+  const width = start.width * factor;
+  const height = start.height * factor;
+  const cx = start.x + start.width / 2 + moved.x;
+  const cy = start.y + start.height / 2 + moved.y;
+  const x = Math.min(Math.max(cx - width / 2, -width / 2), 1 - width / 2);
+  const y = Math.min(Math.max(cy - height / 2, -height / 2), 1 - height / 2);
+  return { ...l, frame: { x, y, width, height } };
+}

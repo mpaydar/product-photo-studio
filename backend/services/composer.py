@@ -1,23 +1,6 @@
-import io
-from pathlib import Path
-from typing import Optional
-import cv2
-import numpy as np
-from PIL import Image, ImageFile
+from PIL import Image
 
-ImageFile.LOAD_TRUNCATED_IMAGES = True
-
-
-def _load_image(image_path: Path) -> Image.Image:
-    """Load image using OpenCV for progressive JPEG support."""
-    bgr = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
-    if bgr is not None and bgr.mean() > 0:
-        if len(bgr.shape) == 3 and bgr.shape[2] == 4:
-            rgba = cv2.cvtColor(bgr, cv2.COLOR_BGRA2RGBA)
-            return Image.fromarray(rgba)
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        return Image.fromarray(rgb)
-    return Image.open(image_path)
+from backend.services.image_io import load_image, paste_layer, to_png
 
 
 def compose_images(
@@ -34,7 +17,7 @@ def compose_images(
     canvas = Image.new("RGBA", (canvas_width, canvas_height), (*bgcolor, 255))
 
     for layer in layers:
-        img = _load_image(layer["path"])
+        img = load_image(layer["path"])
 
         # Resize layer to specified dimensions
         target_w = layer.get("width", img.width)
@@ -42,19 +25,9 @@ def compose_images(
         if (target_w, target_h) != img.size:
             img = img.resize((target_w, target_h), Image.LANCZOS)
 
-        # Ensure RGBA for proper compositing
-        if img.mode != "RGBA":
-            img = img.convert("RGBA")
-
         # Paste onto canvas at specified position
         x = layer.get("x", 0)
         y = layer.get("y", 0)
-        canvas.paste(img, (x, y), img)
+        canvas = paste_layer(canvas, img, x, y)
 
-    # Convert to RGB for final output
-    result = Image.new("RGB", canvas.size, bgcolor)
-    result.paste(canvas, mask=canvas.split()[3])
-
-    buf = io.BytesIO()
-    result.save(buf, format="PNG")
-    return buf.getvalue()
+    return to_png(canvas.convert("RGB"))

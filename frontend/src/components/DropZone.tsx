@@ -5,12 +5,6 @@ interface DropZoneProps {
   disabled?: boolean;
 }
 
-const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
-
-function filterFiles(fileList: FileList | File[]): File[] {
-  return Array.from(fileList).filter((f) => ACCEPTED.includes(f.type));
-}
-
 export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -33,7 +27,7 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
       e.preventDefault();
       setIsDragOver(false);
       if (disabled) return;
-      const files = filterFiles(e.dataTransfer.files);
+      const files = Array.from(e.dataTransfer.files);
       if (files.length > 0) onFiles(files);
     },
     [disabled, onFiles]
@@ -42,7 +36,7 @@ export function DropZone({ onFiles, disabled = false }: DropZoneProps) {
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       if (!e.target.files) return;
-      const files = filterFiles(e.target.files);
+      const files = Array.from(e.target.files);
       if (files.length > 0) onFiles(files);
       e.target.value = "";
     },

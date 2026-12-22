@@ -3,13 +3,15 @@ export interface ImageEntry {
   filename: string;
   url: string;
   versions: string[];
+  /** Rises every time a version is saved; the highest is the latest. */
+  version_revisions?: Record<string, number>;
 }
 
 export type Step = 0 | 1 | 2 | 3 | 4;
 export const STEP_LABELS = ["Upload", "Remove BG", "Touch Up", "Compose", "Export"] as const;
 
 export interface BgSettings {
-  model: string;
+  model: string | null; // null = let the server use its default
   bgcolor: number[] | null; // [R, G, B, A] or null for transparent
 }
 

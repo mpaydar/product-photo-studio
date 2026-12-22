@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { fetchBgModels } from "../lib/api";
+import { pickModel } from "../lib/models";
 import type { ImageEntry, Step, BgSettings, InpaintSettings, ExportSettings } from "../lib/types";
 
 interface AppState {
@@ -6,14 +8,17 @@ interface AppState {
   activeImageId: string | null;
   currentStep: Step;
   bgSettings: BgSettings;
+  bgModels: string[];
+  bgModelsStatus: "loading" | "ready" | "error";
   inpaintSettings: InpaintSettings;
   exportSettings: ExportSettings;
   processing: boolean;
 
+  loadBgModels: () => Promise<void>;
   setImages: (images: ImageEntry[]) => void;
   addImages: (images: ImageEntry[]) => void;
   removeImage: (id: string) => void;
-  updateImageVersions: (id: string, versions: string[]) => void;
+  updateImageVersions: (id: string, saved: Pick<ImageEntry, "versions" | "version_revisions">) => void;
   setActiveImage: (id: string | null) => void;
   setStep: (step: Step) => void;
   setBgSettings: (s: Partial<BgSettings>) => void;
@@ -26,11 +31,26 @@ export const useAppStore = create<AppState>((set) => ({
   images: [],
   activeImageId: null,
   currentStep: 0,
-  bgSettings: { model: "birefnet-general", bgcolor: null },
+  bgSettings: { model: null, bgcolor: null },
+  bgModels: [],
+  bgModelsStatus: "loading",
   inpaintSettings: { brushSize: 30 },
-  exportSettings: { format: "png", quality: 95, width: 1600, height: 1600 },
+  exportSettings: { format: "png", quality: 95, width: 0, height: 0 },
   processing: false,
 
+  loadBgModels: async () => {
+    set({ bgModelsStatus: "loading" });
+    try {
+      const { models, default: serverDefault } = await fetchBgModels();
+      set((s) => ({
+        bgModels: models,
+        bgModelsStatus: "ready",
+        bgSettings: { ...s.bgSettings, model: pickModel(s.bgSettings.model, models, serverDefault) },
+      }));
+    } catch {
+      set({ bgModelsStatus: "error" });
+    }
+  },
   setImages: (images) => set({ images }),
   addImages: (newImages) =>
     set((s) => ({
@@ -42,10 +62,10 @@ export const useAppStore = create<AppState>((set) => ({
       images: s.images.filter((i) => i.image_id !== id),
       activeImageId: s.activeImageId === id ? null : s.activeImageId,
     })),
-  updateImageVersions: (id, versions) =>
+  updateImageVersions: (id, { versions, version_revisions }) =>
     set((s) => ({
       images: s.images.map((i) =>
-        i.image_id === id ? { ...i, versions } : i
+        i.image_id === id ? { ...i, versions, version_revisions } : i
       ),
     })),
   setActiveImage: (id) => set({ activeImageId: id }),

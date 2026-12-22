@@ -1,11 +1,61 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
-from backend.routers import images, background, inpaint, export, compose
+from backend.errors import install_error_handlers
+from backend.limits import RequestSizeLimit
+from backend.routers import (images, background, batches, inpaint, export, compose, rules, collages, replace, taps,
+                             listings)
+from backend.services import batch_work, model_process, worker
+from backend.services.image_store import cleanup_legacy_files
+from backend.services.collages import get_collages
+from backend.services.library import get_library
 
-app = FastAPI(title="Product Photo Studio")
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("backend").setLevel(logging.INFO)  # other libraries only report problems
+logger = logging.getLogger(__name__)
+
+CLEANUP_INTERVAL = 600  # seconds
+
+
+async def _cleanup_loop():
+    while True:
+        for cleanup in (cleanup_legacy_files, get_library().cleanup_expired, get_collages().cleanup):
+            try:
+                cleanup()
+            except Exception:  # try again next round, or deletion would stop for good
+                logger.exception("Cleanup failed")
+        await asyncio.sleep(CLEANUP_INTERVAL)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    get_library().recover()
+    from backend.services import bg_removal, inpainter
+
+    for line in (bg_removal.describe_model(), inpainter.describe_model()):
+        (logger.info if "not set" not in line else logger.warning)(line)
+    model_process.models.open()
+    tasks = [
+        asyncio.create_task(_cleanup_loop()),
+        asyncio.create_task(batch_work.run_forever(worker.models, batch_work.process_next_photo)),
+        asyncio.create_task(batch_work.run_forever(worker.images, batch_work.build_next_export)),
+    ]
+    yield
+    for task in tasks:
+        task.cancel()
+    model_process.models.stop()
+
+
+app = FastAPI(title="Product Photo Studio", lifespan=lifespan)
+install_error_handlers(app)
+
+app.add_middleware(RequestSizeLimit)
 
 app.add_middleware(
     CORSMiddleware,
@@ -14,13 +64,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(replace.router)
+app.include_router(listings.router)
+app.include_router(taps.router)  # before batches, whose /photos/{photo_id}/{kind} would catch /select
 app.include_router(images.router)
 app.include_router(background.router)
+app.include_router(batches.router)
 app.include_router(inpaint.router)
 app.include_router(export.router)
 app.include_router(compose.router)
+app.include_router(rules.router)
+app.include_router(collages.router)
 
-# Serve built frontend if it exists
+
+@app.get("/api/health", tags=["health"])
+async def health():
+    return {"status": "ok"}
+
+
+# Serve built frontend if it exists. Keep this mount last: "/" catches every path.
 frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
 if frontend_dist.exists():
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")

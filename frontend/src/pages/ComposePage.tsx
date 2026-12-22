@@ -1,18 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
 import { composeImages, uploadFiles, getImageUrl } from "../lib/api";
-
-interface Layer {
-  id: string;
-  imageId: string;
-  version?: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  filename: string;
-  zDepth: number; // 3D z-axis depth: 0 = neutral, positive = toward user, negative = away
-}
+import { latestCutout } from "../lib/versions";
+import { createLayer, loadImageSize, resizeLayer, toApiLayer, type Layer } from "../lib/layers";
 
 type CanvasPreset = { label: string; w: number; h: number };
 
@@ -21,10 +11,6 @@ const CANVAS_PRESETS: CanvasPreset[] = [
   { label: "1200×1200", w: 1200, h: 1200 },
   { label: "1080×1080", w: 1080, h: 1080 },
 ];
-
-function generateId(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
 
 export function ComposePage() {
   const { images, addImages, processing, setProcessing, setStep, updateImageVersions } =
@@ -37,7 +23,7 @@ export function ComposePage() {
   const [composedUrl, setComposedUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const canvasContainerRef = useRef<HTMLDivElement>(null);
+  const canvasAreaRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Drag/resize refs
@@ -52,7 +38,6 @@ export function ComposePage() {
   const resizing = useRef<{
     layerId: string;
     startMouseX: number;
-    startMouseY: number;
     startW: number;
     startH: number;
     startX: number;
@@ -64,45 +49,55 @@ export function ComposePage() {
   const [displayScale, setDisplayScale] = useState(0.5);
 
   useEffect(() => {
+    const area = canvasAreaRef.current;
+    if (!area) return;
     function computeScale() {
-      if (!canvasContainerRef.current) return;
-      const containerW = canvasContainerRef.current.clientWidth - 32;
-      const containerH = canvasContainerRef.current.clientHeight - 80;
-      const scaleW = containerW / canvasSize.w;
-      const scaleH = containerH / canvasSize.h;
-      setDisplayScale(Math.min(scaleW, scaleH, 1));
+      const padding = 32; // p-4 on both sides
+      const scaleW = (area!.clientWidth - padding) / canvasSize.w;
+      const scaleH = (area!.clientHeight - padding) / canvasSize.h;
+      setDisplayScale(Math.max(0.05, Math.min(scaleW, scaleH, 1)));
     }
     computeScale();
-    window.addEventListener("resize", computeScale);
-    return () => window.removeEventListener("resize", computeScale);
+    // The area also shrinks when the result bar appears, not only on window resize
+    const observer = new ResizeObserver(computeScale);
+    observer.observe(area);
+    return () => observer.disconnect();
   }, [canvasSize]);
 
   const selectedLayer = layers.find((l) => l.id === selectedLayerId) ?? null;
 
+  function layerUrl(layer: Layer): string {
+    const img = images.find((i) => i.image_id === layer.imageId);
+    return getImageUrl(img ?? { image_id: layer.imageId }, layer.version);
+  }
+
   // Images with bg removed
-  const bgRemovedImages = images.filter((img) => (img.versions ?? []).includes("nobg"));
+  const bgRemovedImages = images.filter((img) => latestCutout(img));
 
   // ---- Add existing bg-removed image ----
-  function addExistingImage(imageId: string) {
+  async function addExistingImage(imageId: string) {
     const img = images.find((i) => i.image_id === imageId);
-    if (!img) return;
-    const size = Math.round(canvasSize.w * 0.5);
-    const offset = layers.length * 60;
-    setLayers((prev) => [
-      ...prev,
-      {
-        id: generateId(),
-        imageId,
-        version: "nobg",
-        x: Math.round((canvasSize.w - size) / 2) + offset,
-        y: Math.round((canvasSize.h - size) / 2) + offset,
-        width: size,
-        height: size,
-        filename: img.filename,
-        zDepth: 0,
-      },
-    ]);
+    const version = img && latestCutout(img);
+    if (!version) return;
     setShowAddDropdown(false);
+    setError(null);
+    try {
+      const image = await loadImageSize(getImageUrl(img, version));
+      setLayers((prev) => [
+        ...prev,
+        createLayer({
+          imageId,
+          filename: img.filename,
+          version,
+          canvas: canvasSize,
+          image,
+          fraction: 0.5,
+          index: prev.length,
+        }),
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't add that image.");
+    }
   }
 
   // ---- Upload new image from computer and add as layer ----
@@ -110,28 +105,32 @@ export function ComposePage() {
     setError(null);
     setProcessing(true);
     try {
-      const uploaded = await uploadFiles(Array.from(files));
+      const { images: uploaded, problem } = await uploadFiles(Array.from(files));
+      if (problem) setError(problem);
       addImages(uploaded);
       // Add each uploaded image as a layer (using original — no bg removal needed for overlays like screenshots)
-      for (const img of uploaded) {
-        const size = Math.round(canvasSize.w * 0.4);
-        const offset = layers.length * 60;
-        setLayers((prev) => [
-          ...prev,
-          {
-            id: generateId(),
-            imageId: img.image_id,
-            version: undefined, // use original (screenshots, specs, etc don't need bg removal)
-            x: Math.round((canvasSize.w - size) / 2) + offset,
-            y: Math.round((canvasSize.h - size) / 2) + offset,
-            width: size,
-            height: size,
-            filename: img.filename,
-          },
-        ]);
+      const loaded = await Promise.allSettled(
+        uploaded.map(async (img) => ({ img, size: await loadImageSize(getImageUrl(img)) })),
+      );
+      const ready = loaded.filter((r) => r.status === "fulfilled").map((r) => r.value);
+      if (ready.length < uploaded.length) {
+        setError(`${uploaded.length - ready.length} of ${uploaded.length} images couldn't be opened.`);
       }
-    } catch {
-      setError("Upload failed.");
+      setLayers((prev) => [
+        ...prev,
+        ...ready.map(({ img, size }, i) =>
+          createLayer({
+            imageId: img.image_id,
+            filename: img.filename,
+            canvas: canvasSize,
+            image: size,
+            fraction: 0.4,
+            index: prev.length + i,
+          }),
+        ),
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setProcessing(false);
       setShowAddDropdown(false);
@@ -193,7 +192,6 @@ export function ComposePage() {
       resizing.current = {
         layerId,
         startMouseX: e.clientX,
-        startMouseY: e.clientY,
         startW: layer.width,
         startH: layer.height,
         startX: layer.x,
@@ -220,7 +218,6 @@ export function ComposePage() {
       } else if (resizing.current) {
         const r = resizing.current;
         const dx = (e.clientX - r.startMouseX) / displayScale;
-        const dy = (e.clientY - r.startMouseY) / displayScale;
 
         let newW = r.startW;
         let newH = r.startH;
@@ -304,30 +301,13 @@ export function ComposePage() {
     setError(null);
     setProcessing(true);
     try {
-      // Apply zDepth as a scale factor: positive depth = larger (closer), negative = smaller (farther)
-      const apiLayers = layers.map((l) => {
-        const depthScale = 1 + l.zDepth / 500; // subtle: +100 depth = 1.2x, -100 = 0.8x
-        const scaledW = Math.round(l.width * depthScale);
-        const scaledH = Math.round(l.height * depthScale);
-        // Center the scaled layer around its original center
-        const cx = l.x + l.width / 2;
-        const cy = l.y + l.height / 2;
-        return {
-          image_id: l.imageId,
-          version: l.version,
-          x: Math.round(cx - scaledW / 2),
-          y: Math.round(cy - scaledH / 2),
-          width: scaledW,
-          height: scaledH,
-        };
-      });
-      const result = await composeImages(apiLayers, canvasSize.w, canvasSize.h, [255, 255, 255]);
+      const result = await composeImages(layers.map(toApiLayer), canvasSize.w, canvasSize.h, [255, 255, 255]);
       if (result.image_id) {
-        updateImageVersions(result.image_id, result.versions ?? []);
-        setComposedUrl(getImageUrl(result.image_id, "composed") + `&_t=${Date.now()}`);
+        updateImageVersions(result.image_id, result);
+        setComposedUrl(getImageUrl(result, "composed"));
       }
-    } catch {
-      setError("Compose failed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Compose failed.");
     } finally {
       setProcessing(false);
     }
@@ -335,7 +315,13 @@ export function ComposePage() {
 
   function updateSelectedLayer(field: "x" | "y" | "width" | "height" | "zDepth", value: number) {
     if (!selectedLayerId) return;
-    setLayers((prev) => prev.map((l) => (l.id === selectedLayerId ? { ...l, [field]: Math.round(value) } : l)));
+    setLayers((prev) =>
+      prev.map((l) => {
+        if (l.id !== selectedLayerId) return l;
+        if (field === "width" || field === "height") return resizeLayer(l, field, value);
+        return { ...l, [field]: Math.round(value) };
+      }),
+    );
   }
 
   const scaledW = Math.round(canvasSize.w * displayScale);
@@ -357,7 +343,7 @@ export function ComposePage() {
       />
 
       {/* Left: canvas area */}
-      <div ref={canvasContainerRef} className="flex-1 min-w-0 flex flex-col gap-3">
+      <div className="flex-1 min-w-0 flex flex-col gap-3">
         <div className="flex items-center gap-3 shrink-0 flex-wrap">
           <h1 className="text-xl font-semibold text-zinc-100">Compose</h1>
           <span className="text-xs text-zinc-500">(optional — skip if not needed)</span>
@@ -380,18 +366,17 @@ export function ComposePage() {
         </div>
 
         {/* Canvas */}
-        <div className="flex-1 min-h-0 flex items-center justify-center bg-zinc-800/50 rounded-xl border border-zinc-700 p-4">
+        <div ref={canvasAreaRef} className="flex-1 min-h-0 flex items-center justify-center bg-zinc-800/50 rounded-xl border border-zinc-700 p-4">
           <div
-            style={{ width: scaledW, height: scaledH }}
             ref={canvasElRef}
             className="relative border border-zinc-300 rounded-lg shadow-lg select-none bg-white"
-            style={{ perspective: "1200px", overflow: "visible" }}
+            style={{ width: scaledW, height: scaledH, perspective: "1200px", overflow: "visible" }}
             onClick={() => setSelectedLayerId(null)}
           >
             {/* Layers */}
             {layers.map((layer) => {
               const isSelected = layer.id === selectedLayerId;
-              const src = getImageUrl(layer.imageId, layer.version);
+              const src = layerUrl(layer);
               return (
                 <div
                   key={layer.id}
@@ -499,7 +484,7 @@ export function ComposePage() {
                       className="w-full flex items-center gap-2 px-3 py-2 hover:bg-zinc-700 text-left"
                     >
                       <img
-                        src={getImageUrl(img.image_id, "nobg")}
+                        src={getImageUrl(img, latestCutout(img))}
                         alt={img.filename}
                         className="w-8 h-8 object-contain rounded bg-white"
                       />
@@ -530,7 +515,7 @@ export function ComposePage() {
                     }`}
                   >
                     <img
-                      src={getImageUrl(layer.imageId, layer.version)}
+                      src={layerUrl(layer)}
                       alt={layer.filename}
                       className="w-8 h-8 object-contain rounded bg-white shrink-0"
                     />
@@ -614,7 +599,7 @@ export function ComposePage() {
             </svg>
             Back
           </button>
-          <button type="button" onClick={() => setStep(3)}
+          <button type="button" onClick={() => setStep(4)}
             className="flex-1 bg-zinc-700 hover:bg-zinc-600 text-zinc-200 text-sm font-medium px-4 py-2.5 rounded-lg">
             Skip
           </button>

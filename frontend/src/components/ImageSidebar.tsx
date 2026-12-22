@@ -1,30 +1,46 @@
 import { useRef, useState } from "react";
 import { useAppStore } from "../stores/appStore";
+import { latestVersion } from "../lib/versions";
 import { getImageUrl, uploadFiles, removeBg, deleteImage as deleteImageApi } from "../lib/api";
 
 export function ImageSidebar() {
   const { images, activeImageId, setActiveImage, addImages, removeImage, updateImageVersions, bgSettings } = useAppStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  async function handleUpload(files: FileList) {
-    const uploaded = await uploadFiles(Array.from(files));
-    addImages(uploaded);
+  async function handleUpload(files: File[]) {
+    setError(null);
+    try {
+      const { images: uploaded, problem } = await uploadFiles(files);
+      addImages(uploaded);
+      if (problem) setError(problem);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
+    }
   }
 
   async function handleRemoveBg(imageId: string) {
+    setError(null);
     setProcessingId(imageId);
     try {
       const result = await removeBg(imageId, bgSettings.model, bgSettings.bgcolor);
-      if (result.versions) updateImageVersions(imageId, result.versions);
+      if (result.versions) updateImageVersions(imageId, result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Background removal failed.");
     } finally {
       setProcessingId(null);
     }
   }
 
   async function handleDelete(imageId: string) {
-    try { await deleteImageApi(imageId); } catch { /* ignore */ }
-    removeImage(imageId);
+    setError(null);
+    try {
+      await deleteImageApi(imageId);
+      removeImage(imageId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't delete that image.");
+    }
   }
 
   return (
@@ -35,7 +51,7 @@ export function ImageSidebar() {
         multiple
         accept="image/jpeg,image/png,image/webp"
         className="hidden"
-        onChange={(e) => { if (e.target.files?.length) handleUpload(e.target.files); e.target.value = ""; }}
+        onChange={(e) => { if (e.target.files?.length) handleUpload(Array.from(e.target.files)); e.target.value = ""; }}
       />
 
       <div className="flex items-center justify-between mb-1">
@@ -51,11 +67,17 @@ export function ImageSidebar() {
         </button>
       </div>
 
+      {error && (
+        <p role="alert" className="text-xs text-red-400 bg-red-900/20 border border-red-800 rounded-lg px-2 py-1.5">
+          {error}
+        </p>
+      )}
+
       {images.map((img) => {
         const isActive = img.image_id === activeImageId;
         const versions = img.versions ?? [];
         const hasNobg = versions.includes("nobg");
-        const latestVersion = versions.length > 0 ? versions[versions.length - 1] : undefined;
+        const latest = latestVersion(img);
         const isProcessing = processingId === img.image_id;
 
         return (
@@ -67,7 +89,7 @@ export function ImageSidebar() {
             }`}
           >
             <img
-              src={getImageUrl(img.image_id, latestVersion)}
+              src={getImageUrl(img, latest)}
               alt={img.filename}
               className="w-full aspect-square object-cover bg-zinc-800"
             />
