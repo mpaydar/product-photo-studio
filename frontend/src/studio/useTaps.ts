@@ -30,6 +30,8 @@ export type TapNote =
   | { kind: "ask-add"; parts: number; more: boolean; less: boolean }
   | { kind: "ask-most" }
   | { kind: "ask-erase"; things: number }
+  | { kind: "erasing"; done: number; total: number }
+  | { kind: "erased"; removed: string[]; skipped: string[] }
   | { kind: "only"; parts: number }
   | { kind: "tap-closer" }
   | { kind: "thin" }
@@ -59,7 +61,7 @@ type Flow =
   | { kind: "applied"; chosen: Chosen }
   | { kind: "ask-add"; chosen: Chosen }
   | { kind: "ask-most"; chosen: Chosen }
-  | { kind: "ask-erase"; chosen: Chosen }
+  | { kind: "ask-erase"; found: Check[]; before: EditState }
   | { kind: "only"; points: TapPoint[]; chosen?: Chosen; before: EditState };
 
 export interface Tap {
@@ -418,7 +420,9 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   const confirm = async () => {
     const f = flowRef.current;
     try {
-      if (f.kind === "ask-most" || f.kind === "ask-erase") {
+      if (f.kind === "ask-erase") {
+        await removeChecks(f.found, f.before);
+      } else if (f.kind === "ask-most") {
         await showThenRemove(f.chosen, nextGroup());
       } else if (f.kind === "ask-add" || (f.kind === "only" && f.chosen)) {
         const chosen = f.chosen!;
@@ -462,24 +466,55 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     const found = checks ?? [];
     setCardShown(false);
     if (!imageId || found.length === 0) return;
-    const before = latest.current.state;
-    try {
-      setFlow({ kind: "working" });
-      const points = found.map((c) => c.point);
-      const selection = await ask("remove", points, before);
-      const index = selection.suggested ?? selection.areas.length - 1;
-      if (index < 0) {
-        setFlow({ kind: "idle" });
-        setNote({ kind: "tap-closer" });
-        return;
+    // Each check's mask is already its area: shown at once, nothing is asked of the server yet
+    setFlow({ kind: "ask-erase", found, before: latest.current.state });
+    setNote({ kind: "ask-erase", things: found.length });
+  };
+
+  /**
+   * One selection per thing, one after another, each on the revision the last one made: points far apart
+   * in one selection would be taken as one object. All of it is one undo step.
+   */
+  const removeChecks = async (found: Check[], before: EditState) => {
+    const group = nextGroup();
+    const removed: string[] = [];
+    const skipped: string[] = [];
+    let current = before;
+    let last: Chosen | undefined;
+    setFlow({ kind: "working" });
+    for (const [i, check] of found.entries()) {
+      setNote({ kind: "erasing", done: i, total: found.length });
+      const label = check.name === "hand" ? "your hand" : check.name ? `the ${check.name}` : "something";
+      let selection: Selection;
+      try {
+        selection = await select(imageId!, {
+          revision: current.source.cutoutRevision!, points: [check.point], action: "remove",
+          ...(keepPoints.current.length > 0 && { keep_points: keepPoints.current }),
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "nothing_found") {
+          skipped.push(label);
+          continue;
+        }
+        throw err;
       }
-      const chosen: Chosen = { action: "remove", points, selection, index, before };
-      setFlow({ kind: "ask-erase", chosen });
-      setNote({ kind: "ask-erase", things: found.length });
-    } catch (err) {
-      setFlow({ kind: "idle" });
-      setNote(noteFor(err));
+      if (selection.suggested === null) {
+        skipped.push(label);
+        continue;
+      }
+      const revision = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: current.brush });
+      current = withTapResult(current, revision);
+      latest.current.onEdit(current, group);
+      removed.push(label);
+      last = { action: "remove", points: [check.point], selection, index: selection.suggested, before, revision, group, at: Date.now() };
+      if (selection.note === "covered" && !coveredShown.current) {
+        coveredShown.current = true;
+        setCovered(selection.areas[selection.suggested].box);
+      }
     }
+    latest.current.onEnd();
+    setFlow(last ? { kind: "applied", chosen: last } : { kind: "idle" });
+    setNote({ kind: "erased", removed, skipped });
   };
 
   // "Is this your item?" once per photo, when the cutout is there and the seller hasn't tapped to keep
@@ -488,11 +523,12 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   }, [usable, photoKey]);
 
   const f = flow;
-  const chosen = f.kind === "showing" || f.kind === "ask-add" || f.kind === "ask-most" || f.kind === "ask-erase" ? f.chosen
+  const chosen = f.kind === "showing" || f.kind === "ask-add" || f.kind === "ask-most" ? f.chosen
     : f.kind === "only" ? f.chosen : undefined;
   const marks: Mark[] = [];
   const highlight = chosen && highlightOf(chosen);
   if (highlight) marks.push(highlight);
+  if (f.kind === "ask-erase") for (const c of f.found) marks.push({ mask: c.mask, style: "remove" });
   const waiting = queued.map((t) => t.at);
 
   return {

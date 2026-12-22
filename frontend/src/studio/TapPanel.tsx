@@ -111,6 +111,23 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
           <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
         </Line>
       );
+    case "erasing":
+      return <Line><Text>{note.total > 1 ? `Removing ${note.done + 1} of ${note.total}…` : "Removing…"}</Text></Line>;
+    case "erased": {
+      const list = (names: string[]) => names.join(" and ");
+      const said = [
+        note.removed.length > 0 && `Removed ${list(note.removed)}.`,
+        note.skipped.length > 0 && `Couldn't find the edge of ${list(note.skipped)}. Try Erase.`,
+      ].filter(Boolean).join(" ");
+      return (
+        <Line>
+          <Text>{said.charAt(0).toUpperCase() + said.slice(1)}</Text>
+          {note.removed.length > 0 && <Button kind="quiet" className={small} onClick={taps.undoLast}>Undo</Button>}
+          {note.skipped.length > 0 && <Button className={small} onClick={onUseErase}>Use Erase</Button>}
+          {note.removed.length === 0 && <Close taps={taps} />}
+        </Line>
+      );
+    }
     case "tap-closer":
       return <Line><Text>Tap closer to the thing to remove.</Text><Close taps={taps} /></Line>;
     case "thin":
