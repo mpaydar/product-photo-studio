@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useCollages } from "../collage/collages";
+import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
 import { DeleteDialog } from "./DeleteDialog";
@@ -247,7 +247,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                 <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
                   <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
                     <span className="block aspect-square bg-canvas">
-                      {c.thumb && <img src={c.thumb} alt="" className="size-full object-contain" />}
+                      {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">Collage {collages.length - i}</span>
@@ -325,6 +325,32 @@ export function StartScreen({ missing }: { missing: boolean }) {
 }
 
 const COLLAGE_LIMIT = 4;
+
+/**
+ * A collage whose picture was drawn in another browser (or not kept here): its layout, each photo in its own
+ * frame from the collage's copies on the server, the cutout where it uses one, on its background colour.
+ */
+function CollageSketch({ collage }: { collage: SavedCollage }) {
+  const picture = collage.picture!;
+  const { width, height } = picture.output;
+  const background = picture.background.kind === "color" ? picture.background.color : "#ffffff";
+  const source = (l: (typeof picture.layers)[number]) => {
+    const cutout = l.edit.source.removeBackground ? l.edit.source.cutoutRevision : null;
+    return collage.serverId
+      ? `/api/collages/${collage.serverId}/files/${l.photo.imageId}/${cutout ?? 0}?size=preview`
+      : photoUrl(l.photo.imageId, { revision: cutout, preview: true });
+  };
+  return (
+    <span className="flex size-full items-center justify-center p-1">
+      <span className="relative block max-h-full max-w-full overflow-hidden" style={{ aspectRatio: `${width} / ${height}`, width: width >= height ? "100%" : "auto", height: height > width ? "100%" : "auto", background }}>
+        {picture.layers.map((l) => (
+          <img key={l.id} src={source(l)} alt="" loading="lazy" className="absolute object-contain"
+            style={{ left: `${l.frame.x * 100}%`, top: `${l.frame.y * 100}%`, width: `${l.frame.width * 100}%`, height: `${l.frame.height * 100}%`, transform: l.rotate ? `rotate(${l.rotate}deg)` : undefined }} />
+        ))}
+      </span>
+    </span>
+  );
+}
 
 const CollageIcon = () => (
   <svg viewBox="0 0 24 24" className="size-6 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round" aria-hidden>

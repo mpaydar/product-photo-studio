@@ -69,6 +69,15 @@ ok("deleted photo leaves",!(await computer.text()).includes("laptop.jpg"));
 await computer.go();
 ok("no alarm after a reload",!(await computer.text()).includes("no longer here"));
 await computer.shot("3-after");
+// A collage made on the phone: its tile on the computer shows its photos
+await phone.go();
+{const doc=await phone.c("DOM.getDocument"),q=await phone.c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await phone.c("DOM.setFileInputFiles",{nodeId:q.nodeIds.at(-1),files:[P+"console.jpg",P+"watch.jpg",P+"handheld.jpg"]})}
+let sid;for(let i=0;i<120&&!sid;i++){await sleep(250);sid=await phone.ev("JSON.parse(localStorage['studio.collages']||'[]')[0]?.serverId")}
+ok("collage saved on the server",!!sid);await sleep(2500);
+await computer.go();
+let tile;for(let i=0;i<40;i++){await sleep(250);tile=await computer.ev("(()=>{const a=document.querySelector('a[href^=\"#/collage/\"]');if(!a)return null;const imgs=[...a.querySelectorAll('img')];return{n:imgs.length,loaded:imgs.filter(i=>i.complete&&i.naturalWidth>0).length,data:imgs.some(i=>i.src.startsWith('data:'))}})()");if(tile&&tile.n>0&&tile.loaded===tile.n)break}
+ok("collage tile shows its 3 photos "+JSON.stringify(tile),tile&&tile.n===3&&tile.loaded===3&&!tile.data);
+await computer.shot("4-collage-tile");
 ok("page errors: "+[...phone.bad,...computer.bad].join("|"),phone.bad.length+computer.bad.length===0);
 console.log(problems.length?"PROBLEMS "+JSON.stringify(problems,null,1):"devices: all ok");
 end(problems.length?1:0);
