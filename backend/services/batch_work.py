@@ -17,7 +17,8 @@ from backend.errors import ApiError
 from backend.services import fake_models, model_process, worker
 from backend.services.bg_removal import remove_background
 from backend.services.edit_state import PlainColour, read_edit_state
-from backend.services.image_io import check_upload, flatten, load_image
+from backend.services.private_metadata import strip_location
+from backend.services.image_io import check_upload, flatten, load_image, save_plain
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
 from backend.services.library import MESSAGES, Library, get_library, safe_name
 from backend.services.render import Sources, encode, render
@@ -45,26 +46,71 @@ class PreparedPhoto:
 def prepare_upload(data: bytes) -> PreparedPhoto:
     ext = check_upload(data)
     taken_at = _taken_at(data)
+    data = strip_location(data, ext)  # never stored: where the photo was taken
     img = load_image(io.BytesIO(data))
     if img.width * img.height > WORKING_PIXELS:
         ratio = (WORKING_PIXELS / (img.width * img.height)) ** 0.5
         img = img.resize((int(img.width * ratio), int(img.height * ratio)), Image.LANCZOS)
         buf = io.BytesIO()
         if img.mode == "RGBA":
-            img.save(buf, format="PNG")
+            save_plain(img, buf, "PNG")
             ext = ".png"
         else:
-            img.save(buf, format="JPEG", quality=95, subsampling=0)
+            save_plain(img, buf, "JPEG", quality=95, subsampling=0)
             ext = ".jpg"
         data = buf.getvalue()
     return PreparedPhoto(data, ext, _thumb(img), img.width, img.height, taken_at)
+
+
+def repair_colours(library: Library) -> int:
+    """Once, after an update from before colours were converted (schema 7): small copies made from a photo or
+    cutout with a wide-gamut profile (an iPhone's Display P3) had that profile dropped without converting, so
+    they looked dull. Thumbnails are made again; previews are deleted and made again when asked for. The
+    photos and cutouts themselves were right: they kept their profile. Returns how many were fixed."""
+    fixed = 0
+    for folder in (p for p in library.root.iterdir() if p.is_dir()):
+        for small in folder.glob("*.webp"):
+            if not small.name.endswith(("-thumb.webp", "-preview.webp")):  # an upload that is a WebP
+                continue
+            stem = small.name.removesuffix("-thumb.webp").removesuffix("-preview.webp")
+            source = next((p for p in (folder / f"{stem}{ext}" for ext in (".png", ".jpg", ".webp")) if p.exists()),
+                          None)
+            try:
+                if source is None or not _wide_gamut(source):
+                    continue
+                if small.name.endswith("-preview.webp"):
+                    small.unlink(missing_ok=True)
+                else:
+                    temp = small.with_name(f"{small.name}.{secrets.token_hex(4)}.tmp")
+                    temp.write_bytes(_thumb(load_image(source)))
+                    os.replace(temp, small)
+                fixed += 1
+            except Exception:
+                logger.warning("Could not remake %s", small.name, exc_info=True)
+    if fixed:
+        logger.info("Remade %d thumbnails and previews of wide-gamut photos", fixed)
+    return fixed
+
+
+def _wide_gamut(path: Path) -> bool:
+    """Reads the header only."""
+    from PIL import ImageCms
+
+    with Image.open(path) as img:
+        icc = img.info.get("icc_profile")
+    if not icc:
+        return False
+    try:
+        return not ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(icc))).strip().startswith("sRGB")
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        return False
 
 
 def _thumb(img: Image.Image) -> bytes:
     img = img.copy()
     img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, format="WEBP", quality=80)
+    save_plain(img, buf, "WEBP", quality=80)
     return buf.getvalue()
 
 
@@ -76,7 +122,7 @@ def make_preview(source: Path, target: Path, side: int = PREVIEW_SIDE) -> None:
     # second rename replaces an identical file. A shared name made the slower one fail (404).
     temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
     try:
-        img.save(temp, format="WEBP", quality=90)
+        save_plain(img, temp, "WEBP", quality=90)
         os.replace(temp, target)
     finally:
         temp.unlink(missing_ok=True)
@@ -246,7 +292,7 @@ def render_for_marketplace(path: Path, marketplace: str, look: Optional[dict], f
     if framed is None:  # an empty cutout
         framed = ImageOps.pad(flatten(img, bgcolor), (size, size), Image.LANCZOS, color=bgcolor)
     buf = io.BytesIO()
-    framed.save(buf, format={"jpg": "JPEG", "png": "PNG", "webp": "WEBP"}[fmt], quality=95)
+    save_plain(framed, buf, {"jpg": "JPEG", "png": "PNG", "webp": "WEBP"}[fmt], quality=95)
     return buf.getvalue()
 
 
