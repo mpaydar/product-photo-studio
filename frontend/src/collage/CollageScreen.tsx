@@ -17,6 +17,8 @@ import { CollageRenderer, exportCollage, type CollagePictures } from "./render";
 
 /** The layout once the seller has moved or resized a frame by hand. */
 export const CUSTOM = "custom";
+/** How long Save waits for photos still finishing before saving with what's there. */
+export const SAVE_WAIT_MS = 120_000;
 const HINT_SEEN = "studio.collageHintSeen";
 
 const LABELS = ["Front", "Back", "Ports", "Works", "Included", "Scratch", "Dent", "Crack", "Broken"];
@@ -746,19 +748,34 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   // A cutout that failed doesn't hold saving up; the photo bar offers Try again
   const waitingAny = removing.some((l) => !failedCut(l));
   const [saveWhenReady, setSaveWhenReady] = useState(false);
+  const savingSince = useRef<number>(undefined);
   useEffect(() => {
-    if (saveWhenReady && allLoaded && !waitingAny) void save();
+    if (!saveWhenReady) return;
+    if (allLoaded && !waitingAny) {
+      void save();
+      return;
+    }
+    // Never waits for ever: after 2 minutes it saves with what's there
+    // counted from the tap, not from the last photo that finished
+    savingSince.current ??= Date.now();
+    const giveUp = setTimeout(() => void save(true), Math.max(savingSince.current + SAVE_WAIT_MS - Date.now(), 0));
+    return () => clearTimeout(giveUp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saveWhenReady, allLoaded, waitingAny]);
   const wanting = picture.layers.filter((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo"));
 
-  const save = async () => {
+  const save = async (force = false) => {
     // Not ready yet: say so, and save by itself once everything has arrived
-    if (!allLoaded || waitingAny) {
+    if (!force && (!allLoaded || waitingAny)) {
       setSaveWhenReady(true);
       return;
     }
     setSaveWhenReady(false);
+    savingSince.current = undefined;
+    // Saving anyway after the wait: name the photos that kept their background
+    const unfinished = picture.layers.flatMap((l, i) => (waitingFor(l) && !failedCut(l) ? [i + 1] : []));
+    if (force && unfinished.length > 0)
+      setProblem(`Saved. ${unfinished.length === 1 ? `Photo ${unfinished[0]} kept its background` : `Photos ${unfinished.join(" and ")} kept their backgrounds`}: removing ${unfinished.length === 1 ? "it" : "them"} was taking too long.`);
     try {
       const blob = await exportCollage(picture, pictures, "jpg");
       const a = document.createElement("a");
