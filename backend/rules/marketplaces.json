@@ -5,14 +5,17 @@
     "label": "A label on a collage photo",
     "text": "A text layer",
     "frame": "A coloured panel behind a cut-out collage photo, in a colour other than the collage's background",
-    "contact": "A label or text containing a phone number, e-mail or web address, as the rule's 'matches' says (see patterns)",
-    "screenshot": "A screenshot in a collage with no cover on it"
+    "contact": "A label or text matching the rule's 'matches' patterns: a phone number, e-mail or web address, or an ownership mark (see patterns)",
+    "screenshot": "A screenshot in a collage with no cover on it",
+    "small": "A saved picture whose longest side is under the rule's 'min_side' pixels",
+    "listed": "Nothing in the picture can show it: listed so the seller knows the rule"
   },
   "patterns": {
     "phone": "(?<![\\w.-])(?:(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)\\s?|\\d{3}[ .-]))?\\d{3}[ .-]\\d{4}(?![\\w.-])",
     "email": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
     "web": "(?:https?://|www\\.)\\S+|\\b[A-Za-z0-9-]+\\.(?:com|net|org|co|us|io|shop|store)\\b",
-    "price": "[$€£]\\s?\\d|\\d\\s?(?:USD|dollars?)\\b"
+    "price": "[$€£]\\s?\\d|\\d\\s?(?:USD|dollars?)\\b",
+    "watermark": "©|\\([Cc]\\)\\s|\\b[Cc]opyright\\b|\\b[Pp]hoto (?:by|credit)\\b|\\b[Ww]atermark\\b|\\b[Mm]ade with\\b"
   },
   "rules": [
     {
@@ -76,6 +79,70 @@
       "url": "https://www.ebay.com/help/policies/listing-policies/images-text-policy?id=4240",
       "checked": "2026-12-21",
       "verified": true
+    },
+    {
+      "id": "ebay-watermark",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay picture policy",
+      "rule": "no watermarks of any type",
+      "quote": "Watermarks of any type, including those used for ownership attributions",
+      "applies_to": [
+        "contact"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
+      "checked": "2026-12-22",
+      "verified": true,
+      "matches": [
+        "watermark"
+      ],
+      "why": "eBay bans watermarks of any type, even ones only showing who owns the photo."
+    },
+    {
+      "id": "ebay-min-size",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay picture policy",
+      "rule": "at least 500 pixels on the longest side",
+      "quote": "Photos must be at least 500 pixels on the longest side.",
+      "applies_to": [
+        "small"
+      ],
+      "min_side": 500,
+      "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
+      "checked": "2026-12-22",
+      "verified": true,
+      "why": "eBay requires photos to be at least 500 pixels on the longest side."
+    },
+    {
+      "id": "ebay-stock-used",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay picture policy",
+      "rule": "no stock photos for used, damaged or faulty items",
+      "quote": "Stock photos for used, damaged, or defective items",
+      "applies_to": [
+        "listed"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
+      "checked": "2026-12-22",
+      "verified": true,
+      "why": "For used, damaged or faulty items, eBay doesn't allow stock photos; show the actual unit."
+    },
+    {
+      "id": "ebay-placeholder",
+      "marketplace": "ebay",
+      "source": "official",
+      "name": "eBay picture policy",
+      "rule": "no placeholder images that convey messages",
+      "quote": "Placeholder images used to convey messages",
+      "applies_to": [
+        "listed"
+      ],
+      "url": "https://www.ebay.com/help/policies/listing-policies/picture-policy?id=4370",
+      "checked": "2026-12-22",
+      "verified": true,
+      "why": "eBay doesn't allow placeholder images used to convey messages (e.g. a \"SOLD AS IS\" card)."
     },
     {
       "id": "facebook-contact-reported",
