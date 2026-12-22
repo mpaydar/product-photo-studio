@@ -31,8 +31,8 @@ export interface Broken {
   count: number;
 }
 
-/** What a collage has that rules are about. */
-interface Parts {
+/** What a picture has that rules are about. */
+export interface Parts {
   labels: string[];
   texts: string[];
   frames: number;
@@ -58,8 +58,15 @@ const FOUND: Record<string, string> = { phone: "a phone number", email: "an emai
  * official rules before reports, at most two (the sheet adds "and N more").
  */
 export function brokenRules(picture: PictureState, list: RulesList | undefined, market: Market): Broken[] {
+  return brokenParts(parts(picture), list, market);
+}
+
+/** The same for a single photo, whose only added things are its texts. */
+export const brokenTexts = (texts: string[], list: RulesList | undefined, market: Market) =>
+  brokenParts({ labels: [], texts: texts.filter((t) => t.trim()), frames: 0 }, list, market);
+
+function brokenParts(p: Parts, list: RulesList | undefined, market: Market): Broken[] {
   if (!list || market === "other") return [];
-  const p = parts(picture);
   const words = [...p.labels.map((t) => ({ t, kind: "label" })), ...p.texts.map((t) => ({ t, kind: "text" }))];
   const out: Broken[] = [];
   for (const rule of list.rules) {
@@ -81,7 +88,7 @@ export function brokenRules(picture: PictureState, list: RulesList | undefined, 
       }));
       count = hits.length;
       const first = (rule.matches ?? []).find((m) => found.has(m));
-      what = count === 1 ? `This ${hits[0]?.kind ?? "label"} has ${FOUND[first ?? ""] ?? "contact details"}.` : `${count} labels have contact details.`;
+      what = count === 1 ? `This ${hits[0]?.kind ?? "label"} has ${FOUND[first ?? ""] ?? "contact details"}.` : `${count} ${hits.every((h) => h.kind === "text") ? "texts" : "labels"} have contact details.`;
     } else {
       const labels = rule.applies_to.includes("label") ? p.labels.length : 0;
       const texts = rule.applies_to.includes("text") ? p.texts.length : 0;

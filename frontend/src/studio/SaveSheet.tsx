@@ -6,7 +6,9 @@ import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
 import { usePhotos } from "./photos";
 import { loadPicture } from "./pictures";
 import { photoUrl, renderOnServer } from "./server";
-import { fileName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { fileName, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { readRules } from "../collage/SaveCollageSheet";
+import { brokenTexts, lastMarket, ruleLine, ruleLink, type RulesList } from "../collage/rules";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
 interface Finished {
@@ -62,6 +64,24 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
   const { width: photoWidth, height: photoHeight } = size ?? {};
   const { photos, markSaved } = usePhotos();
   const isSaved = photos.find((p) => p.key === key)?.saved;
+  // eBay's rules: named, never blocking; a copy without the texts on request
+  const [rules, setRules] = useState<RulesList>();
+  useEffect(() => void readRules().then(setRules), []);
+  const broken = brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official");
+  const [safeSaved, setSafeSaved] = useState(false);
+  const saveSafe = async () => {
+    try {
+      const copy = await makeFile({ ...state, texts: [] }, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined);
+      const a = document.createElement("a");
+      a.href = copy.url;
+      a.download = safeName(copy.file.name);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(copy.url), 60_000);
+      setSafeSaved(true);
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+  };
   const next = photos.find((p) => p.key !== key && !p.saved && p.imageId);
 
   // Made as soon as the sheet opens, because phones only allow sharing right after a tap
@@ -130,6 +150,12 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
               {finished && `${finished.width} × ${finished.height}, ${fileSize(finished.file.size)}. `}
               {check && <span className={check.warn ? "text-warn" : ""}>{check.text}</span>}
             </p>
+            {broken.slice(0, 2).map((b) => (
+              <p key={b.rule.id} className="rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm">
+                {ruleLine(b)} {b.what}{" "}
+                <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
+              </p>
+            ))}
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
               {finished ? (
@@ -138,12 +164,14 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
                   markSaved(key);
                 }} className={`${buttonClass(shareFirst ? "plain" : "primary")} min-h-13`}>
                   <Icon name="download" className="size-5" />
-                  {downloaded ? "Download again" : "Download"}
+                  {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
               ) : (
                 <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
               )}
             </div>
+            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
+            {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
             {isSaved && next && (
               <a href={`#/photo/${next.key}`} className={`${buttonClass("quiet")} w-full text-accent`}>Next photo</a>

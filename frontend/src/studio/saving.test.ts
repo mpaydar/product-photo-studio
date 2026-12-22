@@ -12,7 +12,8 @@ it("mentions the most important thing about the file", () => {
   expect(check()).toBe("Good for eBay.");
   expect(check(white)).toBeUndefined();
   const texted = edit(ebay, { texts: [newText("Sale")] });
-  expect(check(texted)).toContain("added text");
+  // Said by the rule note instead, never "Good for eBay."
+  expect(check(texted)).toBeUndefined();
   expect(check(texted, photo, {}, true)).toContain("still being removed");
   expect(check(ebay, { width: 400, height: 300 })).toContain("blurry");
   expect(check(ebay, photo, { bytes: 13e6, format: "png" })).toContain("12 MB");

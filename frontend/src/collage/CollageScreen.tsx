@@ -884,7 +884,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const seenKey = `studio.ruleNotes.${collageKey}`;
   const [seen] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
   const [open, setOpen] = useState<string>();
-  const firstNew = breaks.find((b) => !seen.has(b.rule.id));
+  // One note at a time: the next rule's note waits until this one is closed
+  const firstNew = open && breaks.some((b) => b.rule.id === open) ? undefined : breaks.find((b) => !seen.has(b.rule.id));
   useEffect(() => {
     if (!firstNew) return;
     seen.add(firstNew.rule.id);

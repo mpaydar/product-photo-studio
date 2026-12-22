@@ -23,6 +23,9 @@ import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "
 import { ToolPanel } from "./ToolPanel";
 import { TOOLS, type ToolName } from "./tools";
 import { keptInCollages } from "../collage/collages";
+import { readRules } from "../collage/SaveCollageSheet";
+import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
+import { photoMarket } from "./saving";
 import { Button, buttonClass, Icon, IconButton } from "./ui";
 
 /** A new photo starts white, at the size chosen last (eBay the first time). */
@@ -164,6 +167,43 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const backdropReady = backdropId === undefined || backdrop?.id === backdropId;
   const pictures = picture && { photo: picture, original, background: backdropReady ? backdrop?.picture : undefined };
   const shown: EditState = backdropReady ? state : { ...state, background: { kind: "transparent" } };
+
+  // ---- eBay's rule on added text (ux-marketplace-rules §7): a note once per photo, then a marker ----
+  const [rules, setRules] = useState<RulesList>();
+  useEffect(() => void readRules().then(setRules), []);
+  const textKey = JSON.stringify(state.texts.map((t) => t.text));
+  // A text counts once it is finished: not selected, or 2 seconds after typing stops
+  // (quiet for 2 seconds at these very words, so the render right after "Add text" doesn't count)
+  const [quietFor, setQuietFor] = useState(textKey);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuietFor(textKey), 2000);
+    return () => clearTimeout(timer);
+  }, [textKey]);
+  const settled = quietFor === textKey || !selectedText;
+  const ruleBreaks = settled ? brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official") : [];
+  const seenKey = `studio.ruleNotes.${key}`;
+  const [seenRules] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
+  const [openRule, setOpenRule] = useState<string>();
+  // One note at a time: the next rule's note waits until this one is closed
+  const firstNewRule = openRule && ruleBreaks.some((b) => b.rule.id === openRule) ? undefined : ruleBreaks.find((b) => !seenRules.has(b.rule.id))?.rule.id;
+  useEffect(() => {
+    if (!firstNewRule) return;
+    seenRules.add(firstNewRule);
+    try { localStorage.setItem(seenKey, JSON.stringify([...seenRules])); } catch { /* only the note's memory is lost */ }
+    setOpenRule(firstNewRule);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstNewRule]);
+  const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
+  const notice = ruleNote && (
+    <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
+      <p>{ruleLine(ruleNote)} {ruleNote.what}</p>
+      <div className="flex items-center gap-x-3 whitespace-nowrap">
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
+        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
+        <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
+      </div>
+    </div>
+  );
 
   const saver = useRef<EditSaver>(null);
   useEffect(() => {
@@ -310,7 +350,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
               )}
             </div>
           </aside>
@@ -318,6 +358,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <main className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {pictures ? (
             <Stage state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+              ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
