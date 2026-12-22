@@ -114,10 +114,10 @@ def _thumb(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
-def make_preview(source: Path, target: Path) -> None:
+def make_preview(source: Path, target: Path, side: int = PREVIEW_SIDE) -> None:
     """A copy small enough for phones to edit. Full size is only needed for export."""
     img = load_image(source)
-    img.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE), Image.LANCZOS)
+    img.thumbnail((side, side), Image.LANCZOS)
     # Each call its own temporary file: two requests making the same preview at once both finish, and the
     # second rename replaces an identical file. A shared name made the slower one fail (404).
     temp = target.with_name(f"{target.name}.{secrets.token_hex(4)}.tmp")
