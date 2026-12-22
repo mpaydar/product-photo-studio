@@ -48,3 +48,10 @@ refuses a newer database, so copy the library folder before upgrading. Schema 5 
 after a rollback to schema 4 code, `PRAGMA user_version = 4` with the server stopped is enough. Schema 6 (waiting
 time: progress steps, the first guess, listing drafts) only adds columns and a table: `PRAGMA user_version = 5`
 for schema 5 code.
+
+## Licences
+
+`THIRD_PARTY_NOTICES.md` and `LICENSES/` cover the models, fonts and frontend libraries. Before a server is
+distributed or handed to others, add the server's Python libraries too: the packages in the server lock
+(`backend/requirements-server.txt`, PR #19), e.g. onnxruntime, opencv-python-headless, rembg, numba/llvmlite and
+scipy. Running the server only for our own site does not require this; shipping it to anyone else does.
