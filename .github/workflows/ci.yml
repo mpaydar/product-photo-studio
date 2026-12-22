@@ -122,7 +122,10 @@ jobs:
       - name: Run the render cases in headless Chrome
         run: |
           "${CHROME:-google-chrome}" --version
-          (cd frontend && exec npx vite --host 127.0.0.1 --port 5179 --strictPort > "$RUNNER_TEMP/vite.log" 2>&1) &
+          # The dev server gets its own process group, stopped on every way out of this step.
+          (cd frontend && exec setsid npx vite --host 127.0.0.1 --port 5179 --strictPort > "$RUNNER_TEMP/vite.log" 2>&1) &
+          vite=$!
+          trap 'kill -TERM -- "-$vite" 2>/dev/null || true' EXIT
           for i in $(seq 60); do curl -sf http://127.0.0.1:5179/render-check.html > /dev/null && break; sleep 1; done
           node .github/scripts/render-check.mjs http://127.0.0.1:5179/render-check.html || { cat "$RUNNER_TEMP/vite.log"; exit 1; }
 
