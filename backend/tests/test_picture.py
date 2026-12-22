@@ -86,3 +86,15 @@ def test_shared_refusals(case):
     with pytest.raises(ApiError) as caught:
         read_picture_state(case["picture"])
     assert caught.value.code == case["code"]
+
+
+def test_a_huge_turned_item_off_the_edge_needs_no_huge_image(tmp_path):
+    """A group item 4 collages wide, mostly outside and turned: only what can land in the collage is drawn."""
+    photo = tmp_path / "x.png"
+    paint(photo, {"width": 100, "height": 100, "rects": [[0, 0, 100, 100, [200, 30, 30, 255]]]})
+    for clip in (True, False):
+        state = read_picture_state(picture(layer(frame={"x": -3, "y": -3, "width": 4, "height": 4}, rotate=30,
+                                                 clip=clip, edit={"subject": {"mode": "manual", "scale": 1}}),
+                                           kind="group", output={"width": 2000, "height": 2000}))
+        img = render_picture(state, {"a": Sources(photo=photo)})
+        assert img.size == (2000, 2000) and img.getpixel((100, 100))[:3] == (200, 30, 30)
