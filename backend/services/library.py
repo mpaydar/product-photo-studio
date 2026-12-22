@@ -35,7 +35,8 @@ DAY = 24 * 3600
 FINISHED_RETENTION = 7 * DAY
 UNFINISHED_RETENTION = 30 * DAY
 EXPORT_RETENTION = DAY
-SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 24) * 3600
+# 7 days: sellers often list over several days, and a listing draft lives with its photo
+SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 SCHEMA_VERSION = 5
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
