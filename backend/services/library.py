@@ -1314,8 +1314,10 @@ class Library:
 
     def _check_collages(self, image_id: str, collages: Optional[str], act: bool = True) -> None:
         """Deleting a photo a collage uses asks first: keep it in the collages, or delete them too."""
+        # A collage waiting out its undo window no longer counts: if it comes back, it has its own copies
         using = [r["collage_id"] for r in self._all(
-            "SELECT DISTINCT collage_id FROM collage_files WHERE image_id = ?", image_id)]
+            "SELECT DISTINCT collage_id FROM collage_files WHERE image_id = ?"
+            " AND collage_id NOT IN (SELECT batch_id FROM deleting)", image_id)]
         if not using:
             return
         if collages == "delete":
