@@ -146,3 +146,62 @@ def test_a_p3_photo_is_never_left_with_the_wrong_colours(client, upload, fmt):
         assert profile == P3_PROFILE and np.abs(rgb - P3_COLOUR).max() <= 4, rgb
     else:  # dropped: then the pixels were converted to sRGB
         assert np.abs(rgb - _in_srgb()).max() <= 4, (rgb, _in_srgb())
+
+
+# --- the stored original: no location, nothing else changed
+
+
+def _with_exif(fmt: str, **save) -> tuple[bytes, Image.Image]:
+    img = product_photo((240, 120))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    exif[0x0110] = "Model X"
+    exif[0x8825] = {1: "N", 2: (40.0, 44.0, 0.0), 3: "W", 4: (73.0, 59.0, 0.0)}
+    exif[0x8769] = {0x9003: "2026:12:20 10:00:00", 0x927C: b"Apple iOS\0maker note with a place",
+                    0xA431: "SERIAL123"}
+    buf = io.BytesIO()
+    img.save(buf, format=fmt, exif=exif, icc_profile=P3_PROFILE, **save)
+    return buf.getvalue(), img
+
+
+@pytest.mark.parametrize("fmt, save", [("JPEG", {"quality": 90}), ("PNG", {}), ("WEBP", {"lossless": True})])
+def test_the_stored_original_has_no_location_and_is_otherwise_untouched(client, upload, fmt, save):
+    sent, _ = _with_exif(fmt, **save)
+    image_id = upload(sent, f"photo.{fmt.lower()}")
+    stored = client.get(f"/api/images/{image_id}").content
+    for mark in (b"maker note", b"SERIAL123"):
+        assert mark not in stored
+    with Image.open(io.BytesIO(stored)) as img, Image.open(io.BytesIO(sent)) as was:
+        exif = img.getexif()
+        assert 0x8825 not in exif and not exif.get_ifd(0x8825)
+        assert exif[0x0112] == 6 and exif[0x0110] == "Model X", "orientation and camera model are kept"
+        assert exif.get_ifd(0x8769).get(0x9003) == "2026:12:20 10:00:00"
+        assert not {0x927C, 0xA431} & set(exif.get_ifd(0x8769))
+        assert img.info.get("icc_profile") == P3_PROFILE
+        assert np.array_equal(np.asarray(img), np.asarray(was)), "the pixels are the same"
+    if fmt == "JPEG":  # not re-encoded: the compressed data is the same bytes
+        assert stored[stored.index(b"\xff\xda"):] == sent[sent.index(b"\xff\xda"):]
+    assert client.get(f"/api/images/{image_id}/status").json()  # and the photo still works
+
+
+def test_the_extra_pictures_of_a_phone_mpo_are_dropped(client, upload):
+    exif = Image.Exif()
+    exif[0x8825] = {1: "N", 2: (40.0, 44.0, 0.0)}
+    first, second = product_photo((200, 100)), Image.new("RGB", (50, 50), (9, 9, 9))
+    buf = io.BytesIO()
+    first.save(buf, format="MPO", save_all=True, append_images=[second], exif=exif, quality=90)
+    sent = buf.getvalue()
+    with Image.open(io.BytesIO(sent)) as img:
+        assert img.format == "MPO" and img.n_frames == 2
+    stored = client.get(f"/api/images/{upload(sent, 'phone.jpg')}").content
+    with Image.open(io.BytesIO(stored)) as img:
+        assert img.format == "JPEG" and getattr(img, "n_frames", 1) == 1
+        assert not img.getexif().get_ifd(0x8825)
+        assert img.size == (200, 100)
+    assert stored.count(b"\xff\xd8") == 1
+
+
+def test_a_file_that_cannot_be_parsed_is_kept_as_sent():
+    from backend.services.private_metadata import strip_location
+
+    assert strip_location(b"not a picture", ".jpg") == b"not a picture"

@@ -17,6 +17,7 @@ from backend.errors import ApiError
 from backend.services import fake_models, model_process, worker
 from backend.services.bg_removal import remove_background
 from backend.services.edit_state import PlainColour, read_edit_state
+from backend.services.private_metadata import strip_location
 from backend.services.image_io import check_upload, flatten, load_image, save_plain
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
 from backend.services.library import MESSAGES, Library, get_library, safe_name
@@ -45,6 +46,7 @@ class PreparedPhoto:
 def prepare_upload(data: bytes) -> PreparedPhoto:
     ext = check_upload(data)
     taken_at = _taken_at(data)
+    data = strip_location(data, ext)  # never stored: where the photo was taken
     img = load_image(io.BytesIO(data))
     if img.width * img.height > WORKING_PIXELS:
         ratio = (WORKING_PIXELS / (img.width * img.height)) ** 0.5
