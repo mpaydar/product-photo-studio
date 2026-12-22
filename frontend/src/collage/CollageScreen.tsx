@@ -130,21 +130,31 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return { id: l.id, url: photoUrl(l.photo.imageId, { revision: cut ? l.edit.source.cutoutRevision : null, preview: l.kind !== "screenshot" }), size: sizes[l.id] };
   });
   const urlKey = urls.map((u) => u.url).join("|");
+  const asked = useRef(new Set<string>());
   useEffect(() => {
-    let current = true;
     for (const { url, size } of urls) {
-      if (loaded[url]) continue;
+      if (loaded[url] || asked.current.has(url)) continue;
+      asked.current.add(url);
+      // Kept by address, so a picture that arrives after the collage moved on is still used later
       loadPicture(url, url.includes("size=preview") ? PREVIEW_SIDE : Infinity, size).then(
-        (p) => current && setLoaded((l) => ({ ...l, [url]: p })),
-        (err: Error) => current && setProblem(err.message),
+        (p) => setLoaded((l) => ({ ...l, [url]: p })),
+        (err: Error) => {
+          asked.current.delete(url);
+          setProblem(err.message);
+        },
       );
     }
-    return () => {
-      current = false;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlKey]);
-  const pictures: CollagePictures = { layers: Object.fromEntries(urls.flatMap((u) => (loaded[u.url] ? [[u.id, { photo: loaded[u.url] }]] : []))) };
+  // Until a photo's new picture arrives (its cutout, say), the one shown before stays, never a blank frame
+  const lastShown = useRef(new Map<string, Picture>());
+  for (const u of urls) if (loaded[u.url]) lastShown.current.set(u.id, loaded[u.url]);
+  const pictures: CollagePictures = { layers: Object.fromEntries(urls.flatMap((u) => {
+    const p = loaded[u.url] ?? lastShown.current.get(u.id);
+    return p ? [[u.id, { photo: p }]] : [];
+  })) };
+  /** Every photo shows its own current picture, so a saved file is exactly what the seller asked for. */
+  const allLoaded = urls.every((u) => loaded[u.url]);
 
   // The canvas fits the space, at the screen's own pixel density
   useEffect(() => {
@@ -731,11 +741,24 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     return pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo" && !l.edit.source.cutoutRevision && p && (p.status === "waiting" || p.status === "removing"));
   });
   /** A photo set to Cut out whose cutout isn't there yet. */
-  const waitingFor = (l: Layer) => removing.includes(l);
+  const waitingFor = (l: Layer) => removing.includes(l) || !loaded[urls.find((u) => u.id === l.id)?.url ?? ""];
   const failedCut = (l: Layer) => (l.edit.source.removeBackground || pendingCut.current.has(l.id)) && !l.edit.source.cutoutRevision && photoOf(l)?.status === "failed";
+  // A cutout that failed doesn't hold saving up; the photo bar offers Try again
+  const waitingAny = removing.some((l) => !failedCut(l));
+  const [saveWhenReady, setSaveWhenReady] = useState(false);
+  useEffect(() => {
+    if (saveWhenReady && allLoaded && !waitingAny) void save();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveWhenReady, allLoaded, waitingAny]);
   const wanting = picture.layers.filter((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id) || (picture.kind === "group" && l.kind === "photo"));
 
   const save = async () => {
+    // Not ready yet: say so, and save by itself once everything has arrived
+    if (!allLoaded || waitingAny) {
+      setSaveWhenReady(true);
+      return;
+    }
+    setSaveWhenReady(false);
     try {
       const blob = await exportCollage(picture, pictures, "jpg");
       const a = document.createElement("a");
@@ -753,6 +776,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const covered = layer?.edit.covers?.length ?? 0;
 
   const message = problem
+    ?? (saveWhenReady ? "Finishing the photos. It will save by itself in a moment." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
     ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined);
   const allCut = picture.layers.filter((l) => l.kind === "photo").every((l) => l.edit.source.removeBackground || pendingCut.current.has(l.id));
@@ -911,7 +935,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         <p className="flex-1 min-w-0 truncate font-semibold">Collage</p>
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => setHistory(undo)} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => setHistory(redo)} />
-        <Button kind="primary" className="ml-1" disabled={Object.keys(pictures.layers).length < picture.layers.length} onClick={() => void save()}>Save</Button>
+        <Button kind="primary" className="ml-1" onClick={() => void save()}>Save</Button>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
