@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { CollageRoute } from "../collage/CollageScreen";
+import { ItemScreen } from "../items/ItemScreen";
 import { EditorScreen } from "./EditorScreen";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
@@ -43,6 +44,12 @@ export function StudioApp() {
         </Suspense>
       </div>
     );
+  }
+  // Items (server STUDIO_ITEMS=1): "#/item/<id>", or "#/item/<id>/walk?shot=<id>" straight into the walk
+  if (route.startsWith("/item/")) {
+    const [itemPath, itemQuery = ""] = route.slice("/item/".length).split("?");
+    const [itemId, mode] = itemPath.split("/");
+    return <ItemScreen key={itemId} itemId={itemId} walkFrom={mode === "walk" ? (new URLSearchParams(itemQuery).get("shot") ?? "") : undefined} />;
   }
   if (route.startsWith("/collage/")) {
     if (!loaded) return <p className="p-6 text-muted">Opening your collage…</p>;

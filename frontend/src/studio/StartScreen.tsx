@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ItemCards } from "../items/ItemCards";
+import { itemOf, useItems } from "../items/useItems";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
@@ -59,6 +61,7 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, clearProblem } = usePhotos();
+  const items = useItems();
   // Photos taken on another device show up when this page comes back into view
   useEffect(() => {
     const look = () => document.visibilityState === "visible" && void usePhotos.getState().refresh();
@@ -265,6 +268,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </section>
         )}
 
+        {/* Items (only when the server has them): the Continue card and one card per started item */}
+        {items && <ItemCards items={items} />}
+
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
             <div className="flex items-center justify-between mb-3 gap-2">
@@ -304,6 +310,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
                     setAskDelete(photo.key);
                   }} />
+                  {/* The other angles buyers look for, from this photo's item */}
+                  {!selecting && itemOf(items, photo.imageId) && (
+                    <a href={`#/item/${itemOf(items, photo.imageId)!.id}`} aria-label={`More angles of ${photo.name}`}
+                      className="absolute top-0 right-0 min-h-11 min-w-11 grid place-items-center p-1.5">
+                      <span className="rounded-full bg-panel/90 border shadow-float px-2.5 py-1 text-xs font-semibold">+ Angles</span>
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>
