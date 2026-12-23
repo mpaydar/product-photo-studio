@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Draft pull requests don't run CI: they're tested in the combined batch runs, and each push to a
+  # draft would otherwise take moeserver's one runner. Marking a draft ready runs it as usual.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # Once a week, everything runs, whatever changed: a safety net for the path filters.
@@ -25,6 +28,7 @@ jobs:
   # Manual runs, the weekly run, and any push that is not one commit on top of the
   # previous main run everything.
   changes:
+    if: github.event.pull_request.draft != true
     runs-on: [self-hosted, moeserver]
     timeout-minutes: 35
     outputs:
@@ -245,7 +249,7 @@ jobs:
 
   # The only check to mark as required. Add every new job to `needs` and below.
   ci-ok:
-    if: always()
+    if: always() && github.event.pull_request.draft != true
     needs: [changes, frontend, render-check, backend, backend-detector, models-smoke]
     runs-on: [self-hosted, moeserver]
     timeout-minutes: 35
