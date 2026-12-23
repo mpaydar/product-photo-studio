@@ -120,7 +120,8 @@ for (const size of sizes) {
 
   // 6. An edit while offline
   await ev("(()=>{const p=JSON.parse(localStorage['studio.photos']).find(p=>p.cutoutRevision);location.hash='/photo/'+p.key;window.__id=p.imageId})()");
-  await until("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Save'&&!b.disabled)");
+  const canSave = "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Save'&&!b.disabled)";
+  ok("the editor opens after the reloads", await until(canSave));
   await sleep(3500);
   if (await ev("document.body.innerText.includes('Not now')")) await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Not now'))?.click()");
   ok("nothing said when all is saved", await ev("!document.querySelector('[role=status]:is(.fixed,.sticky) p')"));
@@ -170,6 +171,36 @@ for (const size of sizes) {
   const twinIds = await ev("JSON.parse(localStorage['studio.photos']).filter(p=>p.name==='image.png').map(p=>p.imageId)");
   ok("each tile has its own photo", twinIds?.length === 2 && twinIds[0] !== twinIds[1], `(${twinIds})`);
   await c("Fetch.disable");
+
+  // 9. The connection goes while a photo opens: its request fails, or hangs without a word. It opens once that's back
+  const last = await ev("JSON.parse(localStorage['studio.photos']).find(p=>p.cutoutRevision).key");
+  await c("Network.setCacheDisabled", { cacheDisabled: true });
+  for (const [which, how] of [["original", "fails"], ["cutout", "fails"], ["original", "hangs"], ["cutout", "hangs"]]) {
+    await home();
+    await c("Page.reload");
+    await until("!!document.querySelector('input[type=file][multiple]')");
+    let cuts = 0;
+    await c("Fetch.enable", { patterns: [{ urlPattern: "*size=preview*", requestStage: "Request" }] });
+    onPaused = (p) => {
+      if (p.request.url.includes("revision=") !== (which === "cutout")) return void c("Fetch.continueRequest", { requestId: p.requestId });
+      cuts++;
+      if (how === "fails") void c("Fetch.failRequest", { requestId: p.requestId, errorReason: "InternetDisconnected" });
+    };
+    // Straight to the editor: a photo with its questions still open would show those instead
+    await ev(`localStorage['studio.askWhileProcessing']='false';location.hash='/photo/${last}'`);
+    for (let t = 0; t < 8000 && !cuts; t += 100) await sleep(100);
+    await net(true);
+    const offline = await says("You're offline.", 6000);
+    // A phone folds several notes into one line
+    if (!(await says("Waiting for connection…", 2000))) await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim()))?.click()");
+    ok(`${which} ${how}: says it waits`, cuts > 0 && offline && (await says("Waiting for connection…", 3000)));
+    if (how === "fails") await shot("open-" + which);
+    // What was held stays held: only a new request can bring the picture
+    onPaused = (p) => c("Fetch.continueRequest", { requestId: p.requestId });
+    await net(false);
+    ok(`${which} ${how}: opens once the connection is back`, (await until(canSave, 12000)) && (await quiet("Waiting for connection…", 3000)));
+    await c("Fetch.disable");
+  }
   ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
   ws.close();
 }
