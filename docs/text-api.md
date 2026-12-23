@@ -31,11 +31,15 @@ if it's typed into a listing later. Brand and model text are kept.
 |---|---|
 | `GET /api/images/{id}/text` | `text` |
 | `POST /api/images/{id}/text` `{"screen"?: true}` | 202 `text` (queued). 503 `text_unavailable` |
-| `GET`, `POST /api/batches/{b}/photos/{p}/text` | The same, for a photo in a batch |
+| `DELETE /api/images/{id}/text` | The seller's Cancel: 200 `text`, status `none`. A read in line is taken out; a running one stops within a moment. Nothing of it is kept; doing nothing when nothing is queued or running |
+| `GET`, `POST`, `DELETE /api/batches/{b}/photos/{p}/text` | The same, for a photo in a batch |
 
 ```jsonc
 text = {
   "status": "none" | "queued" | "running" | "done" | "failed" | "unavailable",  // none: not read yet
+  "estimate_seconds": 28,  // queued or running only: seconds left from this answer ("Reading the text… about 30 s").
+                           // Reads here are timed (a running average); cutouts asked for meanwhile go first, so a
+                           // countdown past 0 means "Taking longer than expected"
   "brand": {"value": "Dell", "conf": 0.98} | null,
   "model": {"value": "P26S", "conf": 0.97, "source": "label" | "screen", "keyed": true,
             "corrected": false,   // a letter was read as a digit (AGB-OO1 → AGB-001): "check the 0s and Os"

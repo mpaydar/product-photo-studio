@@ -244,6 +244,11 @@ export function Stage(props: StageProps) {
     schedule();
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // Pointer moves show the brush's circle; leaving by keyboard makes none, so it goes here
+  useLayoutEffect(() => {
+    if (!painting && ring.current) ring.current.hidden = true;
+  }, [painting]);
   const reportFrame = swipe?.onFrame;
   useEffect(() => {
     if (area.width >= 1) reportFrame?.({ left: rect.x, right: area.width - rect.x - rect.width });
@@ -669,14 +674,14 @@ export function Stage(props: StageProps) {
         const b = boxOnScreen(ring.box);
         return (
           <div key={i} aria-hidden className="absolute pointer-events-none" style={{ left: b.left - 6, top: b.top - 6, width: b.width + 12, height: b.height + 12 }}>
-            <div className="size-full rounded-xl border-2 border-white outline-2 outline-ink" />
+            <div className="size-full rounded-xl border-2 border-white outline-2 outline-print" />
             <span className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-toast text-ink text-[13px] font-semibold px-2.5 py-0.5 ${b.top > 40 ? "-top-8" : "-bottom-8"}`}>{ring.label}</span>
           </div>
         );
       })}
       {calloutAt && (
         <>
-          <div aria-hidden className="absolute rounded-full border-2 border-dashed border-ink pointer-events-none" style={{ left: calloutAt.ring.left - 8, top: calloutAt.ring.top - 8, width: calloutAt.ring.width + 16, height: calloutAt.ring.height + 16 }} />
+          <div aria-hidden className="absolute rounded-full border-2 border-dashed border-print outline-2 outline-white pointer-events-none" style={{ left: calloutAt.ring.left - 8, top: calloutAt.ring.top - 8, width: calloutAt.ring.width + 16, height: calloutAt.ring.height + 16 }} />
           {callout.content && <div ref={(el) => {
             if (el) calloutSize.current.height = el.offsetHeight;
           }} className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top, width: Math.min(256, area.width * 0.8) }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>}
@@ -687,23 +692,23 @@ export function Stage(props: StageProps) {
           <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
         </div>
       )}
-      {guides.x && <div className="absolute w-px bg-accent pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
-      {guides.y && <div className="absolute h-px bg-accent pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
+      {guides.x && <div className="absolute w-px bg-accent ring-1 ring-print pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
+      {guides.y && <div className="absolute h-px bg-accent ring-1 ring-print pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
       {props.ruleMarker && !cropping && !painting && fontsReady && state.texts.filter((t) => t.text.trim()).map((t) => {
         const b = textBounds(t, out);
         const at = place({ x: b.x, y: b.y, width: b.width, height: b.height }, out);
         return (
           <button key={`rule-${t.id}`} type="button" data-rule-marker aria-label="eBay: no added text. Show the note"
-            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ring-accent ring-offset-paper after:absolute after:-inset-3 after:content-['']"
             style={{ left: Math.max(4, at.left), top: Math.max(18, at.top - 2) }} onClick={props.ruleMarker}>
             <span aria-hidden className="size-1.5 rounded-full bg-warn" />eBay
           </button>
         );
       })}
       {outline && (
-        <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
+        <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent ring-1 ring-print inset-ring-1 inset-ring-print rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
           {/* Only on screen: nothing is drawn into the photo until something is typed */}
-          {!selected.text.trim() && <span className="px-1 text-sm text-muted whitespace-nowrap">{TEXT_PLACEHOLDER}</span>}
+          {!selected.text.trim() && <span className="px-1.5 rounded bg-toast text-ink text-sm whitespace-nowrap">{TEXT_PLACEHOLDER}</span>}
         </div>
       )}
       {cropping && (

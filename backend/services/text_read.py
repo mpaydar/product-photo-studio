@@ -34,6 +34,22 @@ FILES = {  # rapidocr 3.10.1's own files and hashes (its default_models.yaml)
 }
 # Off (0) on a slow computer: a seller's own read is then upright only, about a third of the time (the iMac: 25 s)
 TURNS = os.environ.get("STUDIO_OCR_TURNS", "1") != "0"
+# Seconds a read takes here, upright only and with the turned reads: these until reads on this server were timed
+# (the iMac's i3 for a 1920 px photo), then a running average of the last ones. For the app's "about N s".
+READ_SECONDS = {False: 30.0, True: 75.0}
+_timed: set[bool] = set()
+
+
+def note_seconds(turns: bool, seconds: float) -> None:
+    turns = turns and TURNS
+    READ_SECONDS[turns] = seconds if turns not in _timed else 0.7 * READ_SECONDS[turns] + 0.3 * seconds
+    _timed.add(turns)
+
+
+def expected_seconds(turns: bool) -> float:
+    return READ_SECONDS[turns and TURNS]
+
+
 MAX_SIDE = 1920        # the photo is read at most this size (the spike's size)
 BOX_THRESH = 0.3       # recall first: a missed line on a screen is the costly mistake (spike §8: 91 of 91)
 READ_MIN = 0.5         # brand and model come only from lines read at least this well
