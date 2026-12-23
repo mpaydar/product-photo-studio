@@ -139,7 +139,7 @@ export function MatchPhotos({ item, onItem, onTake, onDone }: {
                   if (photo) void place(photo, s);
                   else if (e.dataTransfer.files.length) void dropFiles([...e.dataTransfer.files], s);
                 }}
-                className={`relative w-full aspect-square rounded-control grid place-items-center overflow-hidden outline-none focus-visible:ring-3 ring-accent ${photos.length ? "" : "border border-dashed border-control"} ${held ? "ring-1 ring-accent/50" : ""}`}>
+                className={`relative w-full aspect-square rounded-control grid place-items-center overflow-hidden outline-none focus-visible:ring-3 ring-accent focus-visible:ring-accent ${photos.length ? "" : "border border-dashed border-control"} ${held ? "ring-1 ring-accent/50" : ""}`}>
                 {photos.length ? thumb(photos[0], "size-full") : <AngleDrawing angle={s.angle} />}
                 {over === s.id && <span className="absolute inset-0 grid place-items-center bg-accent text-accent-ink text-xs font-semibold">Drop here</span>}
               </button>
