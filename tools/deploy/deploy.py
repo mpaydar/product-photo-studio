@@ -502,7 +502,8 @@ def roll_back(root: Path, port: int, restore_data: bool = False, count=None) -> 
             f"STOPPED, nothing was changed. The database is now version {schema}; the previous app needs"
             f" {manifest['schema']}.\nGoing back means restoring the backup from {manifest['at']}"
             f" ({manifest['images']} photos; now {'unknown' if now is None else now}).\n"
-            "Anything added or edited since then would disappear from the app.\n"
+            "Anything added or edited since then would disappear from the app, and photos the user deleted since"
+            " then would come back.\n"
             "Ask the user first. If they agree, run rollback again with --restore-data")
     if restore_data:
         need_space(root, backup / "data")
@@ -523,6 +524,78 @@ def roll_back(root: Path, port: int, restore_data: bool = False, count=None) -> 
     start(root, port)
     check(base, count, manifest["previous_commit"], has_scan_test(root / "app"))
     say(f"rolled back to {manifest['previous_commit'] or 'the previous app'}: {image_count(base)} photos")
+
+
+# --- old copies of the user's photos
+
+KEEP_DAYS = 7  # as long as the app keeps a single photo
+COPIES = ("backups/before-*", "data-after-*", "data-restored-*", "trial-*")
+
+
+def made_at(folder: Path) -> float:
+    """From the time in its name; a folder made by hand has none, and is as old as its library or itself."""
+    named = re.search(r"-(\d{8}-\d{6})$", folder.name)
+    if named:
+        return time.mktime(time.strptime(named.group(1), "%Y%m%d-%H%M%S"))
+    return max([folder.stat().st_mtime, *(path.stat().st_mtime for path in folder.rglob("library.db"))])
+
+
+def old_copies(root: Path) -> dict[str, dict]:
+    """Copies of the photos past KEEP_DAYS, by name. Read-only."""
+    current = None
+    if (root / POINTER).exists():
+        current = root / "backups" / read_json(root / POINTER)["backup"]
+    found = {}
+    for pattern in COPIES:
+        for folder in sorted(root.glob(pattern)):
+            age = (time.time() - made_at(folder)) / 86400
+            if folder.is_symlink() or not folder.is_dir() or age <= KEEP_DAYS:
+                continue
+            size = sum(path.lstat().st_size for path in folder.rglob("*") if path.is_file() and not path.is_symlink())
+            photos = 0
+            for library in folder.rglob("library.db"):
+                try:
+                    with contextlib.closing(open_read_only(library)) as db:
+                        photos += db.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+                except sqlite3.Error:
+                    photos = None
+                    break
+            found[folder.relative_to(root).as_posix()] = {
+                "days": age, "bytes": size, "photos": photos, "current": folder == current}
+    return found
+
+
+def size_and_photos(copies: list[dict]) -> str:
+    counts = [copy["photos"] for copy in copies]
+    photos = f"{sum(n for n in counts if n is not None)} photos"
+    if None in counts:
+        photos += f" plus {counts.count(None)} libraries that could not be read"
+    return f"{sum(copy['bytes'] for copy in copies) / 1e6:.1f} MB, {photos}"
+
+
+def prune(root: Path, delete=()) -> None:
+    """List old copies, or delete the ones named. A person must have agreed to each: this cannot be undone."""
+    found = old_copies(root)
+    names = list(dict.fromkeys(name.rstrip("/") for name in delete))
+    for name in names:
+        if name not in found:
+            raise DeployError(f"{name} is not in prune's list; nothing was deleted")
+        for file in (root / name).glob("server-*.pid"):
+            port = int(re.sub(r"\D", "", file.stem) or 0)
+            if running_pid(root / name, port) is not None:
+                raise DeployError(f"a server is still running in {name}; nothing was deleted")
+    chosen = names or list(found)
+    for name in chosen:
+        say(f"{'deleting' if delete else 'could delete'} {name}: {found[name]['days']:.0f} days old,"
+            f" {size_and_photos([found[name]])}{' - THE CURRENT ROLLBACK BACKUP' if found[name]['current'] else ''}")
+    if not delete:
+        say(f"{len(chosen)} old copies, {size_and_photos([found[name] for name in chosen])}; nothing was deleted. After the user agrees: prune --delete NAME...")
+        return
+    for name in names:
+        shutil.rmtree(root / name)
+        if found[name]["current"]:
+            (root / POINTER).unlink()  # nothing left to go back to
+    say(f"deleted {len(names)} old copies, {size_and_photos([found[name] for name in names])}")
 
 
 # --- the feature preview
@@ -567,10 +640,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    def command(name: str, text: str, *, root: bool = True):
+    def command(name: str, text: str, *, root: bool = True, port: bool = True):
         sub = commands.add_parser(name, help=text, description=text)
         if root:
             sub.add_argument("--root", type=Path, required=True, help="folder with app/, data/ and serve.py")
+        if root and port:
             sub.add_argument("--port", type=int, required=True, help="the running server's port")
         return sub
 
@@ -592,6 +666,10 @@ def main(argv=None) -> int:
     sub = command("rollback", "go back to the previous app")
     sub.add_argument("--restore-data", action="store_true",
                      help="also put back the backed-up library and photos: loses what was added since. Ask the user first")
+
+    sub = command("prune", "list copies of the photos older than 7 days, or delete the ones named", port=False)
+    sub.add_argument("--delete", nargs="+", default=[], metavar="NAME",
+                     help="names from the list. Permanent: the user must have agreed to each")
 
     sub = command("check", "check a running server, read-only", root=False)
     sub.add_argument("base", help="for example http://127.0.0.1:8023")
@@ -623,6 +701,8 @@ def main(argv=None) -> int:
                     go_live(root, args.release, args.port, args.quiet)
                 elif args.command == "rollback":
                     roll_back(root, args.port, args.restore_data)
+                elif args.command == "prune":
+                    prune(root, args.delete)
                 else:
                     preview_rebuild(args.clone, root, args.releases, args.branches, args.flag, args.port,
                                     args.trial_port, args.resume, args.quiet)

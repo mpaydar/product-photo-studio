@@ -196,7 +196,7 @@ def test_schema_change_stops_and_asks_then_restores_database_and_files(site, tmp
     add_photo(root, "three")
     shutil.rmtree(root / "data/library/one")  # the new version deleted a file
     pid, before = deploy.running_pid(root, port), names(root)
-    with pytest.raises(deploy.AskFirst, match="Ask the user first"):
+    with pytest.raises(deploy.AskFirst, match="(?s)would come back.*Ask the user first"):
         deploy.roll_back(root, port)
     assert deploy.running_pid(root, port) == pid and names(root) == before
     deploy.roll_back(root, port, restore_data=True)
@@ -242,6 +242,54 @@ def test_pid_file_of_another_program_is_not_stopped(tmp_path):
     finally:
         other.kill()
         other.wait()
+
+
+def old_copy(root: Path, name: str, days: float, photos: int = 1) -> Path:
+    stamp = deploy.time.strftime("%Y%m%d-%H%M%S", deploy.time.localtime(deploy.time.time() - days * 86400))
+    folder = root / f"{name}-{stamp}"
+    (folder / "data/library").mkdir(parents=True)
+    db = sqlite3.connect(folder / "data/library/library.db")
+    with db:
+        db.execute("CREATE TABLE photos (id TEXT)")
+        db.executemany("INSERT INTO photos VALUES (?)", [("x",)] * photos)
+    db.close()
+    return folder
+
+
+def test_prune_lists_by_default_and_deletes_only_what_is_named(tmp_path, capsys):
+    old = old_copy(tmp_path, "backups/before-aaa", 8, photos=3)
+    other = old_copy(tmp_path, "data-after-bbb", 30, photos=2)
+    new = old_copy(tmp_path, "backups/before-ccc", 6)
+    current = old_copy(tmp_path, "backups/before-ddd", 9)
+    live = tmp_path / "data"
+    live.mkdir()
+    (tmp_path / deploy.POINTER).write_text(json.dumps({"backup": current.name}))
+    assert deploy.main(["prune", "--root", str(tmp_path)]) == 0
+    listed = capsys.readouterr().out
+    assert "3 old copies" in listed and "6 photos" in listed and "nothing was deleted" in listed
+    assert "CURRENT ROLLBACK" in listed and new.name not in listed
+    assert all(folder.exists() for folder in (old, other, new, current))
+    # One name that is not listed stops everything
+    for wrong in (f"backups/{new.name}", "data", "../elsewhere", str(old)):
+        with pytest.raises(deploy.DeployError, match="nothing was deleted"):
+            deploy.prune(tmp_path, [f"backups/{old.name}", wrong])
+    assert old.exists() and live.exists()
+    deploy.prune(tmp_path, [f"backups/{old.name}"])
+    assert not old.exists() and other.exists() and new.exists() and current.exists()
+    assert (tmp_path / deploy.POINTER).exists()
+    deploy.prune(tmp_path, [f"backups/{current.name}"])  # named on purpose
+    assert not current.exists() and not (tmp_path / deploy.POINTER).exists()
+
+
+def test_prune_dates_a_backup_made_by_hand_from_its_files(tmp_path):
+    folder = tmp_path / "backups/before-abc1234"
+    (folder / "library").mkdir(parents=True)
+    (folder / "library/library.db").write_text("not a database")
+    assert deploy.old_copies(tmp_path) == {}
+    past = deploy.time.time() - 10 * 86400
+    os.utime(folder / "library/library.db", (past, past))
+    os.utime(folder, (past, past))
+    assert deploy.old_copies(tmp_path)["backups/before-abc1234"]["photos"] is None  # unreadable: said, not hidden
 
 
 def test_one_deploy_at_a_time(tmp_path):

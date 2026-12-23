@@ -46,9 +46,22 @@ and the photo files together, so no record points to a file the newer version de
 Without `--restore-data` the photo files stay as they are now, matching the current library. If a new version
 damaged files without upgrading the database, use `--restore-data` too.
 
-Only the last go-live can be rolled back. Backups, `app-prev-*`, `app-failed-*` and `data-after-*` are never deleted
-by the script. They hold the user's photos, including ones deleted in the app since, and take disk space: clear them
-by hand. For the same reason, `--restore-data` brings back photos that were deleted after the backup.
+Only the last go-live can be rolled back. `--restore-data` also brings back photos the user deleted after the backup.
+
+## Old copies of the photos
+
+Backups and `data-after-*` hold the user's photos, including ones since deleted in the app. Nothing removes them
+automatically, so look regularly:
+
+```sh
+python3 tools/deploy/deploy.py prune --root $ROOT                     # lists copies older than 7 days; deletes nothing
+python3 tools/deploy/deploy.py prune --root $ROOT --delete NAME...    # permanent
+```
+
+**The user must confirm every `--delete` first**: show them the list with its sizes and photo counts. It deletes only
+the names given, and refuses all of them if one is not in the list. The backup a rollback would use is marked in the
+list; deleting it by name means the running release can no longer be rolled back. `app-prev-*` and `app-failed-*` hold
+no photos and are not listed: clear them by hand.
 
 ## The feature preview (8024)
 
