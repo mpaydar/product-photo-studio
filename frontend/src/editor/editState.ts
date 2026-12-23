@@ -5,8 +5,11 @@
  * Positions and lengths are fractions, so one state fits every output size.
  */
 export interface EditState {
-  /** 2 when it has covers, or had them: older apps and servers then refuse it rather than lose them. */
-  version: 1 | 2;
+  /**
+   * 2 when it has covers, or had them; 3 when one is a mosaic, or was. Older apps and servers then refuse it
+   * rather than lose them.
+   */
+  version: 1 | 2 | 3;
   /** Which version of the photo's pixels to use. Erase and Repair create new revisions on the server. */
   source: {
     /** False shows the original photo. The cutout is kept, so switching back loses nothing. */
@@ -37,9 +40,16 @@ export interface EditState {
   covers?: Cover[];
 }
 
-/** Fractions of the photo before turning, like brush strokes. Drawn solid, whatever is shown. */
+/** Fractions of the photo before turning, like brush strokes. Drawn opaque, whatever is shown. */
 export interface Cover extends Rect {
   color: (typeof COVER_INKS)[number];
+  /**
+   * Version 3. A mosaic blurs text so it can't be read back while the screen stays visibly lit (UX Items §4).
+   * Solid when absent.
+   */
+  style?: "solid" | "mosaic";
+  /** Mosaic: the hidden text's height, a fraction of the photo's height. Blocks are at least that tall. */
+  line?: number;
 }
 
 export const COVER_INKS = ["#14161a", "#ffffff"] as const;
@@ -193,16 +203,17 @@ export function copyLook(from: EditState, to: EditState, withTexts = false): Edi
  */
 export function readEditState(value: unknown): EditState {
   const v = asObject(value);
-  if (v.version !== undefined && v.version !== 1 && v.version !== 2) throw new Error("This photo was edited in a newer version of the app.");
+  if (v.version !== undefined && v.version !== 1 && v.version !== 2 && v.version !== 3) throw new Error("This photo was edited in a newer version of the app.");
   const covers = Array.isArray(v.covers) ? v.covers.flatMap(readCover).slice(0, MAX_COVERS) : [];
-  // Once it had covers it stays version 2, so the server can refuse a save that would lose them
-  const withCovers = v.version === 2 || covers.length > 0;
+  // Once it had covers it stays version 2 (3 with mosaics), so the server can refuse a save that would lose them
+  const styled = v.version === 3 || covers.some((c) => c.style !== undefined || c.line !== undefined);
+  const withCovers = styled || v.version === 2 || covers.length > 0;
   const source = asObject(v.source);
   const orient = asObject(v.orient);
   const adjust = asObject(v.adjust);
   const cutoutRevision = revision(source.cutoutRevision);
   return {
-    version: withCovers ? 2 : 1,
+    version: styled ? 3 : withCovers ? 2 : 1,
     source: {
       removeBackground: cutoutRevision !== null && source.removeBackground !== false,
       originalRevision: revision(source.originalRevision),
@@ -236,7 +247,9 @@ function readCover(value: unknown): Cover[] {
   const height = number(Math.min(Number(c.height), 1 - y), 0, 0, 1);
   if (width <= 0 || height <= 0) return [];
   const color = COVER_INKS.find((ink) => ink === c.color) ?? COVER_INKS[0];
-  return [{ x, y, width, height, color }];
+  if (c.style !== "mosaic" && c.style !== "solid") return [{ x, y, width, height, color }];
+  const line = typeof c.line === "number" && c.line >= 0.0001 ? Math.min(1, c.line) : undefined;
+  return [{ x, y, width, height, color, style: c.style, ...(c.style === "mosaic" && line !== undefined && { line }) }];
 }
 
 type Json = Record<string, unknown>;
