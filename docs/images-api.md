@@ -192,3 +192,23 @@ after `Retry-After` seconds), or 500 `processing_failed` or `processing_timeout`
 - The last 20 cutouts and touch-ups are kept, and the original and first cutout always are.
 - Only the latest cropped, enhanced and composed result is kept.
 - A dropped revision returns 404 `revision_expired`; one that never existed, 404 `not_found`.
+
+## Covers: solid or mosaic
+
+An edit's `covers` hide private details (serial numbers, an inbox on a screen) in every file the server draws:
+render, export, collage files and batch ZIPs. Each is a box in fractions of the photo before turning:
+
+```jsonc
+{"x": 0.2, "y": 0.6, "width": 0.3, "height": 0.05,
+ "color": "#14161a",            // solid covers: "#14161a" or "#ffffff"
+ "style": "solid" | "mosaic",   // version 3 only
+ "line": 0.012}                 // mosaic: the hidden text's height, a fraction of the photo's height
+```
+
+- **Solid** (the default) fills the box.
+- **Mosaic** averages the box into square blocks at least one text line tall (`line`, at least 8 px at the output
+  size), then blurs them by half a block. Averaging whole letters together is many-to-one, so nothing is left to
+  undo, and the blur hides the block edges that known-font attacks need. It's opaque, like a solid cover. Without
+  `line`, blocks are 2% of the photo's height.
+- **Version 3** is version 2 plus `style` and `line`. An edit using either must say `"version": 3`, so an app that
+  only knows solid covers can't open it and save over a mosaic.
