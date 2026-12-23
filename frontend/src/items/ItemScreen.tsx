@@ -16,9 +16,7 @@ const TIP_SEEN = (id: string) => `studio.item.tip.${id}`;
 /** The item page (UX Items G-item): the main photo, the tray, and the shots buyers look for. */
 export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: string }) {
   const [served, setServed] = useState<Item>();
-  const [problem, setProblem] = useState<"gone" | "offline">();
-  // Counts the looks that failed, so the next one is still planned
-  const [missed, setMissed] = useState(0);
+  const [problem, setProblem] = useState<string>();
   const [walk, setWalk] = useState<{ start?: string } | undefined>(walkFrom !== undefined ? { start: walkFrom || undefined } : undefined);
   const [matched, setMatched] = useState(false);
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
@@ -41,6 +39,8 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
       // Shown again next time
     }
   }, [tipShown, served, itemId]);
+  // Counts the looks that failed, so the next one is still planned
+  const [missed, setMissed] = useState(0);
   const load = useCallback(() => getItem(itemId).then((now) => {
     setServed(now);
     setProblem(undefined);
