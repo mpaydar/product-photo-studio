@@ -22,7 +22,7 @@ interface Finished {
   reduced: boolean;
 }
 
-async function makeFile(state: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
+export async function makeFile(state: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
   const { source, background, brush } = state;
   let photo = size;
   let blob: Blob | undefined;
