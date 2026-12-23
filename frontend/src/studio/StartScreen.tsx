@@ -397,16 +397,20 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
     return () => URL.revokeObjectURL(next);
   }, [photo.thumb, photo.file]);
   // Not opened on this device yet (or added for a collage): the server's small copy, the cutout where there is one
-  const server = photo.imageId && !photo.file
-    ? photoUrl(photo.imageId, { revision: photo.stopped ? undefined : photo.cutoutRevision, preview: true })
-    : undefined;
+  const revision = photo.stopped ? undefined : photo.cutoutRevision;
+  const server = photo.imageId && !photo.file ? photoUrl(photo.imageId, { revision, preview: true }) : undefined;
   const src = photo.thumb ?? url ?? server;
+  // The server's 320 px copy where a tile is small enough for it to stay sharp, else the 1600 px one
+  const srcSet = src === server && photo.imageId ? `${photoUrl(photo.imageId, { revision, thumb: true })} 320w, ${server} 1600w` : undefined;
   return (
     <span className="block aspect-square checkerboard">
-      {src && <img src={src} alt="" className="size-full object-contain" />}
+      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" className="size-full object-contain" />}
     </span>
   );
 }
+
+/** How wide a home tile is: 2 columns on phones, 3 from 640 px, 5 from 1024 px (the grids above). */
+const TILE_SIZES = "(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw";
 
 /**
  * Files the server is making for collages, kept in storage by the Save sheet: followed here so a seller who
