@@ -84,12 +84,15 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  // edit, then rebuild
  await type("#draft-title","My own title");ok("rebuild offered",await has("Rebuild from answers"));
  await click("Rebuild from answers");ok("rebuilt",(await ev("document.querySelector('#draft-title').value"))===title);
- await click("Delete now");ok("delete asks",await has("This can't be undone."));await shot("8-delete");
- ok("focus starts on Keep",await ev("document.activeElement?.textContent.trim()==='Keep'"));
- ok("Delete and Keep 44 px",await ev("[...document.querySelectorAll('[role=alertdialog] button')].every(b=>b.getBoundingClientRect().height>=43.5)"));
- await key("Escape");await sleep(300);ok("Escape means Keep",!(await has("This can't be undone.",300))&&await ev("!!document.querySelector('[aria-label=\"Listing draft\"][role=dialog]')"));
- await click("Close");await sleep(300);
- const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after the draft",after);
+ // Delete now deletes at once, with Undo on Home; Undo brings the photo and its answers back
+ const photoCount=()=>ev("JSON.parse(localStorage['studio.photos']||'[]').length");const count=await photoCount();
+ await click("Delete now");ok("deleted at once: Home with Undo",await has("Photo deleted",3000)&&!(await has("This can't be undone.",300)));await shot("8-deleted");
+ ok("one photo fewer",await photoCount()===count-1);
+ await click("Undo");let back=false;for(let i=0;i<20&&!back;i++){await sleep(250);back=await photoCount()===count}
+ ok("Undo brings the photo back",back);
+ const again=await server();ok("and its answers",again?.brand==="Lenovo"&&again?.model==="ThinkPad T480");
+ const backKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");await c("Page.navigate",{url:U+"/#/photo/"+backKey});await sleep(1500);
+ const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after Undo",after);
  // Not now, three photos in a row: asked once
  let asked=false;
  for(let n=0;n<3;n++){

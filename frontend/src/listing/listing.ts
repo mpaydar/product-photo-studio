@@ -6,8 +6,25 @@
 export type Category = "laptop" | "phone" | "tablet" | "console" | "camera" | "headphones" | "watch" | "monitor" | "other";
 export type Condition = "new_sealed" | "open_box" | "used_like_new" | "used_good" | "used_fair" | "for_parts";
 export type Tested = "yes" | "issue" | "untested" | "no";
-export type Market = "ebay" | "facebook" | "poshmark";
-export const MARKETS: Market[] = ["ebay", "facebook", "poshmark"];
+/** Poshmark was dropped (Spotlight §5): old drafts may still hold its text, which the app no longer shows. */
+export type Market = "ebay" | "facebook" | "mercari" | "swappa";
+export const MARKETS: Market[] = ["ebay", "facebook", "mercari", "swappa"];
+
+/** Swappa takes phones, laptops and consoles here (UX): its tab shows only for those. */
+const ON_SWAPPA: Category[] = ["phone", "laptop", "console"];
+
+/** The marketplaces offered for this item, in tab order. */
+export function marketsFor(l: Listing): Market[] {
+  return MARKETS.filter((m) => m !== "swappa" || (l.category !== null && ON_SWAPPA.includes(l.category)));
+}
+
+/** Where a marketplace caps the text (Market research [X]); no number where none was found, so no warning there. */
+export const LIMITS: Record<Market, { title?: number; description?: number }> = {
+  ebay: { title: 80 },
+  facebook: {},
+  mercari: { title: 80, description: 1000 },
+  swappa: {},
+};
 
 export interface Listing {
   revision: number;
@@ -26,6 +43,29 @@ export interface Listing {
   description: Partial<Record<Market, string | null>>;
   cards_done: string[];
   cards_dismissed: boolean;
+  /** Read only, from the server: serials and IMEIs found in the typed fields. Warn only, never change. */
+  warnings?: ListingWarning[];
+}
+
+/** A serial or IMEI the server found, by position in a field (`title.ebay`, `model`, `included.2`...). Never the text. */
+export interface ListingWarning {
+  field: string;
+  kind: "from_photo" | "imei" | "serial";
+  start: number;
+  end: number;
+}
+
+export const SERIAL_WARNING =
+  "This looks like a serial number or IMEI. Buyers don't need it, and it can be used to report a device as lost or to fake a warranty claim.";
+
+/** What was found, quoted from the seller's own text for them to spot it: "“S/N: C02XK…”", at most 3, each cut at 24 characters. */
+export function foundIn(text: string, warnings: Pick<ListingWarning, "start" | "end">[]): string[] {
+  const seen = new Set<string>();
+  for (const { start, end } of [...warnings].sort((a, b) => a.start - b.start)) {
+    const part = text.slice(Math.max(0, start), Math.min(text.length, end)).trim();
+    if (part) seen.add(part.length > 24 ? `${part.slice(0, 23)}…` : part);
+  }
+  return [...seen].slice(0, 3);
 }
 
 export const emptyListing = (): Listing => ({
@@ -158,8 +198,17 @@ export function marketCondition(market: Market, c: Condition | null): { value: s
     };
     return { value: map[c] };
   }
+  if (market === "mercari") {
+    // Mercari's own five; a broken item is Poor, said plainly in the description
+    const map: Record<Condition, string> = {
+      new_sealed: "New", open_box: "Like New", used_like_new: "Like New", used_good: "Good", used_fair: "Fair", for_parts: "Poor",
+    };
+    return { value: map[c] };
+  }
+  // Swappa sells working devices only, with no cracked glass or water damage: no condition for a broken one.
+  // New is factory-sealed only, so open box is Mint (Market research, swappa.com/about/conditions)
   const map: Record<Condition, string | null> = {
-    new_sealed: "New With Tags", open_box: "Like New", used_like_new: "Like New", used_good: "Good", used_fair: "Fair", for_parts: null,
+    new_sealed: "New", open_box: "Mint", used_like_new: "Mint", used_good: "Good", used_fair: "Fair", for_parts: null,
   };
   return map[c] ? { value: map[c] } : null;
 }

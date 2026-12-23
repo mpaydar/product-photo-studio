@@ -1,15 +1,48 @@
 import { create } from "zustand";
 import { ApiError, request } from "../lib/http";
-import { emptyListing, type Listing, type Market } from "./listing";
+import { useEffect, useState } from "react";
+import { emptyListing, type Listing, type ListingWarning, type Market } from "./listing";
 
 /** What a PATCH may send: any answer, and per-marketplace title and description edits. */
-export type ListingChanges = Partial<Omit<Listing, "revision" | "title" | "description">> & {
+export type ListingChanges = Partial<Omit<Listing, "revision" | "title" | "description" | "warnings">> & {
   title?: Partial<Record<Market, string | null>>;
   description?: Partial<Record<Market, string | null>>;
 };
 
 export async function getListing(imageId: string): Promise<Listing> {
   return { ...emptyListing(), ...((await (await request(`/api/images/${imageId}/listing`)).json()) as Partial<Listing>) };
+}
+
+/** Serials and IMEIs in text the app shows or copies (POST .../listing/check). Nothing is stored; a failure finds nothing. */
+export async function checkListingText(imageId: string, text: string): Promise<ListingWarning[]> {
+  if (!text.trim()) return [];
+  try {
+    const res = await request(`/api/images/${imageId}/listing/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const { warnings } = (await res.json()) as { warnings?: ListingWarning[] };
+    return Array.isArray(warnings) ? warnings : [];
+  } catch {
+    return []; // An older server, or offline: no warning rather than a wrong one
+  }
+}
+
+/** The warnings for `text`, looked at again 600 ms after it stops changing. */
+export function useTextWarnings(imageId: string | undefined, text: string): ListingWarning[] {
+  const [found, setFound] = useState<{ text: string; warnings: ListingWarning[] }>();
+  useEffect(() => {
+    if (!imageId) return;
+    let live = true;
+    const timer = setTimeout(() => void checkListingText(imageId, text).then((warnings) => live && setFound({ text, warnings })), 600);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [imageId, text]);
+  // Positions belong to the text they were found in: none while the text has changed since
+  return found?.text === text ? found.warnings : [];
 }
 
 export async function patchListing(imageId: string, changes: ListingChanges): Promise<{ revision: number; listing: Listing }> {

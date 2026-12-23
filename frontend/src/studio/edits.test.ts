@@ -121,3 +121,34 @@ describe("flush before a retake", () => {
     await expect(saver.flush()).rejects.toMatchObject({ status: 0 });
   });
 });
+
+it("sends nothing more once the photo is being deleted, not even a retry that was due", async () => {
+  vi.useFakeTimers();
+  try {
+    server.putEdit.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(1);
+    const s = saver();
+    s.save(bright(0.5));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+    s.stop();
+    s.save(bright(0.7));
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stops quietly when the photo is gone from the server", async () => {
+  vi.useFakeTimers();
+  try {
+    server.putEdit.mockRejectedValue(new ApiError("Not found", 404));
+    const s = saver();
+    s.save(bright(0.5));
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 3);
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+    expect(problems).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

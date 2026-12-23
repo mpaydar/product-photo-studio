@@ -1,3 +1,4 @@
+import type { EdgeCheck } from "./edge";
 import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
 import { postFormWithProgress, postJson, request } from "../lib/http";
@@ -13,6 +14,8 @@ export interface ServerPhoto extends ImageEntry {
   waiting_reason?: string | null;
   /** Photos that come first. Servers with a queue only. */
   ahead?: number | null;
+  /** Check the edges, for the cutout it names. Servers with the edge check only. */
+  edge_check?: EdgeCheck | null;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */
@@ -32,11 +35,13 @@ export interface ServerPhoto extends ImageEntry {
 const stamps = new Map<string, number>();
 export const setOriginalStamp = (imageId: string, stamp: number | undefined) => (stamp ? stamps.set(imageId, stamp) : stamps.delete(imageId));
 
-export function photoUrl(imageId: string, options: { revision?: number | null; preview?: boolean } = {}): string {
+export function photoUrl(imageId: string, options: { revision?: number | null; preview?: boolean; thumb?: boolean } = {}): string {
   const params = new URLSearchParams();
   if (options.revision) params.set("revision", String(options.revision));
   else if (stamps.has(imageId)) params.set("v", String(stamps.get(imageId)));
-  if (options.preview) params.set("size", "preview");
+  // thumb: 320 px a side, for grids; preview: 1600 px, for editing
+  if (options.thumb) params.set("size", "thumb");
+  else if (options.preview) params.set("size", "preview");
   const query = params.toString();
   return `/api/images/${imageId}${query && `?${query}`}`;
 }
