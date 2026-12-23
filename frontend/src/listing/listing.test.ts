@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstCard, foundIn, marketsFor, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { firstCard, foundIn, marketsFor, nextCard, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -88,11 +88,22 @@ it("needs no brand: many items have none", () => {
 
 describe("where the questions go on", () => {
   const all = ["what", "brand", "condition", "tested", "included"];
-  it("starts at the first card not seen yet", () => {
+  it("starts at the first question without an answer, in the cards' order", () => {
     expect(firstCard(undefined)).toBe(0);
     expect(firstCard(t480({ cards_done: ["what", "brand"] }))).toBe(2);
+    // Condition was skipped, and included not reached yet
+    expect(firstCard(t480({ tested: "yes", cards_done: ["what", "brand", "condition", "tested"] }))).toBe(2);
   });
-  it("then at the first answer still missing, never at an optional brand", () => {
+  it("then goes past what's answered", () => {
+    const l = t480({ condition: "used_good", tested: "yes", cards_done: ["what", "brand", "condition", "tested"] });
+    expect(nextCard(l, 2)).toBe(4);
+    expect(nextCard({ ...l, included: ["Charger"] }, 2)).toBeUndefined();
+  });
+  it("goes on after a skipped question, not back to it", () => {
+    expect(nextCard(t480({ cards_done: ["what", "brand", "condition"] }), 2)).toBe(3);
+  });
+  it("asks for the brand once: it's optional", () => {
+    expect(firstCard(t480({ brand: null, cards_done: ["what"] }))).toBe(1);
     expect(firstCard(t480({ brand: null, condition: "used_good", included: ["Charger"], cards_done: all }))).toBe(3);
     expect(firstCard(t480({ condition: "used_good", tested: "yes", included: ["Charger"], cards_done: all }))).toBe(0);
   });
