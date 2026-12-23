@@ -322,3 +322,15 @@ def test_a_shot_and_real_background_change_independently(client):
     assert item(client, item_id)["shots"][ids[0]] == {"shot_id": "laptop.flaw", "shot_index": 1}
     client.patch(f"/api/items/{item_id}/photos/{ids[0]}", json={"shot_id": "laptop.side"})
     assert item(client, item_id)["real_background"] == [ids[0]]
+
+
+def test_real_background_patches_are_idempotent(client, library):
+    item_id, ids = new_item(client, 2, remove_bg="true")
+    for _ in range(2):
+        body = client.patch(f"/api/items/{item_id}/photos/{ids[1]}", json={"real_background": True}).json()
+        assert body["real_background"] == [ids[1]] and body["cutouts"] == {"done": 0, "queued": 1, "none": 0}
+    for _ in range(2):
+        body = client.patch(f"/api/items/{item_id}/photos/{ids[1]}", json={"real_background": False}).json()
+        assert body["real_background"] == [] and body["cutouts"] == {"done": 0, "queued": 2, "none": 0}
+    run(library)
+    assert cutouts(client, ids) == [True, True]
