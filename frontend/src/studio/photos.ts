@@ -70,6 +70,25 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   return out;
 };
 
+/** Photos sent within this long of the one before came in one go. */
+const SAME_BATCH_MS = 60_000;
+
+/**
+ * The start screen's order from the server's list (oldest first): the newest batch first, each batch in the
+ * order the seller picked it, as this page shows them while adding. Without times, newest first.
+ */
+export function homeOrder<T extends { created_at?: string | null }>(images: T[]): T[] {
+  const runs: T[][] = [];
+  let last = NaN;
+  for (const image of images) {
+    const at = image.created_at ? Date.parse(image.created_at) : NaN;
+    if (runs.length > 0 && at - last >= 0 && at - last <= SAME_BATCH_MS) runs[runs.length - 1].push(image);
+    else runs.push([image]);
+    last = at;
+  }
+  return runs.reverse().flat();
+}
+
 /**
  * The server's list decides which photos there are, the same on every device: newest first, with what this
  * browser knows about each kept. A photo from another device gets a key of its own; with a cutout it's ready, while
@@ -77,7 +96,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
  */
 function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], images: ServerPhoto[], keepStatus = false): StudioPhoto[] {
   const out: StudioPhoto[] = [];
-  for (const image of [...images].reverse()) {
+  for (const image of homeOrder(images)) {
     const photo = known.find((p) => p.imageId === image.image_id);
     const cutout = image.version_revisions?.nobg;
     if (photo) {
@@ -95,7 +114,9 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
   }
   // Deleted on another device, or its time ran out: its edits here go too
   for (const p of known) if (p.imageId && !images.some((i) => i.image_id === p.imageId)) forgetEdit(p.key);
-  return out;
+  // The order this page showed is kept, also after a reload; photos new here (another device) come first
+  const at = (p: StudioPhoto) => known.findIndex((k) => k.imageId === p.imageId);
+  return [...out.filter((p) => at(p) < 0), ...out.filter((p) => at(p) >= 0).sort((a, b) => at(a) - at(b))];
 }
 
 const LIST = "studio.photos";
