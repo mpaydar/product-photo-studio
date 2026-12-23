@@ -3,6 +3,7 @@ import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
 import { DeleteDialog } from "./DeleteDialog";
+import { SaveAllBar } from "./SaveAllBar";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
@@ -83,6 +84,18 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [barHeight, setBarHeight] = useState(0);
+  const [askDeleteMany, setAskDeleteMany] = useState(false);
+  const stopSelecting = () => { setSelecting(false); setSelected([]); setCollageNote(undefined); };
+  // Escape leaves select mode, unless a dialog is open over it
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector("[role=dialog],[role=alertdialog]")) stopSelecting();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting]);
 
   /** 2 to 4 photos make a collage at once. More are cut to the first 4, saying so; 1 asks for another. */
   const makeCollage = (keys: string[], fromFiles: boolean) => {
@@ -268,26 +281,28 @@ export function StartScreen({ missing }: { missing: boolean }) {
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
             <div className="flex items-center justify-between mb-3 gap-2">
-              <h2 className="text-lg font-semibold">Your photos</h2>
-              {photos.length > 1 && (selecting ? (
-                <div className="flex gap-2">
-                  <Button kind="quiet" onClick={() => { setSelecting(false); setSelected([]); setCollageNote(undefined); }}>Cancel</Button>
-                  <Button kind="primary" disabled={selected.length < 2} onClick={() => makeCollage(selected, false)}>
-                    Make a collage{selected.length >= 2 ? ` of ${Math.min(selected.length, COLLAGE_LIMIT)}` : ""}
-                  </Button>
+              <h2 className="text-lg font-semibold whitespace-nowrap" aria-live="polite">{selecting ? `${selected.length} selected` : "Your photos"}</h2>
+              {selecting ? (
+                <div className="flex items-center gap-1 whitespace-nowrap">
+                  <Button kind="quiet" onClick={() => setSelected(photos.map((p) => p.key))}>Select all</Button>
+                  <Button kind="quiet" onClick={stopSelecting}>Cancel</Button>
                 </div>
               ) : (
-                <Button kind="quiet" onClick={() => setSelecting(true)}>Select</Button>
-              ))}
+                <Button kind="quiet" onClick={() => {
+                  setSelecting(true);
+                  // The heading and first row in view, above the bar
+                  document.getElementById("your-photos")?.scrollIntoView({ block: "start", behavior: "smooth" });
+                }}>Select…</Button>
+              )}
             </div>
-            <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
               {photos.map((photo) => (
                 <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
                   {selecting && (
                     <button type="button" aria-pressed={selected.includes(photo.key)} aria-label={`Select ${photo.name}`}
-                      className="absolute inset-0 z-10 flex items-start justify-end p-2 outline-none focus-visible:ring-2 ring-inset ring-accent"
+                      className="absolute inset-0 z-10 flex items-start justify-start p-1 outline-none focus-visible:ring-2 ring-inset ring-accent"
                       onClick={() => setSelected((s) => (s.includes(photo.key) ? s.filter((k) => k !== photo.key) : [...s, photo.key]))}>
-                      <span className={`grid place-items-center size-7 rounded-full border-2 text-sm font-bold ${selected.includes(photo.key) ? "bg-accent border-accent text-accent-ink" : "bg-panel/90 border-ink/40"}`}>
+                      <span className={`m-1.5 grid place-items-center size-8 rounded-full border-2 text-sm font-bold shadow-float ${selected.includes(photo.key) ? "bg-accent border-accent text-accent-ink" : "bg-panel/90 border-ink/40"}`}>
                         {selected.includes(photo.key) ? selected.indexOf(photo.key) + 1 : ""}
                       </span>
                     </button>
@@ -310,15 +325,27 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </section>
         )}
 
-        <p className="text-sm text-muted hidden lg:block">
-          Need to export many photos at once?{" "}
-          <a href="#/classic" className="underline underline-offset-2 inline-block py-3">Open the earlier version</a>
-        </p>
         <p className="text-sm text-muted">
           <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3">Licences</a>
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>
+      {selecting && (
+        <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
+          collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
+          onDelete={() => setAskDeleteMany(true)} onHeight={setBarHeight} />
+      )}
+      {askDeleteMany && selected.length > 0 && (
+        <DeleteDialog name="" imageId={undefined}
+          title={selected.length === 1 ? `Delete ${photos.find((p) => p.key === selected[0])?.name ?? "1 photo"} and its listing draft?` : `Delete ${selected.length} photos and their listing drafts?`}
+          onDelete={() => {
+            const keys = selected;
+            setAskDeleteMany(false);
+            stopSelecting();
+            void (async () => { for (const key of keys) await remove(key); })();
+          }}
+          onClose={() => setAskDeleteMany(false)} />
+      )}
       {deleting && <DeleteDialog name={deleting.name} imageId={deleting.imageId} onDelete={() => { setAskDelete(undefined); void remove(deleting.key); }} onClose={() => setAskDelete(undefined)} />}
     </div>
   );
