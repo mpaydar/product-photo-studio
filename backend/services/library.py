@@ -1037,7 +1037,7 @@ class Library:
             new_files = [f"{photo_id}{prepared.ext}", f"{photo_id}-thumb.webp"]
             try:
                 # A cached phone preview of the original would show the old pixels: made again when asked for
-                preview_path(self._path(folder, self._file_name(photo, "original"))).unlink(missing_ok=True)  # thumb: new
+                drop_previews(self._path(folder, self._file_name(photo, "original")))  # thumb: new
                 for kind, name in (("original", kept["original"]), ("thumb", kept["thumb"])):
                     source = self._path(folder, self._file_name(photo, kind))
                     os.replace(source, self._path(folder, name))
@@ -1103,8 +1103,8 @@ class Library:
             freed = sum(p.stat().st_size for p in current if p.is_file()) + self._path(folder, row["file"]).stat().st_size
             for path in current:
                 path.unlink(missing_ok=True)
-            preview_path(current[0]).unlink(missing_ok=True)  # the retaken photo's
-            preview_path(self._path(folder, f"{photo_id}{snapshot['ext']}")).unlink(missing_ok=True)
+            drop_previews(current[0])  # the retaken photo's
+            drop_previews(self._path(folder, f"{photo_id}{snapshot['ext']}"))
             os.replace(self._path(folder, snapshot["files"]["original"]), self._path(folder, f"{photo_id}{snapshot['ext']}"))
             os.replace(self._path(folder, snapshot["files"]["thumb"]), self._path(folder, f"{photo_id}-thumb.webp"))
             old = json.loads(snapshot["edit"])
@@ -1207,7 +1207,7 @@ class Library:
     def _delete_revision_files(self, batch_id: str, rows: list[sqlite3.Row]) -> None:
         for row in rows:
             path = self._path(batch_id, row["file"])
-            for old in (path, preview_path(path), path.with_name(_thumb_name(path.name))):
+            for old in (path, preview_path(path), medium_path(path), path.with_name(_thumb_name(path.name))):
                 old.unlink(missing_ok=True)
 
     def _share_cutout(self, db: sqlite3.Connection, photo_id: str, number: int, source: Path) -> None:
@@ -1979,6 +1979,17 @@ def preview_path(path: Path) -> Path:
     return path.with_name(path.stem + "-preview.webp")
 
 
+def medium_path(path: Path) -> Path:
+    """Its 640 px copy, for tiles on a sharp phone: made when first asked for."""
+    return path.with_name(path.stem + "-medium.webp")
+
+
+def drop_previews(path: Path) -> None:
+    """The copies made when asked for (not the thumbnail, which a caller remakes)."""
+    preview_path(path).unlink(missing_ok=True)
+    medium_path(path).unlink(missing_ok=True)
+
+
 def thumb_path(path: Path) -> Path:
     """Where its thumbnail is kept: made at upload for an original and with a cutout, otherwise when asked for."""
     return path.with_name(path.stem + "-thumb.webp")
@@ -1986,7 +1997,7 @@ def thumb_path(path: Path) -> Path:
 
 def drop_small_copies(path: Path) -> None:
     """After the file at `path` changed: its preview and thumbnail are made again when asked for."""
-    preview_path(path).unlink(missing_ok=True)
+    drop_previews(path)
     thumb_path(path).unlink(missing_ok=True)
 
 

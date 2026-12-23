@@ -1,4 +1,5 @@
 import { photoUrl } from "../studio/server";
+import { buttonClass } from "../studio/ui";
 import { categoryLabel } from "./CategoryPicker";
 import { nextShot, progress, type Item } from "./shots";
 
@@ -23,10 +24,10 @@ export function ItemCards({ items }: { items: Item[] }) {
           <img src={photoUrl(latest.photo_ids[0], { preview: true })} alt="" className="size-14 rounded-control object-cover" />
           <p className="flex-1 min-w-40 text-sm"><span className="font-semibold">{name(latest)}</span> · {progress(latest).done} of {progress(latest).total} shots</p>
           <a href={`#/item/${latest.id}/walk${next.kind === "shot" ? `?shot=${encodeURIComponent(next.shot.id)}` : "?shot=wear"}`}
-            className="min-h-11 px-4 grid place-items-center rounded-control bg-accent text-accent-ink font-semibold text-sm">
+            className={`${buttonClass("primary")} text-[14px] leading-tight py-2 text-center`}>
             {next.kind === "shot" ? `Take the next shot: ${next.shot.title}` : "Any wear to show?"}
           </a>
-          <a href={`#/item/${latest.id}`} className="min-h-11 px-3 grid place-items-center rounded-control border font-semibold text-sm">Open item</a>
+          <a href={`#/item/${latest.id}`} className={`${buttonClass("plain")} text-[14px]`}>Open item</a>
         </div>
       )}
       <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -35,7 +36,7 @@ export function ItemCards({ items }: { items: Item[] }) {
             <a href={`#/item/${i.id}`} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
               <span className="relative block">
                 <img src={photoUrl(i.photo_ids[0], { preview: true })} alt="" className="aspect-square w-full object-contain bg-paper" />
-                {i.photo_ids.length > 1 && <span className="absolute right-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">+{i.photo_ids.length - 1}</span>}
+                {i.photo_ids.length > 1 && <span className="absolute right-1.5 bottom-1.5 rounded-full bg-toast text-ink text-xs font-medium px-2 py-0.5">+{i.photo_ids.length - 1}</span>}
               </span>
               <span className="block px-3 py-2.5 text-sm">
                 <span className="block truncate font-medium">{name(i)}</span>
