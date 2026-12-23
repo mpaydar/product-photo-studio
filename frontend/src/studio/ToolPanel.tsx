@@ -1,11 +1,13 @@
 import { requestZoom } from "./zoom";
 import { useRef, useState, type ReactNode } from "react";
+import { TEXT_PLACEHOLDER } from "../editor/render";
 import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
 import { chooseSize, SIZES, sizeOf } from "./saving";
 import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
-import { FixModes, type FixMode } from "./TapPanel";
+import { EdgeControls, FixModes, type FixMode } from "./TapPanel";
+import type { Edge } from "./useEdge";
 import type { Taps } from "./useTaps";
 import type { ToolName } from "./tools";
 import { Button, Chip, ColorPicker, Icon, IconButton, Slider, Swatch, Switch } from "./ui";
@@ -31,7 +33,7 @@ export interface PanelProps {
   onEdit: (state: EditState, group?: string) => void;
   onEnd: () => void;
   /** Fix cutout's Tap mode, when the server can tap. */
-  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps };
+  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge };
 }
 
 const COLORS = [
@@ -141,6 +143,7 @@ function TouchUpPanel({ state, pending, brush, onBrush, fix }: PanelProps) {
     return <p className="text-muted">{pending ? "You can fix the cutout as soon as the background is gone." : "Turn on Background removed first, under Background."}</p>;
   }
   if (fix?.mode === "tap") return <FixModes {...fix} />;
+  if (fix?.mode === "edge" && fix.edge) return <><FixModes {...fix} /><EdgeControls edge={fix.edge} /></>;
   return (
     <div className="space-y-3">
       {fix ? <FixModes {...fix} /> : (
@@ -219,8 +222,20 @@ function ShadowControls({ state, pending, onEdit, onEnd }: PanelProps) {
 
 function LightPanel({ state, onEdit, onEnd }: PanelProps) {
   const { adjust } = state;
+  const richer = adjust.richerDarks === true;
+  // Item only, so it needs the cutout. Tapping it again takes it off
+  const toggleRicher = () => {
+    const rest = { brightness: adjust.brightness, contrast: adjust.contrast };
+    onEdit(edit(state, { adjust: richer ? rest : { ...rest, richerDarks: true } }));
+    onEnd();
+  };
   return (
     <div className="space-y-2">
+      {state.source.removeBackground && (
+        <div className="flex flex-wrap gap-1.5">
+          <Chip active={richer} aria-pressed={richer} className="min-h-11" onClick={toggleRicher}>Richer darks</Chip>
+        </div>
+      )}
       <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
       <Slider label="Contrast" min={-1} max={1} value={adjust.contrast} onChange={(contrast) => onEdit(edit(state, { adjust: { ...adjust, contrast } }), "contrast")} onEnd={onEnd} />
     </div>
@@ -239,8 +254,9 @@ function TextPanel(props: PanelProps) {
 function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: PanelProps) {
   const text = state.texts.find((t) => t.id === selectedText);
   const add = () => {
-    const added = newText("Your text");
-    onEdit(edit(state, { texts: [...state.texts, added] }));
+    const added = newText("");
+    // In the typing's group, so the add and what is typed are one step to undo
+    onEdit(edit(state, { texts: [...state.texts, added] }), `text-${added.id}`);
     onSelectText(added.id);
   };
   if (!text) {
@@ -262,7 +278,7 @@ function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: Pane
   const change = (changes: Parameters<typeof editText>[2], group?: string) => onEdit(editText(state, text.id, changes), group);
   return (
     <div className="space-y-3">
-      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
+      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} placeholder={TEXT_PLACEHOLDER} autoFocus={!text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
       <div className="flex flex-wrap gap-1.5 py-1">
         {TEXT_COLORS.map((color) => (
           <Swatch key={color} label={`Text color ${color}`} background={color} active={text.color === color} onClick={() => change({ color })} />

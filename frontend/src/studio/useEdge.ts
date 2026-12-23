@@ -1,0 +1,192 @@
+import { requestFocus } from "./zoom";
+import { useEffect, useRef, useState } from "react";
+import type { EditState } from "../editor/editState";
+import { ApiError } from "../lib/http";
+import { EditSaver, loadLocalEdit } from "./edits";
+import { EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, refineEdge, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
+import type { TapPoint } from "./select";
+
+/** An open editor of a photo, for results that end after the editor that started them closed. */
+interface OpenEditor {
+  state: () => EditState;
+  apply: (next: EditState) => void;
+  say: (phase: EdgePhase) => void;
+  take: (strokes: EdgeStroke[]) => void;
+}
+const editors = new Map<string, OpenEditor>();
+
+/** Light: a light checker, for dark rims. Dark: for light rims. Photo: the original, faint, behind. */
+export type EdgeBackdrop = "light" | "dark" | "photo";
+
+export type EdgePhase =
+  | { kind: "idle" }
+  /** "Check the edges": the stretches are painted, waiting for Refine these edges. */
+  | { kind: "prefilled"; count: number; at: number }
+  /** Painted; runs after a short pause, or on Refine now or Done. */
+  | { kind: "waiting" }
+  | { kind: "running"; ahead: number; since: number }
+  | { kind: "result"; text: string; undo: boolean; grey: boolean }
+  | { kind: "problem"; text: string };
+
+/**
+ * Edge mode in Fix cutout. Strokes are batched: they run together about 1.5 s after the last one, one job at a time;
+ * strokes painted while one runs go in the next. The result is one undo step: the cutout revision it made.
+ */
+export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBackdrop }: {
+  photoKey: string;
+  /** Light or dark, from the flagged stretch's brightness or the rim's. */
+  autoBackdrop: EdgeBackdrop;
+  imageId?: string;
+  state: EditState;
+  photo?: { width: number; height: number };
+  onEdit: (state: EditState) => void;
+  onEnd: () => void;
+}) {
+  const [size, setSize] = useState<EdgeSize>("M");
+  /** What's behind the cutout while judging an edge (UX edge brush §7): the seller's pick in this editor, else the automatic one. */
+  const [picked, setBackdrop] = useState<EdgeBackdrop | null>(null);
+  const backdrop: EdgeBackdrop = picked ?? autoBackdrop;
+
+  /** Painted, not sent yet. */
+  const [bands, setBands] = useState<EdgeStroke[]>([]);
+  /** Sent, while the server works on them. */
+  const [sent, setSent] = useState<EdgeStroke[]>([]);
+  const [phase, setPhase] = useState<EdgePhase>({ kind: "idle" });
+  const recent = useRef<number[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const latest = useRef({ state, onEdit, onEnd, imageId, photo });
+  latest.current = { state, onEdit, onEnd, imageId, photo };
+  /** The bands not sent yet, also after the editor closed (it no longer renders then). */
+  const pending = useRef<EdgeStroke[]>([]);
+  const running = useRef(false);
+  /** The editor is open on this photo. */
+  const open = useRef(true);
+  const putBands = (next: EdgeStroke[]) => {
+    pending.current = next;
+    if (open.current) setBands(next);
+  };
+
+  /** How this editor takes a result, also one that another (closed) editor of the same photo started. */
+  const self = useRef<OpenEditor>(null!);
+  self.current ??= {
+    state: () => latest.current.state,
+    apply: (next) => {
+      latest.current.onEdit(next);
+      latest.current.onEnd();
+    },
+    say: (next) => setPhase(next),
+    take: (strokes) => {
+      putBands([...strokes, ...pending.current]);
+      setPhase({ kind: "waiting" });
+      schedule();
+    },
+  };
+  useEffect(() => {
+    open.current = true;
+    const me = self.current;
+    editors.set(photoKey, me);
+    return () => {
+      open.current = false;
+      if (editors.get(photoKey) === me) editors.delete(photoKey);
+      clearTimeout(timer.current);
+      // Painted and not sent yet: sent now (or after the running one), so leaving never drops them
+      if (pending.current.length > 0) void run();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photoKey]);
+
+  /** This editor while open; after it closed, a newer editor of the same photo if one is open. */
+  const target = (): OpenEditor | undefined => (open.current ? self.current : editors.get(photoKey));
+
+  const run = async () => {
+    clearTimeout(timer.current);
+    const { imageId: id, photo: size } = latest.current;
+    const strokes = pending.current;
+    const base = target()?.state() ?? loadLocalEdit(photoKey);
+    const revision = base?.source.cutoutRevision;
+    if (running.current || strokes.length === 0 || !id || !size || !revision) return;
+    running.current = true;
+    putBands([]);
+    if (open.current) setSent(strokes);
+    setPhase({ kind: "running", ahead: 0, since: Date.now() });
+    try {
+      const job: EdgeJob = await refineEdge(id, edgeBody(revision, strokes, size), (j) => {
+        if (open.current && (j.state === "queued" || j.state === "running")) setPhase((p) => ({ kind: "running", ahead: j.ahead ?? 0, since: p.kind === "running" ? p.since : Date.now() }));
+      });
+      if (job.seconds) recent.current = [...recent.current, job.seconds];
+      // A result that ends after leaving goes to the photo's editor if it was opened again, else into its saved edit
+      const to = target();
+      const outcome = edgeOutcome(job, revision, to ? { open: to.state() } : { saved: loadLocalEdit(photoKey) });
+      if (outcome.kind === "save") new EditSaver(photoKey, id, () => {}).save(outcome.state);
+      if (outcome.kind === "again") return to!.take(strokes);
+      if (outcome.kind === "apply") to!.apply(outcome.state);
+      to?.say({ kind: "result", ...edgeMessage(job) });
+    } catch (err) {
+      const offline = err instanceof ApiError && (err.status === 0 || err.status >= 500);
+      // Offline or the server restarting: kept for Try again. A refused band (4xx) would only be refused again
+      if (offline) putBands([...strokes, ...pending.current]);
+      const text = err instanceof ApiError && err.status === 0 ? "Connection lost. Your strokes are kept."
+        : offline ? "The server couldn't refine it just now. Your strokes are kept."
+        : `This stroke couldn't be used${err instanceof Error && err.message ? `: ${err.message}` : "."} Paint it again.`;
+      target()?.say({ kind: "problem", text });
+    } finally {
+      if (open.current) setSent([]);
+      running.current = false;
+      // Painted meanwhile: next, after the same pause; right away once the editor has closed
+      if (pending.current.length > 0) {
+        if (open.current) schedule();
+        else void run();
+      }
+    }
+  };
+
+  const schedule = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void run(), EDGE_PAUSE_MS);
+  };
+
+  return {
+    size,
+    setSize,
+    backdrop,
+    setBackdrop,
+    bands,
+    sent,
+    phase,
+    /** "about 7 s": from recent refines on this page, the measured guess before any. */
+    estimate: edgeEstimate(recent.current),
+    addBand: (points: TapPoint[]) => {
+      if (points.length === 0) return;
+      putBands([...pending.current, { points, size }]);
+      if (!running.current) setPhase({ kind: "waiting" });
+      schedule();
+    },
+    /** "Check the edges": the flagged stretches, painted, run on the seller's word. */
+    prefill: (strokes: EdgeStroke[]) => {
+      clearTimeout(timer.current);
+      putBands(strokes);
+      setPhase({ kind: "prefilled", count: strokes.length, at: 0 });
+      // After the tool opens (opening resets the zoom): the first stretch, close up
+      if (strokes[0]) requestAnimationFrame(() => requestAnimationFrame(() => requestFocus(strokes[0].points)));
+    },
+    /** Check the edges: the next flagged stretch, close up. */
+    nextStretch: () => {
+      if (phase.kind !== "prefilled") return;
+      const at = (phase.at + 1) % phase.count;
+      const stroke = pending.current[at];
+      if (stroke) requestFocus(stroke.points);
+      setPhase({ ...phase, at });
+    },
+    /** Refine now, and Done: no waiting for the pause. */
+    refineNow: () => void run(),
+    /** Unsent bands go; a running refine still finishes. */
+    clear: () => {
+      clearTimeout(timer.current);
+      putBands([]);
+      setPhase({ kind: "idle" });
+    },
+    dismiss: () => setPhase({ kind: "idle" }),
+  };
+}
+
+export type Edge = ReturnType<typeof useEdge>;

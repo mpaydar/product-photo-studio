@@ -75,7 +75,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await key("l");await sleep(500);ok("L opens the listing: "+await dialog(),(await dialog()).includes("Listing draft"));await key("2");await sleep(300);ok("no look change under the listing",(await pressed()).includes("Soft shadow"));
  await key("Escape");await sleep(300);
  await key("s",CTRL);await sleep(1200);ok("Ctrl+S opens Save: "+await dialog(),(await body()).includes("Save photo"));await key("Escape");await sleep(400);
- await key("Delete");await sleep(400);ok("Delete asks first",await ev("document.querySelector('[role=alertdialog]')?.innerText.includes('Delete')"));ok("Keep focused",await ev("document.activeElement?.textContent.trim()==='Keep'"));await click("Keep");await sleep(300);
+
  ok("still 2 photos",(await stored()).length===2);
  // [ and ] in Fix's brush
  await click("Fix");await sleep(1500);
@@ -89,11 +89,34 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  if(s0){await key("]");await sleep(300);const s1=await size();ok(`] makes the brush bigger ${s0} → ${s1}`,s1>s0);await key("[");await key("[");await sleep(300);ok("[ makes it smaller",await size()<s1)}else console.log(W,"no brush slider shown (tap mode only); [ ] not checked");
  await key("Escape");await sleep(300);if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"))await click("Done");
  // never while typing
- await click("Text");await sleep(300);await click("Add text");await sleep(300);await ev("document.querySelector('textarea[aria-label=Text]').focus()");
+ // a new text is an empty box asking "Type your text"; nothing is drawn until something is typed
+ const pixels=()=>ev("(()=>{const c=document.querySelector('canvas');return c.toDataURL().length+':'+c.toDataURL().slice(-200)})()");
+ await click("Text");await sleep(300);const blank=await pixels();const steps=await ev("document.querySelector('[aria-label=Undo]').disabled");await click("Add text");await sleep(500);
+ ok("empty, with a placeholder",await ev("(()=>{const t=document.querySelector('textarea[aria-label=Text]');return t.value===''&&t.placeholder==='Type your text'&&document.activeElement===t})()"));
+ ok("nothing drawn yet",await pixels()===blank);ok("the box says Type your text",await has("Type your text",500));await shot("6-new-text");
+ // Done with nothing typed: the box goes, with no step to undo
+ await click("Done");await sleep(400);ok("the empty box is gone",!(await has("Type your text",300)));
+ ok("no undo step left: "+steps,await ev("document.querySelector('[aria-label=Undo]').disabled")===steps);
+ // nothing drawn: Undo now goes back past the look change before, not to an empty text
+ const drawn=await pixels();if(drawn!==blank){await click("Text");await sleep(400);ok("nothing drawn into the photo",await pixels()===blank);await click("Done");await sleep(300)}
+ await click("Text");await sleep(300);await click("Add text");await sleep(400);
+ ok("Done on the computer",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"));
+ await ev("document.querySelector('textarea[aria-label=Text]').focus()");
  const before=await pressed();await key("l");await key("2");await key("Delete");await sleep(400);
  ok("letters in the text field do nothing: "+await dialog(),!(await dialog()));
  // Delete with a text chosen (not typing) is about the text, not the photo
  await ev("document.activeElement.blur()");await key("Delete");await sleep(400);ok("Delete with a text chosen doesn't ask to delete the photo: "+await dialog(),!(await dialog()));
+ // with a tool open, the chevrons show and → still switches photos
+ await click("Size");await sleep(400);ok("chevron with Size open",await ev("!!document.querySelector('[aria-label^=\"Next photo\"],[aria-label^=\"Previous photo\"]')"));
+ const was=await ev("location.hash");await key("ArrowRight");await sleep(900);const now=await ev("location.hash");
+ if(now===was){await key("ArrowLeft");await sleep(900)}ok("← or → switches with Size open",await ev("location.hash")!==was);
+ await key(now===was?"ArrowRight":"ArrowLeft");await sleep(900);if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"))await click("Done");await sleep(300);
+ // Delete deletes at once; Home offers Undo, which brings the photo back
+ await ev("document.activeElement.blur()");if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"))await click("Done");await sleep(300);const here=await ev("location.hash");
+ await key("Delete");await sleep(800);ok("Delete goes Home: "+await ev("location.hash"),!(await ev("location.hash")).includes("/photo/"));
+ ok("Photo deleted · Undo",await has("Photo deleted",1500));ok("one photo left",(await stored()).length===1);await shot("5-deleted");
+ await click("Undo");let back;for(let i=0;i<30;i++){back=(await stored()).length;if(back===2)break;await sleep(200)}ok("Undo brings it back: "+back,back===2);
+ ok("and the server lists it again",await ev("fetch('/api/images').then(r=>r.json()).then(d=>d.images.length)")===2);
  if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}

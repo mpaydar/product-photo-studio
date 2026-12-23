@@ -1,4 +1,5 @@
 import { readEditState, type EditState } from "../editor/editState";
+import { withAutoRicher } from "./richerAuto";
 import type { FileFormat } from "../editor/render";
 import { makeZip, type ZipEntry } from "../lib/zip";
 import type { Listing } from "../listing/listing";
@@ -8,7 +9,8 @@ import { listingText } from "../listing/listingText";
 import { loadLocalEdit, startState } from "./edits";
 import { withCutout } from "../editor/editState";
 import type { StudioPhoto } from "./photos";
-import { itemStem, saveAllNames, slug, zipName } from "./saveAll";
+import { itemStem, PER_LISTING, slug, zipName } from "./saveAll";
+export { extraNote, PER_LISTING } from "./saveAll";
 import { makeFile } from "./SaveSheet";
 import { SIZES, sizeOf, withSize } from "./saving";
 import { edit } from "../editor/editState";
@@ -17,11 +19,26 @@ import { edit } from "../editor/editState";
 export type SaveAllTarget = "ebay" | "facebook";
 import { getEdit } from "./server";
 
-export interface SaveAllResult {
-  /** In the order chosen, named for the ZIP or the share sheet. */
+/** One item's photos, in grid order, and its listing text. */
+export interface SavedItem {
+  /** "01-dell-latitude-7490": numbered in the grid's order. */
+  folder: string;
+  /** As the seller reads it: "Dell Latitude 7490". */
+  label: string;
+  /** "01-dell-latitude-7490-ebay.jpg", main photo first. */
   files: File[];
-  /** Listing texts, one per item, when asked for. */
-  texts: ZipEntry[];
+  /** Past what the marketplace takes per listing (Facebook 7, eBay 24): in the item's "extra" folder. */
+  extra: File[];
+  text?: string;
+}
+
+
+
+export interface SaveAllResult {
+  items: SavedItem[];
+  /** Every item's listing photos in grid order, for the share sheet; `extra` holds the rest. */
+  files: File[];
+  extra: File[];
   /** Photos left out because they are still being uploaded or processed. */
   leftOut: number;
 }
@@ -33,7 +50,12 @@ export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploa
  * The photo as it would be saved: this browser's edit, else the server's, else what the editor would show on
  * first opening it (the start look, with its cutout when there is one).
  */
+/** The photo's edit, with Richer darks when its check fired and it was never opened since. */
 async function editOf(photo: StudioPhoto): Promise<EditState> {
+  return withAutoRicher(photo.key, await storedEdit(photo));
+}
+
+async function storedEdit(photo: StudioPhoto): Promise<EditState> {
   const local = loadLocalEdit(photo.key);
   if (local) return local;
   const saved = photo.imageId ? await getEdit(photo.imageId).catch(() => undefined) : undefined;
@@ -64,7 +86,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
 }): Promise<SaveAllResult> {
-  const made: { file: File; item: string; stem: string; look: string; format: FileFormat; listing?: Listing }[] = [];
+  const made: MadeFile[] = [];
   let leftOut = 0;
   onProgress(0, photos.length);
   for (const [i, photo] of photos.entries()) {
@@ -81,30 +103,55 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
       URL.revokeObjectURL(finished.url);
       // By the item when there is a draft, else by the photo's own name, as Save does
       const item = itemStem(listing);
-      made.push({ file: finished.file, item, stem: item || slug(photo.name.replace(/\.[^.]+$/, "")), look: target, format, listing });
+      const base = photo.name.replace(/\.[^.]+$/, "");
+      const label = listing?.brand && listing.model ? `${listing.brand} ${listing.model}` : item ? item.replace(/-/g, " ") : base;
+      // Photos share a folder only by their listing draft; same-named photos ("image.jpg") stay apart
+      made.push({ file: finished.file, group: item ? `item:${item}` : `photo:${photo.key}`, item, stem: item || slug(base) || "photo", label, look: target, format, listing });
     }
     onProgress(i + 1, photos.length);
   }
-  const names = saveAllNames(made);
-  // Numbered in the grid's order, so every file browser and upload keeps the seller's main photo first
-  const files = made.map((m, i) => new File([m.file], `${String(i + 1).padStart(2, "0")}-${names[i]}`, { type: m.file.type }));
-  const texts: ZipEntry[] = [];
-  if (withText) {
-    const done = new Set<string>();
-    for (const m of made) {
-      if (!m.listing || !m.item || done.has(m.item)) continue;
-      done.add(m.item);
-      texts.push({ name: `${m.item}.txt`, data: listingText(m.listing, target) });
-    }
-  }
-  return { files, texts, leftOut };
+  return { ...groupItems(made, target, withText), leftOut };
 }
 
+/** One photo made for Save all, before it's put in its item's folder. */
+export interface MadeFile { file: File; group: string; item: string; stem: string; label: string; look: string; format: FileFormat; listing?: Listing }
+
+/**
+ * One folder per item, in the grid's order; photos numbered inside it, main photo first. The marketplace's photos per
+ * listing (Facebook 7, eBay 24) are the item's files; the rest are its extra, never dropped.
+ */
+export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut"> {
+  const groups = [...new Set(made.map((m) => m.group))];
+  const used = new Map<string, number>();
+  const items: SavedItem[] = groups.map((group, i) => {
+    const mine = made.filter((m) => m.group === group);
+    // Two photos named alike get "-2" on the second one's folder and files
+    const n = (used.get(mine[0].stem) ?? 0) + 1;
+    used.set(mine[0].stem, n);
+    const stem = n === 1 ? mine[0].stem : `${mine[0].stem}-${n}`;
+    const two = (n: number) => String(n).padStart(2, "0");
+    const all = mine.map((m, j) => new File([m.file], `${two(j + 1)}-${stem}-${slug(m.look)}.${m.format}`, { type: m.file.type }));
+    const files = all.slice(0, PER_LISTING[target]);
+    const extra = all.slice(PER_LISTING[target]);
+    const listing = mine.find((m) => m.listing && m.item)?.listing;
+    return { folder: `${two(i + 1)}-${stem}`, label: mine[0].label, files, extra, text: withText && listing ? listingText(listing, target) : undefined };
+  });
+  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra) };
+}
+
+/** One item flat at the root, named after it; several items one folder each. */
 export async function zipOf(result: SaveAllResult): Promise<File> {
-  const entries: ZipEntry[] = await Promise.all(result.files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
-  return new File([makeZip([...entries, ...result.texts])], zipName(), { type: "application/zip" });
+  const flat = result.items.length === 1;
+  const entries: ZipEntry[] = [];
+  for (const item of result.items) {
+    const dir = flat ? "" : `${item.folder}/`;
+    for (const f of item.files) entries.push({ name: dir + f.name, data: new Uint8Array(await f.arrayBuffer()) });
+    for (const f of item.extra) entries.push({ name: `${dir}extra/${f.name}`, data: new Uint8Array(await f.arrayBuffer()) });
+    if (item.text) entries.push({ name: `${dir}listing.txt`, data: item.text });
+  }
+  const name = flat ? `${result.items[0].folder.replace(/^\d+-/, "")}.zip` : zipName();
+  return new File([makeZip(entries)], name, { type: "application/zip" });
 }
-
 /** Phones share the photos themselves; elsewhere, or when files can't be shared, one ZIP is downloaded. */
 export const sharesFiles = (files: File[]) =>
   window.matchMedia("(pointer: coarse)").matches && files.length > 0 && Boolean(navigator.canShare?.({ files }));

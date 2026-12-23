@@ -75,7 +75,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   const name=await ev("[...document.querySelectorAll('a[href^=\"#/collage/\"]')].find(a=>a.innerText.startsWith('Collage')&&a.innerText.includes('ready'))?.innerText.split('\\n')[0]");console.log(W,"tile:",name);const num=String(name?.match(/\d+/)?.[0]).padStart(2,"0");
   await ev("[...document.querySelectorAll('a[href^=\"#/collage/\"]')].find(a=>a.innerText.includes('Save it'))?.click()");await sleep(2500);
   t=await ev("document.querySelector('[role=dialog]')?.innerText||''");ok("sheet opens with the file after the tap: "+t.slice(-80),t.includes("Your collage is ready"));await shot("5-ready-sheet");
-  await click("Save");ok(`collage_${num}.jpg matches ${name}`,await waitFile(`collage_${num}.jpg`));
+  await click("Download");ok(`collage_${num}.jpg matches ${name}`,await waitFile(`collage_${num}.jpg`));
   await click("Close");await c("Page.navigate",{url:U+"/#/"});await sleep(1500);ok("ready line gone after saving",!(await body()).includes("Your collage is ready"));
  } else ok("expected the server path at eBay 1600",false);
  const s2=await small();console.log(W,"small targets:",s2);
