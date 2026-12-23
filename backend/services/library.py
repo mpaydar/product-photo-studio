@@ -38,7 +38,7 @@ EXPORT_RETENTION = DAY
 # 7 days: sellers often list over several days, and a listing draft lives with its photo
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
-UNDO_DELETE_SECONDS = 8  # the app shows Undo for 5 s; the rest is for a slow connection
+UNDO_DELETE_SECONDS = 30  # the app shows Undo for 10 s; the rest is for a slow connection or a late tap
 _SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
 # A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
 _HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
@@ -1233,7 +1233,7 @@ class Library:
     def list_images(self, owner: str) -> list[tuple[str, str]]:
         """Pairs of image id and file name, oldest first."""
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created, b.rowid", owner)
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:

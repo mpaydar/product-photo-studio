@@ -13,8 +13,10 @@ const usesPhoto = (c: SavedCollage, imageId: string) => !!c.picture?.layers.some
  * in the draft's Delete now. Focus starts on Keep; Escape or a tap outside means Keep; focus stays inside.
  * When collages use the photo, an unticked box takes it out of them too, for good, before the photo is deleted.
  */
-export function DeleteDialog({ name, imageId, onDelete, onClose }: {
+export function DeleteDialog({ name, imageId, title, onDelete, onClose }: {
   name: string;
+  /** In place of "Delete X and its listing draft?", such as for several photos at once. */
+  title?: string;
   imageId: string | undefined;
   onDelete: () => void;
   onClose: () => void;
@@ -78,7 +80,7 @@ export function DeleteDialog({ name, imageId, onDelete, onClose }: {
           (e.currentTarget as HTMLElement).querySelector<HTMLButtonElement>("[data-keep]")?.focus();
         }}
           className="fixed z-50 inset-x-3 bottom-3 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md rounded-sheet bg-panel p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 outline-none">
-          <Dialog.Title className="text-base font-semibold">Delete {name} and its listing draft?</Dialog.Title>
+          <Dialog.Title className="text-base font-semibold">{title ?? `Delete ${name} and its listing draft?`}</Dialog.Title>
           <p className="text-sm">This can't be undone.{alsoCollages ? "" : kept}</p>
           {using.length > 0 && (
             <div className="space-y-1">
