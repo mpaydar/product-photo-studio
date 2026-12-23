@@ -3,11 +3,12 @@ import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { requestFocus } from "./zoom";
-import { useEdge } from "./useEdge";
+import { edgeResultHolds, type EdgeStep } from "./edgeResult";
+import { useEdge, type EdgePhase } from "./useEdge";
 import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
-import { LAND, useMedia, WIDE } from "../lib/screen";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
@@ -21,6 +22,7 @@ import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
+import { emptyListing, itemName, nextStep, readiness } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -33,20 +35,37 @@ import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName 
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
 import { photoMarket } from "./saving";
-import { Button, buttonClass, Icon, IconButton } from "./ui";
+import { Button, buttonClass, Icon, IconButton, Ring } from "./ui";
 import { SwitchingStage, usePhotoSwitch, type PhotoSwitch } from "./PhotoSwitch";
 import { RuleWhy } from "../collage/RuleBox";
 import { nextBrushSize, shortcutFor } from "./shortcuts";
 import { ShortcutHint, ShortcutsSheet, touchOnly } from "./ShortcutsSheet";
 import { applyLook, LOOKS } from "../editor/looks";
+import { washBackground, washOf } from "./wash";
+import { useEbayTipShowing } from "./EbaySizeTip";
 
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
   const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
   const listingEntry = useListings((s) => s.entries[photo.key]);
+  // The small ring on Listing (Spotlight §4)
+  const photoReady = photo.status === "ready" && !!photo.cutoutRevision;
+  const ready = readiness(listingEntry?.listing ?? emptyListing(), photoReady);
+  const next = nextStep(listingEntry?.listing ?? emptyListing(), photoReady);
+  // The sheet's readiness row: tall phones only, where the stage keeps its 60% (Spotlight §5.1)
+  const tall = useMedia("(min-height: 700px)");
+  // A real computer screen (the CSS 'desk' variant)
+  const desk = useMedia(DESK);
+  const tipShowing = useEbayTipShowing();
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
+  const listingInPanel = desk && draftOpen;
+  // Back to the tool, and focus back on the Listing pill
+  const closeListing = () => {
+    setDraftOpen(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('header button[aria-label="Listing draft"]')?.focus());
+  };
   const retentionHours = useListings((s) => s.retentionHours);
   useEffect(() => useListings.getState().readRules(), []);
   const [history, setHistory] = useState(() =>
@@ -69,6 +88,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     startTool(photo.status === "uploading" || photo.status === "waiting" || photo.status === "removing" || (Boolean(photo.cutoutRevision) && !photo.stopped)));
   useEffect(() => noteTool(tool), [tool]);
   const [comparing, setComparing] = useState(false);
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const [brush, setBrush] = useState<BrushSettings>(() => carriedSetting("brush", { mode: "erase", size: 36 }));
   useEffect(() => noteSetting("brush", brush), [brush]);
   const [cropShape, setCropShape] = useState<number>();
@@ -231,6 +251,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const backdropReady = backdropId === undefined || backdrop?.id === backdropId;
   const pictures = picture && { photo: picture, original, background: backdropReady ? backdrop?.picture : undefined };
   const shown: EditState = backdropReady ? state : { ...state, background: { kind: "transparent" } };
+  // The stage's wash comes from the cutout's colours, once per photo; the whole photo gets the plain base
+  const wash = washBackground(cutout ? washOf(cutout, `${key}.${photo.cutoutRevision ?? 0}`) : { glows: [] });
 
   // ---- eBay's rule on added text (ux-marketplace-rules §7): a note once per photo, then a marker ----
   const [rules, setRules] = useState<RulesList>();
@@ -259,12 +281,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, [firstNewRule]);
   const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
   const notice = ruleNote && (
-    <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
-      <p>{ruleLine(ruleNote)} {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
+    <div role="status" className="rounded-control note-card px-3 py-2 text-sm space-y-1">
+      <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(ruleNote)}</span> {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
-        <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
-        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
-        <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
+        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent">Read the rule</a>
+        <button type="button" className="min-h-11 min-w-11 ml-auto font-semibold rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setOpenRule(undefined)}>Got it</button>
       </div>
     </div>
   );
@@ -323,7 +345,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, []);
 
   // Keyboard shortcuts (quick wins A2); next and previous photo are PhotoSwitch's. Never in a field or under a sheet.
-  const sheetOpen = saving || draftOpen || helpOpen;
+  const sheetOpen = saving || (draftOpen && !listingInPanel) || helpOpen;
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     const shortcut = sheetOpen ? undefined : shortcutFor(e);
@@ -349,7 +371,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         onEnd();
         break;
       case "listing":
-        setDraftOpen(true);
+        // L toggles the listing in the computer's panel
+        if (listingInPanel) closeListing();
+        else setDraftOpen(true);
         break;
       case "delete":
         // With a text chosen, Delete is about the text, never the whole photo
@@ -368,6 +392,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       case "edge":
         if (tool !== "touchup" || !taps.canTap) return;
         onFixMode("edge");
+        break;
+      case "close":
+        // The listing in the panel closes first, by itself; its questions hide the tool
+        if (tool === "looks" || listingInPanel || cardsShown) return;
+        openTool("looks");
         break;
       case "help":
         helpFrom.current = null;
@@ -406,6 +435,15 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return map && outlineLuminance(map);
   }, [stretchLight, picture, state.source.removeBackground]);
   const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd, autoBackdrop: autoBackdrop(rimLight) });
+  // An Edge result goes at the next edit or tool: its Undo is for the refine only
+  const edgeShown = useRef<{ phase: EdgePhase; step: EdgeStep }>(undefined);
+  const lastStep = history.past.at(-1);
+  useEffect(() => {
+    if (edge.phase.kind !== "result") return;
+    const step = { before: lastStep, now: state, tool };
+    if (edgeShown.current?.phase !== edge.phase) edgeShown.current = { phase: edge.phase, step };
+    if (!edgeResultHolds(edgeShown.current.step, step, edge.phase.undo)) edge.dismiss();
+  }, [edge, lastStep, state, tool]);
   const edging = tool === "touchup" && fixMode === "edge" && usesCutout && Boolean(cutout);
   const stageEdge: StageEdge | undefined = edging ? {
     bands: edge.bands.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
@@ -574,6 +612,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   };
 
   const openTool = (name: ToolName) => {
+    // Picking a tool leaves the listing (the computer's panel)
+    if (listingInPanel) setDraftOpen(false);
     onEnd();
     setTool(name);
     if (name !== "text") setSelectedText(undefined);
@@ -586,6 +626,18 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     pictures: { photo: original },
   };
   const showBefore = (on: boolean) => () => setComparing(on);
+  const canCompare = !!original && usesCutout && tool !== "crop";
+  // On phones a pill on the stage's top-right, opposite the status pill (Spotlight §2), so the header has room for the name
+  const compareButton = (shape: string, label?: ReactNode) => (
+    <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
+            className={`${shape} grid place-items-center select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
+            onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setComparing(true);
+            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
+            <Icon name="compare" />{label}
+          </button>
+  );
 
   // What the photo, a tap or the check has to say. On a phone held sideways, at the top of the panel, never over the photo
   const messages = (
@@ -594,11 +646,23 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
-      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
+      {/* Phones: the stage's top row (Spotlight §2, §4). Compare, then the status, on the left; Undo on the right after the
+          first edit, Redo beside it only while something can be redone */}
+      {!wide && stageEl && createPortal(
+        <div className="absolute inset-x-2 top-2 z-20 flex items-start gap-2 pointer-events-none">
+          {canCompare && <span className="pointer-events-auto shrink-0">{compareButton("min-h-11 gap-1.5 pl-3 pr-4 rounded-full bg-panel/85 shadow-float text-[13px] font-semibold flex!", <span>Compare</span>)}</span>}
+          <span ref={setStatusSlot} className={`min-w-0 self-center empty:hidden ${folded ? "hidden" : ""}`} />
+          <span className="flex-1" />
+          {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
+          {history.past.length > 0 && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />}
+        </div>,
+        stageEl,
+      )}
+      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
-          <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
+          <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
@@ -629,31 +693,35 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
       {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
       <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 land:h-12 shrink-0 bg-panel border-b">
-        <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
-        <PhotoMenu photo={photo} switcher={switcher} onShortcuts={(from) => {
+        <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 shrink-0 rounded-full bg-raised border border-line outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
+        <PhotoMenu photo={photo} name={itemName(listingEntry?.listing)} switcher={switcher} onShortcuts={(from) => {
           helpFrom.current = from;
           setHelpOpen(true);
         }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)}
           onHideSerials={imageId ? () => void privacy.hideSerials() : undefined} onHideScreen={imageId ? () => void privacy.blurScreen() : undefined} onDelete={() => {
           deleteNow();
         }} />
-        {original && usesCutout && tool !== "crop" && (
-          <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
-            className={`grid place-items-center size-11 rounded-control select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
-            onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setComparing(true);
-            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
-            <Icon name="compare" />
-          </button>
-        )}
+        {/* With its word on a computer, like every header control (Spotlight §4) */}
+        {wide && canCompare && (desk
+          ? compareButton("min-h-11 gap-1.5 px-3 rounded-full text-sm font-semibold flex!", <span>Compare</span>)
+          : compareButton("size-11 rounded-control"))}
         <span className="relative shrink-0">
-          <IconButton icon="listing" label="Listing draft" onClick={() => setDraftOpen(true)} />
+          {/* Labelled (Spotlight §4); just the tag on the narrowest phones */}
+          <Button aria-pressed={listingInPanel || undefined} className={`px-3! max-[379px]:px-0! max-[379px]:size-11 ${listingInPanel ? "bg-accent-soft! border-accent!" : ""}`} aria-label="Listing draft" title={`Listing draft, ${ready}% ready`} onClick={() => (listingInPanel ? closeListing() : setDraftOpen(true))}>
+            <Ring percent={ready} label={false} /><span className="max-[379px]:hidden">Listing</span>
+          </Button>
           {/* Questions still unanswered: the quiet way back after Not now */}
           {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
         </span>
-        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />
-        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />
+        {/* With their words on the computer (Spotlight §4, decision 10) */}
+        {wide && <>
+        <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }}>
+          <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
+        </Button>
+        <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>
+          <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
+        </Button>
+        </>}
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
@@ -661,38 +729,54 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
-        {cardsShown && wide && (
-          <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto bg-panel border-l px-6 py-5 land:px-4 land:py-3">
+        {cardsShown && wide && !listingInPanel && (
+          <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto thin-scroll bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
             {notesInPanel && <div className="-mx-4 -mt-3 mb-3">{messages}</div>}
             <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
           </aside>
         )}
-        {original && !(cardsShown && wide) && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-3.5rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.25rem-2px)]" : "max-h-[calc(40dvh-3.5rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+        {/* A computer: the listing is a state of the right panel (Spotlight §5.4); the stage stays in use */}
+        {listingInPanel && (
+          <aside aria-label="Listing draft" className="shrink-0 overflow-hidden bg-panel border-l my-4 mr-4 w-114 rounded-[2rem] border border-line shadow-float rise-in">
+            <DraftSheet backTo={heading} photo={photo} retentionHours={retentionHours} onClose={closeListing} onDelete={deleteNow} onAsk={askAgain} />
+          </aside>
+        )}
+        {original && !(cardsShown && wide) && !listingInPanel && (
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
-            <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
+            <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
                 {tool !== "looks" && <Button kind="quiet" className="land:inline-flex -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
               </div>
+              {tool === "looks" && !wide && tall && !tipShowing && (
+                <button type="button" onClick={() => setDraftOpen(true)}
+                  className={`flex items-center gap-2.5 w-full min-h-11 px-4 mb-2 text-left text-sm outline-none focus-visible:ring-2 ring-accent rounded-control ${next ? "" : "text-accent font-semibold"}`}>
+                  <Ring percent={ready} label={false} />
+                  <span className="flex-1 min-w-0 truncate">{next ? <><span className="font-semibold">Listing {ready}%</span> · {next}</> : "Listing ready"}</span>
+                  <span className="shrink-0 font-semibold text-accent">Finish ›</span>
+                </button>
+              )}
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
                 <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
               )}
             </div>
+            {/* A fade at the bottom on a computer: the next card reads as "scroll for more", not cut off */}
+            <div aria-hidden className="hidden desk:block sticky bottom-0 h-6 -mt-6 pointer-events-none bg-linear-to-t from-panel to-transparent" />
           </aside>
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {folded && (
             <button ref={chip} type="button" aria-expanded={notesOpen} onClick={() => (notesOpen ? hideNotes() : setNotesOpen(true))}
-              className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
+              className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ring-accent ring-offset-paper ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
               {notesOpen ? "Hide notes" : notes.folding < notes.count ? `${notes.folding} more ${notes.folding === 1 ? "note" : "notes"}` : `${notes.count} notes`}
             </button>
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} margin={desk ? 40 : undefined} bottom={desk ? DESK_BARS : 0} swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
@@ -704,10 +788,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}</SwitchingStage>
           {autoRicher && state.adjust.richerDarks && !comparing && (
-            <div role="status" className="absolute z-10 bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-ink text-white text-sm pl-3 pr-1 shadow-float">
+            <div role="status" className="absolute z-10 bottom-3 lg:bottom-auto lg:top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-toast text-ink text-sm pl-3 pr-1 shadow-float">
               <span>Richer darks applied</span>
               <span aria-hidden="true">·</span>
-              <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2" onClick={undoRicher}>Undo</button>
+              <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2 rounded-full outline-none focus-visible:ring-2 ring-inset ring-accent" onClick={undoRicher}>Undo</button>
             </div>
           )}
         </main>
@@ -720,7 +804,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           : folded ? (notesOpen ? "absolute inset-x-0 z-30 max-h-[50dvh] overflow-y-auto shadow-lg"
             // Only the kept notes stay in line; the others are laid out out of the way, unseen
             : "order-2 relative [&>*:not([data-keep])]:absolute [&>*:not([data-keep])]:inset-x-0 [&>*:not([data-keep])]:top-0 [&>*:not([data-keep])]:invisible")
-          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
+          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 desk:left-30 desk:right-122 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
           style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && notesOpen && stageEl ? { top: stageEl.offsetTop + 52 } : undefined}>
           {!notesInPanel && messages}
         </div>
@@ -730,7 +814,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           e.target.value = "";
           if (file) void retakePhoto(key, file, saver.current, state);
         }} />
-        <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
+        <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom mx-2.5 mb-2.5 rounded-b-sheet lg:m-0 lg:rounded-none desk:m-4 desk:mr-0 desk:self-start desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
             <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-10 land:gap-0 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />
@@ -740,7 +824,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </nav>
       </div>
       )}
-      {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
+      {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
@@ -754,7 +838,17 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
  * on the stage's top edge and a small pill in its corner, so the photo keeps its room (UX §17). Problems and
  * buttons stay in the message place.
  */
-function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null; toolOpen?: boolean }) {
+/** The phone stage row's height with its 8 px inset: 44 px buttons, then a finger's width (Chrome snaps a touch to a
+ *  nearby button, so a swipe starting just under Undo would be lost) */
+const STAGE_ROW = 8 + 44 + 12;
+/**
+ * A computer keeps one bar's height (56 px) free under the photo, so with the 40 px margin it ends clear of the
+ * status or a note (UX, Spotlight §5.4). Fixed, not measured: the photo mustn't jump as bars come and go.
+ */
+const DESK_BARS = 56;
+const STAGE_ROUND = "pointer-events-auto bg-raised border border-line shadow-float";
+
+function StatusPill({ photo, problem, quietDone = false, over, slot, toolOpen = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null; slot?: HTMLElement | null; toolOpen?: boolean }) {
   const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
   const { key, status } = photo;
@@ -777,6 +871,8 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
   const canLock = photo.safe && working && status !== "uploading" && !toolOpen && window.matchMedia("(pointer: coarse)").matches;
   const hint = !problem && working ? [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ") : "";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
+  const otherListing = useListings((s) => (other ? s.entries[other.key]?.listing : undefined));
+  const otherName = otherListing && itemName(otherListing) !== "Untitled item" ? itemName(otherListing) : undefined;
   const base = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
   // One line at a time: this photo's own news first, then another photo that finished
   if (!line && !other) return null;
@@ -787,18 +883,23 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
         {/* Heard as before; seen on the photo */}
         <span role="status" className="sr-only">{line.announce}</span>
         {createPortal(
-          <div aria-hidden className="absolute inset-x-0 top-0 z-20 pointer-events-none">
+          // The bar is progress: it fades with the status once the work is done (Spotlight §17)
+          <div aria-hidden className={`absolute inset-x-0 top-0 z-20 pointer-events-none ${status === "ready" ? "fade-late" : ""}`}>
             <span className="block h-[3px] bg-accent/20 overflow-hidden">
               {fraction === undefined
                 ? <span className="block h-full animate-sweep motion-reduce:animate-none"><span className="block h-full w-1/3 bg-accent" /></span>
                 : <span className="block h-full bg-accent transition-[width] duration-300" style={{ width: `${fraction * 100}%` }} />}
             </span>
-            <span className={`absolute left-2 top-2 max-w-[calc(100%-1rem)] rounded-2xl bg-panel/85 px-3 py-1 text-[13px] tabular-nums shadow-float ${status === "ready" ? "fade-late" : ""}`}>
-              <span className="block truncate font-semibold">{line.text}</span>
-              {hint && <span className="block text-xs text-muted">{hint}</span>}
-            </span>
           </div>,
           over,
+        )}
+        {/* In the stage's top row, beside Compare */}
+        {slot && createPortal(
+          <span aria-hidden className={`block rounded-2xl bg-panel/85 px-3 py-1 text-[13px] tabular-nums shadow-float ${status === "ready" ? "fade-late" : ""}`}>
+            <span className="block truncate font-semibold">{line.text}</span>
+            {hint && <span className="block text-xs text-muted">{hint}</span>}
+          </span>,
+          slot,
         )}
       </>
     );
@@ -807,7 +908,8 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
     <div>
       {!line && other && (
         <div role="status" className={`${base} min-h-11`}>
-          <span className="truncate">{other.name} is ready.</span>
+          {/* Named by the item, never the file (Spotlight §4) */}
+          <span className="truncate">{otherName ? `${otherName} is ready` : "Your next photo is ready"}</span>
           <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-sm! underline underline-offset-4 ml-auto`}>Open</a>
         </div>
       )}
@@ -837,7 +939,7 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete, onHideSerials, onHideScreen }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void; onHideSerials?: () => void; onHideScreen?: () => void }) {
+function PhotoMenu({ photo, name, switcher, onShortcuts, onRetake, onBringBack, onDelete, onHideSerials, onHideScreen }: { photo: StudioPhoto; name: string; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void; onHideSerials?: () => void; onHideScreen?: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -856,20 +958,22 @@ function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDele
   // Hidden once the time is over, with no countdown
   const canBringBack = photo.undoUntil !== undefined && photo.undoUntil > Date.now();
   const item = (label: string, run: () => void, warn = false) => (
-    <button type="button" role="menuitem" className={`block w-full text-left min-h-11 px-4 font-semibold outline-none focus-visible:bg-accent-soft hover:bg-ink/5 ${warn ? "text-warn" : ""}`}
+    <button type="button" role="menuitem" className={`block w-full text-left min-h-11 px-4 font-semibold outline-none focus-visible:bg-accent-soft focus-visible:ring-2 ring-inset ring-accent hover:bg-ink/5 ${warn ? "text-warn" : ""}`}
       onClick={() => { setOpen(false); run(); }}>{label}</button>
   );
   return (
     <div ref={menu} className="relative flex-1 min-w-11">
-      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
+      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${name}`} title={name} onClick={() => setOpen(!open)}
         className="flex items-center justify-center min-[380px]:justify-start gap-1 max-w-full min-h-11 min-w-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
-        <span className="truncate max-[379px]:hidden">{photo.name}</span>
+        <span className="truncate max-[379px]:hidden font-semibold text-ink">{name}</span>
         <span aria-hidden className="shrink-0 text-xs max-[379px]:hidden">▾</span>
         <span aria-hidden className="text-xl leading-none min-[380px]:hidden">⋯</span>
       </button>
       {open && (
-        <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
-          {switcher.place && <p className="px-4 pt-2 pb-1 text-sm text-muted">{switcher.place}</p>}
+        <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-40 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
+          {/* The whole name, which the header may cut short */}
+          <p className="px-4 pt-2 font-semibold">{name}</p>
+          {switcher.place && <p className="px-4 pt-1 pb-1 text-sm text-muted">{switcher.place}</p>}
           {switcher.next && item("Next photo", () => switcher.go(1))}
           {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}

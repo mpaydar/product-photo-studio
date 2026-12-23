@@ -127,10 +127,23 @@ export const TESTED: { value: Tested; label: string }[] = [
 const PERSONAL: Category[] = ["phone", "tablet", "laptop", "console", "camera", "watch"];
 export const needsReset = (l: Listing) => l.category !== null && PERSONAL.includes(l.category);
 
-/** The 6 equal parts of "Listing N% ready". Extras (model, notes) never count. */
+/** The 5 equal parts of "Listing N% ready". Extras (brand, model, notes) never count: many items have no brand. */
 export function readiness(l: Listing, photoReady: boolean): number {
-  const parts = [l.category !== null, !!l.brand, l.condition !== null, l.tested !== null, l.included.length > 0, photoReady];
+  const parts = [l.category !== null, l.condition !== null, l.tested !== null, l.included.length > 0, photoReady];
   return Math.round((100 * parts.filter(Boolean).length) / parts.length);
+}
+
+/**
+ * What the readiness row asks for next (Spotlight §5.1): the first missing answer, in readiness's order. Undefined
+ * when everything's there. "Add your price to finish" comes once the listing has a price.
+ */
+export function nextStep(l: Listing, photoReady: boolean): string | undefined {
+  if (l.category === null) return "Say what it is to finish";
+  if (l.condition === null) return "Add the condition to finish";
+  if (l.tested === null) return "Say if it's tested to finish";
+  if (l.included.length === 0) return "Add what's included to finish";
+  if (!photoReady) return "The photo is almost ready";
+  return undefined;
 }
 
 /** The detector's word as a listing category, or null for classes that aren't something to sell here. */
@@ -139,6 +152,16 @@ export function categoryOfGuess(category: string | null | undefined): Category |
 }
 
 const itemWord = (l: Listing) => (l.category === "other" ? l.category_other?.trim() || "" : l.category ? NAMES[l.category] : "");
+
+/**
+ * What the header calls the item (Spotlight §4): brand and model ("Nintendo Switch"), else what it is
+ * ("Laptop"), else "Untitled item". Never the file's name.
+ */
+export function itemName(l: Listing | undefined): string {
+  if (!l) return "Untitled item";
+  const name = [l.brand, l.model].map((s) => s?.trim()).filter(Boolean).join(" ");
+  return name || itemWord(l) || "Untitled item";
+}
 
 export const TITLE_LIMIT = 80;
 
@@ -248,11 +271,20 @@ export { soldSearchUrl } from "./soldSearch";
 export const CARDS = ["what", "brand", "condition", "tested", "included"] as const;
 export type CardId = (typeof CARDS)[number];
 
+/** The first card not answered or skipped yet, so coming back shows where the seller left off; then the first answer still missing. */
+export function firstCard(l: Listing | undefined): number {
+  if (!l) return 0;
+  const unseen = CARDS.findIndex((c) => !l.cards_done.includes(c));
+  if (unseen >= 0) return unseen;
+  const missing: Record<CardId, boolean> = { what: l.category === null, brand: false, condition: l.condition === null, tested: l.tested === null, included: l.included.length === 0 };
+  return Math.max(0, CARDS.findIndex((c) => missing[c]));
+}
+
 /**
  * How long the draft is kept, in the seller's words: the date from the server's expires_at, and how long opening the
  * photo again adds, from the server's setting. Never a guessed number.
  */
-export function keptLines(expiresAt: number | undefined, retentionHours: number | undefined, now = new Date()): { kept?: string; more?: string } {
+export function keptLines(expiresAt: number | undefined, retentionHours: number | undefined, now = new Date()): { kept?: string; more?: string; short?: string } {
   // Under two days it's said in hours, so 24 never reads as "1 days"
   const length = retentionHours ? (retentionHours < 48 ? { n: Math.round(retentionHours), unit: "hour" } : { n: Math.round(retentionHours / 24), unit: "day" }) : undefined;
   const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -261,8 +293,8 @@ export function keptLines(expiresAt: number | undefined, retentionHours: number 
   if (expiresAt !== undefined && !Number.isNaN(expiresAt)) {
     const date = new Date(expiresAt);
     const label = date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
-    return { kept: `Kept with this photo until ${label}. Copy it into your listing before then.`, more };
+    return { kept: `Kept with this photo until ${label}. Copy it into your listing before then.`, more, short: `Kept until ${label}` };
   }
-  if (span) return { kept: `Kept with this photo for ${span}. Copy it into your listing before then.`, more };
+  if (span) return { kept: `Kept with this photo for ${span}. Copy it into your listing before then.`, more, short: `Kept for ${span}` };
   return {};
 }

@@ -13,7 +13,7 @@ from backend.routers.items import items_on
 from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
-from backend.services.library import Library, _iso
+from backend.services.library import CLIENT_ID, AlreadyUploaded, Library, _iso
 from backend.services.taps import get_taps
 
 router = APIRouter(prefix="/api", tags=["images"])
@@ -24,16 +24,19 @@ class Cutout(BaseModel):
 
 
 async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single", item_id: Optional[str] = None,
-                 shot: Optional[tuple[str, Optional[int]]] = None) -> tuple[str, int, int]:
-    """Check and save one upload. Returns its id, width and height."""
+                 shot: Optional[tuple[str, Optional[int]]] = None, client_id: Optional[str] = None) -> tuple[str, int, int]:
+    """Check and save one upload. Returns its id, width and height. With client_id, a photo already sent with it
+    raises AlreadyUploaded instead."""
     data = await file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise ApiError(413, "file_too_large", f"The file is larger than {MAX_FILE_BYTES >> 20} MB.")
+    if client_id and (existing := library.uploaded(owner, client_id, len(data))):
+        raise AlreadyUploaded(existing)  # a retry of what arrived: not even read again
 
     def work() -> tuple[str, int, int]:
         prepared = prepare_upload(data)
         name = (file.filename or "image")[:255]
-        image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot)
+        image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot, client_id)
         if kind == "single":  # the listing cards' first question, in about a second
             guess.queue(library, image_id, prepared.data)
         return image_id, prepared.width, prepared.height
@@ -47,6 +50,7 @@ def _entry(library: Library, owner: str, image_id: str, filename: Optional[str],
         "filename": filename,
         "url": f"/api/images/{image_id}",
         **library.image_info(owner, image_id, used),
+        "client_id": library.client_id(image_id),  # the app's own id for the upload, if it sent one
     }
 
 
@@ -55,7 +59,8 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
                         remove_bg: Annotated[bool, Form()] = False, item_id: Annotated[Optional[str], Form()] = None,
                         one_item: Annotated[bool, Form()] = False, shot_id: Annotated[Optional[str], Form()] = None,
                         shot_index: Annotated[Optional[int], Form()] = None,
-                        real_background: Annotated[bool, Form()] = False, screenshot: Annotated[bool, Form()] = False):
+                        real_background: Annotated[bool, Form()] = False, screenshot: Annotated[bool, Form()] = False,
+                        client_id: Annotated[Optional[str], Form()] = None):
     """Unusable files are listed in "errors". The request fails only if no file is usable.
 
     remove_bg also queues each photo for background removal, as POST .../cutout does. With Items on
@@ -64,7 +69,16 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
 
     real_background (a size shot with a coin) or screenshot (the app saw a screen grab): the photo keeps its real
     background and is never cut out, even with remove_bg. The text check still reads a screenshot.
+
+    client_id (one file only): the app's own id for this upload. Sent again (a retry), the photo that arrived is
+    answered, with "existing": true, and nothing new is made or queued; GET /api/images lists each photo's client_id.
+    After the photo was deleted, the same client_id makes a new photo.
     """
+    if client_id is not None:
+        if not CLIENT_ID.fullmatch(client_id):
+            raise ApiError(422, "invalid_client_id", "client_id: 1 to 64 letters, digits or -.")
+        if len(files) != 1:
+            raise ApiError(422, "invalid_client_id", "client_id is for one file at a time.")
     if item_id is not None or one_item or shot_id is not None:
         items_on()
     shot = (shot_id, shot_index) if shot_id is not None else None
@@ -73,7 +87,10 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
     failure = None
     for f in files:
         try:
-            image_id, _, _ = await _store(library, owner, f, item_id=item_id, shot=shot)
+            image_id, _, _ = await _store(library, owner, f, item_id=item_id, shot=shot, client_id=client_id)
+        except AlreadyUploaded as already:
+            results.append({**_entry(library, owner, already.photo_id, f.filename), "existing": True})
+            continue
         except ApiError as exc:
             if exc.code in ("not_found", "invalid_shot"):
                 raise  # the item is gone or the shot is wrong: none of the files can go in

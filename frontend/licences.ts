@@ -10,7 +10,7 @@ import type { Plugin } from "vite";
  */
 const FILE = "third-party-licenses.txt";
 /** Packages that reach the build through CSS (fonts), which the bundle's module list doesn't name. */
-const ALSO = ["@fontsource-variable/archivo", "@fontsource-variable/figtree"];
+const ALSO = ["@fontsource-variable/bricolage-grotesque", "@fontsource-variable/inter"];
 const LICENCE_FILE = /^(licen[cs]e|copying|notice)(\.(md|txt))?$/i;
 const RULE = "=".repeat(72);
 

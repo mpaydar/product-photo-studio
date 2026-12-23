@@ -7,6 +7,13 @@ The server reads the text on a photo (RapidOCR, on this server only, never a clo
 
 It's on when the server has `STUDIO_OCR_DIR` (rapidocr 3.10.1's three model files, each checked by its SHA-256;
 nothing is downloaded at run time). Without it, every answer has `"status": "unavailable"`.
+`STUDIO_OCR_TURNS=0` (a slow computer) makes a read the seller asked for upright only too: about a third of the
+time (the iMac's i3: 25-28 s for a 1920 px photo instead of about 72 s), but sideways labels may be missed.
+
+An idle read (one nobody asked for) stops as soon as the seller does anything, a request or a tap, and is read
+again later from the start. Their cutout then waits only for the model process to restart: on the i3 it took
+32.8 s instead of 29.3 s warm, where waiting out the read would have added up to 28 s. A read the seller asked
+for is never stopped.
 
 **Privacy:** the text of a covered line is never stored or returned, only its box and kind. A keyed hash
 (HMAC-SHA256, per-install key) of each covered value is kept on the server, so the same serial can be recognised
@@ -24,11 +31,15 @@ if it's typed into a listing later. Brand and model text are kept.
 |---|---|
 | `GET /api/images/{id}/text` | `text` |
 | `POST /api/images/{id}/text` `{"screen"?: true}` | 202 `text` (queued). 503 `text_unavailable` |
-| `GET`, `POST /api/batches/{b}/photos/{p}/text` | The same, for a photo in a batch |
+| `DELETE /api/images/{id}/text` | The seller's Cancel: 200 `text`, status `none`. A read in line is taken out; a running one stops within a moment. Nothing of it is kept; doing nothing when nothing is queued or running |
+| `GET`, `POST`, `DELETE /api/batches/{b}/photos/{p}/text` | The same, for a photo in a batch |
 
 ```jsonc
 text = {
   "status": "none" | "queued" | "running" | "done" | "failed" | "unavailable",  // none: not read yet
+  "estimate_seconds": 28,  // queued or running only: seconds left from this answer ("Reading the text… about 30 s").
+                           // Reads here are timed (a running average); cutouts asked for meanwhile go first, so a
+                           // countdown past 0 means "Taking longer than expected"
   "brand": {"value": "Dell", "conf": 0.98} | null,
   "model": {"value": "P26S", "conf": 0.97, "source": "label" | "screen", "keyed": true,
             "corrected": false,   // a letter was read as a digit (AGB-OO1 → AGB-001): "check the 0s and Os"

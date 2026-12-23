@@ -13,6 +13,7 @@ being listed is not. A photo that is queued or running is never deleted.
 | `GET /api/images/{id}?revision=N` | One exact edit. It never changes |
 | `GET /api/images/{id}?version=nobg` | The latest edit of that kind |
 | `...&size=preview` | Any of these as WebP, at most 1600 px a side, transparency kept |
+| `...&size=medium` | The same at most 640 px a side: tiles on a sharp phone (`srcset` 320w thumb, 640w medium, 1600w preview) |
 | `DELETE /api/images/{id}` (`?collages=keep\|delete`) | `{"status": "deleted", "undo_until": ISO time}`. See "Delete and undo" |
 | `POST /api/images/{id}/restore` | Image, as `GET /api/images` lists it. 409 `not_deleted`, 410 `undo_expired` |
 | `POST /api/backgrounds` multipart `file` | 201 `{"image_id", "url", "width", "height"}`, kept out of the photo list |
@@ -88,6 +89,12 @@ it again while it is queued or running starts nothing; after a failure it starts
   then the error is `processing_failed`. The two tries count across restarts.
 - `POST /api/upload` with the form field `remove_bg=true` queues each photo in the same request, so
   that nothing is lost if the phone is locked right after the upload.
+- `POST /api/upload` with `client_id` (one file; 1-64 of `A-Z a-z 0-9 -`, the app sends 128 random bits as hex):
+  sent again by the same owner, even while the first is still arriving, it answers the photo that arrived with
+  `"existing": true` and makes or queues nothing. A different file with the same id is 409 `key_conflict`; a bad
+  id or several files 422 `invalid_client_id`. Each entry of `GET /api/images` (and of the upload answer) has
+  `client_id` (null if none was sent). After a delete the same id makes a new photo; an Undo of the old one keeps
+  both, the id staying with the new one.
 
 The older `/remove-bg` answers only when the work is done, and stops if the server does.
 If a phone loses its connection during `/remove-bg`, the work continues: poll `GET /api/images`
@@ -211,8 +218,10 @@ they may have hidden private details that the new photo shows elsewhere.
 **Caching:** the original keeps its URL through a retake and its Undo, so URLs that can change (an image without
 `revision`, a batch photo's `original` and `thumb`, a collage's copy 0) are sent `private, no-cache` with an ETag:
 a browser checks each time and gets 304 Not Modified if it already has the file. Numbered revisions, and cutout
-URLs with their `?v=`, never change and are cached for an hour. Phone previews (`size=preview`) are made again
-after a retake.
+URLs with their `?v=`, never change and are cached for an hour. Phone previews (`size=preview` and `size=medium`) are
+made again after a retake. Every `/api/` answer that sets no `Cache-Control` of its own is `private, no-cache`, so a
+shared cache (a CDN) never keeps one. The built app's `/assets/*` files, named by their content, are cached for a year
+(`immutable`); `index.html` is `no-cache`, so a new version reaches every phone at once.
 
 **Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
 layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "width", "height",

@@ -148,11 +148,11 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => {
           e.preventDefault();
           (e.currentTarget as HTMLElement).focus();
-        }} className="fixed inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
+        }} className="fixed z-50 inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
           <div className="p-4 pt-2 space-y-3">
             <div className="flex items-center justify-between">
               <Dialog.Title className="text-lg font-semibold">Save photo</Dialog.Title>
@@ -203,7 +203,7 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
             {holding && (
               <p role="status" className="text-sm text-muted text-center">
                 Still checking this photo for serials…{" "}
-                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
             {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}

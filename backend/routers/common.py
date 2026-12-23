@@ -9,9 +9,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from backend.services import worker
-from backend.services.batch_work import PREVIEW_SIDE, THUMB_SIDE, make_preview
+from backend.services.batch_work import MEDIUM_SIDE, PREVIEW_SIDE, THUMB_SIDE, make_preview
 from backend.services.edit_state import read_edit_state
-from backend.services.library import Library, get_library, not_found, preview_path, thumb_path
+from backend.services.library import Library, get_library, medium_path, not_found, preview_path, thumb_path
 from backend.services.render import encode, render
 
 
@@ -23,19 +23,20 @@ def current_owner() -> str:
     return "local"
 
 
-Size = Literal["full", "preview", "thumb"]
+Size = Literal["full", "preview", "medium", "thumb"]
 
 
 async def send_image(path: Path, size: Size = "full", cache: str = "private, max-age=3600",
                      request: Optional[Request] = None) -> Response:
-    """`preview` sends a WebP of at most 1600 px a side, for editing on a phone; `thumb` one of 320 px, for
-    grids. With the request, a browser that already has the file gets 304 Not Modified, so "no-cache" URLs
+    """`preview` sends a WebP of at most 1600 px a side, for editing on a phone; `medium` one of 640 px, for
+    tiles on a sharp phone; `thumb` one of 320 px, for grids. With the request, a browser that already has the file gets 304 Not Modified, so "no-cache" URLs
     cost a round trip, not the photo."""
     if size != "full":
-        small = preview_path(path) if size == "preview" else thumb_path(path)
+        small, side = {"preview": (preview_path(path), PREVIEW_SIDE), "medium": (medium_path(path), MEDIUM_SIDE),
+                       "thumb": (thumb_path(path), THUMB_SIDE)}[size]
         if not small.exists():
             try:
-                await worker.images.run(make_preview, path, small, PREVIEW_SIDE if size == "preview" else THUMB_SIDE)
+                await worker.images.run(make_preview, path, small, side)
             except FileNotFoundError:  # deleted in the meantime
                 raise not_found("Image") from None
         path = small

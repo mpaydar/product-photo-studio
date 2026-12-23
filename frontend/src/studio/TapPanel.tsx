@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { checkMessage } from "./tap";
 import { MARK_COLOURS } from "./tapMarks";
 import { Button, Chip, IconButton } from "./ui";
@@ -11,6 +11,8 @@ export type FixMode = "tap" | "edge" | "erase" | "restore";
 /** The top of Fix cutout: Tap opens first, Erase and Bring back are the brush. */
 export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge }) {
   const ready = taps.prep === "ready";
+  // Start over is rare: behind ⋯, so a short phone keeps the help line whole (UX, Spotlight step 3)
+  const [more, setMore] = useState(false);
   return (
     <div className="space-y-3">
       {/* Big to small: whole parts, edges, pixels */}
@@ -30,13 +32,18 @@ export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: 
               <span className="text-muted"> You can tap already, or use Erase and Bring back.</span>
             </p>
           ) : null}
-          {/* First, so it stays in view on short phones */}
-          {!taps.startingOver && (
-            <Button className="w-full" onClick={taps.startOver}>Start over: tap my item's parts</Button>
+          <div className="flex items-center gap-1">
+            <p className="flex-1 text-sm text-muted">Tap something to remove or bring it back. We'll ask first.</p>
+            {!taps.startingOver && (
+              <button type="button" aria-label="More ways to fix" title="More ways to fix" aria-expanded={more} onClick={() => setMore(!more)}
+                className="grid place-items-center size-11 shrink-0 rounded-full text-xl leading-none outline-none focus-visible:ring-2 ring-accent">
+                <span aria-hidden>⋯</span>
+              </button>
+            )}
+          </div>
+          {more && !taps.startingOver && (
+            <Button className="w-full" onClick={() => { setMore(false); taps.startOver(); }}>Start over: tap my item's parts</Button>
           )}
-          <p className="text-sm text-muted">
-            Tap something to remove or bring it back. We'll ask first.
-          </p>
         </>
       )}
     </div>
@@ -52,7 +59,7 @@ export function EdgeControls({ edge }: { edge: Edge }) {
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold mr-1">Size</span>
         <div role="group" aria-label="Band size" className="flex gap-2">
-          {(["S", "M", "L"] as const).map((s) => <Chip key={s} active={edge.size === s} onClick={() => edge.setSize(s)}>{s}</Chip>)}
+          {(["S", "M", "L"] as const).map((s) => <Chip key={s} className="min-w-11" active={edge.size === s} onClick={() => edge.setSize(s)}>{s}</Chip>)}
         </div>
         {waiting && <Button kind="primary" className="ml-auto text-sm!" onClick={edge.refineNow}>Refine now</Button>}
       </div>

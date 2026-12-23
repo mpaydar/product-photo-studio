@@ -68,16 +68,22 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("waits first: Refining in a moment",await has("Refining in a moment",1500));
  await shot("1-band");
  ok("nothing changed while waiting",(await rev())===rev0);
- let seen="",refining=false;for(let i=0;i<150;i++){const t=await text();refining||=/Refining… about \d+ s|Waiting for/.test(t);seen=(t.match(/Edge refined[^\n]*|No clearer edge found[^\n]*|This edge is hard to tell apart[^\n]*|Quick refine used[^\n]*|Connection lost[^\n]*/)||[""])[0];if(seen)break;await sleep(200)}
+ let seen="",refining=false;for(let i=0;i<150;i++){const t=await text();refining||=/Refining… about \d+ s|Waiting for/.test(t);seen=(t.match(/Edge refined[^\n]*|A small change\.|Cleaned up a faint edge\.|That's away from the outline[^\n]*|That changed a spot[^\n]*|No clearer edge found[^\n]*|This edge is hard to tell apart[^\n]*|Quick refine used[^\n]*|Connection lost[^\n]*/)||[""])[0];if(seen)break;await sleep(200)}
  console.log(W,"refining shown:",refining,"| result:",seen);
  ok("says it is refining",refining);
  ok("a result: "+seen,!!seen&&!seen.startsWith("Connection"));
  await shot("2-result");
- if(/^Edge refined|^Quick refine/.test(seen)){
+ if(/^Edge refined|^A small change|^Cleaned up|^That changed|^Quick refine/.test(seen)){
   let r1=rev0;for(let i=0;i<20&&r1===rev0;i++){await sleep(250);r1=await rev()}
   ok(`a new cutout (${rev0} → ${r1})`,r1!==rev0);
   await click("Undo");let r2=r1;for(let i=0;i<20&&r2!==rev0;i++){await sleep(250);r2=await rev()}
   ok(`Undo goes back (${r2})`,r2===rev0);
+  // Its Undo is for the refine only, so the line goes at the next edit
+  await drag(line(mid(.86,.35),mid(.86,.65)));
+  const again=await has("Edge refined",40000)||await has("Quick refine",100);ok("refined again",again);
+  await click("Erase");ok("the result stays in another mode",/Edge refined|Quick refine/.test(await text()));
+  await drag(line(mid(.45,.5),mid(.55,.5)));await sleep(500);
+  ok("the result goes at the next edit",!/Edge refined|Quick refine/.test(await text()));
  } else ok("nothing changed when undecided",(await rev())===rev0);
  ok("no page overflow",!(await overflow()));
  console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));

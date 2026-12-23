@@ -121,7 +121,7 @@ function BackgroundPanel(props: PanelProps) {
             {/* Last in the row, so the panel stays short */}
             <button type="button" aria-label="Use your own picture" title="Use your own picture" aria-pressed={background.kind === "image"} disabled={upload.busy}
               onClick={() => input.current?.click()}
-              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2" : ""}`}>
+              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2 ring-offset-panel" : ""}`}>
               <Icon name="photos" />
             </button>
           </div>
@@ -220,9 +220,19 @@ function ShadowControls({ state, pending, onEdit, onEnd }: PanelProps) {
   );
 }
 
-function LightPanel({ state, onEdit, onEnd }: PanelProps) {
+/**
+ * Richer darks works on the item only, so it needs the cutout. While one is still coming it shows, not ready yet,
+ * so an early tap is never silently lost; with no cutout coming it isn't shown.
+ */
+export function richerChip(state: EditState, pending: boolean): "on" | "off" | "waiting" | "hidden" {
+  if (state.source.removeBackground) return state.adjust.richerDarks === true ? "on" : "off";
+  return pending ? "waiting" : "hidden";
+}
+
+function LightPanel({ state, pending, onEdit, onEnd }: PanelProps) {
   const { adjust } = state;
   const richer = adjust.richerDarks === true;
+  const chip = richerChip(state, pending);
   // Item only, so it needs the cutout. Tapping it again takes it off
   const toggleRicher = () => {
     const rest = { brightness: adjust.brightness, contrast: adjust.contrast };
@@ -231,9 +241,12 @@ function LightPanel({ state, onEdit, onEnd }: PanelProps) {
   };
   return (
     <div className="space-y-2">
-      {state.source.removeBackground && (
-        <div className="flex flex-wrap gap-1.5">
-          <Chip active={richer} aria-pressed={richer} className="min-h-11" onClick={toggleRicher}>Richer darks</Chip>
+      {chip !== "hidden" && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {/* Not ready yet: still focusable, so a screen reader says why it's dimmed; a tap does nothing */}
+          <Chip active={richer} aria-pressed={richer} className={`min-h-11 ${chip === "waiting" ? "opacity-40 cursor-default" : ""}`} aria-disabled={chip === "waiting" || undefined}
+            aria-describedby={chip === "waiting" ? "richer-waiting" : undefined} onClick={chip === "waiting" ? undefined : toggleRicher}>Richer darks</Chip>
+          {chip === "waiting" && <span id="richer-waiting" className="text-sm text-muted">Ready once the background is removed</span>}
         </div>
       )}
       <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
@@ -308,8 +321,8 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
       <div className="grid grid-cols-3 gap-2">
         {SIZES.map((size) => (
           <Chip key={size.name} className="text-left py-1.5 px-2.5! leading-tight" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>
-            <span className="block">{size.name}</span>
-            <span className="block text-[13px] text-muted font-normal whitespace-nowrap">{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
+            <span className="whitespace-nowrap">{size.name}</span>
+            <span className={`block text-[13px] font-normal whitespace-nowrap ${sizeOf(state) === size ? "" : "text-muted"}`}>{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
           </Chip>
         ))}
       </div>

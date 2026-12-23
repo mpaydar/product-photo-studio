@@ -10,6 +10,8 @@ export type Shortcut =
   | { kind: "brush"; step: -1 | 1 }
   /** Edge mode in Fix. */
   | { kind: "edge" }
+  /** Closes the open tool, as Done does. */
+  | { kind: "close" }
   | { kind: "help" };
 
 export interface ShortcutRow {
@@ -77,6 +79,8 @@ export interface KeyPress {
   shiftKey: boolean;
   altKey: boolean;
   repeat?: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
   target: EventTarget | null;
 }
 
@@ -91,9 +95,14 @@ export function nextBrushSize(size: number, step: -1 | 1): number {
 
 /**
  * The shortcut this key press means, or nothing. Never while typing in a field or inside a dialog or menu.
- * Next and previous photo are PhotoSwitch's; Escape stays with each sheet.
+ * Next and previous photo are PhotoSwitch's; a sheet or menu closes itself with Escape.
  */
 export function shortcutFor(e: KeyPress): Shortcut | undefined {
+  if (e.key === "Escape") {
+    // Also while typing: the Text tool opens in its text box. A sheet that just closed took the key (defaultPrevented)
+    const own = e.defaultPrevented || e.isComposing || e.repeat || (e.target as Element | null)?.closest?.("[role=menu], [role=dialog], [role=alertdialog]");
+    return own ? undefined : { kind: "close" };
+  }
   if (e.altKey || busyTarget(e.target)) return undefined;
   const command = e.ctrlKey || e.metaKey;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;

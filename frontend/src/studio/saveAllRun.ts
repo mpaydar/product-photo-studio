@@ -9,7 +9,7 @@ import { listingText } from "../listing/listingText";
 import { loadLocalEdit, startState } from "./edits";
 import { withCutout } from "../editor/editState";
 import type { StudioPhoto } from "./photos";
-import { itemStem, PER_LISTING, slug, zipName } from "./saveAll";
+import { isDraft, itemStem, PER_LISTING, slug, zipName } from "./saveAll";
 export { extraNote, PER_LISTING } from "./saveAll";
 import { makeFile } from "./SaveSheet";
 import { SIZES, sizeOf, withSize } from "./saving";
@@ -66,9 +66,9 @@ async function storedEdit(photo: StudioPhoto): Promise<EditState> {
 
 /** True when the seller started a listing draft for the photo here. */
 export function hasDraft(photo: StudioPhoto): boolean {
-  const l = useListings.getState().entries[photo.key]?.listing;
-  return Boolean(l?.category || l?.brand || l?.model);
+  return isDraft(localDraft(photo));
 }
+export const localDraft = (photo: StudioPhoto) => useListings.getState().entries[photo.key]?.listing;
 
 async function listingOf(photo: StudioPhoto): Promise<Listing | undefined> {
   const kept = useListings.getState().entries[photo.key]?.listing;
@@ -163,4 +163,16 @@ export function download(file: File) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** One photo as it would be saved for Facebook (square), for pages that show the finished picture. Revoke nothing: the file is the caller's. */
+export async function finishedPhoto(photo: StudioPhoto): Promise<File> {
+  const saved = await editOf(photo);
+  const size = SIZES.find((s) => s.slug === "facebook")!;
+  const state = sizeOf(saved)?.slug === "facebook" ? saved : edit(saved, withSize(saved, size.output));
+  const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
+  const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
+  const finished = await makeFile(state, photo.imageId!, photo.name, format, full);
+  URL.revokeObjectURL(finished.url);
+  return finished.file;
 }
