@@ -439,11 +439,37 @@ def _draw_covers(canvas: Image.Image, state: EditState, turned: Size, crop: Rect
     seen = (math.floor(max(place.x, 0)), math.floor(max(place.y, 0)),
             math.ceil(min(place.x + place.width, canvas.width)), math.ceil(min(place.y + place.height, canvas.height)))
     draw = ImageDraw.Draw(canvas)
+    unturned_height = turned[0] if state.orient.rotate in (90, 270) else turned[1]
+    scale = place.height / crop.height if state.orient.rotate in (0, 180) else place.width / crop.width
     for cover in state.covers:
         left, top, right, bottom = _cover_box(state, turned, crop, place, cover)
         left, top, right, bottom = max(left, seen[0]), max(top, seen[1]), min(right, seen[2]), min(bottom, seen[3])
         if left < right and top < bottom:
-            draw.rectangle((left, top, right - 1, bottom - 1), fill=(*_rgb(cover.color), 255))
+            if cover.style == "mosaic":
+                line = (cover.line or MOSAIC_DEFAULT_LINE) * unturned_height * scale
+                _mosaic(canvas, (left, top, right, bottom), max(MOSAIC_MIN_BLOCK, round(line)))
+            else:
+                draw.rectangle((left, top, right - 1, bottom - 1), fill=(*_rgb(cover.color), 255))
+
+
+MOSAIC_MIN_BLOCK = 8  # px at the output size
+MOSAIC_DEFAULT_LINE = 0.02  # of the photo's height, when the cover doesn't say how tall its text is
+
+
+def _mosaic(canvas: Image.Image, box: tuple[int, int, int, int], block: int) -> None:
+    """Averages square blocks at least a text line tall, which is many-to-one: each block mixes whole letters, so
+    nothing is left to undo. Then a blur of half a block hides the block edges that known-font attacks need.
+    Opaque, like a solid cover, so what it hides can't show through a transparent background."""
+    left, top, right, bottom = box
+    region = np.asarray(canvas.crop(box).convert("RGBA"), np.float32)
+    h, w = region.shape[:2]
+    a = region[..., 3:] / 255
+    rgb = region[..., :3] * a + 255 * (1 - a)  # on white where the photo is see-through
+    small = cv2.resize(rgb, (max(1, round(w / block)), max(1, round(h / block))), interpolation=cv2.INTER_AREA)
+    blocks = cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
+    out = cv2.GaussianBlur(blocks, (0, 0), block / 2, borderType=cv2.BORDER_REPLICATE)
+    pixels = np.dstack([np.clip(out + 0.5, 0, 255), np.full((h, w, 1), 255)]).astype(np.uint8)
+    canvas.paste(Image.fromarray(pixels, "RGBA"), (left, top))
 
 
 def _toned(subject: Image.Image, state: EditState) -> Image.Image:
