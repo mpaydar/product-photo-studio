@@ -51,7 +51,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const rows=new Set(steps.map(s=>s.y)).size,cols=new Set(steps.map(s=>s.x)).size;ok(`${touch?"two by two":"one row"} (${cols} x ${rows})`,touch?rows===2&&cols===2:rows===1&&cols===4);
  const buttons=await ev("JSON.stringify(Object.fromEntries([...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>[b.textContent.trim(),b.getBoundingClientRect()]).map(([t,r])=>[t,[r.left,r.top,r.right,r.bottom].map(Math.round)])))").then(JSON.parse);
  const add=buttons["Add your photos"],take=buttons["Take photos"];console.log(W,"Add your photos at",JSON.stringify(add),"Take photos at",JSON.stringify(take));
- ok("Add your photos on the first screen",add&&add[3]<=(touch?Math.min(660,H):H-80));
+ ok("Add your photos on the first screen",add&&add[3]<=(touch?(W<380?550:Math.min(660,H)):H-80));
+ const sharp=await ev(`JSON.stringify([...document.querySelectorAll("${STEPS} img")].map(i=>i.naturalWidth))`).then(JSON.parse);ok("the example is sharp on a 3x phone: "+sharp,sharp.every(w=>w>=640));
  ok(touch?"Take photos right under it, as wide":"no Take photos on a computer",touch?take&&add&&take[1]>=add[3]&&take[1]-add[3]<=16&&take[0]===add[0]&&take[2]===add[2]:!take);
  ok("first visit: no page overflow",!(await overflow()));{const tiny=await small();ok("first visit: small targets: "+tiny,!tiny)}
  await files(["laptop","headphones"]);await sleep(1500);
@@ -60,6 +61,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await ev("[...document.querySelectorAll('button')].find(b=>/^Select…?$/.test(b.textContent.trim()))?.click()");await sleep(300);
  await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Select all')?.click()");await sleep(300);
  await clickStart("Make a collage");await sleep(2500);
+ // A returning seller never sees the welcome while the list loads, in a browser that knows them or a new one
+ const {identifier}=await c("Page.addScriptToEvaluateOnNewDocument",{source:`window.saw=[];const look=()=>{const t=document.querySelector('main')?.innerText??'';for(const [n,x] of [['welcome','look worth buying'],['photos','Your photos'],['opening','Opening your photos']])if(t.includes(x)&&!window.saw.includes(n))window.saw.push(n);requestAnimationFrame(look)};look()`});
+ await c("Network.enable");await c("Network.emulateNetworkConditions",{offline:false,latency:400,downloadThroughput:-1,uploadThroughput:-1});
+ const seen=async(name)=>{await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(500);await shot("3-loading-"+name);await sleep(3400);return ev("window.saw.join()")};
+ const known=await seen("known");ok("returning, known here: "+known,known==="photos");
+ const kept=await ev("JSON.stringify(localStorage)");await ev("localStorage.clear()");const fresh=await seen("new");ok("returning, new browser: "+fresh,fresh==="opening,photos");
+ await ev(`localStorage.clear();Object.entries(JSON.parse(${JSON.stringify("")}+${"${JSON.stringify(kept)}"})).forEach(([k,v])=>localStorage.setItem(k,v))`);
+ await c("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});await c("Page.removeScriptToEvaluateOnNewDocument",{identifier});
  await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(2500);
  const t=await text();
  ok("returning: no welcome",!t.includes("Make your item look worth buying."));

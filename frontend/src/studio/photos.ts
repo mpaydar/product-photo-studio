@@ -154,6 +154,9 @@ function save(key: string, value: unknown) {
     // See above
   }
 }
+/** This browser has photos from before, known at once: the server's list is still on its way. */
+export const photosRemembered = () => { const saved = read(LIST); return Array.isArray(saved) && saved.length > 0; };
+
 function read(key: string): unknown {
   try {
     return JSON.parse(localStorage.getItem(key) ?? "null");

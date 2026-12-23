@@ -11,7 +11,7 @@ import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
 import { photoUrl } from "./server";
 import { collageSources, framePart, photoSources, tileSizes } from "./tiles";
-import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
+import { UNREADABLE, photosRemembered, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
 import { tileLabel } from "./tile";
@@ -65,6 +65,16 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
   );
 }
 
+/** The server's collages were asked for once, so coming back Home decides at once. */
+let collagesPulled = false;
+
+/** Where the photos will be, while the list loads. */
+const Placeholders = () => (
+  <div aria-hidden="true" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+    {[0, 1, 2, 3, 4].map((i) => <div key={i} className={`aspect-square rounded-2xl bg-panel ${i === 4 ? "hidden lg:block" : i === 3 ? "sm:hidden lg:block" : ""}`} />)}
+  </div>
+);
+
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
   const items = useItems();
@@ -88,9 +98,14 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const collagePicker = useRef<HTMLInputElement>(null);
   const { collages, start, remove: removeCollage, pull } = useCollages();
   // Someone with photos or collages here gets straight to them (UX §15)
-  const returning = photos.length > 0 || collages.length > 0;
+  const loaded = usePhotos((s) => s.loaded);
+  const [remembered] = useState(photosRemembered);
+  const returning = photos.length > 0 || collages.length > 0 || (!loaded && remembered);
   // Collages saved on another device, or before this browser's storage was cleared
-  useEffect(() => void pull(), [pull]);
+  const [pulled, setPulled] = useState(collagesPulled);
+  useEffect(() => void pull().finally(() => { collagesPulled = true; setPulled(true); }), [pull]);
+  // Nothing here yet, and the server hasn't said: neither the welcome nor a photo list, so nobody sees the wrong one
+  const deciding = !returning && !(loaded && pulled);
   const files = useCollageFiles(collages.map((c) => c.key));
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
@@ -224,34 +239,40 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet ${returning ? "py-2" : "grid gap-4 lg:gap-9 lg:pt-4 lg:pb-8"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
-          {returning ? (
+        <section className={`rounded-sheet ${returning || deciding ? "py-2" : "grid gap-4 max-[379px]:gap-3 lg:gap-9 lg:pt-4 lg:pb-8"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+          {deciding ? (
+            <div role="status" className="space-y-3">
+              <span className="sr-only">Opening your photos…</span>
+              <div aria-hidden="true" className="h-13 rounded-full bg-panel" />
+              <Placeholders />
+            </div>
+          ) : returning ? (
             // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-extrabold text-[min(10vw,40px)] lg:text-[64px] leading-[0.97] tracking-[-0.02em] text-balance lg:text-center">
+              <h1 className="font-display font-extrabold text-[min(10vw,40px)] max-[379px]:text-[8.6vw] lg:text-[64px] leading-[0.97] tracking-[-0.02em] text-balance lg:text-center">
                 Make your item look worth buying.
               </h1>
               {/* What they'll get, before the button that starts it */}
               <StartSteps />
             </>
           )}
-          <div className={returning ? "" : "flex flex-col items-center text-center"}>
+          <div hidden={deciding} className={returning || deciding ? "" : "flex flex-col items-center text-center"}>
           {returning ? (
-          <div className="grid grid-cols-2 pointer-fine:flex gap-3">
-            <Button kind="primary" icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>
+          <div className="grid grid-cols-2 not-pointer-coarse:flex gap-3">
+            <Button kind="primary" icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>
               Take photo
             </Button>
-            <Button icon="photos" className="min-h-13 pointer-coarse:col-auto col-span-2 pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
+            <Button icon="photos" className="min-h-13 pointer-coarse:col-auto col-span-2 not-pointer-coarse:bg-accent not-pointer-coarse:border-accent not-pointer-coarse:text-accent-ink" onClick={() => library.current?.click()}>
               Choose photos
             </Button>
           </div>
           ) : (
             <>
-              <div className="w-full flex flex-col gap-3 pointer-fine:items-center">
+              <div className="w-full flex flex-col gap-3 not-pointer-coarse:items-center">
                 <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
-                <Button icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
+                <Button icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
               </div>
               <p className="mt-4 text-muted text-balance lg:text-lg">
                 <span className="font-semibold text-ink">Made for resellers:</span> many photos at once, marketplace sizes, eBay rule warnings, location removed.
@@ -279,7 +300,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
               {collageNote.change && <button type="button" className="underline min-h-11" onClick={() => collagePicker.current?.click()}>Change</button>}
             </p>
           )}
-          <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden pointer-fine:block`}>You can also drop photos here or paste one.</p>
+          <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden not-pointer-coarse:block`}>You can also drop photos here or paste one.</p>
           </div>
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
@@ -292,6 +313,12 @@ export function StartScreen({ missing }: { missing: boolean }) {
         {/* Items (only when the server has them): the Continue card and one card per started item */}
         {items && items.length > 0 && <ItemCards items={items} />}
 
+        {returning && !loaded && photos.length === 0 && (
+          <section role="status">
+            <h2 className="text-lg font-semibold mb-3 min-h-11 flex items-center">Your photos</h2>
+            <Placeholders />
+          </section>
+        )}
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
             <div className="flex items-center justify-between mb-3 gap-2">
