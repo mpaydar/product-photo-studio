@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
@@ -62,6 +62,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     startTool(photo.status === "uploading" || photo.status === "waiting" || photo.status === "removing" || (Boolean(photo.cutoutRevision) && !photo.stopped)));
   useEffect(() => noteTool(tool), [tool]);
   const [comparing, setComparing] = useState(false);
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   const [brush, setBrush] = useState<BrushSettings>(() => carriedSetting("brush", { mode: "erase", size: 36 }));
   useEffect(() => noteSetting("brush", brush), [brush]);
   const [cropShape, setCropShape] = useState<number>();
@@ -447,11 +448,35 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     pictures: { photo: original },
   };
   const showBefore = (on: boolean) => () => setComparing(on);
+  const canCompare = !!original && usesCutout && tool !== "crop";
+  // On phones a pill on the stage's top-right, opposite the status pill (Spotlight §2), so the header has room for the name
+  const compareButton = (shape: string, label?: ReactNode) => (
+    <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
+            className={`${shape} grid place-items-center select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
+            onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setComparing(true);
+            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
+            <Icon name="compare" />{label}
+          </button>
+  );
 
   // What the photo, a tap or the check has to say. On a phone held sideways, at the top of the panel, never over the photo
   const messages = (
     <>
-      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
+      {/* Phones: the stage's top row (Spotlight §2, §4). Compare, then the status, on the left; Undo on the right after the
+          first edit, Redo beside it only while something can be redone */}
+      {!wide && stageEl && createPortal(
+        <div className="absolute inset-x-2 top-2 z-20 flex items-start gap-2 pointer-events-none">
+          {canCompare && <span className="pointer-events-auto shrink-0">{compareButton("min-h-11 gap-1.5 pl-3 pr-4 rounded-full bg-panel/85 shadow-float text-[13px] font-semibold flex!", <span>Compare</span>)}</span>}
+          <span ref={setStatusSlot} className="min-w-0 self-center empty:hidden" />
+          <span className="flex-1" />
+          {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
+          {history.past.length > 0 && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />}
+        </div>,
+        stageEl,
+      )}
+      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
@@ -486,16 +511,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
           deleteNow();
         }} />
-        {original && usesCutout && tool !== "crop" && (
-          <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
-            className={`grid place-items-center size-11 rounded-control select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
-            onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setComparing(true);
-            }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
-            <Icon name="compare" />
-          </button>
-        )}
+        {wide && canCompare && compareButton("size-11 rounded-control")}
         <span className="relative shrink-0">
           {/* Labelled (Spotlight §4); just the tag on the narrowest phones */}
           <Button className="px-3! max-[379px]:px-0! max-[379px]:size-11" aria-label="Listing draft" title={`Listing draft, ${ready}% ready`} onClick={() => setDraftOpen(true)}>
@@ -505,12 +521,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
         </span>
         {/* With their words on the computer (Spotlight §4, decision 10) */}
+        {wide && <>
         <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }}>
           <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
         </Button>
         <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
+        </>}
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
@@ -604,7 +622,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
  * on the stage's top edge and a small pill in its corner, so the photo keeps its room (UX §17). Problems and
  * buttons stay in the message place.
  */
-function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null; toolOpen?: boolean }) {
+const STAGE_ROUND = "pointer-events-auto bg-raised border border-line shadow-float";
+
+function StatusPill({ photo, problem, quietDone = false, over, slot, toolOpen = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null; slot?: HTMLElement | null; toolOpen?: boolean }) {
   const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
   const { key, status } = photo;
@@ -645,12 +665,16 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
                 ? <span className="block h-full animate-sweep motion-reduce:animate-none"><span className="block h-full w-1/3 bg-accent" /></span>
                 : <span className="block h-full bg-accent transition-[width] duration-300" style={{ width: `${fraction * 100}%` }} />}
             </span>
-            <span className={`absolute left-2 top-2 max-w-[calc(100%-1rem)] rounded-2xl bg-panel/85 px-3 py-1 text-[13px] tabular-nums shadow-float ${status === "ready" ? "fade-late" : ""}`}>
-              <span className="block truncate font-semibold">{line.text}</span>
-              {hint && <span className="block text-xs text-muted">{hint}</span>}
-            </span>
           </div>,
           over,
+        )}
+        {/* In the stage's top row, beside Compare */}
+        {slot && createPortal(
+          <span aria-hidden className={`block rounded-2xl bg-panel/85 px-3 py-1 text-[13px] tabular-nums shadow-float ${status === "ready" ? "fade-late" : ""}`}>
+            <span className="block truncate font-semibold">{line.text}</span>
+            {hint && <span className="block text-xs text-muted">{hint}</span>}
+          </span>,
+          slot,
         )}
       </>
     );
