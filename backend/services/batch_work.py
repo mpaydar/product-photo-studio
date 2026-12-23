@@ -237,24 +237,30 @@ def process_next_text(library: Library, idle: bool) -> bool:
         return False
     photo_id, path, source, screen, asked = claimed
     started = time.monotonic()
-    give_way = None if asked else (lambda: activity.since(started) or model_process.models.taps_waiting > 0)
+
+    def stop_when() -> bool:  # the seller cancelled it, or (a read nobody asked for) is back and comes first
+        return photo_id in library.text_cancelled or (
+            not asked and (activity.since(started) or model_process.models.taps_waiting > 0))
     try:
         rgb = np.asarray(flatten(load_image(path)))
         # the turned reads (sideways labels) when asked: 3x the time
-        lines = text_read.read_lines(rgb, turns=asked, stop_when=give_way)
+        lines = text_read.read_lines(rgb, turns=asked, stop_when=stop_when)
+        text_read.note_seconds(asked, time.monotonic() - started)
         result, hashes = text_read.analyse(lines, rgb, library.text_secret, screen)
         library.finish_text(photo_id, source, result, hashes)
     except model_process.LowMemory:
         library.release_text(photo_id, asked)
         return False
-    except model_process.Stopped:  # a seller came back: their work first
-        library.release_text(photo_id, asked)
+    except model_process.Stopped:  # a seller came back, their work first, or they cancelled it
+        library.release_text(photo_id, asked)  # a cancelled one is gone already: nothing to put back
         return True
     except ApiError as exc:
         library.finish_text(photo_id, source, None, [], exc.code)
     except Exception:
         logger.exception("Reading the text on photo %s failed", photo_id)
         library.finish_text(photo_id, source, None, [], "processing_failed")
+    finally:
+        library.text_cancelled.discard(photo_id)
     return True
 
 
