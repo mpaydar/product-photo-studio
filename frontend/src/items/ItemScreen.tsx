@@ -120,7 +120,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
     <div className="min-h-dvh bg-paper lg:flex">
       <div className="lg:flex-1 lg:min-w-0 lg:p-6">
         <div className="flex items-center gap-2 p-2 lg:p-0 lg:mb-4">
-          <a href="#/" className="min-h-11 px-3 grid place-items-center rounded-control text-sm font-semibold">‹ Home</a>
+          <a href="#/" className="min-h-11 px-3 grid place-items-center rounded-control text-sm font-semibold outline-none focus-visible:ring-2 ring-accent">‹ Home</a>
           <h1 className="flex-1 truncate text-lg font-bold">{item.title || categoryLabel(item.category)}</h1>
           <span className="text-sm text-muted tabular-nums pr-3" aria-label={`${ready.done} of ${ready.total} required shots`}>{ready.done}/{ready.total}</span>
         </div>
@@ -131,7 +131,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
           </ol>
         )}
       </div>
-      <aside className="space-y-3 p-3 lg:w-[456px] lg:shrink-0 lg:border-l lg:bg-panel lg:h-dvh lg:overflow-y-auto">
+      <aside className="space-y-3 p-3 lg:w-[456px] lg:shrink-0 lg:border-l lg:bg-panel lg:h-dvh lg:overflow-y-auto thin-scroll">
         {cutouts && cutouts.queued > 0 && <p role="status" className="text-sm text-muted">Cleaning {cutouts.done} of {cutouts.done + cutouts.queued} photos…</p>}
         {/* Chosen photos not on a shot yet: placed by two taps, never by guessing */}
         {!matched && (matching.current ||= order.some((id) => id !== main && !item.shots[id]?.shot_id)) && (
@@ -157,7 +157,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
             </p>
           ) : item.no_wear ? (
             <p className="flex items-center min-h-11">No visible wear ✓
-              <button type="button" className="ml-auto min-h-11 px-2 text-sm text-accent underline" onClick={() => void setNoWear(item, false).then(setServed, () => undefined)}>Change</button>
+              <button type="button" className="ml-auto min-h-11 px-2 rounded-control text-sm text-accent underline outline-none focus-visible:ring-2 ring-accent" onClick={() => void setNoWear(item, false).then(setServed, () => undefined)}>Change</button>
             </p>
           ) : (
             <Button className="w-full min-h-11" onClick={() => setWalk({ start: "wear" })}>+ Add a close-up of any wear</Button>
