@@ -5,9 +5,10 @@ import type { Listing } from "../listing/listing";
 import { getListing } from "../listing/listings";
 import { useListings } from "../listing/listings";
 import { listingText } from "../listing/listingText";
-import { loadLocalEdit } from "./edits";
+import { loadLocalEdit, startState } from "./edits";
+import { withCutout } from "../editor/editState";
 import type { StudioPhoto } from "./photos";
-import { itemStem, saveAllNames, zipName } from "./saveAll";
+import { itemStem, saveAllNames, slug, zipName } from "./saveAll";
 import { makeFile } from "./SaveSheet";
 import { SIZES, sizeOf, withSize } from "./saving";
 import { edit } from "../editor/editState";
@@ -21,17 +22,30 @@ export interface SaveAllResult {
   files: File[];
   /** Listing texts, one per item, when asked for. */
   texts: ZipEntry[];
-  /** Photos left out because they weren't ready. */
+  /** Photos left out because they are still being uploaded or processed. */
   leftOut: number;
 }
 
-/** The photo's saved edit: this browser's copy, else the server's. None when it was never edited. */
-async function savedEdit(photo: StudioPhoto): Promise<EditState | undefined> {
+/** Still being uploaded or processed, so there is nothing to save yet. */
+export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploading", "waiting", "removing"].includes(photo.status);
+
+/**
+ * The photo as it would be saved: this browser's edit, else the server's, else what the editor would show on
+ * first opening it (the start look, with its cutout when there is one).
+ */
+async function editOf(photo: StudioPhoto): Promise<EditState> {
   const local = loadLocalEdit(photo.key);
   if (local) return local;
-  if (!photo.imageId) return undefined;
-  const saved = await getEdit(photo.imageId).catch(() => undefined);
-  return saved && saved.revision > 0 ? readEditState(saved.state) : undefined;
+  const saved = photo.imageId ? await getEdit(photo.imageId).catch(() => undefined) : undefined;
+  if (saved && saved.revision > 0) return readEditState(saved.state);
+  const start = startState();
+  return photo.cutoutRevision && !photo.stopped ? withCutout(start, photo.cutoutRevision) : start;
+}
+
+/** True when the seller started a listing draft for the photo here. */
+export function hasDraft(photo: StudioPhoto): boolean {
+  const l = useListings.getState().entries[photo.key]?.listing;
+  return Boolean(l?.category || l?.brand || l?.model);
 }
 
 async function listingOf(photo: StudioPhoto): Promise<Listing | undefined> {
@@ -50,34 +64,37 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
 }): Promise<SaveAllResult> {
-  const made: { file: File; stem: string; look: string; format: FileFormat; listing?: Listing }[] = [];
+  const made: { file: File; item: string; stem: string; look: string; format: FileFormat; listing?: Listing }[] = [];
   let leftOut = 0;
   onProgress(0, photos.length);
   for (const [i, photo] of photos.entries()) {
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-    const saved = photo.status === "ready" && photo.imageId ? await savedEdit(photo) : undefined;
-    const size = SIZES.find((s) => s.slug === target)!;
-    const state = saved && (sizeOf(saved)?.slug === target ? saved : edit(saved, withSize(saved, size.output)));
-    if (!state || !photo.imageId) {
+    if (stillProcessing(photo)) {
       leftOut++;
     } else {
+      const saved = await editOf(photo);
+      const size = SIZES.find((s) => s.slug === target)!;
+      const state = sizeOf(saved)?.slug === target ? saved : edit(saved, withSize(saved, size.output));
       const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
       const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
-      const [finished, listing] = await Promise.all([makeFile(state, photo.imageId, photo.name, format, full), listingOf(photo)]);
+      const [finished, listing] = await Promise.all([makeFile(state, photo.imageId!, photo.name, format, full), listingOf(photo)]);
       URL.revokeObjectURL(finished.url);
-      made.push({ file: finished.file, stem: itemStem(listing), look: target, format, listing });
+      // By the item when there is a draft, else by the photo's own name, as Save does
+      const item = itemStem(listing);
+      made.push({ file: finished.file, item, stem: item || slug(photo.name.replace(/\.[^.]+$/, "")), look: target, format, listing });
     }
     onProgress(i + 1, photos.length);
   }
   const names = saveAllNames(made);
-  const files = made.map((m, i) => new File([m.file], names[i], { type: m.file.type }));
+  // Numbered in the grid's order, so every file browser and upload keeps the seller's main photo first
+  const files = made.map((m, i) => new File([m.file], `${String(i + 1).padStart(2, "0")}-${names[i]}`, { type: m.file.type }));
   const texts: ZipEntry[] = [];
   if (withText) {
     const done = new Set<string>();
     for (const m of made) {
-      if (!m.listing || !m.stem || done.has(m.stem)) continue;
-      done.add(m.stem);
-      texts.push({ name: `${m.stem}.txt`, data: listingText(m.listing, target) });
+      if (!m.listing || !m.item || done.has(m.item)) continue;
+      done.add(m.item);
+      texts.push({ name: `${m.item}.txt`, data: listingText(m.listing, target) });
     }
   }
   return { files, texts, leftOut };

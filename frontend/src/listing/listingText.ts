@@ -25,7 +25,8 @@ export function listingText(listing: Listing, market: Market = "ebay"): string {
   const specifics = specificsOf(listing, market).filter(([k]) => k !== "Condition" && k !== "Condition note");
   const parts = [
     title,
-    condition && [`Condition: ${condition.value}`, condition.note].filter(Boolean).join("\n"),
+    // One line, as Facebook's: "Condition: Used – Good"
+    condition && `Condition: ${[condition.value, condition.note].filter(Boolean).join(" – ")}`,
     specifics.map(([k, v]) => `${k}: ${v}`).join("\n"),
     description,
   ];

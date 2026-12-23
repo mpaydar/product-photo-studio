@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { edit, newEditState, withCutout, type EditState } from "../editor/editState";
-import { lastSize, withSize } from "./saving";
+import { withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, loadLocalEdit } from "./edits";
+import { EditSaver, loadLocalEdit, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -33,11 +32,6 @@ import { nextBrushSize, shortcutFor } from "./shortcuts";
 import { ShortcutHint, ShortcutsSheet, touchOnly } from "./ShortcutsSheet";
 import { applyLook, LOOKS } from "../editor/looks";
 
-/** A new photo starts white, at the size chosen last (eBay the first time). */
-function startState(): EditState {
-  const state: EditState = { ...newEditState(), background: { kind: "color", color: "#ffffff" } };
-  return edit(state, withSize(state, lastSize()));
-}
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {

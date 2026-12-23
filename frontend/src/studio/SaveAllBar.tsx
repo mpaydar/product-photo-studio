@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { leftOutNote } from "./saveAll";
-import { download, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { download, hasDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import type { StudioPhoto } from "./photos";
 import { Button } from "./ui";
 
@@ -13,12 +13,25 @@ type Step =
  * Home's bar in select mode: Save all, Delete and Make a collage. Phones share the photos themselves;
  * computers download one ZIP, with the listing texts when ticked. Built in this browser from what the app has.
  */
-export function SaveAllBar({ chosen, collage, onDelete, onDone }: {
+export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   chosen: StudioPhoto[];
   collage?: { label: string; onClick: () => void };
   onDelete: () => void;
-  onDone: () => void;
+  /** The bar's height, so the page can leave room for it below the photos. */
+  onHeight: (height: number) => void;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = bar.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => onHeight(element.offsetHeight));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      onHeight(0);
+    };
+  }, [onHeight]);
+  const drafts = chosen.some(hasDraft);
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [withText, setWithText] = useState(true);
   const phone = useRef(window.matchMedia("(pointer: coarse)").matches).current;
@@ -31,12 +44,12 @@ export function SaveAllBar({ chosen, collage, onDelete, onDone }: {
     try {
       const result = await prepareSaveAll(chosen, {
         target,
-        withText: withText && !phone,
+        withText: withText && drafts && !phone,
         signal: controller.signal,
         onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
       });
       if (result.files.length === 0) {
-        setStep({ kind: "idle", note: "None of these photos is ready yet. Open each one and give it a look first." });
+        setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
         return;
       }
       // Sharing needs a fresh tap, so the phone asks once more when the files are ready
@@ -44,9 +57,9 @@ export function SaveAllBar({ chosen, collage, onDelete, onDone }: {
         setStep({ kind: "share", result });
         return;
       }
+      // The selection stays, so the other marketplace is one more tap
       download(await zipOf(result));
       setStep({ kind: "idle", note: leftOutNote(result.leftOut, true) });
-      if (!result.leftOut) onDone();
     } catch (err) {
       setStep({ kind: "idle", note: err instanceof DOMException && err.name === "AbortError" ? undefined : "Couldn't prepare the photos. Please try again." });
     }
@@ -55,7 +68,6 @@ export function SaveAllBar({ chosen, collage, onDelete, onDone }: {
     try {
       await navigator.share({ files: result.files });
       setStep({ kind: "idle", note: leftOutNote(result.leftOut, false) });
-      if (!result.leftOut) onDone();
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
       if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
@@ -68,7 +80,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onDone }: {
 
   const none = chosen.length === 0;
   return (
-    <div role="region" aria-label="Selected photos"
+    <div ref={bar} role="region" aria-label="Selected photos"
       className="fixed z-30 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto max-w-3xl rounded-sheet bg-panel shadow-float border p-3 space-y-2">
       {step.kind === "preparing" ? (
         <div className="flex items-center gap-3">
@@ -89,9 +101,9 @@ export function SaveAllBar({ chosen, collage, onDelete, onDone }: {
             <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>
             {collage && <Button className="min-h-11" onClick={collage.onClick}>{collage.label}</Button>}
             {!phone && (
-              <label className="ml-auto flex min-h-11 items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" className="size-5 accent-accent" checked={withText} onChange={(e) => setWithText(e.target.checked)} />
-                Include listing text
+              <label className={`ml-auto flex min-h-11 items-center gap-2 text-sm ${drafts ? "cursor-pointer" : "text-muted"}`}>
+                <input type="checkbox" className="size-5 accent-accent" disabled={!drafts} checked={withText && drafts} onChange={(e) => setWithText(e.target.checked)} />
+                {drafts ? "Include listing text" : "No listing texts yet"}
               </label>
             )}
           </div>

@@ -1,3 +1,5 @@
+import { emptyListing, MARKETS } from "../listing/listing";
+import { listingText } from "../listing/listingText";
 import { describe, expect, it } from "vitest";
 import { neighbour, placeLine } from "./photoOrder";
 import { swipeStep } from "./swipe";
@@ -116,7 +118,25 @@ describe("Save all names", () => {
   it("names the ZIP by the local date and says what was left out", () => {
     expect(zipName(new Date(2026, 11, 2, 23, 59))).toBe("photo-studio-2026-12-02.zip");
     expect(leftOutNote(0, true)).toBeUndefined();
-    expect(leftOutNote(2, true)).toBe("2 photos weren't ready yet, so they aren't in the ZIP.");
-    expect(leftOutNote(1, false)).toBe("1 photo wasn't ready yet, so it isn't saved.");
+    expect(leftOutNote(2, true)).toBe("2 photos are still processing, so they aren't in the ZIP.");
+    expect(leftOutNote(1, false)).toBe("1 photo is still processing, so it isn't saved.");
+  });
+});
+
+describe("listing text", () => {
+  it("keeps every label and its value on one line, for every condition and marketplace", () => {
+    const conditions = ["new_sealed", "open_box", "used_like_new", "used_good", "used_fair", "for_parts"] as const;
+    for (const market of MARKETS) {
+      for (const condition of conditions) {
+        const text = listingText({ ...emptyListing(), category: "laptop", brand: "Dell", model: "Latitude E6430", condition }, market);
+        const parts = text.split("\n\n");
+        // The condition is one line; eBay's specifics are "Name: value" lines
+        const said = parts.find((p) => p.startsWith("Condition: "));
+        if (said) expect(said, `${market} ${condition}`).not.toContain("\n");
+        const specifics = parts.find((p) => p.startsWith("Brand: "));
+        for (const line of specifics?.split("\n") ?? []) expect(line, `${market} ${condition}`).toMatch(/^[A-Z][\w ]*: \S/);
+      }
+    }
+    expect(listingText({ ...emptyListing(), brand: "Dell", condition: "used_good" }, "ebay")).toContain("Condition: Used – Good\n");
   });
 });

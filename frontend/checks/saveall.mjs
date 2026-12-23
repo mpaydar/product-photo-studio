@@ -40,7 +40,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  let keys=[];for(let i=0;i<160;i++){keys=await stored();if(keys.length===3&&keys.every(k=>!k.endsWith("|")))break;await sleep(250)}
  const [k1,k2]=keys.map(k=>k.split("|"));
  // the fake model cuts one photo at a time: wait for the first two
- for(let i=0;i<160;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').slice(0,2).every(p=>p.status==='ready'||p.cutoutRevision)"))break;await sleep(250)}
+ for(let i=0;i<240;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').every(p=>p.cutoutRevision)"))break;await sleep(250)}
  // an item name for the first; the second stays untitled; the third is never opened, so it has no look yet
  await ev(`fetch('/api/images/${k1[1]}/listing',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({brand:'Dell',model:'Latitude 7490',category:'laptop'})}).then(r=>r.status)`);
  const giveLook=async(key,look)=>{await ev(`location.hash='#/photo/${key}'`);await sleep(3500);if(look)ok("look "+look,await ev(`(()=>{const b=[...document.querySelectorAll('button')].filter(b=>b.textContent.includes(${JSON.stringify(look)})&&b.offsetParent);b[0]?.click();return b.length>0})()`));await sleep(1200);await ev("location.hash='#/'");await sleep(1200)};
@@ -56,13 +56,14 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
   const got=zipList(dl+"/"+zip);const names=got.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
   ok("eBay size 1600: "+JSON.stringify(got.filter(Array.isArray)),got.filter(e=>Array.isArray(e)&&e[0].endsWith(".jpg")).every(e=>e[2]===1600));
-  ok("files named by item and look",names.includes("dell-latitude-7490-ebay.jpg")&&names.includes("photo-1.jpg")&&names.length===(touch?2:3));
+  ok("all three, the unopened one too, named by item or photo name",JSON.stringify(names.filter(n=>n.endsWith(".jpg")))===JSON.stringify(["01-dell-latitude-7490-ebay.jpg","02-headphones-ebay.jpg","03-watch-ebay.jpg"])&&names.length===(touch?3:4));
   if(!touch){const txt=got.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),names.includes("dell-latitude-7490.txt")&&txt.includes("Dell")&&txt.includes("Brand: Dell"))}}
- ok("the photo not ready is named",await has("1 photo wasn't ready yet, so it isn't in the ZIP.",3000));await shot("2-saved");
+ ok("nothing left out",!(await body()).includes("still processing"));ok("still 3 selected after saving",(await body()).includes("3 selected"));
+ ok("the first row is above the bar",await ev("(()=>{const r=document.querySelector('#your-photos li').getBoundingClientRect(),b=document.querySelector('[aria-label=\"Selected photos\"]').getBoundingClientRect();window.scrollTo(0,0);document.getElementById('your-photos').scrollIntoView({block:'start'});const r2=document.querySelector('#your-photos li').getBoundingClientRect();return r2.top<b.top})()"));await shot("2-saved");
  // for Facebook: 1200 px, named for Facebook
  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await click("Save all for Facebook");
  let fb;for(let i=0;i<120&&!fb;i++){await sleep(250);fb=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}
- if(fb){const g=zipList(dl+"/"+fb).filter(Array.isArray);console.log(W,"facebook zip:",g.map(e=>e[0]+":"+e[2]).join(", "));ok("Facebook: 1200 px, named for it",g.some(e=>e[0]==="dell-latitude-7490-facebook.jpg")&&g.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1200))}else ok("a Facebook ZIP is saved",false);
+ if(fb){const g=zipList(dl+"/"+fb).filter(Array.isArray);console.log(W,"facebook zip:",g.map(e=>e[0]+":"+e[2]).join(", "));ok("Facebook: 1200 px, named for it",JSON.stringify(g.map(e=>e[0]).filter(n=>n.endsWith(".jpg")))===JSON.stringify(["01-dell-latitude-7490-facebook.jpg","02-headphones-facebook.jpg","03-watch-facebook.jpg"])&&g.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1200))}else ok("a Facebook ZIP is saved",false);
  // Delete two at once; Keep first
  if(!touch){await key("Escape");await sleep(300);ok("Escape leaves select mode",!(await body()).includes("selected"))}else await click("Cancel");
  await click("Select…");await sleep(300);

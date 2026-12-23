@@ -84,6 +84,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [barHeight, setBarHeight] = useState(0);
   const [askDeleteMany, setAskDeleteMany] = useState(false);
   const stopSelecting = () => { setSelecting(false); setSelected([]); setCollageNote(undefined); };
   // Escape leaves select mode, unless a dialog is open over it
@@ -287,10 +288,14 @@ export function StartScreen({ missing }: { missing: boolean }) {
                   <Button kind="quiet" onClick={stopSelecting}>Cancel</Button>
                 </div>
               ) : (
-                <Button kind="quiet" onClick={() => setSelecting(true)}>Select…</Button>
+                <Button kind="quiet" onClick={() => {
+                  setSelecting(true);
+                  // The heading and first row in view, above the bar
+                  document.getElementById("your-photos")?.scrollIntoView({ block: "start", behavior: "smooth" });
+                }}>Select…</Button>
               )}
             </div>
-            <ul className={`${selecting ? "pb-36" : ""} grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
+            <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
               {photos.map((photo) => (
                 <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
                   {selecting && (
@@ -327,8 +332,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
       </main>
       {selecting && (
         <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
-          collage={selected.length >= 2 ? { label: `Make a collage of ${Math.min(selected.length, COLLAGE_LIMIT)}`, onClick: () => makeCollage(selected, false) } : undefined}
-          onDelete={() => setAskDeleteMany(true)} onDone={stopSelecting} />
+          collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
+          onDelete={() => setAskDeleteMany(true)} onHeight={setBarHeight} />
       )}
       {askDeleteMany && selected.length > 0 && (
         <DeleteDialog name="" imageId={undefined}

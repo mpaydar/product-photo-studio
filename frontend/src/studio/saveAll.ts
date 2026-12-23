@@ -47,5 +47,5 @@ export function zipName(now = new Date()): string {
 export function leftOutNote(count: number, zip: boolean): string | undefined {
   if (count === 0) return undefined;
   const where = zip ? "in the ZIP" : "saved";
-  return count === 1 ? `1 photo wasn't ready yet, so it isn't ${where}.` : `${count} photos weren't ready yet, so they aren't ${where}.`;
+  return count === 1 ? `1 photo is still processing, so it isn't ${where}.` : `${count} photos are still processing, so they aren't ${where}.`;
 }
