@@ -58,3 +58,36 @@ export function extraNote(result: { items: { extra: unknown[] }[] }, target: "eb
   if (!result.items.some((item) => item.extra.length)) return undefined;
   return `${target === "facebook" ? "Facebook" : "eBay"}: first ${PER_LISTING[target]} photos. The rest are in ‘extra’.`;
 }
+
+/** A draft worth a listing.txt: the seller said what the item is. */
+export const isDraft = (l: Pick<Listing, "category" | "brand" | "model"> | undefined) => Boolean(l?.category || l?.brand || l?.model);
+
+/**
+ * Which chosen photos have a listing draft: the one kept here, else the server's (after a reload, or a draft made on
+ * another device), as Save all itself reads them. Each photo is asked once.
+ */
+export async function findDrafts<P extends { key: string; imageId?: string }>(
+  photos: P[],
+  local: (photo: P) => Listing | undefined,
+  fetchDraft: (imageId: string) => Promise<Listing | undefined>,
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  await Promise.all(photos.map(async (photo) => {
+    if (isDraft(local(photo))) return found.add(photo.key);
+    if (!photo.imageId) return;
+    const served = await fetchDraft(photo.imageId).catch(() => undefined);
+    if (isDraft(served)) found.add(photo.key);
+  }));
+  return found;
+}
+
+/**
+ * The phone shares only the listing's photos; it says, per item, what stayed in the app:
+ * "Facebook takes 7 photos per item. 1 more of Dell Latitude E6430 stays in the app."
+ */
+export function phoneExtraNote(result: { items: { label: string; extra: unknown[] }[] }, target: "ebay" | "facebook"): string | undefined {
+  const left = result.items.filter((item) => item.extra.length);
+  if (!left.length) return undefined;
+  const lines = left.map((item) => `${item.extra.length} more of ${item.label} ${item.extra.length === 1 ? "stays" : "stay"} in the app.`);
+  return [`${target === "facebook" ? "Facebook" : "eBay"} takes ${PER_LISTING[target]} photos per item.`, ...lines].join("\n");
+}
