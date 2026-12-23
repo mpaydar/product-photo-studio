@@ -75,10 +75,11 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  if(!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Text'&&b.offsetParent)")))await click("Done");await sleep(300);
  await click("Text");await sleep(200);await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Call 555'))?.click()");await sleep(300);await click("Delete");await sleep(2500);ok("no marker without text",await markers()===0);
  const s2=await small();ok("small targets: "+s2,!s2);
- // Delete from the photo's menu: our dialog, Keep focused, Delete deletes
- await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Delete photo");await sleep(400);
- ok("dialog asks",await ev("document.querySelector('[role=alertdialog]')?.innerText.includes(\"This can't be undone.\")"));ok("Keep focused",await ev("document.activeElement?.textContent.trim()==='Keep'"));await shot("5-delete");
- await click("Delete");await sleep(1500);const left=await ev("JSON.parse(localStorage['studio.photos']||'[]').length");ok("photo deleted, "+left+" left",left===0);
+ // Delete from the photo's menu. Since editor-fixes (#74) it doesn't ask: it goes at once and Home offers Undo
+ // (was: a "This can't be undone." dialog with Keep focused, then Delete)
+ await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Delete photo");await sleep(1500);
+ ok("no question",!(await ev("!!document.querySelector('[role=alertdialog]')")));ok("Undo offered",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Undo'&&b.offsetParent)"));await shot("5-delete");
+ const left=await ev("JSON.parse(localStorage['studio.photos']||'[]').length");ok("photo deleted, "+left+" left",left===0);
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}
 end(0);

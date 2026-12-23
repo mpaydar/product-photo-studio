@@ -1,5 +1,6 @@
 import type { EdgeCheck } from "./edge";
 import { create } from "zustand";
+import { forgetRicher } from "./richerAuto";
 import { deleteImage, listImages, removeBg, restoreImage, uploadFiles } from "../lib/api";
 import { ApiError } from "../lib/http";
 import { forgetEdit, restartEdit } from "./edits";
@@ -840,6 +841,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       for (const batch of [...new Set(back.map((d) => d.batch))].sort((a, b) => b - a)) putBack(back.filter((d) => d.batch === batch));
       for (const { photo } of deleted.photos.filter((d) => !back.includes(d))) {
         forgetEdit(photo.key);
+        forgetRicher(photo.key);
         forgetListing(photo.key);
       }
       if (late) set({ problem: late === 1 ? "1 photo couldn't be restored: it's deleted for good." : `${late} photos couldn't be restored: they're deleted for good.` });
@@ -853,6 +855,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       for (const { photo } of deleted.photos) {
         sent.delete(photo.key);
         forgetEdit(photo.key);
+        forgetRicher(photo.key);
         forgetListing(photo.key);
       }
     },
