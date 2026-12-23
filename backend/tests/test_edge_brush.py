@@ -1,5 +1,6 @@
 """Edge brush: bands the seller paints are refined as a job, saved as a new cutout like a tap's.
 The model is a stand-in here; band_refine's own tests (test_band_refine.py) cover the method."""
+import threading
 import io
 import time
 
@@ -102,6 +103,49 @@ def test_strokes_sent_while_one_refines_apply_on_top_of_it(client, photo):
     assert one["base_revision"] == first and two["base_revision"] == one["revision"]
     after = alpha(client, photo)
     assert after[196, 400] > 200 and after[603, 400] > 200, "both edges refined"
+
+
+def test_a_chain_keeps_every_queued_stroke(client, photo, monkeypatch):
+    """B is sent while A runs; C while B runs, after A has ended. C has all three."""
+    turn, predict = threading.Semaphore(0), edge_jobs._predict
+
+    def in_turn(*args):
+        assert turn.acquire(timeout=30)
+        return predict(*args)
+    monkeypatch.setattr(edge_jobs, "_predict", in_turn)
+    url = f"/api/images/{photo}"
+    first = revision(client, photo)
+
+    def send(stroke):
+        return client.post(f"{url}/edge", json={"revision": first, "strokes": [stroke]}).json()["job_id"]
+    a, b = send(TOP), send(BOTTOM)
+    turn.release()
+    one = finished(client, url, a)
+    c = send(TOP)
+    turn.release(8)
+    two, three = finished(client, url, b), finished(client, url, c)
+    assert one["base_revision"] == first and two["base_revision"] == one["revision"]
+    assert three["base_revision"] == two["revision"]
+
+
+def test_a_queued_stroke_skips_a_refine_that_failed(client, photo, monkeypatch):
+    calls, predict = [], edge_jobs._predict
+    sent = threading.Event()
+
+    def first_fails(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            assert sent.wait(30)
+            raise RuntimeError("the model broke")
+        return predict(*args)
+    monkeypatch.setattr(edge_jobs, "_predict", first_fails)
+    url = f"/api/images/{photo}"
+    first = revision(client, photo)
+    a, b = (client.post(f"{url}/edge", json={"revision": first, "strokes": [s]}).json()["job_id"] for s in (TOP, BOTTOM))
+    sent.set()
+    assert finished(client, url, a)["state"] == "failed"
+    two = finished(client, url, b)
+    assert two["state"] == "done" and two["base_revision"] == first
 
 
 def test_after_undo_a_refine_starts_from_the_cutout_it_was_sent_with(client, photo):
