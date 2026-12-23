@@ -66,6 +66,8 @@ export interface StageEdge {
   /** The band's width for the next stroke. */
   width: number;
   onBand: (points: TapPoint[]) => void;
+  /** Shown behind the cutout instead of the chosen background, while in Edge. Never saved. */
+  backdrop: "light" | "dark" | "photo";
 }
 
 export interface StageSwipe {
@@ -207,11 +209,13 @@ export function Stage(props: StageProps) {
     const band = active?.kind === "band" ? active : undefined;
     const current = paint ? { ...paint.from, brush: [...paint.from.brush, paint.stroke] } : shown;
     const maxSide = Math.min(PREVIEW_SIDE, Math.max(rect.width, rect.height) * Math.min(window.devicePixelRatio, 3));
-    renderer.render(canvas.current, fontsReady ? current : { ...current, texts: [] }, pictures, {
+    // In Edge the chosen background would hide the very rim being fixed: a backdrop for judging it instead
+    const judged = edging ? { ...current, background: { kind: "transparent" as const }, shadow: null } : current;
+    renderer.render(canvas.current, fontsReady ? judged : { ...judged, texts: [] }, pictures, {
       maxSide,
       // Tapping keeps the cutout in front, the original only just visible behind it
       // Edge too: what was removed shows faintly, which is how a missing rim is seen at all
-      ghost: painting && brush.mode === "restore" ? true : (tapping && !wholePhoto) || edging ? 0.15 : false,
+      ghost: painting && brush.mode === "restore" ? true : edging && edge?.backdrop === "photo" ? 0.4 : (tapping && !wholePhoto) || edging ? 0.15 : false,
     });
     drawLoupe(paint ? { touch: paint.touch, last: paint.last, ring: brush.size } : band);
   };
@@ -617,7 +621,7 @@ export function Stage(props: StageProps) {
       onPointerCancel={onPointerEnd}
       onPointerLeave={() => ring.current && (ring.current.hidden = true)}
     >
-      <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-photo" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className={`absolute max-w-none ${edging && edge?.backdrop === "dark" ? "checkerboard-dark" : "checkerboard"} shadow-photo`} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />
       {wholePhoto && tapping && <div aria-hidden className="absolute bg-black/15 pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />}
       {placeNow && edging && edge && <EdgeBands place={placeNow} toScreen={(pt) => toScreen(photoToOutput({ x: pt[0], y: pt[1] }, placeNow, state))}

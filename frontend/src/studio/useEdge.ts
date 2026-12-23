@@ -14,6 +14,10 @@ interface OpenEditor {
 }
 const editors = new Map<string, OpenEditor>();
 
+/** Light: a light checker, for dark rims. Dark: for light rims. Photo: the original, faint, behind. */
+export type EdgeBackdrop = "light" | "dark" | "photo";
+const BACKDROP_KEY = "studio.edgeBackdrop";
+
 export type EdgePhase =
   | { kind: "idle" }
   /** Painted; runs after a short pause, or on Refine now or Done. */
@@ -35,6 +39,23 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
   onEnd: () => void;
 }) {
   const [size, setSize] = useState<EdgeSize>("M");
+  /** What's behind the cutout while judging an edge (UX edge brush §7). Remembered on this device. */
+  const [backdrop, setBackdropState] = useState<EdgeBackdrop>(() => {
+    try {
+      const saved = localStorage.getItem(BACKDROP_KEY);
+      return saved === "dark" || saved === "photo" ? saved : "light";
+    } catch {
+      return "light";
+    }
+  });
+  const setBackdrop = (next: EdgeBackdrop) => {
+    setBackdropState(next);
+    try {
+      localStorage.setItem(BACKDROP_KEY, next);
+    } catch {
+      // Storage off: for this visit only
+    }
+  };
   /** Painted, not sent yet. */
   const [bands, setBands] = useState<EdgeStroke[]>([]);
   /** Sent, while the server works on them. */
@@ -136,6 +157,8 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
   return {
     size,
     setSize,
+    backdrop,
+    setBackdrop,
     bands,
     sent,
     phase,

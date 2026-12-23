@@ -55,6 +55,12 @@ export function EdgeControls({ edge }: { edge: Edge }) {
         </div>
         {waiting && <Button kind="primary" className="ml-auto text-sm!" onClick={edge.refineNow}>Refine now</Button>}
       </div>
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-semibold mr-1">Backdrop</span>
+        <div role="group" aria-label="Backdrop" className="flex gap-2">
+          {([["light", "Light"], ["dark", "Dark"], ["photo", "Photo"]] as const).map(([b, label]) => <Chip key={b} active={edge.backdrop === b} onClick={() => edge.setBackdrop(b)}>{label}</Chip>)}
+        </div>
+      </div>
       <p className="text-sm text-muted">Zoom in for thin edges.</p>
     </div>
   );

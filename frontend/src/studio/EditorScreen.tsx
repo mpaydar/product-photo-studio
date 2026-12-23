@@ -339,6 +339,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     sent: edge.sent.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
     width: EDGE_WIDTH[edge.size],
     onBand: edge.addBand,
+    backdrop: edge.backdrop,
   } : undefined;
   // Done, or another tool: bands still waiting for the pause run now
   const edgeNow = useRef(edge.refineNow);
