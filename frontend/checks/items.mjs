@@ -175,6 +175,30 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  // No visible wear is kept on the server's item
  await c("Page.navigate",{url:U+"/#/item/"+itemId+"/walk?shot=wear"});await sleep(1200);
  if(await has("No visible wear",3000)){await click("No visible wear");let saved=false;for(let n=0;n<12&&!saved;n++){await sleep(250);saved=(await item())?.no_wear===true}ok("No visible wear saved on the server",saved)}else console.log("skip: close-ups already on the item, so no No visible wear");
+ // The walk lives in the address (#103): Back, links to another shot, Close and the item page's own Take
+ const hash=()=>ev("location.hash");const walking=()=>has("Take photo:",1500);
+ const itemPage="#/item/"+itemId;
+ await c("Page.navigate",{url:U+"/"+itemPage});await has("Your shots",8000).catch(()=>{});await sleep(800);
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);ok("1. a link on the item page opens the walk",await has("Take photo: Underside and label",8000));
+ await ev("history.back()");await sleep(800);ok("1. Back closes the walk: "+await hash(),(await hash())===itemPage&&!(await walking()));
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.system-info")}`);await has("Take photo: Specs screen",8000);
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);ok("2. a link to another shot moves the open walk",await has("Take photo: Underside and label",5000));
+ await click("Close");await sleep(800);ok("3. Close leaves the walk's address: "+await hash(),!(await hash()).includes("/walk"));
+ await c("Page.reload");await sleep(2500);ok("3. a reload after Close stays on the item page",!(await walking()));
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);ok("3. the same link opens it again",await has("Take photo: Underside and label",8000));
+ await click("Close");await sleep(800);
+ const take=await ev("[...document.querySelectorAll('button')].find(b=>b.ariaLabel?.startsWith('Take: ')&&b.offsetParent)?.ariaLabel");
+ if(take){await click(take);ok("4. the item page's Take opens the walk",await walking());await ev("history.back()");await sleep(800);ok("4. Back after Take stays on the item: "+await hash(),(await hash())===itemPage&&!(await walking()))}
+ else console.log("skip 4: no Take left on the item page");
+ // Not uploaded: a link to another shot keeps it; Back asks before leaving it behind
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.system-info")}`);await has("Take photo: Specs screen",8000);
+ down.on=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
+ const lostOk=async()=>{for(let i=0;i<40;i++){if((await chipOf("Specs")||"").endsWith("not uploaded"))return true;await sleep(200)}return false};
+ ok("5. an upload fails: marked",await lostOk());down.on=undefined;
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);await sleep(800);ok("5. after a link to another shot it's still marked: "+await chipOf("Specs"),await lostOk());
+ await ev("history.back()");ok("5. Back asks first",await has("didn't upload. Leave without",4000));
+ await click("Stay and try again");await sleep(800);ok("5. Stay keeps the walk and the mark",(await walking())&&await lostOk());
+ await ev("history.back()");await has("didn't upload. Leave without",4000);await click("Leave");await sleep(800);ok("5. Leave closes it: "+await hash(),!(await walking())&&!(await hash()).includes("/walk"));
  ok("no page errors",bad.length===0);
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
