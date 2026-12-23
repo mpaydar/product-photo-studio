@@ -1,6 +1,7 @@
+import { Icon } from "../studio/ui";
 import { ruleLine, ruleLink, whyLine, type Broken, type Rule } from "./rules";
 
-const BOX = "rounded-control bg-warn-soft text-warn p-3 text-sm";
+const BOX = "rounded-control note-card p-3 text-sm";
 
 /** The rule's "why this matters" line, on its own line under the rule sentence. Nothing when it has none. */
 export function RuleWhy({ rule }: { rule: Rule }) {
@@ -30,7 +31,7 @@ export function RuleBox({ broken, subject }: { broken: Broken[]; subject: string
     const b = broken[0];
     return (
       <p className={BOX}>
-        {ruleLine(b)} {b.what}
+        <span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(b)}</span> {b.what}
         <RuleWhy rule={b.rule} />{" "}
         <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
       </p>
@@ -39,7 +40,7 @@ export function RuleBox({ broken, subject }: { broken: Broken[]; subject: string
   const first = broken[0].rule;
   return (
     <div className={`${BOX} space-y-1`}>
-      <p>eBay&apos;s picture rules: {subject} breaks {broken.length} of them.</p>
+      <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />eBay&apos;s picture rules:</span> {subject} breaks {broken.length} of them.</p>
       <ul className="list-disc pl-5">
         {broken.map((b) => <li key={b.rule.id}>{bullet(b)}</li>)}
       </ul>

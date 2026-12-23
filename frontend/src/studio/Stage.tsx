@@ -55,6 +55,14 @@ interface StageProps {
   callout?: { box: Box; content?: ReactNode };
   /** Next/previous photo: a one-finger touch that isn't on a text swipes instead of moving the item. */
   swipe?: StageSwipe;
+  /** The CSS background behind the photo: the product's colour wash (Spotlight §2). UI only, never in the file. */
+  wash?: string;
+  /** Room kept free at the top for the phone's stage row (Compare, Undo), so the photo never sits under it. */
+  top?: number;
+  /** Room round the photo: 16 px, or more on a computer, so the wash shows round the product (Spotlight §5.4). */
+  margin?: number;
+  /** Room kept free at the bottom for the bars over the stage (a computer's status and notes). */
+  bottom?: number;
   /** Fix cutout's Edge mode: a stroke paints a band instead of changing pixels. */
   edge?: StageEdge;
   /** After each Erase or Bring back stroke: whether it ran along the cutout's outline (for Edge's nudge). */
@@ -171,13 +179,16 @@ export function Stage(props: StageProps) {
   const painting = tool === "touchup" && state.source.removeBackground && !tapping && !edge;
   const shown = cropping ? uncropped(state) : state;
   const out = outputSize(shown, pictures.photo);
-  const fit = Math.max(0, Math.min((area.width - 2 * MARGIN) / out.width, (area.height - 2 * MARGIN) / out.height));
+  const top = props.top ?? 0;
+  const margin = props.margin ?? MARGIN;
+  const bottom = props.bottom ?? 0;
+  const fit = Math.max(0, Math.min((area.width - 2 * margin) / out.width, (area.height - top - bottom - 2 * margin) / out.height));
   const zoom = cropping ? 1 : view.zoom;
   const width = out.width * fit * zoom;
   const height = out.height * fit * zoom;
   const rect: Rect = {
     x: (area.width - width) / 2 + (cropping ? 0 : view.x),
-    y: (area.height - height) / 2 + (cropping ? 0 : view.y),
+    y: top + (area.height - top - bottom - height) / 2 + (cropping ? 0 : view.y),
     width,
     height,
   };
@@ -302,7 +313,7 @@ export function Stage(props: StageProps) {
       if (next === 1) return WHOLE;
       const change = next / v.zoom;
       const cx = point.x - area.width / 2;
-      const cy = point.y - area.height / 2;
+      const cy = point.y - (top + (area.height - top - bottom) / 2);
       return { zoom: next, x: cx - (cx - v.x) * change, y: cy - (cy - v.y) * change };
     });
 
@@ -310,7 +321,7 @@ export function Stage(props: StageProps) {
   const latestZoom = useRef(zoomAt);
   latestZoom.current = zoomAt;
   const centre = useRef({ x: 0, y: 0 });
-  centre.current = { x: area.width / 2, y: area.height / 2 };
+  centre.current = { x: area.width / 2, y: top + (area.height - top - bottom) / 2 };
   useEffect(() => onZoomRequest((factor) => latestZoom.current(centre.current, factor)), []);
   const latestFocus = useRef((points: [number, number][]) => {
     void points;
@@ -472,7 +483,7 @@ export function Stage(props: StageProps) {
         const now = middle(a, b);
         const change = next / active.from.zoom;
         const cx = active.middle.x - area.width / 2;
-        const cy = active.middle.y - area.height / 2;
+        const cy = active.middle.y - (top + (area.height - top - bottom) / 2);
         setView(next === 1 ? WHOLE : {
           zoom: next,
           x: cx - (cx - active.from.x) * change + now.x - active.middle.x,
@@ -642,6 +653,7 @@ export function Stage(props: StageProps) {
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
       onPointerLeave={() => ring.current && (ring.current.hidden = true)}
+      style={props.wash ? { background: props.wash } : undefined}
     >
       <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className={`absolute max-w-none ${edging && edge?.backdrop === "dark" ? "checkerboard-dark" : "checkerboard"} shadow-photo`} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />
@@ -658,7 +670,7 @@ export function Stage(props: StageProps) {
         return (
           <div key={i} aria-hidden className="absolute pointer-events-none" style={{ left: b.left - 6, top: b.top - 6, width: b.width + 12, height: b.height + 12 }}>
             <div className="size-full rounded-xl border-2 border-white outline-2 outline-ink" />
-            <span className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink text-white text-[13px] font-semibold px-2.5 py-0.5 ${b.top > 40 ? "-top-8" : "-bottom-8"}`}>{ring.label}</span>
+            <span className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-toast text-ink text-[13px] font-semibold px-2.5 py-0.5 ${b.top > 40 ? "-top-8" : "-bottom-8"}`}>{ring.label}</span>
           </div>
         );
       })}
@@ -682,9 +694,9 @@ export function Stage(props: StageProps) {
         const at = place({ x: b.x, y: b.y, width: b.width, height: b.height }, out);
         return (
           <button key={`rule-${t.id}`} type="button" data-rule-marker aria-label="eBay: no added text. Show the note"
-            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-[#fff1c7] text-[#8a3b12] text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
             style={{ left: Math.max(4, at.left), top: Math.max(18, at.top - 2) }} onClick={props.ruleMarker}>
-            <span aria-hidden className="size-1.5 rounded-full bg-[#8a3b12]" />eBay
+            <span aria-hidden className="size-1.5 rounded-full bg-warn" />eBay
           </button>
         );
       })}

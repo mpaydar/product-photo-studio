@@ -7,6 +7,8 @@ import { useEffect, useState } from "react";
 export const WIDE = "(min-width: 1024px), (min-width: 640px) and (max-height: 499.98px)";
 /** A phone held sideways. */
 export const LAND = "(min-width: 640px) and (max-height: 499.98px)";
+/** A real computer screen, not a sideways phone: index.css's 'desk' variant says the same. */
+export const DESK = "(min-width: 1024px) and (min-height: 500px)";
 
 /** Whether a media query matches, followed as it changes. */
 export function useMedia(query: string): boolean {

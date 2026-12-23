@@ -45,9 +45,8 @@ These fonts are licensed under the SIL Open Font License 1.1. None has Reserved 
 
 | Font | Where | Copyright | Licence text |
 |---|---|---|---|
-| Inter | Backend and frontend (TTF) | Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter) | [`LICENSES/OFL-1.1-Inter.txt`](LICENSES/OFL-1.1-Inter.txt) |
-| Archivo | Frontend (`@fontsource-variable/archivo`) | Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) | [`LICENSES/OFL-1.1-Archivo.txt`](LICENSES/OFL-1.1-Archivo.txt) |
-| Figtree | Frontend (`@fontsource-variable/figtree`) | Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree) | [`LICENSES/OFL-1.1-Figtree.txt`](LICENSES/OFL-1.1-Figtree.txt) |
+| Inter | Backend (TTF) and frontend (`@fontsource-variable/inter`) | Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter) | [`LICENSES/OFL-1.1-Inter.txt`](LICENSES/OFL-1.1-Inter.txt) |
+| Bricolage Grotesque | Frontend (`@fontsource-variable/bricolage-grotesque`) | Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage) | [`LICENSES/OFL-1.1-BricolageGrotesque.txt`](LICENSES/OFL-1.1-BricolageGrotesque.txt) |
 
 ## JavaScript libraries in the frontend build
 
