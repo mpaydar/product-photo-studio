@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import { EditSaver, loadLocalEdit } from "./edits";
-import { cutoutMap, EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, farFromOutline, refineEdge, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
+import { alphaOf, bandInPhoto, cutoutChange, EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, farFromOutline, refineEdge, SMALL_CHANGE, type AlphaMap, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import type { TapPoint } from "./select";
 import { photoUrl } from "./server";
@@ -16,6 +16,9 @@ interface OpenEditor {
   take: (strokes: EdgeStroke[]) => void;
 }
 const editors = new Map<string, OpenEditor>();
+
+/** The result is said without comparing the cutouts if the new one takes longer than this to load. */
+const COMPARE_MS = 3000;
 
 /** Light: a light checker, for dark rims. Dark: for light rims. Photo: the original, faint, behind. */
 export type EdgeBackdrop = "light" | "dark" | "photo";
@@ -111,15 +114,14 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     putBands([]);
     if (open.current) setSent(strokes);
     setPhase({ kind: "running", ahead: 0, since: Date.now() });
-    // Against the cutout the bands were painted on, the same picture the editor shows. Never waited for: no hint without it
+    // The cutout the bands were painted on, the same picture the editor shows. Never waited for: no hint without it
+    const cutoutAlpha = (rev: number) => loadPicture(photoUrl(id, { revision: rev, preview: true }), PREVIEW_SIDE).then(alphaOf, () => undefined);
+    let before: AlphaMap | undefined;
     let far = false;
-    loadPicture(photoUrl(id, { revision, preview: true }), PREVIEW_SIDE).then(
-      (picture) => {
-        const map = cutoutMap(picture);
-        far = map !== undefined && farFromOutline(strokes, map);
-      },
-      () => {},
-    );
+    void cutoutAlpha(revision).then((map) => {
+      before = map;
+      far = map !== undefined && farFromOutline(strokes, map);
+    });
     try {
       const job: EdgeJob = await refineEdge(id, edgeBody(revision, strokes, size), (j) => {
         if (open.current && (j.state === "queued" || j.state === "running")) setPhase((p) => ({ kind: "running", ahead: j.ahead ?? 0, since: p.kind === "running" ? p.since : Date.now() }));
@@ -131,7 +133,10 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
       if (outcome.kind === "save") new EditSaver(photoKey, id, () => {}).save(outcome.state);
       if (outcome.kind === "again") return to!.take(strokes);
       if (outcome.kind === "apply") to!.apply(outcome.state);
-      to?.say({ kind: "result", ...edgeMessage(job, far) });
+      // "Refined" is only said of the item's own edge. The editor loads the new cutout anyway, so this rarely waits
+      const after = to && !far && before && job.state === "done" && job.revision && (job.changed ?? 0) >= SMALL_CHANGE
+        ? await Promise.race([cutoutAlpha(job.revision), new Promise<undefined>((r) => setTimeout(() => r(undefined), COMPARE_MS))]) : undefined;
+      to?.say({ kind: "result", ...edgeMessage(job, far, before && after && cutoutChange(before, after)) });
     } catch (err) {
       const offline = err instanceof ApiError && (err.status === 0 || err.status >= 500);
       // Offline or the server restarting: kept for Try again. A refused band (4xx) would only be refused again
@@ -167,8 +172,15 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     /** "about 7 s": from recent refines on this page, the measured guess before any. */
     estimate: edgeEstimate(recent.current),
     addBand: (points: TapPoint[]) => {
-      if (points.length === 0) return;
-      putBands([...pending.current, { points, size }]);
+      const { photo } = latest.current;
+      if (points.length === 0 || !photo) return;
+      const parts = bandInPhoto({ points, size }, photo);
+      if (parts.length === 0) {
+        // Bands waiting or running keep their own line
+        if (!running.current && pending.current.length === 0) setPhase({ kind: "result", text: "That's outside the photo.", undo: false, grey: false });
+        return;
+      }
+      putBands([...pending.current, ...parts]);
       if (!running.current) setPhase({ kind: "waiting" });
       schedule();
     },
