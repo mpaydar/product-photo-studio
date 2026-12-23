@@ -8,7 +8,7 @@ describe("Retake on paper (B3, §2.7)", () => {
     expect(blendOf({ check: true, stretches: [{ luminance: 0.9 }] })).toBeNull();
     expect(blendOf({ check: true, stretches: [{ luminance: 0.5 }] })).toBeNull();
     expect(blendOf({ check: false, stretches: [{ luminance: 0.1 }] })).toBeNull();
-    expect(blendOf({ check: true, stretches: [{ luminance: 0.1 }, { luminance: 0.9 }] })).toBeNull();
+    expect(blendOf({ check: true, stretches: [{ luminance: 0.1 }, { luminance: 0.9 }] })).toBe("dark");
     expect(blendOf(null)).toBeNull();
   });
   it("never on screens, once a shot, twice a walk", () => {

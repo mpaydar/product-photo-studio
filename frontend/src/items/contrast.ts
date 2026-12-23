@@ -11,13 +11,12 @@ export interface EdgeCheck {
 export type Blend = "dark";
 
 const DARK = 0.25;
-const LIGHT = 0.8;
 
-/** Dark edges on this photo, or null (only light, mid, or both dark and very light stretches: none). */
+/** Dark edges on this photo (any dark stretch, as in the editor), or null. */
 export function blendOf(edges: EdgeCheck | null | undefined): Blend | null {
   if (!edges?.check) return null;
   const lum = (edges.stretches ?? []).map((s) => s.luminance).filter((l): l is number => typeof l === "number");
-  return lum.some((l) => l < DARK) && !lum.some((l) => l > LIGHT) ? "dark" : null;
+  return lum.some((l) => l < DARK) ? "dark" : null;
 }
 
 export const RETAKE_LIMIT = 2;

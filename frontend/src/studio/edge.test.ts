@@ -258,13 +258,12 @@ describe("the edge card (UX smart camera §9.3)", () => {
     expect(edgeOffer(flagged([0.9]), phone)).toEqual(pale);
     expect(edgeOffer(flagged([0.85], [0.95]), { camera: false })).toEqual(pale);
   });
-  it("mid or mixed: today's line, no retake", () => {
-    expect(edgeOffer(flagged([0.5], [0.9]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5], [0.9])) });
-    expect(edgeOffer(flagged([0.9], [0.1]), phone)).toEqual({ text: edgeCheckLine(flagged([0.9], [0.1])) });
+  it("dark plus pale: dark wins, with the paper retake", () => {
+    expect(edgeOffer(flagged([0.9], [0.1]), phone)).toEqual({ text: "Dark edges blend into this surface. Check the edges, or retake it on a sheet of paper for a cleaner edge.", retake: "Retake on paper" });
   });
-  it("keeps the plain wording for a mid stretch, or both kinds at once", () => {
+  it("mid, or pale with mid: today's line, no retake", () => {
     expect(edgeOffer(flagged([0.5]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5])) });
-    expect(edgeOffer(flagged([0.1], [0.9]), phone).retake).toBeUndefined();
+    expect(edgeOffer(flagged([0.5], [0.9]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5], [0.9])) });
   });
   it("gives the computer a tip instead of a retake", () => {
     expect(edgeOffer(flagged([0.1]), { camera: false })).toEqual({ text: edgeCheckLine(flagged([0.1])), tip: "Tip: a retake on a contrasting surface fixes this best." });

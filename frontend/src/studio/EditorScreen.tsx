@@ -284,7 +284,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <div role="status" className="rounded-control note-card px-3 py-2 text-sm space-y-1">
       <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(ruleNote)}</span> {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
-        <button type="button" className="min-h-11 font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Fix for eBay and save</button>
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Fix for eBay…</button>
         <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent">Read the rule</a>
         <button type="button" className="min-h-11 min-w-11 ml-auto font-semibold rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setOpenRule(undefined)}>Got it</button>
       </div>

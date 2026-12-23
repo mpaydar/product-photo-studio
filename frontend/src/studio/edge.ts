@@ -201,8 +201,8 @@ export function edgeOffer(check: EdgeCheck, { camera, screenOn }: { camera: bool
   if (screenOn && rimLike) return { text: "The dark rim blends into the bright screen.", rim: true };
   // White on white (UX): usually fine, so a light question, never a retake
   if (lums.length > 0 && lums.every((l) => l > LIGHT)) return { text: "White on white: the edges are hard to see. Worth a quick look.", pale: true };
-  // Dark: any dark stretch, and none very light (paper fights an item with both); mid or mixed keeps the plain line
-  const dark = lums.some((l) => l < DARK) && !lums.some((l) => l > LIGHT);
+  // Dark (UX): any dark stretch, very light ones beside it or not; mid, or pale with mid, keeps the plain line
+  const dark = lums.some((l) => l < DARK);
   // A retake on paper made screens worse
   const offer = dark && screenOn !== true && !(screenOn === undefined && rimLike);
   if (!offer) return { text: edgeCheckLine(check) };
