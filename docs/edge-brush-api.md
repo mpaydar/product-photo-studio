@@ -36,6 +36,7 @@ job = {
   tell apart. Use Bring back or Erase here."
 - **Done:** a new nobg revision. Nothing outside the bands changes. Pixels that come back take the photo's own
   colour, and changed edges are cleaned as for taps. **Undo** sets the edit back to `base_revision`, as for taps.
+  Strokes sent with that revision after the refine ended start from it, without the undone result.
 - **Queued strokes:** a request sent while an earlier one for the same cutout is pending applies on top of its
   result (`base_revision` says which). Jobs run one at a time, in order. Batch photos wait while a seller waits for
   one, as for taps.
