@@ -7,9 +7,9 @@
 # (default $TMPDIR/checks); with SHOTS=1 the screenshots are printed at the end as a base64 tar between
 # ===SHOTS=== lines, to bring them back. CHROME: the browser to use.
 #
-# One Chrome at a time: the team runs checks one after another, to go easy on the computer. A second run from the
-# same checkout waits for the first. PARALLEL (default 1) is how many may run at once; above 1, each run gets its
-# own ports and folders. Don't raise it on a computer someone is using.
+# One check at a time on the whole computer, to go easy on it: a run waits until no other heavy job holds LOCK.
+# Other heavy jobs take the same lock: lockf -k "$LOCK" COMMAND on macOS, flock "$LOCK" COMMAND on Linux. A run
+# started inside such a command uses the lock it holds.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 check=$1; shift
@@ -23,62 +23,56 @@ if [ -z "${CHROME:-}" ]; then
   else echo "NO CHROME: install Google Chrome or set CHROME"; exit 1; fi
 fi
 export CHROME
-PARALLEL=${PARALLEL:-1}
-[[ $PARALLEL =~ ^[1-9][0-9]*$ ]] || { echo "PARALLEL must be 1 or more"; exit 1; }
+if [ -z "${LOCK:-}" ]; then
+  LOCK=/private/tmp/claude-$(id -u)/studio-heavy.lock  # the one the team's Mac sessions use
+  [ -d "$(dirname "$LOCK")" ] || LOCK=${TMPDIR:-/tmp}/studio-heavy.lock
+fi
 
-# Everything this run started is stopped on every way out; only kill -9 of this script itself can't be caught,
-# and then the next run from this checkout stops what it left. Checks start Chrome in a process group of its own.
-slot=; server=; node=
+# Everything this run started is stopped on every way out. Only kill -9 of this script itself can't be caught:
+# then the next run stops what it left, as noted in LOCK.run. Checks start Chrome in a process group of its own.
+server=; node=; waiting=
 close_chrome() { [ -n "$1" ] && pkill -KILL -f "user-data-dir=$1/" 2>/dev/null; }
 cleanup() {
   trap '' INT TERM HUP
+  [ -n "$waiting" ] && kill "$waiting" 2>/dev/null
   [ -n "$node" ] && kill "$node" 2>/dev/null && wait "$node" 2>/dev/null
-  if [ -n "$server" ]; then close_chrome "$OUT"; kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; fi
-  [ -n "$slot" ] && rm -rf "$slot"
+  if [ -n "$server" ]; then
+    close_chrome "$OUT"; kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
+    rm -f "$LOCK.run"
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 
-# Take one of the PARALLEL places of this checkout. A place whose run is gone is free again.
-place=${TMPDIR:-/tmp}/checks-place-$(pwd | cksum | cut -d' ' -f1)
-said=0
-while [ -z "$slot" ]; do
-  for n in $(seq "$PARALLEL"); do
-    if mkdir "$place-$n" 2>/dev/null; then slot=$place-$n; echo $$ > "$slot/pid"; break; fi
-    holder=$(cat "$place-$n/pid" 2>/dev/null)
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      close_chrome "$(cat "$place-$n/out" 2>/dev/null)"
-      left=$(cat "$place-$n/server" 2>/dev/null)
-      if [ -n "$left" ] && ps -ww -o command= -p "$left" | grep -q "frontend/checks/serve.py"; then kill "$left"; fi
-      rm -rf "$place-$n"
-    fi
+lock_is_ours() {  # a command we run inside holds it
+  local pid=$PPID
+  while [ "${pid:-0}" -gt 1 ]; do
+    case "$(ps -o comm= -p "$pid")" in lockf|*/lockf|flock|*/flock)
+      case "$(ps -ww -o command= -p "$pid")" in *"${LOCK#/private}"*) return 0;; esac;;  # /tmp is /private/tmp on macOS
+    esac
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
   done
-  [ -n "$slot" ] && break
-  [ $said = 0 ] && echo "waiting for the check that is running (one at a time)"; said=1
-  sleep 1
-done
-
-if [ "$PARALLEL" -gt 1 ]; then
-  # One for Chrome (CDP) and one for the server
-  read -r free cdp < <("$python" - <<'PY'
-import random, socket
-def bind(port):
-    s = socket.socket(); s.bind(("127.0.0.1", port)); return s
-server = bind(0)
-while True:
-    port = random.randrange(20000, 32000)
-    try:
-        bind(port)
-        break
-    except OSError:
-        pass
-print(server.getsockname()[1], port)
-PY
-  )
-  own=$(mktemp -d "${TMPDIR:-/tmp}/checks-$check.XXXXXX") || exit 1
-  export PORT=${PORT:-$free} CDP=${CDP:-$cdp} OUT=${OUT:-$own/out} CHECK_DATA=${CHECK_DATA:-$own/data}
-  echo "port $PORT, Chrome port $CDP, output $OUT"
+  return 1
+}
+if ! lock_is_ours; then
+  # Held by this script's file 9 until it ends, however it ends; what it starts gets 9>&-, so can't keep it.
+  # flock from Python: lockf uses the same kind of lock, and neither command is on both systems.
+  exec 9>>"$LOCK" || exit 1
+  "$python" -c '
+import fcntl
+try: fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("waiting for another heavy job to finish", flush=True)
+    fcntl.flock(9, fcntl.LOCK_EX)' & waiting=$!
+  wait "$waiting" || exit 1; waiting=
 fi
+if [ -f "$LOCK.run" ]; then
+  { read -r left; read -r left_out; } < "$LOCK.run"
+  close_chrome "$left_out"
+  if [ -n "$left" ] && ps -ww -o command= -p "$left" | grep -q "frontend/checks/serve.py"; then kill "$left"; fi
+  rm -f "$LOCK.run"
+fi
+
 export OUT=${OUT:-${TMPDIR:-/tmp}/checks} CHECK_DATA=${CHECK_DATA:-${TMPDIR:-/tmp}/check-data} PORT=${PORT:-8029}
 if [ $build = 1 ] || [ ! -f frontend/dist/index.html ]; then (cd frontend && npx vite build 2>&1 | grep -E "built|rror") || exit 1; fi
 if [ -z "${STANDINS:-}" ] && [ ! -d "$HOME/photo-studio/standins" ]; then
@@ -102,10 +96,10 @@ if [ "$(uname)" = Darwin ]; then
   chmod +x "$OUT/chrome"; CHROME=$OUT/chrome
 fi
 case $check in cards) export FAKE_GUESS=${FAKE_GUESS:-laptop};; items) export STUDIO_ITEMS=1;; esac
-"$python" frontend/checks/serve.py > "$OUT/server.log" 2>&1 & server=$!
-echo "$server" > "$slot/server"; echo "$OUT" > "$slot/out"
+"$python" frontend/checks/serve.py > "$OUT/server.log" 2>&1 9>&- & server=$!
+printf '%s\n' "$server" "$OUT" > "$LOCK.run"
 for i in $(seq 120); do curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null && break; sleep .5; done
-node "frontend/checks/$check.mjs" "http://127.0.0.1:$PORT" ${sizes[@]+"${sizes[@]}"} > >(tee "$OUT/check.log") 2>&1 & node=$!  # in the background, so a signal is answered at once
+node "frontend/checks/$check.mjs" "http://127.0.0.1:$PORT" ${sizes[@]+"${sizes[@]}"} > >(exec 9>&-; exec tee "$OUT/check.log") 2>&1 9>&- & node=$!  # in the background, so a signal is answered at once
 wait "$node"; code=$?; node=
 sleep .2  # tee's last lines
 # Some checks list problems and still exit 0
