@@ -5,6 +5,15 @@ import { EditSaver, loadLocalEdit } from "./edits";
 import { EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, refineEdge, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
 import type { TapPoint } from "./select";
 
+/** An open editor of a photo, for results that end after the editor that started them closed. */
+interface OpenEditor {
+  state: () => EditState;
+  apply: (next: EditState) => void;
+  say: (phase: EdgePhase) => void;
+  take: (strokes: EdgeStroke[]) => void;
+}
+const editors = new Map<string, OpenEditor>();
+
 export type EdgePhase =
   | { kind: "idle" }
   /** Painted; runs after a short pause, or on Refine now or Done. */
@@ -33,60 +42,89 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
   const [phase, setPhase] = useState<EdgePhase>({ kind: "idle" });
   const recent = useRef<number[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const latest = useRef({ state, onEdit, onEnd, bands, imageId, photo });
-  latest.current = { state, onEdit, onEnd, bands, imageId, photo };
+  const latest = useRef({ state, onEdit, onEnd, imageId, photo });
+  latest.current = { state, onEdit, onEnd, imageId, photo };
+  /** The bands not sent yet, also after the editor closed (it no longer renders then). */
+  const pending = useRef<EdgeStroke[]>([]);
   const running = useRef(false);
-  /** The editor is open on this photo. A refine that ends after leaving is applied to the photo's saved edit. */
+  /** The editor is open on this photo. */
   const open = useRef(true);
+  const putBands = (next: EdgeStroke[]) => {
+    pending.current = next;
+    if (open.current) setBands(next);
+  };
+
+  /** How this editor takes a result, also one that another (closed) editor of the same photo started. */
+  const self = useRef<OpenEditor>(null!);
+  self.current ??= {
+    state: () => latest.current.state,
+    apply: (next) => {
+      latest.current.onEdit(next);
+      latest.current.onEnd();
+    },
+    say: (next) => setPhase(next),
+    take: (strokes) => {
+      putBands([...strokes, ...pending.current]);
+      setPhase({ kind: "waiting" });
+      schedule();
+    },
+  };
   useEffect(() => {
     open.current = true;
+    const me = self.current;
+    editors.set(photoKey, me);
     return () => {
       open.current = false;
+      if (editors.get(photoKey) === me) editors.delete(photoKey);
       clearTimeout(timer.current);
-      // Painted and not sent yet: sent now, so leaving never drops them silently
-      if (latest.current.bands.length > 0) void run();
+      // Painted and not sent yet: sent now (or after the running one), so leaving never drops them
+      if (pending.current.length > 0) void run();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [photoKey]);
+
+  /** This editor while open; after it closed, a newer editor of the same photo if one is open. */
+  const target = (): OpenEditor | undefined => (open.current ? self.current : editors.get(photoKey));
 
   const run = async () => {
     clearTimeout(timer.current);
-    const { imageId: id, photo: size, state: now } = latest.current;
-    const strokes = latest.current.bands;
-    const revision = now.source.cutoutRevision;
+    const { imageId: id, photo: size } = latest.current;
+    const strokes = pending.current;
+    const base = target()?.state() ?? loadLocalEdit(photoKey);
+    const revision = base?.source.cutoutRevision;
     if (running.current || strokes.length === 0 || !id || !size || !revision) return;
     running.current = true;
-    setBands([]);
-    setSent(strokes);
+    putBands([]);
+    if (open.current) setSent(strokes);
     setPhase({ kind: "running", ahead: 0, since: Date.now() });
     try {
       const job: EdgeJob = await refineEdge(id, edgeBody(revision, strokes, size), (j) => {
-        if (j.state === "queued" || j.state === "running") setPhase((p) => ({ kind: "running", ahead: j.ahead ?? 0, since: p.kind === "running" ? p.since : Date.now() }));
+        if (open.current && (j.state === "queued" || j.state === "running")) setPhase((p) => ({ kind: "running", ahead: j.ahead ?? 0, since: p.kind === "running" ? p.since : Date.now() }));
       });
       if (job.seconds) recent.current = [...recent.current, job.seconds];
-      const message = edgeMessage(job);
-      const outcome = edgeOutcome(job, revision, open.current ? { open: latest.current.state } : { saved: loadLocalEdit(photoKey) });
+      // A result that ends after leaving goes to the photo's editor if it was opened again, else into its saved edit
+      const to = target();
+      const outcome = edgeOutcome(job, revision, to ? { open: to.state() } : { saved: loadLocalEdit(photoKey) });
       if (outcome.kind === "save") new EditSaver(photoKey, id, () => {}).save(outcome.state);
-      if (outcome.kind === "again") {
-        setBands((b) => [...strokes, ...b]);
-        setPhase({ kind: "waiting" });
-        return;
-      }
-      if (outcome.kind === "apply") {
-        latest.current.onEdit(outcome.state);
-        latest.current.onEnd();
-      }
-      if (open.current) setPhase({ kind: "result", ...message });
+      if (outcome.kind === "again") return to!.take(strokes);
+      if (outcome.kind === "apply") to!.apply(outcome.state);
+      to?.say({ kind: "result", ...edgeMessage(job) });
     } catch (err) {
-      const offline = err instanceof ApiError && err.status === 0;
-      // Kept to send again with the next stroke, Try again or Refine now
-      setBands((b) => [...strokes, ...b]);
-      setPhase({ kind: "problem", text: offline ? "Connection lost. Your strokes are kept." : err instanceof Error ? err.message : "The edge couldn't be refined." });
+      const offline = err instanceof ApiError && (err.status === 0 || err.status >= 500);
+      // Offline or the server restarting: kept for Try again. A refused band (4xx) would only be refused again
+      if (offline) putBands([...strokes, ...pending.current]);
+      const text = err instanceof ApiError && err.status === 0 ? "Connection lost. Your strokes are kept."
+        : offline ? "The server couldn't refine it just now. Your strokes are kept."
+        : `This stroke couldn't be used${err instanceof Error && err.message ? `: ${err.message}` : "."} Paint it again.`;
+      target()?.say({ kind: "problem", text });
     } finally {
-      setSent([]);
+      if (open.current) setSent([]);
       running.current = false;
-      // Painted meanwhile, or sent again on a newer cutout: next, after the same pause
-      if (open.current && latest.current.bands.length > 0) schedule();
+      // Painted meanwhile: next, after the same pause; right away once the editor has closed
+      if (pending.current.length > 0) {
+        if (open.current) schedule();
+        else void run();
+      }
     }
   };
 
@@ -105,7 +143,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
     estimate: edgeEstimate(recent.current),
     addBand: (points: TapPoint[]) => {
       if (points.length === 0) return;
-      setBands((b) => [...b, { points, size }]);
+      putBands([...pending.current, { points, size }]);
       if (!running.current) setPhase({ kind: "waiting" });
       schedule();
     },
@@ -114,7 +152,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
     /** Unsent bands go; a running refine still finishes. */
     clear: () => {
       clearTimeout(timer.current);
-      setBands([]);
+      putBands([]);
       setPhase({ kind: "idle" });
     },
     dismiss: () => setPhase({ kind: "idle" }),

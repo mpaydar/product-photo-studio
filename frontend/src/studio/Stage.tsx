@@ -92,7 +92,7 @@ type Gesture =
   | { kind: "view"; distance: number; middle: Point; from: View }
   | { kind: "tap"; start: Point; time: number }
   | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean; blocked: boolean }
-  | { kind: "band"; points: TapPoint[]; last: Point };
+  | { kind: "band"; points: TapPoint[]; last: Point; touch: boolean; ring: number };
 
 interface View {
   zoom: number;
@@ -204,14 +204,16 @@ export function Stage(props: StageProps) {
     if (!canvas.current || rect.width < 1) return;
     const active = gesture.current;
     const paint = active?.kind === "paint" ? active : undefined;
+    const band = active?.kind === "band" ? active : undefined;
     const current = paint ? { ...paint.from, brush: [...paint.from.brush, paint.stroke] } : shown;
     const maxSide = Math.min(PREVIEW_SIDE, Math.max(rect.width, rect.height) * Math.min(window.devicePixelRatio, 3));
     renderer.render(canvas.current, fontsReady ? current : { ...current, texts: [] }, pictures, {
       maxSide,
       // Tapping keeps the cutout in front, the original only just visible behind it
-      ghost: painting && brush.mode === "restore" ? true : tapping && !wholePhoto ? 0.15 : false,
+      // Edge too: what was removed shows faintly, which is how a missing rim is seen at all
+      ghost: painting && brush.mode === "restore" ? true : (tapping && !wholePhoto) || edging ? 0.15 : false,
     });
-    drawLoupe(paint);
+    drawLoupe(paint ? { touch: paint.touch, last: paint.last, ring: brush.size } : band);
   };
   const latestDraw = useRef(draw);
   /** However many changes arrive, the photo is drawn once per screen refresh. */
@@ -247,12 +249,12 @@ export function Stage(props: StageProps) {
   useEffect(() => setView(WHOLE), [tool]);
 
   /** A finger hides what it paints, so the spot is shown larger in a corner. */
-  const drawLoupe = (paint: Extract<Gesture, { kind: "paint" }> | undefined) => {
+  const drawLoupe = (at: { touch: boolean; last: Point; ring: number } | undefined) => {
     const target = loupe.current;
     if (!target || !canvas.current) return;
-    target.hidden = !paint?.touch;
-    if (!paint?.touch) return;
-    const { last } = paint;
+    target.hidden = !at?.touch;
+    if (!at?.touch) return;
+    const { last } = at;
     target.style.left = last.x < LOUPE * 1.5 && last.y < LOUPE * 1.5 ? `${area.width - LOUPE - 8}px` : "8px";
     const ratio = canvas.current.width / rect.width;
     const seen = LOUPE / 2; // Twice the size on screen
@@ -264,7 +266,7 @@ export function Stage(props: StageProps) {
       0, 0, target.width, target.height,
     );
     ctx.beginPath();
-    ctx.arc(target.width / 2, target.height / 2, brush.size * (target.width / LOUPE), 0, Math.PI * 2);
+    ctx.arc(target.width / 2, target.height / 2, at.ring * (target.width / LOUPE), 0, Math.PI * 2);
     ctx.lineWidth = 3;
     ctx.strokeStyle = "#000000";
     ctx.stroke();
@@ -383,9 +385,12 @@ export function Stage(props: StageProps) {
       return;
     }
     if (edging) {
-      const band = { kind: "band" as const, points: [] as TapPoint[], last: p };
+      const place = renderer.place(state, pictures, out);
+      const ring = edge!.width * ((Math.max(place.width, place.height) / out.width) * rect.width / 1600);
+      const band = { kind: "band" as const, points: [] as TapPoint[], last: p, touch: e.pointerType !== "mouse", ring: Math.max(4, ring) };
       addBandPoint(band, p);
       gesture.current = band;
+      schedule();
       return;
     }
     if (painting) {
@@ -469,6 +474,7 @@ export function Stage(props: StageProps) {
     if (active.kind === "band") {
       if (distance(p, active.last) < 3) return;
       addBandPoint(active, p);
+      schedule();
       return;
     }
     if (active.kind === "paint") {
