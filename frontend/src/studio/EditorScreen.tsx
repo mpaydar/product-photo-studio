@@ -494,7 +494,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         }} />
         <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
-            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-11 land:gap-0 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
+            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-10 land:gap-0 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />
               {label}
             </button>
