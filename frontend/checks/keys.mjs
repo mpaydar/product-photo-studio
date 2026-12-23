@@ -98,7 +98,13 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Erase'&&b.offsetParent)"))await click("Erase");await sleep(300);
  const size=()=>ev("Number([...document.querySelectorAll('label')].find(l=>l.textContent.includes('Brush size'))?.querySelector('input')?.value)");const s0=await size();
  if(s0){await key("]");await sleep(300);const s1=await size();ok(`] makes the brush bigger ${s0} → ${s1}`,s1>s0);await key("[");await key("[");await sleep(300);ok("[ makes it smaller",await size()<s1)}else console.log(W,"no brush slider shown (tap mode only); [ ] not checked");
- await key("Escape");await sleep(300);if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"))await click("Done");
+ // The brush's circle goes with the brush, also when Done is pressed by keyboard and the mouse stays where it is
+ const circle=()=>ev("[...document.querySelectorAll('[data-stage]>div')].some(d=>d.className.includes('outline-black')&&!d.hidden)");
+ if(s0&&!touch){const r=await ev("(()=>{const r=document.querySelector('[data-stage] canvas').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");await c("Input.dispatchMouseEvent",{type:"mouseMoved",x:r[0],y:r[1]});await sleep(200);ok("a circle shows the brush",await circle())}
+ if(s0&&!touch){await ev("[...document.querySelectorAll('aside button')].find(b=>b.textContent.trim()==='Done').focus()");for(const type of ["keyDown","keyUp"])await c("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",text:type==="keyDown"?"\r":undefined,windowsVirtualKeyCode:13});await sleep(400);
+  ok("Enter on Done leaves Fix",!(await body()).includes("Brush size"));ok("the brush's circle is gone",!(await circle()))}
+ await key("Escape");await sleep(300);
+ if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"))await click("Done");
  // never while typing
  // a new text is an empty box asking "Type your text"; nothing is drawn until something is typed
  const pixels=()=>ev("(()=>{const c=document.querySelector('canvas');return c.toDataURL().length+':'+c.toDataURL().slice(-200)})()");

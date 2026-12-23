@@ -244,6 +244,11 @@ export function Stage(props: StageProps) {
     schedule();
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // Pointer moves show the brush's circle; leaving by keyboard makes none, so it goes here
+  useLayoutEffect(() => {
+    if (!painting && ring.current) ring.current.hidden = true;
+  }, [painting]);
   const reportFrame = swipe?.onFrame;
   useEffect(() => {
     if (area.width >= 1) reportFrame?.({ left: rect.x, right: area.width - rect.x - rect.width });
