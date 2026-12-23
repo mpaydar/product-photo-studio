@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 
-const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listImages: vi.fn(), deleteImage: vi.fn() }));
+const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listImages: vi.fn(), deleteImage: vi.fn(), restoreImage: vi.fn() }));
 vi.mock("../lib/api", () => api);
 const server = vi.hoisted(() => ({ queueCutout: vi.fn(), stopCutout: vi.fn(), setOriginalStamp: vi.fn() }));
 vi.mock("./server", () => server);
+// Deleted photos forget their listing drafts; that store needs a browser
+vi.mock("../listing/listings", () => ({ useListings: { getState: () => ({ forget: () => undefined }) } }));
 
 const file = (name = "mug.jpg") => new File(["x"], name, { type: "image/jpeg" });
 const image = (id: string, nobg?: number) => ({ image_id: id, versions: [], version_revisions: nobg ? { nobg } : {} });
@@ -542,5 +544,140 @@ describe("with the server's queue", () => {
     await vi.runAllTimersAsync();
     expect(second.photo()).toMatchObject({ status: "ready", cutoutRevision: 1 });
     expect(api.removeBg).not.toHaveBeenCalled();
+  });
+});
+
+describe("delete with Undo", () => {
+  async function two() {
+    api.removeBg.mockImplementation(async (id: string) => image(id, 1));
+    const app = await openApp();
+    app.store.getState().add([file("a.jpg"), file("b.jpg")]);
+    await vi.runAllTimersAsync();
+    return app;
+  }
+  const names = (store: Awaited<ReturnType<typeof openApp>>["store"]) => store.getState().photos.map((p) => p.name).sort();
+
+  it("joins deletes in the window, and Undo brings both back", async () => {
+    const { store } = await two();
+    api.deleteImage.mockImplementation(async () => Date.now() + 30_000);
+    api.restoreImage.mockResolvedValue({});
+    const [a, b] = store.getState().photos;
+    await store.getState().remove(a.key);
+    await vi.advanceTimersByTimeAsync(3000);
+    await store.getState().remove(b.key);
+    expect(store.getState().deleted?.photos).toHaveLength(2);
+    await store.getState().undoDelete();
+    expect(names(store)).toEqual(["a.jpg", "b.jpg"]);
+  });
+
+  it("never offers Undo past what the server keeps: each photo leaves a second before its time", async () => {
+    const { store } = await two();
+    // The live server keeps a photo 8 s; the second delete restarts the toast's 10 s
+    api.deleteImage.mockImplementation(async () => Date.now() + 8000);
+    const [a, b] = store.getState().photos;
+    await store.getState().remove(a.key);
+    await vi.advanceTimersByTimeAsync(5000);
+    await store.getState().remove(b.key);
+    await vi.advanceTimersByTimeAsync(2100);
+    // a's 8 s less a second have passed: only b can still come back
+    expect(store.getState().deleted?.photos.map((d) => d.photo.name)).toEqual(["b.jpg"]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.getState().deleted).toBeUndefined();
+  });
+
+  it("holding the toast stops its time, but not the server's", async () => {
+    const { store } = await two();
+    api.deleteImage.mockImplementation(async () => Date.now() + 30_000);
+    await store.getState().remove(store.getState().photos[0].key);
+    store.getState().holdDeleted(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(store.getState().deleted?.photos).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.getState().deleted).toBeUndefined();
+  });
+
+  it("lets go: the time runs on from where it stood, on any screen", async () => {
+    const { store } = await two();
+    api.deleteImage.mockImplementation(async () => Date.now() + 30_000);
+    await store.getState().remove(store.getState().photos[0].key);
+    await vi.advanceTimersByTimeAsync(4000);
+    store.getState().holdDeleted(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    store.getState().holdDeleted(false);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(store.getState().deleted).toBeDefined();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(store.getState().deleted).toBeUndefined();
+  });
+
+  it("asks the server only after the editor's last save", async () => {
+    const { store } = await two();
+    const order: string[] = [];
+    api.deleteImage.mockImplementation(async () => {
+      order.push("delete");
+      return Date.now() + 30_000;
+    });
+    const key = store.getState().photos[0].key;
+    const saved = new Promise((r) => setTimeout(() => r(order.push("save")), 200));
+    const done = store.getState().remove(key, saved);
+    // Off the list at once
+    expect(store.getState().photos.some((p) => p.key === key)).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    await done;
+    expect(order).toEqual(["save", "delete"]);
+  });
+
+  it("says when a photo couldn't be restored", async () => {
+    const { store } = await two();
+    api.deleteImage.mockImplementation(async () => Date.now() + 30_000);
+    api.restoreImage.mockRejectedValue(new ApiError("gone", 410));
+    await store.getState().remove(store.getState().photos[0].key);
+    await store.getState().undoDelete();
+    expect(store.getState().problem).toBe("1 photo couldn't be restored: it's deleted for good.");
+  });
+});
+
+describe("Undo before the delete has gone", () => {
+  it("never deletes a photo undone while the editor's last save was still on its way", async () => {
+    api.removeBg.mockImplementation(async (id: string) => image(id, 1));
+    const { store } = await openApp();
+    store.getState().add([file("a.jpg")]);
+    await vi.runAllTimersAsync();
+    api.deleteImage.mockImplementation(async () => Date.now() + 30_000);
+    api.restoreImage.mockRejectedValue(new ApiError("not deleted", 409));
+    const saved = new Promise((r) => setTimeout(r, 1000));
+    const done = store.getState().remove(store.getState().photos[0].key, saved);
+    await store.getState().undoDelete();
+    await vi.advanceTimersByTimeAsync(1500);
+    await done;
+    expect(api.deleteImage).not.toHaveBeenCalled();
+    expect(store.getState().photos.map((p) => p.name)).toEqual(["a.jpg"]);
+  });
+
+  it("restores after a DELETE that was already on its way, and skips the ones not sent yet", async () => {
+    api.removeBg.mockImplementation(async (id: string) => image(id, 1));
+    const { store } = await openApp();
+    store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
+    await vi.runAllTimersAsync();
+    const order: string[] = [];
+    api.deleteImage.mockImplementation(async (id: string) => {
+      order.push(`delete ${id}`);
+      await new Promise((r) => setTimeout(r, 500));
+      return Date.now() + 30_000;
+    });
+    api.restoreImage.mockImplementation(async (id: string) => {
+      order.push(`restore ${id}`);
+      return {};
+    });
+    const done = store.getState().removeMany(store.getState().photos.map((p) => p.key));
+    await vi.advanceTimersByTimeAsync(100);
+    const undone = store.getState().undoDelete();
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all([done, undone]);
+    // The first was on its way: deleted, then restored. The other two were never sent
+    expect(order).toHaveLength(2);
+    expect(order[0]).toMatch(/^delete /);
+    expect(order[1]).toBe(order[0].replace("delete", "restore"));
+    expect(store.getState().photos).toHaveLength(3);
   });
 });

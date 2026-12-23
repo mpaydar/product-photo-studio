@@ -5,7 +5,6 @@ import { Button, IconButton } from "../studio/ui";
 import {
   buildDescription, buildTitle, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
 } from "./listing";
-import { DeleteDialog } from "../studio/DeleteDialog";
 import { useListings } from "./listings";
 
 const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", poshmark: "Poshmark" };
@@ -23,7 +22,6 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
 }) {
   const listing = useListings((s) => s.entries[photo.key]?.listing) ?? emptyListing();
   const { answer, asking, setAsking } = useListings();
-  const [deleting, setDeleting] = useState(false);
   const [market, setMarket] = useState<Market>("ebay");
   const [toast, setToast] = useState<string>();
   useEffect(() => {
@@ -77,9 +75,8 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
             {kept && <p>{kept}</p>}
             <div className="flex flex-wrap items-center justify-between gap-x-3">
               {more && <span className="text-muted">{more}</span>}
-              <Button kind="quiet" className="text-sm! text-warn! -mx-4" onClick={() => setDeleting(true)}>Delete now</Button>
+              <Button kind="quiet" className="text-sm! text-warn! -mx-4" onClick={onDelete}>Delete now</Button>
             </div>
-            {deleting && <DeleteDialog name="this photo" imageId={photo.imageId} onDelete={onDelete} onClose={() => setDeleting(false)} />}
           </div>
 
           <div role="tablist" aria-label="Marketplace" className="flex rounded-control border p-0.5">
