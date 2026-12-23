@@ -70,15 +70,19 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok(`covered by default: version 3 with 2 mosaics (${s?.version}, ${(s?.covers||[]).length})`,s?.version===3&&(s?.covers||[]).filter(c=>c.style==="mosaic").length===2);
  ok("the chip names them",await has("Serial and device name covered",3000));
  ok("the screen note",await has("Buyers can read what's on the screen.",3000));
+ // A button inside the note that says `note`: two notes can both have Look now
+ const inNote=async(note,label)=>{const r=await ev(`(()=>{const n=[...document.querySelectorAll('[data-keep]')].find(e=>e.textContent.includes(${JSON.stringify(note)})&&e.offsetParent);const b=n&&[...n.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});b?.click();return !!b})()`);ok(`no ${label} in "${note}"`,r);await sleep(300)};
+ // On a short phone the screen note may be one line (it alone would squeeze the photo): opened first
+ if(!(await ev(`!![...document.querySelectorAll('[data-keep] button')].find(b=>b.textContent.trim()==="Retake")`)))await inNote("Buyers can read","Look now");
  ok("the label note",await has("Label photo: we couldn't check it for serials.",3000));
  ok("Retake comes first",await ev(`(()=>{const n=[...document.querySelectorAll('[data-keep]')].find(e=>e.textContent.includes("Buyers can read"));return [...n.querySelectorAll('button')].map(b=>b.textContent.trim())[0]})()`)==="Retake");
  await shot("1-notes");
- await click("Blur the text");
+ await inNote("Buyers can read","Blur the text");
  for(let i=0;i<40;i++){s=await covers();if((s?.covers||[]).length>=4)break;await sleep(250)}
  ok(`Blur the text adds the 2 screen lines (${(s?.covers||[]).length})`,(s?.covers||[]).length===4&&asked>0);
  ok("the screen note is answered",!(await has("Buyers can read what's on the screen.",800)));
  // Look now zooms to the label, and the note is answered
- await click("Look now");
+ await inNote("Label photo:","Look now");
  ok("Look now answers the label note",!(await has("Label photo:",800)));
  await click("Show");
  ok("Show asks first",await has("eBay doesn't allow personal information in photos, and buyers rarely need it.",2000));

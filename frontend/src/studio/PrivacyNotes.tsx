@@ -27,7 +27,7 @@ export function ScreenTextNote({ note, compact = false, onRetake, onBlur, onKeep
         return (
           <div data-keep data-full-height={fullHeight.current || undefined} role="status" className={line}>
             <span className="mr-auto py-1.5 font-semibold truncate">Buyers can read what's on the screen.</span>
-            <Button className={small} onClick={() => setLooked(true)}>Look now</Button>
+            <Button className={small} aria-label="Look now: what's on the screen" onClick={() => setLooked(true)}>Look now</Button>
           </div>
         );
       }
