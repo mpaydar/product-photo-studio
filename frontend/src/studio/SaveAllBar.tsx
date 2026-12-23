@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
 import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
+import { coversNote } from "./saveAllCovers";
 import { getListing } from "../listing/listings";
 import { download, extraNote, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
@@ -86,7 +87,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
     });
     if (result.files.length === 0) {
-      setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
+      setStep({ kind: "idle", note: result.checking && !result.leftOut ? "These photos are still being checked for serial numbers. Try again in a minute." : "These photos are still processing. Try again in a moment." });
       return undefined;
     }
     return result;
@@ -102,7 +103,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       // Sharing needs a fresh tap, so the phone asks once more when the files are ready
       if (sharesFiles(result.files)) return setStep({ kind: "share", result, to });
       download(await zipOf(result));
-      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
+      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, true), coversNote(result.checking, result.unchecked), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
     } catch (err) {
       failed(err);
     }
@@ -150,7 +151,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     try {
       await writeItems(to, result.items, written.current.done);
       const where = result.items.length === 1 ? result.items[0].label : `${result.items.length} item folders`;
-      setStep({ kind: "idle", saved: `Saved to ${to.name} \u203a ${where}`, note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
+      setStep({ kind: "idle", saved: `Saved to ${to.name} \u203a ${where}`, note: [leftOutNote(result.leftOut, false), coversNote(result.checking, result.unchecked), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
       // As written: a second save of the item is "01-laptop-2"
       setFirstFolder(written.current.done.dirs.get(result.items[0]?.folder) ?? result.items[0]?.folder);
       written.current = { key: "", done: newProgress() };
@@ -174,13 +175,13 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     try {
       await navigator.share({ files: result.files });
       // The phone shares only the listing's photos (Facebook 7); it says what stayed in the app
-      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
+      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, false), coversNote(result.checking, result.unchecked), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
       if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
       else {
         download(await zipOf(result));
-        setStep({ kind: "idle", note: leftOutNote(result.leftOut, true) });
+        setStep({ kind: "idle", note: [leftOutNote(result.leftOut, true), coversNote(result.checking, result.unchecked)].filter(Boolean).join(" ") || undefined });
       }
     }
   };

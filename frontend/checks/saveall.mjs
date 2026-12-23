@@ -12,7 +12,7 @@ process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});proces
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9344/json/version")).json()}catch{}}
 const open=async()=>{const t=await(await fetch("http://127.0.0.1:9344/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
- ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Fetch.requestPaused")globalThis.onPaused?.(m.params);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
  return{c,ev,bad,close:()=>ws.close()}};
@@ -38,7 +38,20 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
  await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg",P+"headphones.jpg",P+"watch.jpg"]});
  let keys=[];for(let i=0;i<160;i++){keys=await stored();if(keys.length===3&&keys.every(k=>!k.endsWith("|")))break;await sleep(250)}
- const [k1,k2]=keys.map(k=>k.split("|"));
+ const [k1,k2,k3]=keys.map(k=>k.split("|"));
+ // A simulated serial on the photo never opened (the third): its text read finds one, as docs/text-api.md has
+ // it. Save all must cover it as the editor would, though the editor never saw this photo. Each render it asks
+ // for is noted with its covers.
+ const k3s=await (await fetch(U+"/api/images/"+k3[1]+"/status")).json();const [w3,h3]=[k3s.width,k3s.height];
+ const renders=[];
+ globalThis.onPaused=async(p)=>{const u=p.request.url;
+  if(u.includes("/api/images/"+k3[1]+"/text")){const body={status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.2*w3),Math.round(.7*h3),Math.round(.45*w3),Math.round(.74*h3)],line_height:.03*h3}]};
+   return c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from(JSON.stringify(body)).toString("base64")})}
+  if(u.includes("/render")){try{const st=JSON.parse(p.request.postData||"{}").state;renders.push({id:u.split("/api/images/")[1]?.split("/")[0],covers:(st?.covers||[]).length,mosaic:(st?.covers||[]).some(c=>c.style==="mosaic")})}catch{}}
+  return c("Fetch.continueRequest",{requestId:p.requestId})};
+ await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+k3[1]+"/text*",requestStage:"Request"},{urlPattern:"*/api/images/*/render*",requestStage:"Request"}]});
+ const coveredCheck=(where)=>{const r=renders.filter(x=>x.id===k3[1]);console.log(W,where,"renders of the never-opened photo:",JSON.stringify(r));
+  ok(where+": the simulated serial is covered (a mosaic) though the photo was never opened",r.length>0&&r.every(x=>x.covers>=1&&x.mosaic));renders.length=0};
  // the fake model cuts one photo at a time: wait for the first two
  for(let i=0;i<240;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').every(p=>p.cutoutRevision)"))break;await sleep(250)}
  // an item name for the first; the second stays untitled; the third is never opened, so it has no look yet
@@ -54,7 +67,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const ebayNames=["01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg","02-headphones/01-headphones-ebay.jpg","03-watch/01-watch-ebay.jpg"];
  if(touch){
   // the phone: a ZIP (headless has no file sharing), one folder per item
-  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);
+  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);coveredCheck("phone ZIP");
   if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
    const got=zipList(dl+"/"+zip).filter(Array.isArray);const names=got.map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("eBay size 1600",got.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1600));
@@ -88,7 +101,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await click("eBay");await click("Save to eBay photos");await sleep(4000);got=await saved();
   ok("never overwrites or mixes: a -2 folder",got.some(e=>e[0]==="01-dell-latitude-7490-3/01-dell-latitude-7490-ebay.jpg"));
   // the ZIP instead: one folder per item, with listing.txt
-  await click("Download a ZIP instead");const zip=await zipWait();
+  await click("Download a ZIP instead");const zip=await zipWait();coveredCheck("computer ZIP");
   if(zip){const all=zipList(dl+"/"+zip);const names=all.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("ZIP: one folder per item",ebayNames.every(n=>names.includes(n))&&names.includes("01-dell-latitude-7490/listing.txt"));
    const txt=all.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),txt.includes("Brand: Dell"))}else ok("a ZIP is saved",false);

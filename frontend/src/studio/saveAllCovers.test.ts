@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from "vitest";
+import { newEditState } from "../editor/editState";
+import { ApiError } from "../lib/http";
+import type { TextRead } from "./textRead";
+
+const made: { state: { covers?: unknown[] } }[] = [];
+vi.mock("../listing/listings", () => ({ getListing: vi.fn(async () => undefined), useListings: { getState: () => ({ entries: {} }) } }));
+vi.mock("./SaveSheet", () => ({
+  makeFile: vi.fn(async (state: { covers?: unknown[] }, _id: string, name: string) => (made.push({ state }), { file: new File(["x"], name), url: "blob:x" })),
+}));
+vi.mock("./server", () => ({ getEdit: vi.fn(async () => undefined) }));
+vi.mock("./richerAuto", () => ({ withAutoRicher: (_key: string, state: unknown) => state }));
+vi.mock("./edits", async () => {
+  const { newEditState } = await import("../editor/editState");
+  return { loadLocalEdit: () => undefined, startState: () => ({ ...newEditState(), background: { kind: "color", color: "#ffffff" } }) };
+});
+const { withSerialCovers, coversNote } = await import("./saveAllCovers");
+const { prepareSaveAll } = await import("./saveAllRun");
+globalThis.URL.revokeObjectURL = () => undefined;
+
+const SERIAL = { id: "c1", kind: "serial" as const, conf: "high" as const, apply: true, box: [100, 200, 300, 240] as [number, number, number, number], line_height: 30 };
+const OFFERED = { ...SERIAL, id: "c2", conf: "medium" as const, apply: false };
+const PHOTO = { key: "k1", name: "laptop.jpg", imageId: "img1", status: "ready" as const, width: 1000, height: 800 };
+
+/** A stand-in text check: the reads it gives in turn, a clock that moves with each wait. */
+function deps(reads: (TextRead | Error)[], { applied = [] as string[], asked = [] as string[] } = {}) {
+  let t = 0;
+  const next = async () => {
+    const r = reads.length > 1 ? reads.shift()! : reads[0];
+    if (r instanceof Error) throw r;
+    return r;
+  };
+  return {
+    read: next,
+    ask: async (id: string) => (asked.push(id), next()),
+    applied: () => new Set(applied),
+    wait: async (ms: number) => void (t += ms),
+    now: () => t,
+  };
+}
+
+describe("Save all covers serial numbers as the editor would", () => {
+  const state = newEditState();
+  it("a serial the server is sure of is covered, as a mosaic over its box", async () => {
+    const check = await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "done", cover: [SERIAL, OFFERED] }]));
+    expect(check.kind).toBe("covered");
+    if (check.kind !== "covered") return;
+    expect(check.count).toBe(1);
+    expect(check.state.covers).toHaveLength(1);
+    expect(check.state.covers![0]).toMatchObject({ style: "mosaic" });
+    expect(check.state.covers![0].x).toBeCloseTo(0.1, 1);
+  });
+  it("one the seller showed again in the editor stays shown", async () => {
+    const check = await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "done", cover: [SERIAL] }], { applied: ["c1"] }));
+    expect(check.kind).toBe("clear");
+  });
+  it("never read yet: asks for a read now, then waits for it", async () => {
+    const asked: string[] = [];
+    const check = await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "none" }, { status: "queued" }, { status: "running" }, { status: "done", cover: [SERIAL] }], { asked }));
+    expect(asked).toEqual(["img1"]);
+    expect(check.kind).toBe("covered");
+  });
+  it("still being read when the wait runs out: not saved (never silently uncovered)", async () => {
+    expect((await withSerialCovers(PHOTO, state, 5_000, deps([{ status: "running" }]))).kind).toBe("reading");
+  });
+  it("a failed read, or a server that can't read text: saved, marked to check", async () => {
+    expect((await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "failed" }]))).kind).toBe("unchecked");
+    expect((await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "unavailable" }]))).kind).toBe("unchecked");
+    expect((await withSerialCovers(PHOTO, state, 60_000, deps([new Error("offline")]))).kind).toBe("unchecked");
+    expect((await withSerialCovers({ ...PHOTO, width: undefined }, state, 60_000, deps([{ status: "done", cover: [SERIAL] }]))).kind).toBe("unchecked");
+  });
+  it("a server without the text check (404) is as the editor takes it: nothing to cover", async () => {
+    expect((await withSerialCovers(PHOTO, state, 60_000, deps([new ApiError("Not found", 404)]))).kind).toBe("clear");
+  });
+  it("Save all writes the file with the cover (it wrote 0 before), and leaves out one still being read", async () => {
+    made.length = 0;
+    const reads: Record<string, TextRead> = { img1: { status: "done", cover: [SERIAL] }, img2: { status: "running" } };
+    let t = 0;
+    const covers = { read: async (id: string) => reads[id], ask: async (id: string) => reads[id], applied: () => new Set<string>(), wait: async (ms: number) => void (t += ms), now: () => t };
+    const result = await prepareSaveAll([PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers });
+    expect(made).toHaveLength(1);
+    expect(made[0].state.covers).toHaveLength(1);
+    expect(result.checking).toBe(1);
+    expect(result.unchecked).toBe(0);
+    expect(coversNote(result.checking, result.unchecked)).toBe("1 photo is still being checked for serial numbers, so it isn't saved. Try Save all again in a minute.");
+  });
+  it("says nothing when every photo was checked", () => {
+    expect(coversNote(0, 0)).toBeUndefined();
+    expect(coversNote(0, 2)).toBe("2 photos couldn't be checked for serial numbers. Look at them before posting.");
+  });
+});
