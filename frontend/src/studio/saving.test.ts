@@ -46,12 +46,15 @@ it("saves a transparent PNG without the background and shadow, keeping what was 
     shadow: { kind: "floor", opacity: 0.4, blur: 0.04, offset: 0.01 } as never,
     crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
     texts: [newText("Works great")],
+    covers: [{ x: 0.4, y: 0.6, width: 0.2, height: 0.05, color: "#14161a" }],
   });
   const png = fileState(cut, "png");
   expect(png.background).toEqual({ kind: "transparent" });
   expect(png.shadow).toBeNull();
   expect(png.crop).toEqual(cut.crop);
   expect(png.texts).toEqual(cut.texts);
+  // A serial cover sits on the item, not the background
+  expect(png.covers).toEqual(cut.covers);
   expect(fileState(cut, "jpg")).toBe(cut);
   // With its real background there is nothing to leave out
   const whole = edit(cut, { source: { ...cut.source, removeBackground: false } });
