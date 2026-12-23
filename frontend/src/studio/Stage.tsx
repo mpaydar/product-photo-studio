@@ -52,16 +52,34 @@ interface StageProps {
   /** A note beside a place on the photo, with a dashed ring around the place. */
   /** Without content only the ring is drawn; the note is then shown elsewhere. */
   callout?: { box: Box; content?: ReactNode };
+  /** Next/previous photo: a one-finger touch that isn't on a text swipes instead of moving the item. */
+  swipe?: StageSwipe;
 }
 
+export interface StageSwipe {
+  /** Sideways distance so far, in CSS pixels. `blocked`: the item leaves no room to swipe, so it only gives a little. */
+  onMove: (dx: number, blocked: boolean) => void;
+  /** The finger lifted; nothing when the gesture turned into something else. A blocked swipe bounces back. */
+  onEnd: (track?: { dx: number; dy: number; time: number }, blocked?: boolean) => void;
+  /** Where the photo frame sits across the stage, in CSS pixels, so the chevrons can sit beside it. */
+  onFrame?: (frame: { left: number; right: number }) => void;
+}
+
+/** The share of the item that a drag always leaves inside the frame. */
+const KEEP_IN_FRAME = 0.2;
+
+/** Wider than this share of the stage, the item leaves no room to swipe. */
+const SWIPE_MAX_ITEM = 0.85;
+
 type Gesture =
-  | { kind: "subject"; start: Point; from: EditState; manual: { x: number; y: number }; group: string }
+  | { kind: "subject"; start: Point; from: EditState; manual: { x: number; y: number }; item: Rect; group: string }
   | { kind: "text"; id: string; start: Point; from: EditState; group: string }
   | { kind: "crop"; handle: Handle | null; start: Point; from: EditState; group: string }
   | { kind: "paint"; stroke: Stroke; from: EditState; touch: boolean; last: Point }
   | { kind: "scale"; distance: number; from: EditState; textId?: string; group: string }
   | { kind: "view"; distance: number; middle: Point; from: View }
-  | { kind: "tap"; start: Point; time: number };
+  | { kind: "tap"; start: Point; time: number }
+  | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean; blocked: boolean };
 
 interface View {
   zoom: number;
@@ -96,7 +114,7 @@ let gestureCount = 0;
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
   const { state: given, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
-  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout } = props;
+  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe } = props;
   // Fix cutout shows the item on white, with what was removed faintly behind it
   const state: EditState = tapping
     ? { ...given, background: { kind: "color", color: "#ffffff" }, shadow: null, ...(wholePhoto && { source: { ...given.source, removeBackground: false } }) }
@@ -191,6 +209,10 @@ export function Stage(props: StageProps) {
     schedule();
   });
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const reportFrame = swipe?.onFrame;
+  useEffect(() => {
+    if (area.width >= 1) reportFrame?.({ left: rect.x, right: area.width - rect.x - rect.width });
+  }, [reportFrame, rect.x, rect.width, area.width]);
 
   // Highlights are drawn on their own canvas, so the photo isn't drawn again for them
   const marksKey = marks.map((m) => m.style + fingerprint(m.mask)).join();
@@ -296,6 +318,7 @@ export function Stage(props: StageProps) {
   const startPinch = () => {
     const [a, b] = [...pointers.current.values()];
     const active = gesture.current;
+    if (active?.kind === "swipe") swipe?.onEnd();
     // A second finger that comes a moment later means zooming, not painting
     if (active?.kind === "paint" && active.stroke.points.length > 16) commitPaint(active);
     gesture.current = null;
@@ -307,6 +330,9 @@ export function Stage(props: StageProps) {
       gesture.current = { kind: "scale", distance: distance(a, b), from, textId: selectedText, group: `pinch-${++gestureCount}` };
     }
   };
+
+  /** When the item is nearly as wide as the stage there is no room to swipe: a swipe bounces, the chevrons and menu remain. */
+  const noRoomToSwipe = (item: Rect) => (item.width / out.width) * rect.width > SWIPE_MAX_ITEM * area.width;
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || pointers.current.size >= 2) return;
@@ -350,11 +376,16 @@ export function Stage(props: StageProps) {
     const slack = (12 / rect.width) * out.width;
     const text = fontsReady ? state.texts.findLast((t) => inside(at, textBounds(t, out), slack)) : undefined;
     onSelectText(text?.id);
+    // The item moves only from a drag that starts on it (its box plus 12 px), in every tool
+    const item = renderer.itemRect(state, pictures, out);
     if (text) {
       gesture.current = { kind: "text", id: text.id, start: p, from: state, group };
-    } else if (state.source.removeBackground || state.output) {
+    } else if (inside(at, item, slack) && inside(at, { x: 0, y: 0, ...out }) && (state.source.removeBackground || state.output)) {
+      // Outside the photo frame is never on the item, even when the item reaches its edge
       const from = withManualPlace(state);
-      if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, group };
+      if (from.subject.mode === "manual") gesture.current = { kind: "subject", start: p, from, manual: from.subject, item: renderer.itemCore(from, pictures, out), group };
+    } else if (swipe && e.pointerType !== "mouse") {
+      gesture.current = { kind: "swipe", start: p, time: performance.now(), dx: 0, dy: 0, decided: false, vertical: false, blocked: noRoomToSwipe(item) };
     }
   };
 
@@ -394,6 +425,18 @@ export function Stage(props: StageProps) {
       return;
     }
     if (active.kind === "tap") return;
+    if (active.kind === "swipe") {
+      active.dx = p.x - active.start.x;
+      active.dy = p.y - active.start.y;
+      // Its first 10 px decide: a gesture that starts more up-and-down than sideways is never a swipe
+      if (!active.decided) {
+        if (Math.hypot(active.dx, active.dy) < 10) return;
+        active.decided = true;
+        active.vertical = Math.abs(active.dy) > Math.abs(active.dx);
+      }
+      if (!active.vertical) swipe?.onMove(active.dx, active.blocked);
+      return;
+    }
     if (active.kind === "paint") {
       if (distance(p, active.last) < 2) return;
       addPoint(active, p);
@@ -422,7 +465,14 @@ export function Stage(props: StageProps) {
     setGuides({ x: x === 0.5, y: y === 0.5 });
     if (active.kind === "text") onEdit(editText(active.from, active.id, { x, y }), active.group);
     else if (active.from.subject.mode === "manual") {
-      onEdit(edit(active.from, { subject: { ...active.from.subject, x, y } }), active.group);
+      // At least a fifth of the item always stays inside the frame, so it can't be lost off the edge
+      const keep = (to: number, from: number, at: number, size: number, whole: number) => {
+        const shift = Math.min(whole - KEEP_IN_FRAME * size - at, Math.max(-(1 - KEEP_IN_FRAME) * size - at, (to - from) * whole));
+        return from + shift / whole;
+      };
+      const { item } = active;
+      const kept = { x: keep(x, start.x, item.x, item.width, out.width), y: keep(y, start.y, item.y, item.height, out.height) };
+      onEdit(edit(active.from, { subject: { ...active.from.subject, ...kept } }), active.group);
     }
   };
 
@@ -433,6 +483,9 @@ export function Stage(props: StageProps) {
     gesture.current = null;
     setGuides({ x: false, y: false });
     if (active?.kind === "paint" && e.type !== "pointercancel") commitPaint(active);
+    if (active?.kind === "swipe") {
+      swipe?.onEnd(active.vertical || e.type === "pointercancel" ? undefined : { dx: active.dx, dy: active.dy, time: performance.now() - active.time }, active.blocked);
+    }
     if (active?.kind === "tap" && e.type !== "pointercancel") {
       const p = local(e);
       if (distance(p, active.start) < TAP_MOVE_PX && performance.now() - active.time < TAP_MS) tapAt(active.start);
