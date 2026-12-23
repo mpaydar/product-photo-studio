@@ -70,6 +70,25 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   return out;
 };
 
+/** Photos sent within this long of the one before came in one go. */
+const SAME_BATCH_MS = 60_000;
+
+/**
+ * The start screen's order from the server's list (oldest first): the newest batch first, each batch in the
+ * order the seller picked it, as this page shows them while adding. Without times, newest first.
+ */
+export function homeOrder<T extends { created_at?: string | null }>(images: T[]): T[] {
+  const runs: T[][] = [];
+  let last = NaN;
+  for (const image of images) {
+    const at = image.created_at ? Date.parse(image.created_at) : NaN;
+    if (runs.length > 0 && at - last >= 0 && at - last <= SAME_BATCH_MS) runs[runs.length - 1].push(image);
+    else runs.push([image]);
+    last = at;
+  }
+  return runs.reverse().flat();
+}
+
 /**
  * The server's list decides which photos there are, the same on every device: newest first, with what this
  * browser knows about each kept. A photo from another device gets a key of its own; with a cutout it's ready, while
@@ -77,7 +96,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
  */
 function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], images: ServerPhoto[], keepStatus = false): StudioPhoto[] {
   const out: StudioPhoto[] = [];
-  for (const image of [...images].reverse()) {
+  for (const image of homeOrder(images)) {
     const photo = known.find((p) => p.imageId === image.image_id);
     const cutout = image.version_revisions?.nobg;
     if (photo) {
@@ -95,7 +114,9 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
   }
   // Deleted on another device, or its time ran out: its edits here go too
   for (const p of known) if (p.imageId && !images.some((i) => i.image_id === p.imageId)) forgetEdit(p.key);
-  return out;
+  // The order this page showed is kept, also after a reload; photos new here (another device) come first
+  const at = (p: StudioPhoto) => known.findIndex((k) => k.imageId === p.imageId);
+  return [...out.filter((p) => at(p) < 0), ...out.filter((p) => at(p) >= 0).sort((a, b) => at(a) - at(b))];
 }
 
 const LIST = "studio.photos";
@@ -565,10 +586,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
         // Offline: this browser's own list, until the server answers
         const photos = images ? mergeServer(known, images) : known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
         for (const p of photos) if (p.imageId) setOriginalStamp(p.imageId, p.stamp);
-        // Photos may have been added while the list was loading
-        set({ photos: [...get().photos, ...photos], loaded: true });
+        // Photos may have been added while the list was loading: those are here already, not twice
+        const added = get().photos;
+        const listed = photos.filter((p) => !added.some((a) => a.imageId && a.imageId === p.imageId));
+        set({ photos: [...added, ...listed], loaded: true });
         remember();
-        for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
+        for (const photo of listed) if (photo.status === "waiting") startRemoval(photo.key);
       })()),
 
     refresh: async () => {
@@ -582,7 +605,11 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const now = get().photos;
       // Photos still being added here aren't on the server's list yet; nor is anything this page works on
       const busy = now.filter((p) => !p.imageId || p.status === "uploading" || p.status === "removing" || followed.has(p.key));
-      const merged = mergeServer(now.filter((p) => !busy.includes(p)), images, true);
+      // An upload can be on the server before its id is here: wait for the next look rather than add it twice
+      if (busy.some((p) => !p.imageId)) return;
+      // The server's own copies of busy photos aren't new photos
+      const mine = images.filter((image) => !busy.some((p) => p.imageId === image.image_id));
+      const merged = mergeServer(now.filter((p) => !busy.includes(p)), mine, true);
       const fresh = merged.filter((p) => !now.some((x) => x.key === p.key));
       const next = [...busy, ...merged.filter((p) => !busy.some((b) => b.key === p.key))];
       if (next.length === now.length && fresh.length === 0) return;
