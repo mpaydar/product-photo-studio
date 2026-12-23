@@ -16,7 +16,7 @@ import { useCollages } from "./collages";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, type CollagePictures } from "./render";
-import { looksLikeScreenshot, pictureWord, pngFromCamera } from "./screenshot";
+import { asPhoto, asScreenshot, looksLikeScreenshot, pictureWord, pngFromCamera, type BeforeScreenshot } from "./screenshot";
 import { readRules, SaveCollageSheet } from "./SaveCollageSheet";
 import { brokenRules, lastMarket, rememberMarket, ruleLine, type Broken, type Market, type RulesList } from "./rules";
 
@@ -825,6 +825,22 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     if (on && !l.edit.source.cutoutRevision) pendingCut.current.add(l.id);
   };
   const pendingCut = useRef(new Set<string>());
+  const beforeScreenshot = useRef(new Map<string, BeforeScreenshot>());
+  const switchScreenshot = (l: Layer) => {
+    if (l.kind !== "screenshot") {
+      beforeScreenshot.current.set(l.id, { cut: l.edit.source.removeBackground || pendingCut.current.has(l.id), adjust: l.edit.adjust });
+      // A cutout still on its way is no longer wanted
+      pendingCut.current.delete(l.id);
+      return setLayer(l.id, asScreenshot);
+    }
+    const before = beforeScreenshot.current.get(l.id);
+    const photo = photoOf(l);
+    if (photo && asPhoto(l, before).needsCutout) {
+      retry(photo.key);
+      pendingCut.current.add(l.id);
+    }
+    setLayer(l.id, (x) => asPhoto(x, before).layer);
+  };
   // A photo set to Cut out uses its cutout as soon as it arrives
   useEffect(() => {
     for (const id of pendingCut.current) {
@@ -1047,7 +1063,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                       <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
                     </>
                   )}
-                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
+                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => switchScreenshot(layer)}>Screenshot</Chip>
                   {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => {
                     commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
                     setSelected(undefined); setMore(false);

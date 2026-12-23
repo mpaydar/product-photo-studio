@@ -1,3 +1,4 @@
+import { edit, type EditState } from "../editor/editState";
 import type { Layer } from "./pictureState";
 
 /** Names that say it: "Screenshot 2026-12-22 at 10.15.png", "Screen Shot …". */
@@ -66,4 +67,30 @@ export async function pngFromCamera(file: Blob): Promise<boolean> {
     // Cut short, broken, or no longer readable: nothing says a camera made it
     return false;
   }
+}
+
+/** What a photo looked like before it was marked as a screenshot. */
+export interface BeforeScreenshot {
+  /** Cut out, or waiting for its cutout. */
+  cut: boolean;
+  adjust: EditState["adjust"];
+}
+
+/** Screenshots are shown whole, with their own light. */
+export const asScreenshot = (l: Layer): Layer => ({
+  ...l, kind: "screenshot",
+  edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }),
+});
+
+/**
+ * A screenshot that is a photo after all: as it was before, or cut out when it was taken for a screenshot from the
+ * start. needsCutout: there is no cutout to show yet, so one has to be asked for.
+ */
+export function asPhoto(l: Layer, before?: BeforeScreenshot): { layer: Layer; needsCutout: boolean } {
+  const cut = before?.cut ?? true;
+  const made = l.edit.source.cutoutRevision !== null;
+  return {
+    layer: { ...l, kind: "photo", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: cut && made }, ...(before && { adjust: before.adjust }) }) },
+    needsCutout: cut && !made,
+  };
 }

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { looksLikeScreenshot, pngFromCamera, pictureWord } from "./screenshot";
+import { edit } from "../editor/editState";
+import { newCollage } from "./build";
+import { asPhoto, asScreenshot, looksLikeScreenshot, pngFromCamera, pictureWord } from "./screenshot";
 
 const png = (name: string, width: number, height: number, camera = false) => looksLikeScreenshot({ name, width, height, camera });
 
@@ -80,4 +82,31 @@ it("finds none in broken or other files", async () => {
   expect(await pngFromCamera(new Blob([]))).toBe(false);
   expect(await pngFromCamera(pngWith(["eXIf", new Uint8Array([0x49, 0x49, 42, 0, 255, 255, 255, 255])]))).toBe(false);
   expect(await pngFromCamera(pngWith(["eXIf", exif(true, MAKE).slice(0, 10)]))).toBe(false);
+});
+
+const layerOf = (cutoutRevision: number | null, screenshot = false) =>
+  newCollage([{ key: "k", imageId: "i", width: 1200, height: 900, cutoutRevision, editRevision: 0, screenshot }]).layers[0];
+
+it("cuts a photo out again after photo → screenshot → photo, with its light", () => {
+  const cut = layerOf(3);
+  const photo = { ...cut, edit: edit(cut.edit, { adjust: { brightness: 0.2, contrast: 0.1 } }) };
+  expect(photo.edit.source.removeBackground).toBe(true);
+  const shot = asScreenshot(photo);
+  expect(shot).toMatchObject({ kind: "screenshot", edit: { source: { removeBackground: false, cutoutRevision: 3 }, adjust: { brightness: 0, contrast: 0 } } });
+  expect(asPhoto(shot, { cut: true, adjust: photo.edit.adjust })).toEqual({ layer: photo, needsCutout: false });
+});
+
+it("keeps a photo whole that was whole before", () => {
+  const cut = layerOf(3);
+  const whole = { ...cut, edit: edit(cut.edit, { source: { ...cut.edit.source, removeBackground: false } }) };
+  expect(asPhoto(asScreenshot(whole), { cut: false, adjust: whole.edit.adjust })).toEqual({ layer: whole, needsCutout: false });
+});
+
+it("cuts out a picture that was taken for a screenshot, asking for a cutout when there is none", () => {
+  const ready = asPhoto(layerOf(3, true));
+  expect(ready.needsCutout).toBe(false);
+  expect(ready.layer).toMatchObject({ kind: "photo", edit: { source: { removeBackground: true, cutoutRevision: 3 } } });
+  const none = asPhoto(layerOf(null, true));
+  expect(none.needsCutout).toBe(true);
+  expect(none.layer).toMatchObject({ kind: "photo", edit: { source: { removeBackground: false, cutoutRevision: null } } });
 });
