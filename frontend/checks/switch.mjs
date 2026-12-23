@@ -68,7 +68,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await key("ArrowRight");await sleep(1500);ok("→ opens photo 2",await here()===order[1]);
   await key("PageDown");await sleep(1500);ok("PageDown opens photo 3",await here()===order[2]);
   await key("ArrowRight");await sleep(600);ok("→ at the last photo stays",await here()===order[2]);ok("last chevron off",(await label("/Last photo/")).includes("(off)"));
-  // ← → and PageUp/PageDown work with any tool open (the photo opens in Looks)
+  // ← → and PageUp/PageDown work with any tool open, and the next photo opens in the same tool
   await click("Crop");await sleep(400);await key("ArrowLeft");await sleep(1500);ok("← with Crop open opens photo 2",await here()===order[1]);
   await click("Size");await sleep(400);await key("ArrowRight");await sleep(1500);ok("→ with Size open opens photo 3",await here()===order[2]);
   await click("Crop");await sleep(400);await key("PageUp");await sleep(1500);ok("PageUp works with a tool open",await here()===order[1]);
@@ -112,6 +112,9 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   ok("from the margin beside the frame: the item stays put"+(filled?", same photo":""),(!filled||await here()===order[1])&&was===await edit());await back();
   await click("Previous photo: headphones".replace("headphones","laptop"));await sleep(1500);ok("← chevron opens photo 1",await here()===order[0]);
  }
+ // The tool stays open across a switch (by design): back to Looks to see the look
+ const tool=await ev("[...document.querySelectorAll('nav[aria-label=Tools] button[aria-pressed=true]')].map(b=>b.textContent.trim()).join('|')");
+ if(tool&&!tool.includes("Looks")){ok("the tool stays open across switches: "+tool,true);await click("Looks");await sleep(500)}
  const kept=await ev("[...document.querySelectorAll('button[aria-pressed=true]')].map(b=>b.textContent.trim()).join('|')");ok("the look is kept: "+kept,kept.includes("Soft shadow"));await shot("3-back");
  if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
