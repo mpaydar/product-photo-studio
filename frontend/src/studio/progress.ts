@@ -52,6 +52,8 @@ export function progressLine(photo: StudioPhoto, now: number, arrivedAt?: number
   switch (photo.status) {
     case "uploading": {
       const { sent, size } = photo;
+      // Between tries, or waiting for a connection
+      if (photo.note) return line(photo.note, { kind: "dots" }, undefined, [], true);
       if (size && sent !== undefined) return line(`Uploading… ${mb(Math.min(sent, size))} of ${mb(size)} MB`, { kind: "bytes", fraction: Math.min(1, sent / size) }, "Uploading");
       return line("Uploading…", { kind: "moving" });
     }

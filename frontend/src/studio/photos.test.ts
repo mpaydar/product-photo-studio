@@ -5,6 +5,8 @@ const api = vi.hoisted(() => ({ uploadFiles: vi.fn(), removeBg: vi.fn(), listIma
 vi.mock("../lib/api", () => api);
 const server = vi.hoisted(() => ({ queueCutout: vi.fn(), stopCutout: vi.fn(), setOriginalStamp: vi.fn() }));
 vi.mock("./server", () => server);
+const files = vi.hoisted(() => ({ putFile: vi.fn(), getFile: vi.fn(), dropFile: vi.fn() }));
+vi.mock("./keptFiles", () => files);
 // Deleted photos forget their listing drafts; that store needs a browser
 vi.mock("../listing/listings", () => ({ useListings: { getState: () => ({ forget: () => undefined }) } }));
 
@@ -33,6 +35,12 @@ beforeEach(() => {
   });
   Object.values(api).forEach((mock) => mock.mockReset());
   Object.values(server).forEach((mock) => mock.mockReset());
+  // Without page locks a page left behind counts as closed
+  vi.stubGlobal("navigator", {});
+  const kept = new Map<string, File>();
+  files.putFile.mockReset().mockImplementation(async (k: string, f: File) => void kept.set(k, f));
+  files.getFile.mockReset().mockImplementation(async (k: string) => kept.get(k));
+  files.dropFile.mockReset().mockImplementation(async (k: string) => void kept.delete(k));
   // Most tests are about older servers, which have no queue
   server.queueCutout.mockRejectedValue(new ApiError("Not Found", 404));
   let id = 0;
@@ -691,5 +699,120 @@ describe("Undo before the delete has gone", () => {
     expect(order[0]).toMatch(/^delete /);
     expect(order[1]).toBe(order[0].replace("delete", "restore"));
     expect(store.getState().photos).toHaveLength(3);
+  });
+});
+
+describe("uploads on a weak connection", () => {
+  const settled = { ...image("up", 1), processing: false };
+  beforeEach(() => {
+    server.queueCutout.mockResolvedValue(settled);
+    api.listImages.mockResolvedValue([]);
+  });
+
+  it("tries a failed upload again by itself, waiting longer each time", async () => {
+    const times: number[] = [];
+    api.uploadFiles.mockImplementation(async () => {
+      times.push(Date.now());
+      if (times.length < 3) throw offline();
+      return { images: [image("up")] };
+    });
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ imageId: "up", status: "ready" });
+    expect(times).toHaveLength(3);
+    expect(times[2] - times[1]).toBeGreaterThan(times[1] - times[0]);
+  });
+
+  it("says which photos couldn't be uploaded after three tries, and one tap sends them all", async () => {
+    api.uploadFiles.mockRejectedValue(offline());
+    const { store, module } = await openApp();
+    store.getState().add([file("a.jpg"), file("b.jpg")]);
+    await vi.runAllTimersAsync();
+    expect(api.uploadFiles).toHaveBeenCalledTimes(6);
+    expect(module.notUploaded(store.getState().photos).map((p) => p.name)).toEqual(["a.jpg", "b.jpg"]);
+    let n = 0;
+    api.uploadFiles.mockImplementation(async () => ({ images: [image(`up${++n}`)] }));
+    store.getState().retryUploads();
+    await vi.runAllTimersAsync();
+    expect(store.getState().photos.map((p) => p.imageId)).toEqual(["up1", "up2"]);
+    expect(module.notUploaded(store.getState().photos)).toEqual([]);
+  });
+
+  it("doesn't send a photo twice when only the answer was lost", async () => {
+    api.uploadFiles.mockRejectedValue(offline());
+    api.listImages.mockImplementation(async () => [{ ...settled, filename: "mug.jpg", created_at: new Date().toISOString() }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(api.uploadFiles).toHaveBeenCalledTimes(1);
+    expect(photo()).toMatchObject({ imageId: "up", status: "ready" });
+  });
+
+  it("looks for a photo that arrived late before a tap on Try again sends it", async () => {
+    api.uploadFiles.mockRejectedValue(offline());
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    const arrived = { ...settled, filename: "mug.jpg", created_at: new Date().toISOString() };
+    await vi.runAllTimersAsync();
+    expect(photo().status).toBe("failed");
+    api.listImages.mockResolvedValue([arrived]);
+    store.getState().retryUploads();
+    await vi.runAllTimersAsync();
+    expect(api.uploadFiles).toHaveBeenCalledTimes(3);
+    expect(photo()).toMatchObject({ imageId: "up", status: "ready" });
+  });
+
+  it("sends nothing more of a photo deleted between tries, and carries on after Undo", async () => {
+    api.uploadFiles.mockRejectedValueOnce(offline()).mockResolvedValue({ images: [image("up")] });
+    const { store, photo } = await openApp();
+    const [key] = store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(100);
+    void store.getState().remove(key);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.uploadFiles).toHaveBeenCalledTimes(1);
+    await store.getState().undoDelete();
+    await vi.runAllTimersAsync();
+    expect(photo()).toMatchObject({ key, imageId: "up", status: "ready" });
+  });
+
+  it("doesn't try again when the server refuses the photo", async () => {
+    api.uploadFiles.mockRejectedValue(new ApiError("That file is too large.", 413));
+    const { store, module, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.runAllTimersAsync();
+    expect(api.uploadFiles).toHaveBeenCalledTimes(1);
+    expect(photo()).toMatchObject({ status: "failed", error: "That file is too large." });
+    expect(module.notUploaded(store.getState().photos)).toEqual([]);
+  });
+
+  it("offers photos that weren't uploaded before a reload, and adds them under their own keys", async () => {
+    api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+    const first = await openApp();
+    const keys = first.store.getState().add([file("a.jpg"), file("b.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    const { store } = await openApp();
+    await store.getState().load();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.getState().unfinished.map((p) => p.name)).toEqual(["a.jpg", "b.jpg"]);
+    let n = 0;
+    api.uploadFiles.mockImplementation(async () => ({ images: [image(`up${++n}`)] }));
+    store.getState().addUnfinished();
+    await vi.runAllTimersAsync();
+    expect(store.getState().photos.map((p) => [p.key, p.imageId])).toEqual([[keys[0], "up1"], [keys[1], "up2"]]);
+    expect(store.getState().unfinished).toEqual([]);
+  });
+
+  it("doesn't offer a photo again that did arrive before the reload, and keeps its key", async () => {
+    api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+    const first = await openApp();
+    const [key] = first.store.getState().add([file("a.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    api.listImages.mockResolvedValue([{ ...settled, filename: "a.jpg", created_at: new Date().toISOString() }]);
+    const { store } = await openApp();
+    await store.getState().load();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.getState().photos.map((p) => [p.key, p.imageId])).toEqual([[key, "up"]]);
+    expect(store.getState().unfinished).toEqual([]);
   });
 });

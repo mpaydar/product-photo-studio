@@ -3,7 +3,9 @@ import { create } from "zustand";
 import { forgetRicher } from "./richerAuto";
 import { deleteImage, listImages, removeBg, restoreImage, uploadFiles } from "../lib/api";
 import { ApiError } from "../lib/http";
-import { forgetEdit, restartEdit } from "./edits";
+import { onBack, useConnection, whenBack } from "../lib/connection";
+import { forgetEdit, restartEdit, sendUnsent } from "./edits";
+import { beganPending, donePending, findArrived, keepPending, pendingList, unfinished, type Unfinished } from "./pendingUploads";
 
 /** How long Undo is offered after a delete, unless the server keeps the photos for less. */
 export const UNDO_MS = 10_000;
@@ -23,6 +25,8 @@ export interface StudioPhoto {
   file?: File;
   status: "uploading" | "waiting" | "removing" | "ready" | "failed";
   error?: string;
+  /** It never reached the server for lack of a connection, so trying again can help. */
+  unreached?: boolean;
   /** Server revision of the cutout. */
   cutoutRevision?: number;
   /** When background removal began, in ms. */
@@ -145,6 +149,17 @@ const WATCH_MS = 5000;
 /** Failed checks in a row before saying that the server has stopped. */
 const MAX_FAILED_POLLS = 10;
 const MAX_ATTEMPTS = 3;
+/** Waits before an upload's second and third try. */
+const UPLOAD_WAITS_MS = [2000, 8000];
+/** A look at the server's list on a connection too weak to answer. */
+const LOOK_LIMIT_MS = 10_000;
+
+/** The connection or a busy server, rather than something wrong with the photo. */
+const worthAnotherTry = (err: unknown): err is ApiError =>
+  err instanceof ApiError && err.code !== "storage_full" && (err.status === 0 || err.status === 408 || err.status === 429 || err.status >= 500);
+
+/** Photos whose upload was given up for lack of a connection. */
+export const notUploaded = (photos: StudioPhoto[]) => photos.filter((p) => p.status === "failed" && !p.imageId && p.unreached);
 
 /** Storage can be full or switched off. The app still works then, but forgets the edits on reload. */
 function save(key: string, value: unknown) {
@@ -311,6 +326,13 @@ interface PhotosState {
   /** Shows the photos at once and uploads them in the background. Returns their keys. */
   /** With cutout false, as for a collage's Layout, the photo is sent to the AI only once asked with retry. */
   add: (files: File[], options?: { cutout?: boolean }) => string[];
+  /** Uploads again every photo that couldn't be uploaded. */
+  retryUploads: () => void;
+  /** Photos picked before the page was reloaded or left, and not uploaded. */
+  unfinished: Unfinished[];
+  /** Adds those whose files this browser kept. */
+  addUnfinished: () => void;
+  forgetUnfinished: (keys: string[]) => void;
   /** The photo whose background was removed last, to announce it. */
   finished?: { key: string; at: number };
   /** Tries again after a failure, or removes the background after all. */
@@ -406,6 +428,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
     }
     set({ photos });
     remember();
+    // Deleted before it was uploaded, which stopped its upload
+    for (const { photo } of items) if (photo.status === "uploading" && !photo.imageId) void upload(photo.key);
   };
 
   const finish = (key: string, cutoutRevision: number, image?: ServerPhoto) => {
@@ -588,10 +612,56 @@ export const usePhotos = create<PhotosState>((set, get) => {
     });
   };
 
+  /** The photo an earlier try did bring to the server, although its answer never came. */
+  const lookForArrived = async (name: string, began: number): Promise<ServerPhoto | undefined> => {
+    const images = await Promise.race([listImages().catch(() => []), new Promise<ServerPhoto[]>((r) => setTimeout(r, LOOK_LIMIT_MS, []))]);
+    const mine = [...get().photos, ...(get().deleted?.photos ?? []).map((d) => d.photo)];
+    return findArrived(images, name, began, new Set(mine.map((p) => p.imageId)));
+  };
+
+  /** Uploads one file, trying again after a lost connection. undefined: the photo was deleted meanwhile. */
+  const sendFile = async (key: string, file: File, options: Parameters<typeof uploadFiles>[1]) => {
+    // Tried before, perhaps by the page before a reload: it may have arrived since
+    const earlier = pendingList().find((p) => p.key === key)?.began;
+    const began = earlier ?? Date.now();
+    beganPending(key);
+    for (let attempt = 0; ; attempt++) {
+      if (useConnection.getState().down) {
+        // Without a connection a try can only fail, so none is spent
+        patch(key, { note: "Waiting for a connection…" });
+        await whenBack();
+      }
+      if (!find(key)) return undefined;
+      if (attempt > 0 || earlier !== undefined) {
+        const image = await lookForArrived(file.name, began);
+        if (image) return { images: [image] };
+      }
+      patch(key, { note: undefined, sent: 0, size: file.size });
+      try {
+        return await uploadFiles([file], options);
+      } catch (err) {
+        if (!worthAnotherTry(err)) throw err;
+        if (attempt >= UPLOAD_WAITS_MS.length) {
+          const image = await lookForArrived(file.name, began);
+          if (image) return { images: [image] };
+          throw err;
+        }
+        patch(key, { note: "Upload interrupted. Trying again…" });
+        await pause(Math.max(UPLOAD_WAITS_MS[attempt], err.retryAfterMs ?? 0));
+      }
+    }
+  };
+
+  const uploadAll = async (keys: string[]) => {
+    for (const key of keys) await upload(key);
+  };
+  /** Photos being uploaded, so two taps don't send one twice. */
+  const uploading = new Set<string>();
   const upload = async (key: string) => {
     const file = find(key)?.file;
-    if (!file) return;
-    patch(key, { status: "uploading", error: undefined, sent: 0, size: file.size });
+    if (!file || uploading.has(key)) return;
+    uploading.add(key);
+    patch(key, { status: "uploading", error: undefined, unreached: undefined, sent: 0, size: file.size });
     try {
       const wanted = !keepWhole.has(key);
       // Real bytes, a few times a second at most
@@ -601,7 +671,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
         shown = Date.now();
         patch(key, { sent, size });
       };
-      const { images, problem } = await uploadFiles([file], { removeBackground: wanted && serverQueue !== false, onProgress });
+      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, onProgress });
+      if (!answer) return;
+      const { images, problem } = answer;
+      donePending(key);
       if (images.length === 0) {
         // Unusable file: nothing to edit, so it leaves the list and the start screen explains why
         set({ photos: get().photos.filter((p) => p.key !== key), problem });
@@ -622,7 +695,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
         startRemoval(key);
       }
     } catch (err) {
-      patch(key, { status: "failed", error: messageOf(err) });
+      const unreached = worthAnotherTry(err);
+      // Refused for good: after a reload it would only be refused again
+      if (!unreached) donePending(key);
+      patch(key, { status: "failed", error: unreached ? "Couldn't upload this photo. Check your connection." : messageOf(err), unreached, note: undefined, sent: undefined, size: undefined });
+    } finally {
+      uploading.delete(key);
     }
   };
 
@@ -635,6 +713,13 @@ export const usePhotos = create<PhotosState>((set, get) => {
     }
   };
   onWake(() => void recheckFailed());
+  let loadProblem: string | undefined;
+  // The list that couldn't be read, or is out of date, comes in by itself
+  onBack(() => {
+    if (loadProblem !== undefined && get().problem === loadProblem) set({ problem: undefined });
+    loadProblem = undefined;
+    void get().refresh();
+  });
 
   /** Photos uploaded without asking for a cutout. */
   const keepWhole = new Set<string>();
@@ -642,6 +727,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
   let loading: Promise<void> | undefined;
   return {
     photos: [],
+    unfinished: [],
     loaded: false,
 
     load: () =>
@@ -652,7 +738,16 @@ export const usePhotos = create<PhotosState>((set, get) => {
         try {
           images = await listImages();
         } catch (err) {
-          set({ problem: messageOf(err) });
+          loadProblem = messageOf(err);
+          set({ problem: loadProblem });
+        }
+        // Uploaded before the page was left, although it never heard so: the photo keeps its key, and so its edits
+        for (const p of images ? pendingList() : []) {
+          if (p.began === undefined || get().photos.some((x) => x.key === p.key)) continue;
+          const image = findArrived(images!, p.name, p.began, new Set(known.map((k) => k.imageId)));
+          if (!image) continue;
+          known.unshift({ key: p.key, name: p.name, imageId: image.image_id, addedAt: p.addedAt, group: p.group, stopped: p.whole });
+          donePending(p.key);
         }
         const gone = images ? known.filter((p) => p.imageId && !images.some((i) => i.image_id === p.imageId)).length : 0;
         if (gone > 0) set({ problem: `${gone === 1 ? "1 photo is" : `${gone} photos are`} no longer here: deleted on another device, or kept past their 7 days.` });
@@ -665,6 +760,9 @@ export const usePhotos = create<PhotosState>((set, get) => {
         set({ photos: [...added, ...listed], loaded: true });
         remember();
         for (const photo of listed) if (photo.status === "waiting") startRemoval(photo.key);
+        sendUnsent(listed);
+        // Reading the kept files must not hold up the photos
+        void unfinished().then((left) => set({ unfinished: left }), () => undefined);
       })()),
 
     refresh: async () => {
@@ -701,10 +799,26 @@ export const usePhotos = create<PhotosState>((set, get) => {
       );
       if (!cutout) for (const { key } of added) keepWhole.add(key);
       set({ photos: [...added, ...get().photos], problem: undefined });
-      void (async () => {
-        for (const { key } of added) await upload(key);
-      })();
+      void keepPending(added.map(({ key, name, file }) => ({ key, name, addedAt, group, whole: !cutout, file: file! })));
+      void uploadAll(added.map((p) => p.key));
       return added.map((p) => p.key);
+    },
+
+    retryUploads: () => void uploadAll(notUploaded(get().photos).map((p) => p.key)),
+
+    addUnfinished: () => {
+      const again = get().unfinished.filter((p): p is Unfinished & { file: File } => p.file !== undefined);
+      set({ unfinished: get().unfinished.filter((p) => !p.file) });
+      const photos = again.map(({ key, name, file, addedAt, group }): StudioPhoto => ({ key, name, file, addedAt, group, status: "uploading" }));
+      for (const { key, whole } of again) if (whole) keepWhole.add(key);
+      set({ photos: [...photos, ...get().photos] });
+      void keepPending(again.map(({ key, name, addedAt, group, whole, began, file }) => ({ key, name, addedAt, group, whole, began, file })));
+      void uploadAll(again.map((p) => p.key));
+    },
+
+    forgetUnfinished: (keys) => {
+      donePending(...keys);
+      set({ unfinished: get().unfinished.filter((p) => !keys.includes(p.key)) });
     },
 
     retry: (key) => {
@@ -767,6 +881,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const going = all.flatMap((photo, index) => (keys.includes(photo.key) ? [{ photo, index, batch }] : []));
       if (going.length === 0) return;
       for (const { photo } of going) followed.delete(photo.key);
+      donePending(...going.filter((d) => !d.photo.imageId).map((d) => d.photo.key));
       const now = Date.now();
       set({ photos: all.filter((p) => !keys.includes(p.key)), deleted: { photos: [...before, ...going], at: now, hideAt: now + UNDO_MS } });
       remember();

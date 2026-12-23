@@ -1,3 +1,5 @@
+import { onBack } from "../lib/connection";
+import { setSave, type SaveState } from "../studio/saves";
 import { create } from "zustand";
 import { readEditState, type EditState } from "../editor/editState";
 import { ApiError, postJson, request } from "../lib/http";
@@ -156,10 +158,14 @@ export const useCollages = create<CollagesState>((set, get) => {
   };
   const send = async (key: string): Promise<string | undefined> => {
     const c = get().collages.find((x) => x.key === key);
-    if (!c?.picture) return c?.serverId;
-    if (!c.unsent && c.serverId) return c.serverId;
+    const show = (state?: SaveState) => setSave(`collage:${key}`, state);
+    if (!c?.picture || (!c.unsent && c.serverId)) {
+      show();
+      return c?.serverId;
+    }
     if (c.serverProblem && !c.unsent) throw new ApiError(c.serverProblem, 422);
     const sent = JSON.stringify(c.picture);
+    if (!attempts.has(key)) show("saving");
     try {
       let saved: ServerCollage;
       if (!c.serverId) saved = await api.create(c.picture);
@@ -173,6 +179,7 @@ export const useCollages = create<CollagesState>((set, get) => {
         }
       }
       attempts.delete(key);
+      show();
       const now = get().collages.find((x) => x.key === key);
       if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined, purge: undefined });
       if (now && JSON.stringify(now.picture) !== sent) later(key);
@@ -181,11 +188,13 @@ export const useCollages = create<CollagesState>((set, get) => {
       if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
         // Refused (a photo gone, or out of range): kept here, and said once
         patch(key, { unsent: false, serverProblem: err.message });
+        show();
         return c.serverId;
       }
       // Offline or restarting: tried again later, a limited number of times
       const n = (attempts.get(key) ?? 0) + 1;
       attempts.set(key, n);
+      show("unsaved");
       if (n <= 20) later(key, RETRY_MS);
       throw err;
     }
@@ -193,6 +202,7 @@ export const useCollages = create<CollagesState>((set, get) => {
   // Sent when back online, and anything left unsent from an earlier visit (also collages from before the server kept them)
   const waiting = () => get().collages.filter((c) => c.picture && !c.serverProblem && (c.unsent || !c.serverId));
   window.addEventListener("online", () => waiting().forEach((c) => later(c.key, 0)));
+  onBack(() => waiting().forEach((c) => later(c.key, 0)));
   setTimeout(() => waiting().forEach((c) => later(c.key, 0)), 0);
   return {
     collages: read(),

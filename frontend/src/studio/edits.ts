@@ -1,7 +1,9 @@
 import { edit, newEditState, readEditState, type EditState } from "../editor/editState";
 import { lastSize, withSize } from "./saving";
 import { ApiError } from "../lib/http";
+import { setSave } from "./saves";
 import { getEdit, putEdit } from "./server";
+import { pause } from "./wake";
 
 /**
  * Edits are kept in this browser at once, and on the server shortly after. The server's copy survives
@@ -61,13 +63,24 @@ export function restartEdit(key: string) {
   if (local) writeLocal(key, { ...local, base: 0, unsent: true });
 }
 
-/** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
 /** How soon an edit that couldn't be saved is sent again. */
 export const RETRY_MS = 10_000;
 
+/** Photos whose edits are on their way, whichever saver sends them: two at once would look like two windows. */
+const sending = new Set<string>();
+
+/** Edits kept in this browser that never reached the server, for example because the page was closed too soon. */
+export function sendUnsent(photos: { key: string; imageId?: string }[]) {
+  for (const { key, imageId } of photos) {
+    // A problem is said when the photo is opened, where something can be done about it
+    if (imageId && readLocal(key)?.unsent) void new EditSaver(key, imageId, () => {}).send();
+  }
+}
+
+/** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
 export class EditSaver {
-  private sending = false;
   private blocked = false;
+  private failed = false;
   private readonly key: string;
   private readonly imageId: string;
   private readonly onProblem: (message: string) => void;
@@ -96,13 +109,16 @@ export class EditSaver {
     }
   }
 
-  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retrying = false;
   private retryLater() {
-    if (this.retryTimer !== undefined) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
+    setSave(this.key, "unsaved");
+    if (this.retrying) return;
+    this.retrying = true;
+    // Sooner when the network or the page is back
+    void pause(RETRY_MS).then(() => {
+      this.retrying = false;
       void this.send();
-    }, RETRY_MS);
+    });
   }
 
   /**
@@ -110,9 +126,9 @@ export class EditSaver {
    * Throws what the save threw, such as an edit conflict.
    */
   async flush(): Promise<number> {
-    for (let i = 0; i < 300 && this.sending; i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 300 && sending.has(this.key); i++) await new Promise((r) => setTimeout(r, 100));
     // Never a second save beside a slow one, and never a retake from an older look: the caller says it's offline
-    if (this.sending) throw new ApiError("Can't reach the server.", 0);
+    if (sending.has(this.key)) throw new ApiError("Can't reach the server.", 0);
     if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
     if (local?.unsent) {
@@ -127,8 +143,7 @@ export class EditSaver {
   /** The photo is being deleted: nothing more is sent, also not a save that was waiting or due again. */
   stop() {
     this.blocked = true;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
+    setSave(this.key, undefined);
   }
 
   save(state: EditState) {
@@ -138,9 +153,13 @@ export class EditSaver {
     void this.send();
   }
 
-  private async send() {
-    if (this.sending || this.blocked) return;
-    this.sending = true;
+  /** Sends what is waiting, if anything. */
+  async send() {
+    // Whoever is sending goes on until nothing is left, so this change goes too
+    if (sending.has(this.key) || this.blocked || !readLocal(this.key)?.unsent) return;
+    sending.add(this.key);
+    // A save that failed stays "not saved yet" until it is
+    if (!this.failed) setSave(this.key, "saving");
     try {
       for (let local = readLocal(this.key); local?.unsent; local = readLocal(this.key)) {
         const sent = JSON.stringify(local.state);
@@ -149,7 +168,11 @@ export class EditSaver {
         if (!now) return; // Deleted meanwhile
         writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== sent });
       }
+      this.failed = false;
+      setSave(this.key, undefined);
     } catch (err) {
+      this.failed = true;
+      setSave(this.key, undefined);
       if (!(err instanceof ApiError) || err.status >= 500 || err.status === 0) {
         // Offline or the server restarting: tried again shortly, and with the next change
         this.retryLater();
@@ -167,7 +190,7 @@ export class EditSaver {
       }
       else this.retryLater();
     } finally {
-      this.sending = false;
+      sending.delete(this.key);
     }
   }
 }

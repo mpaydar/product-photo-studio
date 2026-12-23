@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS, setSavedEdit } from "./edits";
+import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
+import { useSaves, worstSave } from "./saves";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
 vi.mock("./server", () => server);
@@ -151,4 +152,45 @@ it("stops quietly when the photo is gone from the server", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("what the seller sees of a save", () => {
+  const seen = () => worstSave(useSaves.getState().saves);
+  it("is being saved, then not saved yet, then nothing once it is", async () => {
+    vi.useFakeTimers();
+    try {
+      let fail = (_: unknown) => {};
+      server.putEdit.mockImplementationOnce(() => new Promise((_, no) => (fail = no))).mockResolvedValue(1);
+      saver().save(bright(0.7));
+      expect(seen()).toBe("saving");
+      fail(new ApiError("offline", 0));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(seen()).toBe("unsaved");
+      await vi.advanceTimersByTimeAsync(RETRY_MS);
+      expect(seen()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it("sends edits left from an earlier visit without opening the photo", async () => {
+  server.putEdit.mockResolvedValue(5);
+  setSavedEdit("left", bright(0.2), 4, true);
+  setSavedEdit("done", bright(0.3), 4);
+  sendUnsent([{ key: "left", imageId: "L" }, { key: "done", imageId: "D" }, { key: "none", imageId: "N" }]);
+  await settle();
+  expect(server.putEdit.mock.calls).toEqual([["L", bright(0.2), 4]]);
+});
+
+it("never sends one photo's edits twice at the same time, also from two savers", async () => {
+  let finish = (_: number) => {};
+  server.putEdit.mockImplementationOnce(() => new Promise((r) => (finish = r))).mockResolvedValue(2);
+  saver().save(bright(0.1));
+  saver().save(bright(0.2));
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  finish(1);
+  await settle();
+  expect(server.putEdit.mock.calls.map(([, state, base]) => [state.adjust.brightness, base])).toEqual([[0.1, 0], [0.2, 1]]);
+  expect(problems).toEqual([]);
 });
