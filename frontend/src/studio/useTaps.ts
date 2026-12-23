@@ -97,6 +97,25 @@ export function forgetCheck(key: string) {
     // Nothing stored
   }
 }
+/**
+ * "Is this your item?" answered (Yes, Tap your item or ×), or the photo edited: the question stays away for this
+ * photo, also after reopening it or a retake. The check itself still runs when the seller taps the item.
+ */
+const askedKey = (key: string) => `studio.asked.${key}`;
+function asked(key: string): boolean {
+  try {
+    return localStorage.getItem(askedKey(key)) === "1";
+  } catch {
+    return false;
+  }
+}
+export function markAsked(key: string) {
+  try {
+    localStorage.setItem(askedKey(key), "1");
+  } catch {
+    // Storage switched off: it may ask again next time
+  }
+}
 function markCheckDone(key: string) {
   try {
     localStorage.setItem(storageKey(key), "done");
@@ -538,7 +557,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
 
   // "Is this your item?" once per photo, when the cutout is there and the seller hasn't tapped to keep
   useEffect(() => {
-    if (usable && !checked.current && !checkDone(photoKey)) setConfirming(true);
+    if (usable && !checked.current && !checkDone(photoKey) && !asked(photoKey)) setConfirming(true);
   }, [usable, photoKey]);
 
   const f = flow;
@@ -584,10 +603,25 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     dismissNote: () => setNote(null),
     dismissCovered: () => setCovered(null),
     /** "Yes" on "Is this your item?": the cutout is the item. */
-    confirmItem: () => revision && runCheck(revision, undefined, true),
+    confirmItem: () => {
+      markAsked(photoKey);
+      if (revision) runCheck(revision, undefined, true);
+    },
+    /** "Tap your item": answered; the check follows the seller's taps. */
+    tapItem: () => {
+      markAsked(photoKey);
+      setConfirming(false);
+    },
     skipConfirm: () => {
       setConfirming(false);
+      markAsked(photoKey);
       markCheckDone(photoKey);
+    },
+    /** Any edit answers it too. */
+    edited: () => {
+      if (!confirming || asked(photoKey)) return;
+      markAsked(photoKey);
+      setConfirming(false);
     },
     closeCard: () => setCardShown(false),
   };

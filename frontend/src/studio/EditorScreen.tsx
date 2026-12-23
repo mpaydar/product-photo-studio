@@ -267,6 +267,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  // Any edit answers "Is this your item?" for good
+  const edits = history.past.length;
+  const asking = taps.confirming;
+  const answerByEditing = useRef(taps.edited);
+  answerByEditing.current = taps.edited;
+  useEffect(() => {
+    if (edits > 0 && asking) answerByEditing.current();
+  }, [edits, asking]);
   // Taps only where the server can tap; otherwise Fix is the brush, as before
   const tapping = wantsTaps && taps.canTap;
   const onFixMode = (mode: FixMode) => {
@@ -402,6 +410,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
           {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
           {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
+            taps.tapItem();
             openFix();
             taps.startOver();
           }} />}
