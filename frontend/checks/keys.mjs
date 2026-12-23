@@ -72,8 +72,19 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const comparing=()=>ev("document.querySelector('[aria-label=\"Hold to see the photo before\"]')?.getAttribute('aria-pressed')");
  await down("b");ok("B held shows the original",await comparing()==="true");await shot("3-hold-b");await up("b");ok("let go, the edit is back",await comparing()==="false");
  // L, Ctrl+S, Delete: each opens its sheet, and keys don't act under it
- await key("l");await sleep(500);ok("L opens the listing: "+await dialog(),(await dialog()).includes("Listing draft"));await key("2");await sleep(300);ok("no look change under the listing",(await pressed()).includes("Soft shadow"));
- await key("Escape");await sleep(300);
+ // On a computer (Spotlight §5.4) the listing is a state of the right panel, not a sheet: the stage stays in use
+ const inPanel=()=>ev("!!document.querySelector('aside[aria-label=\"Listing draft\"]')");
+ await key("l");await sleep(500);
+ if(await inPanel()){
+  ok("L opens the listing in the panel, focus on its heading",await ev("document.activeElement?.textContent.trim()==='Listing draft'"));
+  ok("the Listing pill shows pressed",await ev("document.querySelector('header button[aria-label=\"Listing draft\"]')?.getAttribute('aria-pressed')==='true'"));
+  ok("no sheet over the editor",!(await ev("!!document.querySelector('[role=dialog]')")));
+  await key("Escape");await sleep(400);ok("Escape returns to the tool, focus on Listing",!(await inPanel())&&await ev("document.activeElement?.ariaLabel==='Listing draft'"));
+  await key("l");await sleep(400);await key("l");await sleep(400);ok("L toggles the listing",!(await inPanel()));
+ }else{
+  ok("L opens the listing: "+await dialog(),(await dialog()).includes("Listing draft"));await key("2");await sleep(300);ok("no look change under the listing",(await pressed()).includes("Soft shadow"));
+  await key("Escape");await sleep(300);
+ }
  await key("s",CTRL);await sleep(1200);ok("Ctrl+S opens Save: "+await dialog(),(await body()).includes("Save photo"));await key("Escape");await sleep(400);
 
  ok("still 2 photos",(await stored()).length===2);

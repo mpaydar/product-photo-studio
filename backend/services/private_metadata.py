@@ -1,10 +1,12 @@
 """Remove where a photo was taken, and who took it, from an upload before it is stored, without touching its
 pixels. Sellers photograph at home, so the server never keeps the location.
 
-EXIF keeps everything else (orientation, the time taken, the camera model) minus the GPS block, the maker
-note (Apple's and others hold location and serial numbers there) and the owner and serial-number tags. XMP and
-IPTC, which can repeat the location, are dropped. The colour profile is kept. Only metadata blocks are
-rewritten: the compressed image data is copied byte for byte.
+EXIF keeps everything else (orientation, the time taken, the camera make and model) minus the GPS block, the
+maker note (Apple's and others hold location and serial numbers there), the owner and serial-number tags, and the
+free-text ones (description, artist, copyright, Windows' XP* tags, the user comment, the computer's name). Every
+other metadata block is dropped unless it is known to be needed: in a JPEG only JFIF, EXIF, the colour profile and
+Adobe's colour marker are kept (so no comments, XMP, IPTC or a maker's own APPn); a PNG keeps no text chunks at all.
+Only metadata blocks are rewritten: the compressed image data is copied byte for byte.
 """
 import io
 import logging
@@ -18,7 +20,10 @@ logger = logging.getLogger(__name__)
 
 GPS_IFD, EXIF_IFD = 0x8825, 0x8769
 # In the EXIF IFD: maker note, camera owner, body serial, lens make/model/serial
-PRIVATE_EXIF_TAGS = (0x927C, 0xA430, 0xA431, 0xA435)
+# and the user comment
+PRIVATE_EXIF_TAGS = (0x927C, 0xA430, 0xA431, 0xA435, 0x9286)
+# In IFD0: image description, artist, host computer, copyright, Windows' XPTitle/Comment/Author/Keywords/Subject
+PRIVATE_IFD0_TAGS = (0x010E, 0x013B, 0x013C, 0x8298, 0x9C9B, 0x9C9C, 0x9C9D, 0x9C9E, 0x9C9F)
 
 
 def clean_exif(raw: bytes) -> Optional[bytes]:
@@ -27,6 +32,8 @@ def clean_exif(raw: bytes) -> Optional[bytes]:
     exif.load(raw)
     if GPS_IFD in exif:
         del exif[GPS_IFD]
+    for tag in PRIVATE_IFD0_TAGS:
+        exif.pop(tag, None)
     if EXIF_IFD in exif:
         inner = exif.get_ifd(EXIF_IFD)
         for tag in PRIVATE_EXIF_TAGS:
@@ -75,15 +82,17 @@ def _jpeg(data: bytes) -> bytes:
             exif = clean_exif(body)
             if exif:
                 out.append(b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif)
-        elif marker == 0xE1 and body.startswith((b"http://ns.adobe.com/", b"XMP\0")):  # XMP and extended XMP
-            continue
-        elif marker == 0xED:  # IPTC (Photoshop)
-            continue
-        elif marker == 0xE2 and body.startswith(b"MPF\0"):  # points at the pictures cut off above
-            continue
-        else:
+        elif 0xE0 <= marker <= 0xEF or marker == 0xFE:  # APPn and comments: only the ones the picture needs
+            if body.startswith(_KEEP_APP.get(marker, ())):
+                out.append(segment)
+        else:  # tables, frame header, restart interval: the picture itself
             out.append(segment)
     return b"".join(out)
+
+
+# JFIF/JFXX, the ICC colour profile (in parts), Adobe's colour transform (CMYK and YCCK). Not XMP, IPTC (APP13),
+# MPF (it points at the pictures cut off above), a maker's own APPn, or a COM comment.
+_KEEP_APP = {0xE0: (b"JFIF\0", b"JFXX\0"), 0xE2: (b"ICC_PROFILE\0",), 0xEE: (b"Adobe",)}
 
 
 def _chunk(kind: bytes, body: bytes) -> bytes:
@@ -103,8 +112,7 @@ def _png(data: bytes) -> bytes:
             exif = clean_exif(b"Exif\0\0" + body)
             if exif:
                 out.append(_chunk(b"eXIf", exif[6:]))
-        elif kind in (b"iTXt", b"tEXt", b"zTXt") and body.split(b"\0", 1)[0] in (
-                b"XML:com.adobe.xmp", b"Raw profile type exif", b"Raw profile type APP1", b"Raw profile type iptc"):
+        elif kind in (b"iTXt", b"tEXt", b"zTXt"):  # XMP, "Raw profile", a Comment or a Location: none is kept
             continue
         else:
             out.append(whole)

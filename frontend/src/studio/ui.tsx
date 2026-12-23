@@ -23,6 +23,7 @@ const PATHS = {
   minus: "M5 12h14",
   compare: "M4 5h16v14H4zM12 3v18M7 9l2 2-2 2",
   listing: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
+  warn: "M12 4l9 16H3zM12 10v4M12 17h.01",
 };
 export type IconName = keyof typeof PATHS;
 
@@ -32,15 +33,16 @@ export const Icon = ({ name, className = "size-6" }: { name: IconName; className
   </svg>
 );
 
-const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
+const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper";
 
 const KINDS = {
   primary: "bg-accent text-accent-ink font-bold",
-  plain: "bg-panel border border-control text-ink font-semibold",
+  // Secondary buttons sit on raised grey; the edge keeps them visible on any surface
+  plain: "bg-raised border border-control text-ink font-semibold",
   quiet: "text-ink font-semibold",
 };
 export const buttonClass = (kind: keyof typeof KINDS) =>
-  `inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-control text-base disabled:opacity-40 active:opacity-80 ${FOCUS} ${KINDS[kind]}`;
+  `inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-full text-base disabled:opacity-40 active:opacity-80 ${FOCUS} ${KINDS[kind]}`;
 
 export function Button({ kind = "plain", icon, className = "", children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & {
   kind?: keyof typeof KINDS;
@@ -55,20 +57,23 @@ export function Button({ kind = "plain", icon, className = "", children, ...rest
 }
 
 export const IconButton = ({ icon, label, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string }) => (
-  <button type="button" aria-label={label} title={label} className={`grid place-items-center size-11 shrink-0 rounded-control disabled:opacity-30 active:opacity-60 ${FOCUS} ${className}`} {...rest}>
+  <button type="button" aria-label={label} title={label} className={`grid place-items-center size-11 shrink-0 rounded-full disabled:opacity-30 active:opacity-60 ${FOCUS} ${className}`} {...rest}>
     <Icon name={icon} />
   </button>
 );
 
-/** One of a few choices, or an on/off button. */
+/**
+ * One of a few choices, or an on/off button (Spotlight §3). Chosen: the accent fill with a ✓, drawn by CSS so the
+ * label stays the button's text. Not chosen: told apart by its label and the raised fill; the edge is decoration.
+ */
 export const Chip = ({ active, className = "", children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean }) => (
-  <button type="button" aria-pressed={active} className={`min-h-11 px-3.5 rounded-control border text-sm font-semibold ${active ? "bg-accent-soft border-accent text-accent" : "bg-panel border-control"} ${FOCUS} ${className}`} {...rest}>
+  <button type="button" aria-pressed={active} className={`min-h-11.5 px-3.5 rounded-2xl border text-sm font-semibold disabled:opacity-40 ${active ? "bg-accent border-accent text-accent-ink before:content-['✓'] before:mr-1.5" : "bg-raised border-line text-ink"} ${FOCUS} ${className}`} {...rest}>
     {children}
   </button>
 );
 
 export const Swatch = ({ active, label, background, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { active: boolean; label: string; background?: string }) => (
-  <button type="button" aria-label={label} title={label} aria-pressed={active} className={`size-11 shrink-0 rounded-control border border-control ${active ? "ring-2 ring-accent ring-offset-2" : ""} ${background ? "" : "checkerboard"} ${FOCUS}`} style={{ background }} {...rest} />
+  <button type="button" aria-label={label} title={label} aria-pressed={active} className={`size-11 shrink-0 rounded-control border border-control ${active ? "ring-2 ring-accent ring-offset-2 ring-offset-panel" : ""} ${background ? "" : "checkerboard"} ${FOCUS}`} style={{ background }} {...rest} />
 );
 
 export function ColorPicker({ label, value, active, onChange, onEnd }: {
@@ -79,7 +84,7 @@ export function ColorPicker({ label, value, active, onChange, onEnd }: {
   onEnd: () => void;
 }) {
   return (
-    <label title={label} className={`relative size-11 shrink-0 rounded-control border border-control focus-within:ring-2 focus-within:ring-accent ${active ? "ring-2 ring-accent ring-offset-2" : ""}`} style={{ background: active ? value : "conic-gradient(#e33, #ee3, #3c3, #3ce, #33e, #e3c, #e33)" }}>
+    <label title={label} className={`relative size-11 shrink-0 rounded-control border border-control focus-within:ring-2 focus-within:ring-accent ${active ? "ring-2 ring-accent ring-offset-2 ring-offset-panel" : ""}`} style={{ background: active ? value : "conic-gradient(#e33, #ee3, #3c3, #3ce, #33e, #e3c, #e33)" }}>
       <span className="sr-only">{label}</span>
       <input type="color" value={value} onChange={(e) => onChange(e.target.value)} onBlur={onEnd} className="absolute inset-0 size-full opacity-0 cursor-pointer" />
     </label>
@@ -117,8 +122,31 @@ export const Switch = ({ label, checked, disabled, onChange }: { label: string; 
 );
 
 export const Notice = ({ children, onClose }: { children: ReactNode; onClose?: () => void }) => (
-  <div role="alert" className="flex items-center gap-2 pl-4 rounded-control bg-warn-soft text-warn">
+  <div role="alert" className="flex items-center gap-2 pl-4 rounded-control note-card">
+    <Icon name="warn" className="size-5 shrink-0 text-warn" />
     <div className="flex-1 min-w-0 py-2.5 break-words">{children}</div>
     {onClose && <IconButton icon="close" label="Close message" onClick={onClose} />}
   </div>
 );
+
+/**
+ * Readiness (Spotlight §3): the track in line, the arc in accent with round caps, the % in the middle from 48 px.
+ * Sizes: 26 (header), 48 (editor card), 56-64 (computer panel), 84 (finish).
+ */
+export function Ring({ percent, size = 26, label = true }: { percent: number; size?: number; label?: boolean }) {
+  const stroke = size < 40 ? 3 : 5;
+  const r = (size - stroke) / 2;
+  const length = 2 * Math.PI * r;
+  const shown = Math.max(0, Math.min(100, Math.round(percent)));
+  return (
+    <span role={label ? "img" : undefined} aria-label={label ? `Listing ${shown}% ready` : undefined} aria-hidden={label ? undefined : true}
+      className="relative inline-grid place-items-center shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 -rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-line" />
+        {shown > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-accent"
+          strokeDasharray={`${(length * shown) / 100} ${length}`} />}
+      </svg>
+      {size >= 48 && <span className="font-display font-extrabold text-ink" style={{ fontSize: size * 0.28 }}>{shown}%</span>}
+    </span>
+  );
+}

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { checkMessage } from "./tap";
 import { MARK_COLOURS } from "./tapMarks";
 import { Button, Chip, IconButton } from "./ui";
@@ -11,6 +11,8 @@ export type FixMode = "tap" | "edge" | "erase" | "restore";
 /** The top of Fix cutout: Tap opens first, Erase and Bring back are the brush. */
 export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge }) {
   const ready = taps.prep === "ready";
+  // Start over is rare: behind ⋯, so a short phone keeps the help line whole (UX, Spotlight step 3)
+  const [more, setMore] = useState(false);
   return (
     <div className="space-y-3">
       {/* Big to small: whole parts, edges, pixels */}
@@ -30,13 +32,18 @@ export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: 
               <span className="text-muted"> You can tap already, or use Erase and Bring back.</span>
             </p>
           ) : null}
-          {/* First, so it stays in view on short phones */}
-          {!taps.startingOver && (
-            <Button className="w-full" onClick={taps.startOver}>Start over: tap my item's parts</Button>
+          <div className="flex items-center gap-1">
+            <p className="flex-1 text-sm text-muted">Tap something to remove or bring it back. We'll ask first.</p>
+            {!taps.startingOver && (
+              <button type="button" aria-label="More ways to fix" title="More ways to fix" aria-expanded={more} onClick={() => setMore(!more)}
+                className="grid place-items-center size-11 shrink-0 rounded-full text-xl leading-none outline-none focus-visible:ring-2 ring-accent">
+                <span aria-hidden>⋯</span>
+              </button>
+            )}
+          </div>
+          {more && !taps.startingOver && (
+            <Button className="w-full" onClick={() => { setMore(false); taps.startOver(); }}>Start over: tap my item's parts</Button>
           )}
-          <p className="text-sm text-muted">
-            Tap something to remove or bring it back. We'll ask first.
-          </p>
         </>
       )}
     </div>

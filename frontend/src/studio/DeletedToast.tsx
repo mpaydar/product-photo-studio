@@ -35,7 +35,7 @@ export function DeletedToast({ bottom }: { bottom?: number }) {
   return (
     <div role="status" aria-live="polite" style={bottom ? { bottom } : undefined}
       onPointerEnter={() => setHeld((h) => ({ ...h, pointer: true }))} onPointerLeave={() => setHeld((h) => ({ ...h, pointer: false }))}
-      className="fixed z-40 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto w-fit max-w-[calc(100%-1.5rem)] flex items-center gap-1 rounded-sheet bg-ink text-white shadow-float pl-4 pr-1 py-1">
+      className="fixed z-40 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto w-fit max-w-[calc(100%-1.5rem)] flex items-center gap-1 rounded-sheet bg-toast text-ink shadow-float pl-4 pr-1 py-1">
       <span className="text-sm">{deletedLine(deleted.photos.length)}</span>
       <span aria-hidden className="text-sm opacity-60">·</span>
       <button type="button" className="min-h-11 px-3 font-semibold underline underline-offset-2 rounded-control outline-none focus-visible:ring-2 ring-white"
