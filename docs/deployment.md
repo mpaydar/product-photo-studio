@@ -30,7 +30,7 @@ project's computer (no AVX) with Python 3.12.16: a real cutout and the detector,
 
 ## Model files
 
-Not in git. Put them in a folder the service user can read, and point the settings in the README at them:
+Not in git. Put them in a folder the service user can read, and point the settings in [Configuration](configuration.md) at them:
 `STUDIO_MODEL_FILE` (required), `STUDIO_TAP_MODEL_DIR`, `STUDIO_DETECTOR_FILE`, and `STUDIO_LAMA_FILE` if
 IOPaint is installed. Each file is checked by its sha256; a wrong file answers 503 `model_unavailable`.
 
