@@ -8,9 +8,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const prof = `${OUT}/prof-${PORT}`;
 fs.mkdirSync(OUT, { recursive: true });
 fs.rmSync(prof, { recursive: true, force: true });
+// A browser left there by another run would be driven instead of this one's
+if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false)) { console.log(`Port ${PORT} is in use: close that Chrome, or set CDP`); process.exit(1); }
 const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--remote-debugging-port=" + PORT, "--user-data-dir=" + prof, "--no-first-run", "--disable-component-update", "about:blank"], { stdio: "ignore", detached: true });
 let failed = 0;
 const end = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } process.exit(code); };
+// Never leaves its Chrome behind, also when a step throws or the run is stopped
+process.on("exit", () => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => end(1));
 process.on("unhandledRejection", (e) => { console.log("ERROR", e?.stack); end(1); });
 setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 110000));
 for (let i = 0; i < 60; i++) { await sleep(250); try { await fetch(`http://127.0.0.1:${PORT}/json/version`); break; } catch { /* starting */ } }
