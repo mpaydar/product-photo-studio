@@ -59,3 +59,11 @@ refuses a newer database, so copy the library folder before upgrading. Schema 5 
 after a rollback to schema 4 code, `PRAGMA user_version = 4` with the server stopped is enough. Schema 6 (waiting
 time: progress steps, the first guess, listing drafts) only adds columns and a table: `PRAGMA user_version = 5`
 for schema 5 code.
+
+Before any upgrade the app keeps a copy of the database as the older version left it, `library.db.before-vN`
+(once per version; the photos are files beside it and aren't copied). Schema 10 (the first-photo question) only
+adds a column with a default and a table, and the app names its columns when it writes: after a rollback to
+schema 9 code, `PRAGMA user_version = 9` with the server stopped is enough, and a later upgrade works again
+(every photo then counts as from before the question). To undo everything instead, stop the server and put
+`library.db.before-v9` back as `library.db`, removing `library.db-wal` and `library.db-shm`; photos added since
+are then missing from the library.

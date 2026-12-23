@@ -100,3 +100,25 @@ def test_photos_from_before_the_question_never_ask(client, upload, library):
         assert lib._one("SELECT COUNT(*) n FROM item_check_events")["n"] == 0
     finally:
         lib.close()
+    import sqlite3
+
+    kept = sqlite3.connect(library.root / "library.db.before-v9")
+    try:
+        assert kept.execute("PRAGMA user_version").fetchone()[0] == 9, "the old database, for a rollback"
+        assert kept.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 1
+    finally:
+        kept.close()
+
+
+def test_rolled_back_to_schema_9_and_upgraded_again(client, upload, library):
+    """A rollback only sets user_version back (the column and table stay, unused); the next upgrade still works."""
+    image = upload(png(product_photo()))
+    answer(client, image, "yes")
+    library._db.execute("PRAGMA user_version = 9")
+    library.close()
+    lib = library_module.Library(library.root)
+    try:
+        assert lib._one("PRAGMA user_version")[0] == 10
+        assert lib._one("SELECT item_check FROM photos WHERE id = ?", image)["item_check"] == "legacy"
+    finally:
+        lib.close()

@@ -268,13 +268,36 @@ class Library:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         self.made_before_colours = 0 < version < 7  # its small copies of P3 photos have the wrong colours
         if self._db.execute("SELECT 1 FROM sqlite_master").fetchone():
+            if version in _UPGRADES:
+                self._keep_copy(root, version)
             while version in _UPGRADES:
-                self._db.executescript(f"BEGIN; {_UPGRADES[version]} PRAGMA user_version = {version + 1}; COMMIT;")
+                script = _UPGRADES[version]
+                if version == 9 and self._has_column("photos", "item_check"):  # upgraded before, then rolled back
+                    script = script.replace("ALTER TABLE photos ADD COLUMN item_check TEXT NOT NULL DEFAULT 'pending';", "")
+                self._db.executescript(f"BEGIN; {script} PRAGMA user_version = {version + 1}; COMMIT;")
                 version += 1
             if version != SCHEMA_VERSION:
                 raise RuntimeError(f"{root / 'library.db'} was made by another version of this app")
         self._db.executescript(_SCHEMA)
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _has_column(self, table: str, column: str) -> bool:
+        return any(r["name"] == column for r in self._db.execute(f"PRAGMA table_info({table})"))
+
+    def _keep_copy(self, root: Path, version: int) -> None:
+        """Before upgrading: a consistent copy of the database as the older version left it, for a rollback
+        (docs/deployment.md). Kept once per version; photos themselves aren't in it."""
+        copy = root / f"library.db.before-v{version}"
+        if copy.exists():
+            return
+        part = copy.with_name(copy.name + ".part")
+        target = sqlite3.connect(part)
+        try:
+            self._db.backup(target)
+        finally:
+            target.close()
+        os.replace(part, copy)
+        logger.info("Upgrading the library from version %d; the old database is kept as %s", version, copy.name)
 
     def close(self) -> None:
         self._db.close()
