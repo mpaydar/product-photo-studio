@@ -55,9 +55,9 @@ describe("description", () => {
     expect(buildDescription(t480({ tested: "issue", issue_note: "the battery holds 1 hour." }))).toContain("Works, with one issue: the battery holds 1 hour.");
     expect(buildDescription(t480({ tested: "untested" }))).toContain("Not tested; sold as is.");
   });
-  it("opens with the item, then for parts, and never says used good with it", () => {
+  it("leads with for parts, and never says used good with it", () => {
     const d = buildDescription(t480({ condition: "for_parts", tested: "no" }));
-    expect(d.startsWith("Lenovo ThinkPad T480 laptop. For parts / not working.")).toBe(true);
+    expect(d.startsWith("For parts / not working. Lenovo ThinkPad T480 laptop.")).toBe(true);
     expect(d).not.toContain("Condition:");
   });
 });
