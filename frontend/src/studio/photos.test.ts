@@ -160,6 +160,38 @@ it("doesn't list a photo twice when the list is looked at again while its cutout
   expect(api.removeBg).toHaveBeenCalledTimes(1);
 });
 
+it("doesn't list a batch twice when the seller opens one photo mid-batch and comes back", async () => {
+  api.removeBg.mockImplementation(() => new Promise(() => {}));
+  const { store } = await openApp();
+  api.listImages.mockResolvedValue([]);
+  await store.getState().load();
+  store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  const photos = store.getState().photos;
+  // One is having its background removed, the others wait their turn
+  expect(photos.map((p) => p.status).sort()).toEqual(["removing", "waiting", "waiting"]);
+  // Back on All photos: the server lists all three, still processing
+  api.listImages.mockResolvedValue(photos.map((p) => ({ ...image(p.imageId!), filename: p.name, processing: true })));
+  await store.getState().refresh();
+  expect(store.getState().photos.map((p) => p.key).sort()).toEqual(photos.map((p) => p.key).sort());
+  expect(api.removeBg).toHaveBeenCalledTimes(1);
+});
+
+it("doesn't list a photo twice when it was added while the list was loading", async () => {
+  // Every look at the list waits until the test answers
+  const waiting: ((images: unknown[]) => void)[] = [];
+  const answer = (images: unknown[]) => waiting.splice(0).forEach((resolve) => resolve(images));
+  api.listImages.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+  const { store } = await openApp();
+  const loading = store.getState().load();
+  store.getState().add([file("a.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  const [photo] = store.getState().photos;
+  answer([{ ...image(photo.imageId!), filename: "a.jpg", processing: true }]);
+  await loading;
+  expect(store.getState().photos.map((p) => p.key)).toEqual([photo.key]);
+});
+
 it("waits for an upload's id before looking at the server's list", async () => {
   api.uploadFiles.mockImplementation(() => new Promise(() => {}));
   const { store } = await openApp();

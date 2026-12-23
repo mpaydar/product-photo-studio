@@ -565,10 +565,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
         // Offline: this browser's own list, until the server answers
         const photos = images ? mergeServer(known, images) : known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
         for (const p of photos) if (p.imageId) setOriginalStamp(p.imageId, p.stamp);
-        // Photos may have been added while the list was loading
-        set({ photos: [...get().photos, ...photos], loaded: true });
+        // Photos may have been added while the list was loading: those are here already, not twice
+        const added = get().photos;
+        const listed = photos.filter((p) => !added.some((a) => a.imageId && a.imageId === p.imageId));
+        set({ photos: [...added, ...listed], loaded: true });
         remember();
-        for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
+        for (const photo of listed) if (photo.status === "waiting") startRemoval(photo.key);
       })()),
 
     refresh: async () => {
