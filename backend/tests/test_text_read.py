@@ -272,9 +272,14 @@ def test_a_read_the_seller_asked_for_is_never_stopped(client, upload, library, m
     a = upload(png(product_photo()))
     client.post(f"/api/images/{a}/text")
     given = []
-    monkeypatch.setattr(text_read, "read_lines", lambda rgb, turns, stop_when=None: given.append(stop_when) or LABEL)
+
+    def read_lines(rgb, turns, stop_when=None):
+        client.post(f"/api/images/{a}/cutout")  # the seller doing more meanwhile
+        given.append(stop_when())
+        return LABEL
+    monkeypatch.setattr(text_read, "read_lines", read_lines)
     assert batch_work.process_next_text(library, idle=False)
-    assert given == [None]
+    assert given == [False], "only their own Cancel stops it"
 
 
 def test_turned_reads_can_be_switched_off(monkeypatch):
@@ -292,3 +297,61 @@ def test_turned_reads_can_be_switched_off(monkeypatch):
     monkeypatch.setattr(text_read, "TURNS", False)
     text_read.read_lines(rgb, turns=True)
     assert sent == [{"turns": True}, {"turns": False}]
+
+
+def test_a_seller_sees_how_long_their_read_will_take(client, upload, library, ocr, monkeypatch):
+    monkeypatch.setattr(text_read, "READ_SECONDS", {False: 30.0, True: 75.0})
+    monkeypatch.setattr(text_read, "_timed", set())
+    a, b = upload(png(product_photo())), upload(png(product_photo()))
+    assert "estimate_seconds" not in client.get(f"/api/images/{a}/text").json()
+    client.post(f"/api/images/{a}/text")
+    client.post(f"/api/images/{b}/text")
+    assert client.get(f"/api/images/{a}/text").json()["estimate_seconds"] == 75
+    assert client.get(f"/api/images/{b}/text").json()["estimate_seconds"] == 150, "one ahead, then its own"
+    text_read.note_seconds(True, 40.0)
+    assert client.get(f"/api/images/{b}/text").json()["estimate_seconds"] == 80, "as reads here really take"
+    text_read.note_seconds(True, 60.0)
+    assert text_read.expected_seconds(True) == pytest.approx(0.7 * 40 + 0.3 * 60)
+
+
+def test_the_estimate_counts_down_while_it_runs(client, upload, library, ocr, monkeypatch):
+    monkeypatch.setattr(text_read, "READ_SECONDS", {False: 30.0, True: 75.0})
+    a = upload(png(product_photo()))
+    client.post(f"/api/images/{a}/text")
+    seen = []
+
+    def read_lines(rgb, turns, stop_when=None):
+        library._db.execute("UPDATE text_reads SET updated = updated - 20 WHERE photo_id = ?", (a,))
+        seen.append(client.get(f"/api/images/{a}/text").json())
+        return LABEL
+    monkeypatch.setattr(text_read, "read_lines", read_lines)
+    assert batch_work.process_next_text(library, idle=False)
+    assert seen[0]["status"] == "running" and seen[0]["estimate_seconds"] == 55
+
+
+def test_cancel_takes_a_read_out_of_line(client, upload, library, ocr):
+    a = upload(png(product_photo()))
+    client.post(f"/api/images/{a}/text")
+    res = client.delete(f"/api/images/{a}/text")
+    assert res.status_code == 200 and res.json()["status"] == "none"
+    assert client.delete(f"/api/images/{a}/text").json()["status"] == "none", "again: nothing to do"
+    assert batch_work.process_next_text(library, idle=False) is False, "nothing left to read for the seller"
+
+
+def test_cancel_stops_a_running_read_and_keeps_nothing(client, upload, library, ocr, monkeypatch):
+    a = upload(png(product_photo()))
+    client.post(f"/api/images/{a}/text")
+    stopped = []
+
+    def read_lines(rgb, turns, stop_when=None):
+        assert not stop_when(), "a read the seller asked for doesn't give way by itself"
+        client.post(f"/api/images/{a}/cutout")
+        assert not stop_when()
+        assert client.delete(f"/api/images/{a}/text").json()["status"] == "none"
+        stopped.append(stop_when())
+        raise model_process.Stopped
+    monkeypatch.setattr(text_read, "read_lines", read_lines)
+    assert batch_work.process_next_text(library, idle=False)
+    assert stopped == [True]
+    assert client.get(f"/api/images/{a}/text").json()["status"] == "none"
+    assert not library.text_cancelled
