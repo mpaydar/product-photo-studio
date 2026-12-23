@@ -91,6 +91,12 @@ CREATE TABLE IF NOT EXISTS photos (
     UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
+-- An upload's own id from the app (POST /api/upload client_id): one current photo per owner and id
+CREATE TABLE IF NOT EXISTS upload_ids (
+    owner TEXT NOT NULL, client_id TEXT NOT NULL, photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE,
+    PRIMARY KEY (owner, client_id)
+);
+CREATE INDEX IF NOT EXISTS upload_ids_photo ON upload_ids (photo_id);
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, position INTEGER NOT NULL, sku TEXT
 );
@@ -187,6 +193,16 @@ _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id 
            " FROM photos")
 
 
+CLIENT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")  # the app sends 128 random bits as hex
+
+
+class AlreadyUploaded(Exception):
+    """This client_id's photo is here already: its id, nothing new was made."""
+
+    def __init__(self, photo_id: str):
+        self.photo_id = photo_id
+
+
 @dataclass
 class Review:
     """How doubtful a cutout is: reasons, and a score from 0 to 1 for sorting. A hint only."""
@@ -229,6 +245,7 @@ class Library:
         self._in_tx = False
         self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
         self.short_of_memory: set[str] = set()  # single photos waiting for it
+        self.text_cancelled: set[str] = set()  # photos whose running text read the seller cancelled
         self._db = sqlite3.connect(root / "library.db", check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -916,11 +933,37 @@ class Library:
 
     # --- single images, used by the editor
 
+    def uploaded(self, owner: str, client_id: str, upload_bytes: Optional[int] = None) -> Optional[str]:
+        """The photo sent with this client_id, if it arrived (and isn't deleted). With upload_bytes, a different
+        file sent with the same id is a 409 key_conflict."""
+        row = self._one("SELECT p.id, p.upload_bytes FROM upload_ids u JOIN photos p ON p.id = u.photo_id"
+                        " JOIN batches b ON b.id = p.batch_id WHERE u.owner = ? AND u.client_id = ? AND b.owner = ?"
+                        f" AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}", owner, client_id, owner)
+        if row is None:
+            return None
+        if upload_bytes is not None and row["upload_bytes"] != upload_bytes:
+            raise ApiError(409, "key_conflict", "A different photo was already sent with this client_id.")
+        return row["id"]
+
+    def client_id(self, photo_id: str) -> Optional[str]:
+        row = self._one("SELECT client_id FROM upload_ids WHERE photo_id = ?", photo_id)
+        return row["client_id"] if row else None
+
+    def _keep_client_id(self, db: sqlite3.Connection, owner: str, client_id: Optional[str], photo_id: str) -> None:
+        """Called in the transaction that checked uploaded(): a row still there is a deleted photo's (in its undo
+        window), which the new photo takes over: it is never brought back by this id."""
+        if client_id:
+            db.execute("INSERT INTO upload_ids (owner, client_id, photo_id) VALUES (?, ?, ?)"
+                       " ON CONFLICT (owner, client_id) DO UPDATE SET photo_id = excluded.photo_id",
+                       (owner, client_id, photo_id))
+
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single",
-                  item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None) -> str:
+                  item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None,
+                  client_id: Optional[str] = None) -> str:
         """kind is "single" for a photo, or "background" for a picture placed behind products.
 
-        With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item."""
+        With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item.
+        With client_id, a photo already sent with it is not made again: AlreadyUploaded says which it is."""
         self._check_disk()
         if shot is not None:
             _check_shot(*shot)
@@ -931,17 +974,23 @@ class Library:
                 # the others are idle until queued (remove_bg on upload, POST .../cutout, becoming the main photo)
                 if item["mode"] != "active":
                     db.execute("UPDATE photos SET state = 'idle' WHERE batch_id = ? AND state = 'waiting'", (item_id,))
+                if client_id and (existing := self.uploaded(owner, client_id, upload_bytes)):
+                    raise AlreadyUploaded(existing)
                 photo_id = self._insert_photo(db, item_id, secrets.token_urlsafe(8), upload_bytes, name, None, prepared)
+                self._keep_client_id(db, owner, client_id, photo_id)
                 db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (photo_id,))
                 if shot is not None:
                     db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
                 return photo_id
         batch_id, now = secrets.token_urlsafe(16), time.time()
         with self._tx() as db:
+            if client_id and (existing := self.uploaded(owner, client_id, upload_bytes)):
+                raise AlreadyUploaded(existing)
             db.execute(
                 "INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
                 " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?)", (batch_id, owner, kind, now, now))
             photo_id = self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
+            self._keep_client_id(db, owner, client_id, photo_id)
             if shot is not None:
                 db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
             return photo_id
@@ -1705,8 +1754,37 @@ class Library:
         if row is None or row["source"] != self._text_source(photo)[1]:
             return {"status": "none", **empty}
         state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
+        timing = {"estimate_seconds": self._text_estimate(row)} if state in ("queued", "running") else {}
         return {"status": state, **empty, **(json.loads(row["result"]) if row["result"] else {}),
-                "error": row["error"]}
+                "error": row["error"], **timing}
+
+    def _text_estimate(self, row: sqlite3.Row) -> int:
+        """Seconds until this read is done, from now: the read running, the seller's reads ahead in line, then its
+        own. Cutouts asked for meanwhile go first, so it can take longer (the app says so)."""
+        from backend.services import text_read
+
+        now = time.time()
+
+        def left(r: sqlite3.Row) -> float:  # of a running read; `updated` is when it started
+            return max(1.0, text_read.expected_seconds(r["requested"] is not None) - (now - r["updated"]))
+        if row["state"] == "working":
+            return round(left(row))
+        running = self._all("SELECT requested, updated FROM text_reads WHERE state = 'working'")
+        ahead = self._one("SELECT COUNT(*) n FROM text_reads WHERE state = 'queued' AND requested < ?",
+                          row["requested"])["n"]
+        return round(sum(left(r) for r in running) + (ahead + 1) * text_read.expected_seconds(True))
+
+    def cancel_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        """The seller's Cancel: a read in line is taken out; one running stops within a moment
+        (batch_work.process_next_text). Either way nothing of it is kept: the photo is as if never read."""
+        with self._tx() as db:
+            self._editable(owner, photo_id, batch_id)
+            row = self._one("SELECT state FROM text_reads WHERE photo_id = ?", photo_id)
+            if row is not None and row["state"] in ("queued", "working"):
+                if row["state"] == "working":
+                    self.text_cancelled.add(photo_id)
+                db.execute("DELETE FROM text_reads WHERE photo_id = ?", (photo_id,))
+        return self.text_info(owner, photo_id, batch_id)
 
     def request_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None, screen: bool = False) -> dict:
         """The seller asked ("Hide serials", "Hide screen"): first in line, with the turned reads."""

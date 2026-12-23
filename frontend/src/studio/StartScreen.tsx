@@ -9,6 +9,7 @@ import { request } from "../lib/http";
 import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
 import { photoUrl } from "./server";
+import { collageSources, framePart, photoSources, tileSizes } from "./tiles";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
@@ -407,17 +408,17 @@ function CollageSketch({ collage }: { collage: SavedCollage }) {
   const picture = collage.picture!;
   const { width, height } = picture.output;
   const background = picture.background.kind === "color" ? picture.background.color : "#ffffff";
-  const source = (l: (typeof picture.layers)[number]) => {
+  const sources = (l: (typeof picture.layers)[number]) => {
     const cutout = l.edit.source.removeBackground ? l.edit.source.cutoutRevision : null;
-    return collage.serverId
-      ? `/api/collages/${collage.serverId}/files/${l.photo.imageId}/${cutout ?? 0}?size=preview`
-      : photoUrl(l.photo.imageId, { revision: cutout, preview: true });
+    if (!collage.serverId) return { src: photoUrl(l.photo.imageId, { revision: cutout, preview: true }), srcSet: photoSources(l.photo.imageId, cutout) };
+    const file = `/api/collages/${collage.serverId}/files/${l.photo.imageId}/${cutout ?? 0}`;
+    return { src: `${file}?size=preview`, srcSet: collageSources(file) };
   };
   return (
     <span className="flex size-full items-center justify-center p-1">
       <span className="relative block max-h-full max-w-full overflow-hidden" style={{ aspectRatio: `${width} / ${height}`, width: width >= height ? "100%" : "auto", height: height > width ? "100%" : "auto", background }}>
         {picture.layers.map((l) => (
-          <img key={l.id} src={source(l)} alt="" loading="lazy" className="absolute object-contain"
+          <img key={l.id} {...sources(l)} sizes={tileSizes(framePart(l.frame, picture.output))} alt="" loading="lazy" className="absolute object-contain"
             style={{ left: `${l.frame.x * 100}%`, top: `${l.frame.y * 100}%`, width: `${l.frame.width * 100}%`, height: `${l.frame.height * 100}%`, transform: l.rotate ? `rotate(${l.rotate}deg)` : undefined }} />
         ))}
       </span>
@@ -443,8 +444,7 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
   const revision = photo.stopped ? undefined : photo.cutoutRevision;
   const server = photo.imageId && !photo.file ? photoUrl(photo.imageId, { revision, preview: true }) : undefined;
   const src = photo.thumb ?? url ?? server;
-  // The server's 320 px copy where a tile is small enough for it to stay sharp, else the 1600 px one
-  const srcSet = src === server && photo.imageId ? `${photoUrl(photo.imageId, { revision, thumb: true })} 320w, ${server} 1600w` : undefined;
+  const srcSet = src === server && photo.imageId ? photoSources(photo.imageId, revision) : undefined;
   return (
     <span className="block aspect-square checkerboard">
       {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" loading="lazy" className="size-full object-contain" />}
@@ -452,8 +452,7 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
   );
 }
 
-/** How wide a home tile is: 2 columns on phones, 3 from 640 px, 5 from 1024 px (the grids above). */
-const TILE_SIZES = "(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw";
+const TILE_SIZES = tileSizes();
 
 /**
  * Files the server is making for collages, kept in storage by the Save sheet: followed here so a seller who
