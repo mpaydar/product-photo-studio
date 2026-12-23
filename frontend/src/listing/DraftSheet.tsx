@@ -42,7 +42,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
   };
   const edit = (field: "title" | "description", value: string | null) => answer(photo.key, photo.imageId, { [field]: { [market]: value } });
 
-  const builtTitle = buildTitle(listing);
+  const builtTitle = buildTitle(listing, market);
   const title = listing.title[market] ?? builtTitle;
   const builtDescription = buildDescription(listing);
   const description = listing.description[market] ?? builtDescription;

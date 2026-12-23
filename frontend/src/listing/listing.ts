@@ -107,7 +107,8 @@ export const TITLE_LIMIT = 80;
  * guides put condition in the item specifics, so the characters go to what identifies the item. Only
  * "For Parts" stays, so nobody buys a broken one by its title.
  */
-export function buildTitle(l: Listing): string {
+export function buildTitle(l: Listing, market?: string): string {
+  if (market === "facebook" || market === "offerup") return shortTitle(l);
   const name = [l.brand, l.model, itemWord(l)].map((s) => s?.trim()).filter(Boolean).join(" ");
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const extras = l.included.filter((i) => i !== ONLY_ITEM);
@@ -121,6 +122,28 @@ export function buildTitle(l: Listing): string {
 }
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+export const SHORT_TITLE = 50;
+/**
+ * Facebook (and OfferUp): short and friendly, in sentence case: "Lenovo ThinkPad T480 laptop with charger". No
+ * condition words (Facebook has its own field), no dashes. Over about 50, "with …" goes first, then the kind.
+ * Facebook's conditions have no "for parts", so that one stays, as "For parts:".
+ */
+function shortTitle(l: Listing): string {
+  const kind = lower(itemWord(l).trim());
+  const main = l.included.find((i) => i !== ONLY_ITEM)?.trim();
+  const brandModel = [l.brand, l.model].map((s) => s?.trim()).filter(Boolean).join(" ");
+  const forParts = l.condition === "for_parts" || l.tested === "no";
+  const parts = [forParts ? "For parts:" : "", brandModel, kind, main ? `with ${lower(main)}` : ""];
+  const say = () => {
+    const text = parts.filter(Boolean).join(" ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+  if (say().length > SHORT_TITLE) parts[3] = "";
+  if (say().length > SHORT_TITLE && brandModel) parts[2] = "";
+  const title = say();
+  return title.length > SHORT_TITLE ? title.slice(0, SHORT_TITLE).replace(/\s+\S*$/, "") : title;
+}
 const listOf = (items: string[]) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 /** Plain and honest: only what the seller answered. */

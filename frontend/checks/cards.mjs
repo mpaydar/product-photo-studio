@@ -79,7 +79,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let srv;for(let i=0;i<30;i++){srv=await server();if(srv?.included?.length)break;await sleep(300)}
  console.log(W,"server:",JSON.stringify({category:srv?.category,brand:srv?.brand,model:srv?.model,condition:srv?.condition,tested:srv?.tested,included:srv?.included,cards_done:srv?.cards_done,guess_label:srv?.guess_label,guess_confirmed:srv?.guess_confirmed}));
  ok("server has the answers",srv?.brand==="Lenovo"&&srv?.model==="ThinkPad T480"&&srv?.condition==="used_good"&&srv?.tested==="yes"&&srv?.included?.[0]==="Charger"&&srv?.category==="laptop");
- await click("Facebook");await sleep(200);ok("facebook condition",(await text()).includes("Used – Good"));await shot("7-facebook");
+ await click("Facebook");await sleep(200);ok("facebook condition",(await text()).includes("Used – Good"));ok("facebook short title",(await ev("document.querySelector('#draft-title')?.value"))==="Lenovo ThinkPad T480 laptop with charger");await shot("7-facebook");
  await click("eBay");
  // edit, then rebuild
  await type("#draft-title","My own title");ok("rebuild offered",await has("Rebuild from answers"));
