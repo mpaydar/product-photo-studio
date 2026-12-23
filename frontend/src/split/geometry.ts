@@ -7,6 +7,8 @@ export interface Box {
   height: number;
   score: number;
   label?: string;
+  /** The number shown on the box. Given once, when the box is found or added, and never changed. */
+  num?: number;
 }
 export interface Size {
   width: number;
@@ -57,6 +59,14 @@ export function resizeBox(b: Box, corner: Corner, px: number, py: number, img: S
   return clampBox({ ...b, x: nx, y: ny, width: nw, height: nh }, img);
 }
 
+export type BoxDrag = { kind: "move"; from: { x: number; y: number }; orig: Box } | { kind: "resize"; corner: Corner; orig: Box };
+
+/** The box while one pointer drags it. With 2 or more pointers down it never changes. */
+export function dragBox(d: BoxDrag, p: { x: number; y: number }, pointers: number, img: Size): Box {
+  if (pointers >= 2) return d.orig;
+  return d.kind === "move" ? moveBox(d.orig, p.x - d.from.x, p.y - d.from.y, img) : resizeBox(d.orig, d.corner, p.x, p.y, img);
+}
+
 /** A new box from a drag between two points, in any direction. Null if it is too small to be a box. */
 export function boxFromDrag(id: string, a: { x: number; y: number }, c: { x: number; y: number }, img: Size): Box | null {
   const x1 = clamp(Math.min(a.x, c.x), 0, img.width);
@@ -81,6 +91,17 @@ export function mergeBoxes(id: string, boxes: Box[], img: Size): Box {
 /** Screen order: top to bottom, then left to right, so the numbers read like a page. */
 export const readingOrder = (boxes: Box[]): Box[] =>
   [...boxes].sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2) || a.x - b.x);
+
+/** Gives every box its number, in reading order. Used once, when the boxes are found. Returns the boxes and the next free number. */
+export function numberFound(boxes: Box[]): { boxes: Box[]; next: number } {
+  const nums = new Map(readingOrder(boxes).map((b, i) => [b.id, i + 1]));
+  return { boxes: boxes.map((b) => ({ ...b, num: nums.get(b.id) })), next: boxes.length + 1 };
+}
+
+/** Keyboard nudge in image px for a wanted size in screen px (2, or 10 with Shift), whatever the photo's size. */
+export const NUDGE_PX = 2;
+export const NUDGE_SHIFT_PX = 10;
+export const nudgeStep = (shift: boolean, scale: number) => (shift ? NUDGE_SHIFT_PX : NUDGE_PX) / (scale || 1);
 
 /** The body of POST /api/images/{id}/split/confirm. */
 export const confirmPayload = (boxes: Box[], img: Size) => ({
