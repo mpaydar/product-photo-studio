@@ -95,6 +95,7 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 | `GET /api/images/{id}/listing` | Listing; before any answer, revision 0 and every field empty |
 | `PATCH /api/images/{id}/listing` any subset of the fields | `{"revision", "listing"}` |
 | `GET` and `PATCH /api/batches/{b}/items/{item}/listing` | The same, for an item |
+| `POST /api/images/{id}/listing/check` `{"text"}` (and `.../items/{item}/listing/check`) | `{"warnings"}` for text the app built or is copying (Copy listing). Nothing is stored |
 
 ```
 { "revision", "updated_at",
@@ -105,7 +106,8 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
   "tested": "yes"|"issue"|"untested"|"no"|null, "issue_note": ≤200,
   "included": [≤40] (at most 12),
   "title": {"ebay", "facebook", "poshmark": ≤200 | null}, "description": {the same: ≤4000 | null},
-  "cards_done": [ids ≤20] (at most 20), "cards_dismissed": false }
+  "cards_done": [ids ≤20] (at most 20), "cards_dismissed": false,
+  "warnings": [{"field": "description.ebay", "kind": "from_photo"|"imei"|"serial", "start": 12, "end": 26}] }
 ```
 
 - A PATCH replaces the fields it sends; `title` and `description` merge per marketplace. The last write wins
@@ -117,6 +119,12 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
   after its last use (`STUDIO_RETENTION_HOURS`). Opening the photo again starts the time over. An item's
   listing stays with the item id that survives a regrouping and goes when the item does.
 - Free text is the seller's content: stored only in the library, never logged.
+- **Serials (warn, never change):** `warnings` marks, by position in a field (`brand`, `model`, `issue_note`,
+  `included.2`, `title.ebay`, `description.facebook`...), a value covered on one of the listing's photos
+  (`from_photo`, however it's typed: spaces, dashes, case; docs/text-api.md), an IMEI (15 digits with a valid
+  check digit) or a value after a serial's key ("S/N:", "Serial number"). Model numbers alone never warn. The app
+  says "This looks like a serial number or IMEI. Buyers don't need it, and it can be used to report a device as
+  lost or to fake a warranty claim." The text itself is never in a warning.
 
 ## Saved edits
 

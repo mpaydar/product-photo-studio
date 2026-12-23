@@ -677,9 +677,35 @@ class Library:
         batch, key = self._listing_place(owner, image_id, batch_id, item_id)
         row = self._one("SELECT * FROM listings WHERE batch_id = ? AND key = ?", batch, key)
         if row is None:
-            return {**listing.empty(), "revision": 0, "updated_at": None}
-        return {**listing.empty(), **json.loads(row["state"]), "revision": row["revision"],
-                "updated_at": _iso(row["updated"])}
+            return {**listing.empty(), "revision": 0, "updated_at": None, "warnings": []}
+        state = {**listing.empty(), **json.loads(row["state"])}
+        return {**state, "revision": row["revision"], "updated_at": _iso(row["updated"]),
+                "warnings": self._listing_warnings(state, batch, key, image_id is not None)}
+
+    def _covered_hashes(self, batch: str, key: str, single: bool) -> set[str]:
+        """The keyed hashes of what was covered on the listing's photos (text_read.py)."""
+        photos = [key] if single else [r["id"] for r in self._all(
+            "SELECT id FROM photos WHERE batch_id = ? AND item_id = ?", batch, key)]
+        hashes: set[str] = set()
+        for photo in photos:
+            row = self._one("SELECT hashes FROM text_reads WHERE photo_id = ?", photo)
+            if row and row["hashes"]:
+                hashes.update(json.loads(row["hashes"]))
+        return hashes
+
+    def _listing_warnings(self, state: dict, batch: str, key: str, single: bool) -> list[dict]:
+        from backend.services.listing_guard import check_listing
+
+        return check_listing(state, self._covered_hashes(batch, key, single), self.text_secret)
+
+    def check_listing_text(self, owner: str, text: str, image_id: Optional[str] = None,
+                           batch_id: Optional[str] = None, item_id: Optional[str] = None) -> dict:
+        """For text the app builds or copies (Copy listing): the same warnings, by position. Nothing is stored."""
+        from backend.services.listing_guard import check_text
+
+        batch, key = self._listing_place(owner, image_id, batch_id, item_id)
+        return {"warnings": check_text(text, self._covered_hashes(batch, key, image_id is not None),
+                                       self.text_secret)}
 
     def patch_listing(self, owner: str, patch: dict, image_id: Optional[str] = None, batch_id: Optional[str] = None,
                       item_id: Optional[str] = None) -> dict:
@@ -692,7 +718,9 @@ class Library:
             revision, now = (row["revision"] if row else 0) + 1, time.time()
             db.execute("INSERT OR REPLACE INTO listings VALUES (?, ?, ?, ?, ?)",
                        (batch, key, revision, json.dumps(state), now))
-        return {"revision": revision, "listing": {**state, "revision": revision, "updated_at": _iso(now)}}
+        warnings = self._listing_warnings(state, batch, key, image_id is not None)
+        return {"revision": revision, "listing": {**state, "revision": revision, "updated_at": _iso(now),
+                                                  "warnings": warnings}}
 
     def has_waiting(self) -> bool:
         return self._one("SELECT 1 FROM photos p JOIN batches b ON b.id = p.batch_id"
