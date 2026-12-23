@@ -60,6 +60,8 @@ interface StageProps {
   top?: number;
   /** Room round the photo: 16 px, or more on a computer, so the wash shows round the product (Spotlight §5.4). */
   margin?: number;
+  /** Room kept free at the bottom for the bars over the stage (a computer's status and notes). */
+  bottom?: number;
 }
 
 export interface StageSwipe {
@@ -159,13 +161,14 @@ export function Stage(props: StageProps) {
   const out = outputSize(shown, pictures.photo);
   const top = props.top ?? 0;
   const margin = props.margin ?? MARGIN;
-  const fit = Math.max(0, Math.min((area.width - 2 * margin) / out.width, (area.height - top - 2 * margin) / out.height));
+  const bottom = props.bottom ?? 0;
+  const fit = Math.max(0, Math.min((area.width - 2 * margin) / out.width, (area.height - top - bottom - 2 * margin) / out.height));
   const zoom = cropping ? 1 : view.zoom;
   const width = out.width * fit * zoom;
   const height = out.height * fit * zoom;
   const rect: Rect = {
     x: (area.width - width) / 2 + (cropping ? 0 : view.x),
-    y: top + (area.height - top - height) / 2 + (cropping ? 0 : view.y),
+    y: top + (area.height - top - bottom - height) / 2 + (cropping ? 0 : view.y),
     width,
     height,
   };
@@ -286,7 +289,7 @@ export function Stage(props: StageProps) {
       if (next === 1) return WHOLE;
       const change = next / v.zoom;
       const cx = point.x - area.width / 2;
-      const cy = point.y - (top + (area.height - top) / 2);
+      const cy = point.y - (top + (area.height - top - bottom) / 2);
       return { zoom: next, x: cx - (cx - v.x) * change, y: cy - (cy - v.y) * change };
     });
 
@@ -294,7 +297,7 @@ export function Stage(props: StageProps) {
   const latestZoom = useRef(zoomAt);
   latestZoom.current = zoomAt;
   const centre = useRef({ x: 0, y: 0 });
-  centre.current = { x: area.width / 2, y: top + (area.height - top) / 2 };
+  centre.current = { x: area.width / 2, y: top + (area.height - top - bottom) / 2 };
   useEffect(() => onZoomRequest((factor) => latestZoom.current(centre.current, factor)), []);
 
   const latestWheel = useRef((_: WheelEvent) => {});
@@ -417,7 +420,7 @@ export function Stage(props: StageProps) {
         const now = middle(a, b);
         const change = next / active.from.zoom;
         const cx = active.middle.x - area.width / 2;
-        const cy = active.middle.y - (top + (area.height - top) / 2);
+        const cy = active.middle.y - (top + (area.height - top - bottom) / 2);
         setView(next === 1 ? WHOLE : {
           zoom: next,
           x: cx - (cx - active.from.x) * change + now.x - active.middle.x,
