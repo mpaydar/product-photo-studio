@@ -543,13 +543,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
         {cardsShown && wide && (
-          <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto bg-panel border-l px-6 py-5 land:px-4 land:py-3">
+          <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
             {notesInPanel && <div className="-mx-4 -mt-3 mb-3">{messages}</div>}
             <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
@@ -602,7 +602,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           : folded ? (notesOpen ? "absolute inset-x-0 z-30 max-h-[50dvh] overflow-y-auto shadow-lg"
             // Only the kept notes stay in line; the others are laid out out of the way, unseen
             : "order-2 relative [&>*:not([data-keep])]:absolute [&>*:not([data-keep])]:inset-x-0 [&>*:not([data-keep])]:top-0 [&>*:not([data-keep])]:invisible")
-          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
+          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 desk:left-30 desk:right-122 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
           style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && notesOpen && stageEl ? { top: stageEl.offsetTop + 52 } : undefined}>
           {!notesInPanel && messages}
         </div>
@@ -612,7 +612,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           e.target.value = "";
           if (file) void retakePhoto(key, file, saver.current, state);
         }} />
-        <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom mx-2.5 mb-2.5 rounded-b-sheet lg:m-0 lg:rounded-none ${tool === "looks" ? "flex" : "hidden"}`}>
+        <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom mx-2.5 mb-2.5 rounded-b-sheet lg:m-0 lg:rounded-none desk:m-4 desk:mr-0 desk:self-start desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
             <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-10 land:gap-0 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />

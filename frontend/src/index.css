@@ -16,6 +16,8 @@
   }
 }
 @custom-variant land (@media (min-width: 640px) and (max-height: 499.98px));
+/* A real computer screen, not a sideways phone: Spotlight §5.4's floating panel and rail */
+@custom-variant desk (@media (min-width: 1024px) and (min-height: 500px));
 
 /*
  * The whole look of the new app is set here. Components only use these names, never colors of their own.
