@@ -331,7 +331,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // What the photo, a tap or the check has to say. On a phone held sideways, at the top of the panel, never over the photo
   const messages = (
     <>
-      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide && tool !== "looks" ? stageEl : undefined} />
+      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
@@ -392,7 +392,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-3.5rem)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.25rem)]" : "max-h-[calc(40dvh-3.5rem)]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-3.5rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.25rem-2px)]" : "max-h-[calc(40dvh-3.5rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in ${tool === "looks" ? "border-t lg:border-t-0" : "shadow-sheet lg:shadow-none rounded-t-sheet lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
@@ -459,7 +459,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
  * on the stage's top edge and a small pill in its corner, so the photo keeps its room (UX §17). Problems and
  * buttons stay in the message place.
  */
-function StatusPill({ photo, problem, quietDone = false, over }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null }) {
+function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null; toolOpen?: boolean }) {
   const { photos, finished, retry, keepBackground } = usePhotos();
   const [now, setNow] = useState(Date.now());
   const { key, status } = photo;
@@ -479,13 +479,13 @@ function StatusPill({ photo, problem, quietDone = false, over }: { photo: Studio
   const working = status === "uploading" || status === "waiting" || status === "removing";
   // The phone may be locked once the server has the photo; a lost connection says so
   // Only with no tool open, where there's room for it
-  const canLock = photo.safe && working && status !== "uploading" && !over && window.matchMedia("(pointer: coarse)").matches;
+  const canLock = photo.safe && working && status !== "uploading" && !toolOpen && window.matchMedia("(pointer: coarse)").matches;
   const hint = !problem && working ? [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ") : "";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
   const base = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
   // One line at a time: this photo's own news first, then another photo that finished
   if (!line && !other) return null;
-  if (over && line && working && !line.warn && line.actions.length === 0) {
+  if (over && line && !line.warn && line.actions.length === 0) {
     const fraction = line.bar.kind === "bytes" ? line.bar.fraction : line.bar.kind === "full" ? 1 : undefined;
     return (
       <>
@@ -498,7 +498,10 @@ function StatusPill({ photo, problem, quietDone = false, over }: { photo: Studio
                 ? <span className="block h-full animate-sweep motion-reduce:animate-none"><span className="block h-full w-1/3 bg-accent" /></span>
                 : <span className="block h-full bg-accent transition-[width] duration-300" style={{ width: `${fraction * 100}%` }} />}
             </span>
-            <span className="absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate rounded-full bg-panel/85 px-3 py-1 text-[13px] font-semibold tabular-nums shadow-float">{line.text}</span>
+            <span className={`absolute left-2 top-2 max-w-[calc(100%-1rem)] rounded-2xl bg-panel/85 px-3 py-1 text-[13px] tabular-nums shadow-float ${status === "ready" ? "fade-late" : ""}`}>
+              <span className="block truncate font-semibold">{line.text}</span>
+              {hint && <span className="block text-xs text-muted">{hint}</span>}
+            </span>
           </div>,
           over,
         )}

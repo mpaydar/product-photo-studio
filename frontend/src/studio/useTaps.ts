@@ -364,11 +364,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     more: chosen.index < chosen.selection.areas.length - 1, less: chosen.index > 0,
   });
 
-  /** The tap lies in or right beside the area just removed. */
+  /** The tap lies within the largest area the first tap found: the rest of the same thing, as More would take it. */
   const sameThing = (chosen: Chosen, at: TapPoint) => {
-    const box = chosen.selection.areas[chosen.index]?.box;
+    const box = chosen.selection.areas[chosen.selection.areas.length - 1]?.box;
     if (!box) return false;
-    const pad = 0.03;
+    const pad = 0.01;
     return at[0] >= box.x - pad && at[0] <= box.x + box.width + pad && at[1] >= box.y - pad && at[1] <= box.y + box.height + pad;
   };
 

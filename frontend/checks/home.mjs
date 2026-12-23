@@ -38,7 +38,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const clickStart=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>b.textContent.trim().startsWith(${JSON.stringify(s)})&&b.offsetParent&&!b.disabled);b[0]?.click();return b.length})()`);ok("no button starting "+s,r>0);await sleep(300)};
  const type=async(sel,val)=>{await ev(`(()=>{const i=document.querySelector(${JSON.stringify(sel)});Object.getOwnPropertyDescriptor(i.constructor.prototype,'value').set.call(i,${JSON.stringify(val)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(150)};
  const text=()=>ev("document.body.innerText");
- await c("Page.navigate",{url:U+"/"});await sleep(1200);
+ // A first visit: nothing on the server or in this browser (the previous size left its photos)
+ for(const x of (await (await fetch(U+"/api/collages")).json()).collages??[])await fetch(U+"/api/collages/"+x.id,{method:"DELETE"});
+ for(const x of (await (await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
+ await c("Page.navigate",{url:U+"/"});await sleep(300);await ev("localStorage.clear()");await c("Page.reload");await sleep(1200);
  ok("first visit: the welcome shows",(await text()).includes("Make your item look worth buying."));await shot("1-first");
  await files(["laptop","headphones"]);await sleep(1500);
  await c("Page.navigate",{url:U+"/#/"});await sleep(1500);
