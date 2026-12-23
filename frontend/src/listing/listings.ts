@@ -199,10 +199,13 @@ export const useListings = create<ListingsState>((set, get) => {
       try {
         const server = await getListing(imageId);
         const entry = get().entries[key];
-        // Answered in another tab or on another device: newer than words waiting on a card here
-        answered(key, Object.fromEntries(Object.entries(server).filter(([, value]) => value !== null)) as ListingChanges);
         // Answers given here and not yet sent win over the server's copy
-        put(key, { listing: apply(server, entry?.unsent ?? {}), unsent: entry?.unsent ?? {}, open: entry?.open ?? false });
+        const listing = apply(server, entry?.unsent ?? {});
+        // Answered in another tab or on another device: newer than words waiting on a card here. An answer that is
+        // the same as before is no news: the seller may be changing it right now
+        const before = entry?.listing ?? emptyListing();
+        answered(key, Object.fromEntries(Object.entries(listing).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(before[field as keyof Listing]))) as ListingChanges);
+        put(key, { listing, unsent: entry?.unsent ?? {}, open: entry?.open ?? false });
       } catch {
         // An older server, or offline: the local copy stays
       }

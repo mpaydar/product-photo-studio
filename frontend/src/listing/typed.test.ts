@@ -38,3 +38,21 @@ it("an answer from another tab does too, and an unanswered field on the server d
   expect(waitingWords("c", "model")).toBeUndefined();
   expect(waitingWords("c", "category_other")).toBe("Lamp");
 });
+
+it("loading the listing keeps words typed over an answer that didn't change, and drops them when it did", async () => {
+  const { answer, load } = useListings.getState();
+  answer("e", undefined, { brand: "Dell", model: "XPS 13" }); // Not sent yet: no upload
+  keepWords("e", "brand", "Dell Inc");
+  keepWords("e", "model", "XPS 13 93");
+  // The server knows nothing of them yet, which isn't a change either
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ...emptyListing(), revision: 0 })));
+  await load("e", "id");
+  expect(waitingWords("e", "brand")).toBe("Dell Inc");
+  // Sent since; in another tab the model changed, the brand didn't
+  useListings.setState((s) => ({ entries: { ...s.entries, e: { ...s.entries.e, unsent: {} } } }));
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ...emptyListing(), revision: 4, brand: "Dell", model: "XPS 15" })));
+  await load("e", "id");
+  expect(useListings.getState().entries.e.listing.model).toBe("XPS 15");
+  expect(waitingWords("e", "brand")).toBe("Dell Inc");
+  expect(waitingWords("e", "model")).toBeUndefined();
+});
