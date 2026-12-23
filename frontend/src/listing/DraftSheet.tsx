@@ -3,10 +3,10 @@ import { listingText, specificsOf } from "./listingText";
 import type { StudioPhoto } from "../studio/photos";
 import { Button, IconButton } from "../studio/ui";
 import {
-  buildDescription, buildTitle, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
+  buildDescription, buildTitle, emptyListing, foundIn, keptLines, SERIAL_WARNING, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type ListingWarning, type Market,
 } from "./listing";
 import { DeleteDialog } from "../studio/DeleteDialog";
-import { useListings } from "./listings";
+import { useListings, useTextWarnings } from "./listings";
 
 const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", poshmark: "Poshmark" };
 
@@ -46,6 +46,9 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
   const title = listing.title[market] ?? builtTitle;
   const builtDescription = buildDescription(listing);
   const description = listing.description[market] ?? builtDescription;
+  // Serials and IMEIs in what the seller will copy (Backend §7.2): warn only, the text stays theirs
+  const titleWarnings = useTextWarnings(photo.imageId, title);
+  const descriptionWarnings = useTextWarnings(photo.imageId, description);
   const condition = marketCondition(market, listing.condition);
   const { kept, more } = keptLines(photo.expiresAt, retentionHours);
   const phone = window.matchMedia("(pointer: coarse)").matches;
@@ -99,7 +102,8 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
               <span className={`text-sm tabular-nums ${title.length > TITLE_LIMIT ? "text-warn" : "text-muted"}`}>{title.length} / {TITLE_LIMIT}</span>
             </div>
             <textarea id="draft-title" rows={2} value={title} maxLength={200} onChange={(e) => edit("title", e.target.value)}
-              className="w-full rounded-control border px-3 py-2" />
+              aria-describedby={titleWarnings.length ? "draft-title-serial" : undefined} className="w-full rounded-control border px-3 py-2" />
+            <SerialNote id="draft-title-serial" text={title} warnings={titleWarnings} />
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => copy(title, "Title")}>Copy</Button>
               {listing.title[market] != null && listing.title[market] !== builtTitle && <Button kind="quiet" onClick={() => edit("title", null)}>Rebuild from answers</Button>}
@@ -133,7 +137,8 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           <section className="space-y-2">
             <label htmlFor="draft-description" className="block font-semibold">Description</label>
             <textarea id="draft-description" rows={6} value={description} maxLength={4000} onChange={(e) => edit("description", e.target.value)}
-              className="w-full rounded-control border px-3 py-2" />
+              aria-describedby={descriptionWarnings.length ? "draft-description-serial" : undefined} className="w-full rounded-control border px-3 py-2" />
+            <SerialNote id="draft-description-serial" text={description} warnings={descriptionWarnings} />
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => copy(description, "Description")}>Copy</Button>
               {listing.description[market] != null && listing.description[market] !== builtDescription && <Button kind="quiet" onClick={() => edit("description", null)}>Rebuild from answers</Button>}
@@ -158,5 +163,17 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
         {toast && <p role="status" className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-ink text-white text-sm px-4 py-2 shadow-float">{toast}</p>}
       </div>
     </div>
+  );
+}
+
+/** Under a field: what looks like a serial or IMEI, quoted so the seller can find it. Never blocks a copy. */
+function SerialNote({ id, text, warnings }: { id: string; text: string; warnings: ListingWarning[] }) {
+  if (warnings.length === 0) return null;
+  const found = foundIn(text, warnings);
+  return (
+    <p id={id} role="status" className="text-sm text-warn">
+      {found.length > 0 && <span className="font-semibold">{found.map((f) => `“${f}”`).join(", ")}: </span>}
+      {SERIAL_WARNING}
+    </p>
   );
 }
