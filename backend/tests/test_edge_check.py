@@ -63,7 +63,8 @@ def test_coordinates_are_in_the_photos_own_pixels():
 def test_empty_and_full_masks():
     rgb, alpha = _photo()
     for a in (np.zeros_like(alpha), np.full_like(alpha, 255)):
-        assert edge_check(rgb, a) == {"share": 0.0, "check": False, "stretches": [], "box": None}
+        assert edge_check(rgb, a) == {"share": 0.0, "check": False, "stretches": [], "box": None,
+                                      "rim_dropped_share": 0.0}
 
 
 def test_small_specks_are_ignored():
@@ -104,3 +105,46 @@ def test_stretches_come_longest_first():
 def test_result_is_plain_json():
     out = edge_check(*_photo(left_bg=70, right_bg=240))
     assert json.loads(json.dumps(out)) == out
+
+
+def _laptop_lid(screen_on: bool):
+    """A dark lid with a 10 px rim round a screen, on a dark surface: the rim blends into the surface."""
+    rgb = np.full((800, 1000, 3), 45, np.uint8)
+    rgb[150:650, 200:800] = 40  # the lid and its rim
+    rgb[160:640, 210:790] = 235 if screen_on else 30  # the screen, 10 px in
+    alpha = np.zeros((800, 1000), np.uint8)
+    alpha[150:650, 200:800] = 255
+    return rgb, alpha
+
+
+def test_a_dark_rim_round_a_lit_screen_is_bright_inside():
+    out = edge_check(*_laptop_lid(screen_on=True))
+    assert out["stretches"]
+    assert all(s["bright_inside"] for s in out["stretches"])
+
+
+def test_a_dark_item_with_a_dark_screen_is_not_bright_inside():
+    out = edge_check(*_laptop_lid(screen_on=False))
+    assert out["stretches"]
+    assert not any(s["bright_inside"] for s in out["stretches"])
+
+
+def test_a_light_stretch_is_never_bright_inside():
+    rgb, alpha = _laptop_lid(screen_on=True)
+    rgb[rgb == 45] = 225  # a light surface
+    rgb[150:650, 200:800][rgb[150:650, 200:800] == 40] = 220  # a light rim
+    out = edge_check(rgb, alpha)
+    assert not any(s["bright_inside"] for s in out["stretches"])
+
+
+def test_a_cut_away_rim_shows_as_rim_dropped():
+    rgb, alpha = _laptop_lid(screen_on=True)
+    assert edge_check(rgb, alpha)["rim_dropped_share"] == 0  # the rim is kept
+    dropped = np.zeros_like(alpha)
+    dropped[160:640, 210:790] = 255  # the cutout stops at the screen's edge
+    assert edge_check(rgb, dropped)["rim_dropped_share"] > 0.9
+
+
+def test_empty_masks_have_no_dropped_rim():
+    rgb = np.zeros((100, 100, 3), np.uint8)
+    assert edge_check(rgb, np.zeros((100, 100), np.uint8))["rim_dropped_share"] == 0.0

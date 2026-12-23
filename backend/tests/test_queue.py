@@ -1,6 +1,6 @@
 import pytest
 
-from backend.services import batch_work, model_process
+from backend.services import batch_work, bg_removal, model_process
 from backend.services import library as library_module
 from backend.services.library import Library
 
@@ -38,8 +38,8 @@ def test_cutout_is_made_after_the_request(client, library, photo):
 
 def test_running_photo_shows_when_it_began(client, library, photo, monkeypatch):
     seen = []
-    real = batch_work.remove_background
-    monkeypatch.setattr(batch_work, "remove_background",
+    real = bg_removal.predict
+    monkeypatch.setattr(bg_removal, "predict",
                         lambda *a, **k: seen.append(client.get(f"{photo}/status").json()) or real(*a, **k))
     client.post(f"{photo}/cutout")
     run(library)

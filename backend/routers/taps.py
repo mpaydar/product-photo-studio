@@ -22,6 +22,8 @@ class Select(BaseModel):
     action: Literal["keep", "remove", "only"]
     # Places tapped earlier to keep the item. A remove area holding one is never suggested
     keep_points: Annotated[list[Annotated[list[Fraction], Len(2, 2)]], Len(0, 32)] = []
+    # "Is this your item? Yes": the cutout is the item, so remove areas say how much of them is inside it
+    item_confirmed: bool = False
 
 
 class Check(BaseModel):
@@ -53,7 +55,7 @@ async def preparation(image_id: str, owner: Owner, taps: Store):
 @router.post("/images/{image_id}/select")
 async def select(image_id: str, req: Select, owner: Owner, taps: Store):
     return await worker.images.run(taps.select, owner, image_id, req.revision, req.points, req.action,
-                                   keep_points=req.keep_points)
+                                   keep_points=req.keep_points, item_confirmed=req.item_confirmed)
 
 
 @router.post("/images/{image_id}/select/check")
@@ -81,7 +83,7 @@ async def preparation_in_batch(batch_id: str, photo_id: str, owner: Owner, taps:
 @router.post("/batches/{batch_id}/photos/{photo_id}/select")
 async def select_in_batch(batch_id: str, photo_id: str, req: Select, owner: Owner, taps: Store):
     return await worker.images.run(taps.select, owner, photo_id, req.revision, req.points, req.action, batch_id,
-                                   req.keep_points)
+                                   req.keep_points, req.item_confirmed)
 
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select/check")
