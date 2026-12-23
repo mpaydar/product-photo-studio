@@ -6,7 +6,7 @@ import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
 import { usePhotos } from "./photos";
 import { loadPicture } from "./pictures";
 import { photoUrl, renderOnServer } from "./server";
-import { fileName, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { fileName, fileState, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
 import { RuleBox } from "../collage/RuleBox";
@@ -22,7 +22,8 @@ interface Finished {
   reduced: boolean;
 }
 
-export async function makeFile(state: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
+export async function makeFile(edited: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
+  const state = fileState(edited, format);
   const { source, background, brush } = state;
   let photo = size;
   let blob: Blob | undefined;
@@ -57,7 +58,9 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
   onClose: () => void;
 }) {
   const transparent = state.background.kind === "transparent" && state.source.removeBackground;
-  const [format, setFormat] = useState<FileFormat>(transparent ? "png" : "jpg");
+  const [chosen, setFormat] = useState<FileFormat>(transparent ? "png" : "jpg");
+  // A photo that keeps its real background has nothing transparent to save
+  const format: FileFormat = state.source.removeBackground ? chosen : "jpg";
   const [finished, setFinished] = useState<Finished>();
   const [problem, setProblem] = useState<string>();
   const [downloaded, setDownloaded] = useState(false);
@@ -146,7 +149,9 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <Chip active={format === "jpg"} onClick={() => setFormat("jpg")}>JPG, for listings</Chip>
-              <Chip active={format === "png"} onClick={() => setFormat("png")}>PNG, transparent</Chip>
+              <Chip active={format === "png"} disabled={!state.source.removeBackground} onClick={() => setFormat("png")}>
+                {state.source.removeBackground ? "PNG, transparent" : <>PNG, transparent<span className="block text-xs font-normal">Needs a cut-out photo</span></>}
+              </Chip>
             </div>
             <p className="text-sm text-muted min-h-5">
               {finished && `${finished.width} × ${finished.height}, ${fileSize(finished.file.size)}. `}

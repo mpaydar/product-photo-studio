@@ -86,9 +86,22 @@ export function saveCheck(
   if (ebay && Math.max(width, height) < SMALL_SIDE) return warn("This photo is small and may look blurry on eBay.");
   if (ebay && file.bytes > EBAY_MAX_BYTES) return warn("Too large for eBay, which allows 12 MB. Choose JPG.");
   if (file.reduced) return warn("Made smaller, because the full size is too large for this device.");
+  if (file.format === "png" && state.source.removeBackground && (state.background.kind !== "transparent" || state.shadow)) {
+    return { text: "Saved without the background and shadow, to place elsewhere.", warn: false };
+  }
   if (file.format === "jpg" && state.source.removeBackground && state.background.kind === "transparent") {
     return { text: "Transparent parts become white.", warn: false };
   }
   // Added text gets its own note, naming eBay's rule, in the Save sheet
   return ebay && !state.texts.some((t) => t.text.trim()) ? { text: "Good for eBay.", warn: false } : undefined;
+}
+
+/**
+ * What a file is drawn from. A transparent PNG keeps everything done to the item (crop, looks, covers, text)
+ * and leaves out what goes behind it, the background and the floor shadow (UX, 2026-12-22): the seller is
+ * placing it elsewhere. A photo with its real background has nothing to leave out.
+ */
+export function fileState(state: EditState, format: FileFormat): EditState {
+  if (format !== "png" || !state.source.removeBackground) return state;
+  return { ...state, background: { kind: "transparent" }, shadow: null };
 }
