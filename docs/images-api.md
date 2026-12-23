@@ -46,9 +46,12 @@ stops a save (on any error the field is null).
   "stretches": [          // at most 5, longest first
     {"points": [[x, y], ...],                         // in the photo's own pixels, simplified to about 2 px
      "box": {"x", "y", "width", "height", "fraction": {"x", "y", "width", "height"}},
-     "luminance": 0.12}   // 0 black to 1 white, both sides of the outline: below 0.25 use the "dark" wording
+     "luminance": 0.12,   // 0 black to 1 white, both sides of the outline: below 0.25 use the "dark" wording
+     "bright_inside": true}  // dark, and the item just inside is much brighter: a rim round a lit screen
   ],
-  "box": {...} | null     // around all stretches, same shape as a stretch's box
+  "box": {...} | null,    // around all stretches, same shape as a stretch's box
+  "rim_dropped_share": 0.14  // 0-1; on a screen_on shot of a laptop, monitor, tablet or phone, 0.10 or more:
+                             // "Is the dark rim around the screen still there?" (UX §9.3, once per item)
 }
 ```
 
