@@ -11,7 +11,7 @@ setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||180000));
 const problems=[];const ok=(name,x)=>{if(!x)problems.push(name)};
 async function browser(name,port,W,H){
  const prof=D+"/prof-"+name;fs.rmSync(prof,{recursive:true,force:true});
- const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port="+port,"--user-data-dir="+prof,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});chromes.push(ch);
+ const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+port,"--user-data-dir="+prof,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});chromes.push(ch);
  let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${port}/json/version`)).json()}catch{}}
  const t=await(await fetch(`http://127.0.0.1:${port}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);
  let k=0;const Q={},bad=[],posts=[];
@@ -28,7 +28,7 @@ async function browser(name,port,W,H){
 }
 // Nothing from an earlier run on the server
 for(const i of (await(await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+i.image_id+"?collages=keep",{method:"DELETE"});
-const phone=await browser("phone",9351,390,844),computer=await browser("computer",9352,1440,900);
+const CDP=+(process.env.CDP||9351);const phone=await browser("phone",CDP,390,844),computer=await browser("computer",CDP+1,1440,900);
 await phone.go();await computer.go();
 ok("computer starts empty",!(await computer.ev("!!document.querySelector('a[href^=\"#/photo/\"]')")));
 // The phone takes a photo, and answers the draft
