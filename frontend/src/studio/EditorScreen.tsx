@@ -353,6 +353,38 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [stageEl, setStageEl] = useState<HTMLElement | null>(null);
   // Until the photo opens there is no panel: the notes stay in their usual place
   const notesInPanel = land && Boolean(original);
+  // UX §17: in portrait the photo keeps at least 60% of the height. Two or more notes that would take more fold
+  // behind a chip. Measured with the notes folded too (they stay laid out, unseen), so it never flips back and forth
+  const [notesEl, setNotesEl] = useState<HTMLElement | null>(null);
+  const [notes, setNotes] = useState({ count: 0, height: 0, stage: 0 });
+  const [notesOpen, setNotesOpen] = useState(false);
+  const foldable = !wide && !land && tool !== "touchup";
+  const folded = foldable && notes.count >= 2 && notes.stage - notes.height < window.innerHeight * 0.6;
+  const foldedNow = useRef(folded);
+  foldedNow.current = folded;
+  useEffect(() => {
+    if (!notesEl || !stageEl || !foldable) return;
+    const measure = () => {
+      const count = [...notesEl.children].filter((c) => (c as HTMLElement).offsetHeight > 0).length;
+      const height = notesEl.offsetHeight;
+      // The photo's height with the notes in line: as it is, or as it would be once they're unfolded
+      const stage = stageEl.offsetHeight + (foldedNow.current ? 0 : height);
+      setNotes((n) => (n.count === count && n.height === height && n.stage === stage ? n : { count, height, stage }));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(notesEl);
+    watch.observe(stageEl);
+    const children = new MutationObserver(measure);
+    children.observe(notesEl, { childList: true, subtree: true });
+    return () => {
+      watch.disconnect();
+      children.disconnect();
+    };
+  }, [notesEl, stageEl, foldable]);
+  useEffect(() => {
+    if (!folded) setNotesOpen(false);
+  }, [folded]);
   // Said before asking for a photo, so nothing is lost
   const askRetake = () => {
     const blocked = retakeBlocked(photo.status, imageId);
@@ -464,6 +496,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
+          {folded && (
+            <button type="button" aria-expanded={notesOpen} onClick={() => setNotesOpen((o) => !o)}
+              className="absolute top-2 left-1/2 -translate-x-1/2 z-30 min-h-9 px-4 rounded-full bg-panel border text-sm font-semibold shadow-md">
+              {notesOpen ? "Hide notes" : `${notes.count} notes`}
+            </button>
+          )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
             <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
@@ -479,11 +517,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}</SwitchingStage>
         </main>
         {/* One message place, right above the panel */}
-        <div className={tool === "touchup" && !wide
+        <div ref={setNotesEl} className={tool === "touchup" && !wide
           // Fixing on a phone: over the bottom of the photo, so the photo never moves under the next tap
           ? "absolute inset-x-0 z-20 pointer-events-none"
-          : notesInPanel ? "hidden" : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
-          style={tool === "touchup" && !wide ? { bottom: panelHeight } : undefined}>
+          : notesInPanel ? "hidden"
+          // Too many to fit with 60% left for the photo: behind the "2 notes" chip, opened over the photo
+          : folded ? (notesOpen ? "absolute inset-x-0 z-30 max-h-[50dvh] overflow-y-auto shadow-lg" : "absolute inset-x-0 invisible pointer-events-none")
+          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
+          style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && stageEl ? { top: stageEl.offsetTop + 44 } : undefined}>
           {!notesInPanel && messages}
         </div>
         {/* Retake: the new photo replaces this one and keeps its look. Cancelling changes nothing */}
