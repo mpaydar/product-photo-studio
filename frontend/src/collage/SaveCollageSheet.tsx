@@ -296,13 +296,13 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
                         download(fetched.url, fetched.file.name, fetched.safe);
                         keepJob(undefined);
                         setFetched(undefined);
-                      }}>Save</Button>
-                      {shareableThere && <Button icon="share" className="min-h-13" onClick={() => void share(fetched)}>Share</Button>}
+                      }}>Download</Button>
+                      {shareableThere && <Button icon="share" className="min-h-13" onClick={() => void share(fetched)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
                     </div>
                   </>
                 ) : !working && (
                   <Button kind="primary" icon="download" className="min-h-13 w-full" onClick={() => void makeThere(false)}>
-                    {official.length > 0 ? "Save as it is" : "Save"}
+                    {official.length > 0 ? "Save as it is" : "Download"}
                   </Button>
                 )}
               </div>
@@ -311,7 +311,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
                 {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share(made)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
                 <Button kind={shareFirst ? "plain" : "primary"} icon="download" className="min-h-13" disabled={!made}
                   onClick={() => made && download(made.url, made.file.name, false)}>
-                  {official.length > 0 ? "Save as it is" : "Save"}
+                  {official.length > 0 ? "Save as it is" : "Download"}
                 </Button>
               </div>
             )}
