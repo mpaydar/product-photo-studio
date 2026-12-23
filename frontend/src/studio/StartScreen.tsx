@@ -14,7 +14,8 @@ import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
 import { hasStartPicture, StartPicture } from "./StartPicture";
-import { Button, IconButton, Notice } from "./ui";
+import { Button, Icon, IconButton, Notice } from "./ui";
+import { garagePageOn } from "../garage/flag";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
@@ -258,6 +259,14 @@ export function StartScreen({ missing }: { missing: boolean }) {
               <span className="block text-sm text-muted">Several photos in one picture</span>
             </span>
           </button>
+          )}
+          {/* Preview behind a flag (garage/flag.ts) */}
+          {photos.length > 0 && garagePageOn() && (
+            <a href="#/garage" className="mt-1 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 ring-accent">
+              <Icon name="listing" className="size-6 text-muted" />
+              <span className="flex-1"><span className="font-semibold">Garage sale page</span><span className="text-muted"> · one page with your items</span></span>
+              <span aria-hidden className="text-muted">›</span>
+            </a>
           )}
           {collageNote && (
             <p role="status" className="mt-3 text-sm max-w-sm">

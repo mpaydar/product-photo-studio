@@ -51,7 +51,7 @@ export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploa
  * first opening it (the start look, with its cutout when there is one).
  */
 /** The photo's edit, with Richer darks when its check fired and it was never opened since. */
-async function editOf(photo: StudioPhoto): Promise<EditState> {
+export async function editOf(photo: StudioPhoto): Promise<EditState> {
   return withAutoRicher(photo.key, await storedEdit(photo));
 }
 

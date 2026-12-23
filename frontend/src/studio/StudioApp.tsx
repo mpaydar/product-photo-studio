@@ -1,6 +1,8 @@
 import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { CollageRoute } from "../collage/CollageScreen";
+import { GarageScreen } from "../garage/GarageScreen";
+import { garagePageOn, setGarageFlagFrom } from "../garage/flag";
 import { ItemScreen } from "../items/ItemScreen";
 import { EditorScreen } from "./EditorScreen";
 import { StartScreen } from "./StartScreen";
@@ -51,6 +53,14 @@ export function StudioApp() {
     const [itemPath, itemQuery = ""] = route.slice("/item/".length).split("?");
     const [itemId, mode] = itemPath.split("/");
     return <ItemScreen key={itemId} itemId={itemId} walkFrom={mode === "walk" ? (new URLSearchParams(itemQuery).get("shot") ?? "") : undefined} />;
+  }
+  // Garage sale page, a preview behind a flag (garage/flag.ts): "#/garage", "#/garage?preview=on" turns it on here
+  if (route === "/garage" || route.startsWith("/garage?")) {
+    setGarageFlagFrom(route.slice("/garage".length));
+    if (garagePageOn()) {
+      if (!loaded) return <p className="p-6 text-muted">Opening your photos…</p>;
+      return <GarageScreen />;
+    }
   }
   if (route.startsWith("/collage/")) {
     if (!loaded) return <p className="p-6 text-muted">Opening your collage…</p>;
