@@ -5,6 +5,7 @@ import { Button, Chip, Icon, IconButton } from "../studio/ui";
 import { PREVIEW_SIDE } from "../studio/pictures";
 import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
+import { JOB, type FileJob, type ServerFile } from "./fileJob";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
 import { RuleBox, RuleWhy } from "./RuleBox";
@@ -53,21 +54,6 @@ interface Made {
   file: File;
   safe: boolean;
 }
-
-export interface FileJob {
-  serverId: string;
-  file: ServerFile;
-}
-
-interface ServerFile {
-  id: string;
-  status: "waiting" | "working" | "done" | "failed";
-  download_url: string;
-  safe: boolean;
-}
-
-/** A file the computer is making, kept so it carries on after the seller leaves the page. */
-export const JOB = (key: string) => `studio.collageFile.${key}`;
 
 export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, onResize, onWait, onSaved, onClose }: {
   collageKey: string;
@@ -235,11 +221,11 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => {
           e.preventDefault();
           (e.currentTarget as HTMLElement).focus();
-        }} className="fixed inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
+        }} className="fixed z-50 inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md max-h-[92dvh] overflow-y-auto thin-scroll rounded-t-sheet sm:rounded-sheet bg-panel outline-none safe-bottom">
           <div className="p-4 pt-2 space-y-3">
             <div className="flex items-center justify-between">
               <Dialog.Title className="text-lg font-semibold">Save collage</Dialog.Title>
@@ -336,7 +322,7 @@ function RuleNotes({ broken }: { broken: Broken[] }) {
         <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control note-card p-3 text-sm" : "text-sm text-muted"}>
           {b.rule.source === "official" ? <><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(b)}</span> {b.what}</> : reportLine(b)}
           <RuleWhy rule={b.rule} />{" "}
-          <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
+          <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="rounded underline underline-offset-2 whitespace-nowrap relative after:absolute after:-inset-y-3.5 after:inset-x-0 after:content-[''] outline-none focus-visible:ring-2 focus-visible:ring-accent">{ruleLink(b.rule)}</a>
         </p>
       ))}
     </div>

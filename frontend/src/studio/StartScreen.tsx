@@ -1,18 +1,18 @@
+import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
-import { ItemCards } from "../items/ItemCards";
 import { itemOf, useItems } from "../items/useItems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
-import { JOB, type FileJob } from "../collage/SaveCollageSheet";
+import { JOB, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
-import { SaveAllBar } from "./SaveAllBar";
+import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
-import { DeleteAllDialog } from "./DeleteAllDialog";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
+import { tileLabel } from "./tile";
 import { hasStartPicture, StartPicture } from "./StartPicture";
 import { Button, IconButton, Notice } from "./ui";
 import { UploadNotes } from "./UploadNotes";
@@ -195,6 +195,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {/* Only set for trial versions */}
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
+        {flagOn("printCatalog") && <a href="#/print" className="inline-flex items-center min-h-11 font-semibold underline underline-offset-4">Print catalog</a>}
         <BatchProgress photos={photos} />
         {(() => {
           // A collage file the server made or is making: above the fold, like the batch row
@@ -248,13 +249,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
             </Button>
           </div>
           {returning ? (
-            <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
+            <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
               <CollageIcon />
               <span className="flex-1"><span className="font-semibold">Collage</span><span className="text-muted"> · several photos in one picture</span></span>
               <span aria-hidden className="text-muted">›</span>
             </button>
           ) : (
-          <button type="button" className="mt-4 flex items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
+          <button type="button" className="mt-4 flex items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
             <CollageIcon />
             <span>
               <span className="block font-semibold underline underline-offset-4 decoration-1">Collage</span>
@@ -280,7 +281,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         </section>
 
         {/* Items (only when the server has them): the Continue card and one card per started item */}
-        {items && <ItemCards items={items} />}
+        {items && items.length > 0 && <ItemCards items={items} />}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -300,7 +301,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
               )}
             </div>
             <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
-              {photos.map((photo) => (
+              {photos.map((photo) => {
+                const richer = richerTagged(photo.key, loadLocalEdit(photo.key));
+                return (
                 <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
                   {selecting && (
                     <button type="button" aria-pressed={selected.includes(photo.key)} aria-label={`Select ${photo.name}`}
@@ -311,12 +314,12 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       </span>
                     </button>
                   )}
-                  <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
+                  <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} aria-label={tileLabel(photo.name, tileStatus(photo), richer)} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
                     <span className="relative block">
                       <Thumb photo={photo} />
                       {/* Applied by itself, so the card says so */}
-                      {richerTagged(photo.key, loadLocalEdit(photo.key)) && (
-                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">Richer darks</span>
+                      {richer && (
+                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-toast text-ink text-xs font-medium px-2 py-0.5">Richer darks</span>
                       )}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
@@ -332,12 +335,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
                   {/* The other angles buyers look for, from this photo's item */}
                   {!selecting && itemOf(items, photo.imageId) && (
                     <a href={`#/item/${itemOf(items, photo.imageId)!.id}`} aria-label={`More angles of ${photo.name}`}
-                      className="absolute top-0 right-0 min-h-11 min-w-11 grid place-items-center p-1.5">
+                      className="absolute top-0 right-0 min-h-11 min-w-11 grid place-items-center p-1.5 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset">
                       <span className="rounded-full bg-panel/90 border shadow-float px-2.5 py-1 text-xs font-semibold">+ Angles</span>
                     </a>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         )}
@@ -349,7 +353,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
               {collages.map((c, i) => (
                 <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
                   <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <span className="block aspect-square bg-canvas">
+                    <span className="block aspect-square bg-paper">
                       {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
@@ -368,7 +372,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </section>
         )}
         <p className="text-sm text-muted">
-          <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3">Licences</a>
+          <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent">Licences</a>
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>
@@ -443,7 +447,7 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
   const srcSet = src === server && photo.imageId ? `${photoUrl(photo.imageId, { revision, thumb: true })} 320w, ${server} 1600w` : undefined;
   return (
     <span className="block aspect-square checkerboard">
-      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" className="size-full object-contain" />}
+      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" loading="lazy" className="size-full object-contain" />}
     </span>
   );
 }
