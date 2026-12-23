@@ -152,6 +152,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("no copy of an empty title",await ev("document.querySelector('button[aria-label=\"Copy title\"]').disabled&&[...document.querySelectorAll('button')].find(b=>b.textContent==='Copy whole listing').disabled"));
  ok("focus starts on its heading",await ev("document.activeElement?.textContent.trim()==='Listing draft'"));
  await key("Escape");await sleep(500);ok("Escape closes it, focus back on Listing",await ev("!document.querySelector('#draft-title')&&document.activeElement?.ariaLabel==='Listing draft'"));
+ // Skipped questions come back in order with "Answer the rest"; an answered one doesn't
+ await ev("document.querySelector('header button[aria-label=\"Listing draft\"]').click()");await sleep(300);await clickStart("Answer ");ok("the questions again",await card1(2500));
+ if(/Is this an? \w+\?/.test(await text()))await click("Yes");else await clickStart("Laptop");
+ await has("What brand?");await click("Skip ›");await has("What condition?");await click("Skip ›");await has("Tested and working?");await click("Yes, fully");await has("What's included?");await click("Skip ›");
+ ok("the draft, with the rest to answer",await has("Answer the rest"));await click("Answer the rest");
+ ok("first the skipped condition",await has("What condition?"));await click("Used, good");
+ ok("then what's included, not Tested again",await has("What's included?")&&!(await text()).includes("Tested and working?"));await click("Charger");await click("Done");
+ ok("and then it's complete",await has("Listing draft")&&!(await text()).includes("Answer the rest"));
  console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));
  ok("no page errors",bad.length===0);
  close();
