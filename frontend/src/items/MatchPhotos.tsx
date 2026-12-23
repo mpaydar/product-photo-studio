@@ -139,15 +139,15 @@ export function MatchPhotos({ item, onItem, onTake, onDone }: {
                   if (photo) void place(photo, s);
                   else if (e.dataTransfer.files.length) void dropFiles([...e.dataTransfer.files], s);
                 }}
-                className={`relative w-full aspect-square rounded-control grid place-items-center overflow-hidden outline-none focus-visible:ring-3 ring-accent ${photos.length ? "" : "border border-dashed border-control"} ${held ? "ring-1 ring-accent/50" : ""}`}>
+                className={`relative w-full aspect-square rounded-control grid place-items-center overflow-hidden outline-none focus-visible:ring-3 ring-accent focus-visible:ring-accent ${photos.length ? "" : "border border-dashed border-control"} ${held ? "ring-1 ring-accent/50" : ""}`}>
                 {photos.length ? thumb(photos[0], "size-full") : <AngleDrawing angle={s.angle} />}
-                {over === s.id && <span className="absolute inset-0 grid place-items-center bg-accent/85 text-white text-xs font-semibold">Drop here</span>}
+                {over === s.id && <span className="absolute inset-0 grid place-items-center bg-accent text-accent-ink text-xs font-semibold">Drop here</span>}
               </button>
               <span className="block mt-0.5 text-xs leading-tight truncate">{s.chip}</span>
               {photos.length > 0 && photos[0] !== main && (
                 <button type="button" aria-label={`Take the photo off ${s.title}`} onClick={() => void unplace(photos[0])}
-                  className="absolute -top-2 -right-2 size-11 grid place-items-center">
-                  <span className="size-6 grid place-items-center rounded-full bg-ink text-white text-sm">×</span>
+                  className="absolute -top-2 -right-2 size-11 grid place-items-center rounded-full outline-none focus-visible:ring-2 ring-accent">
+                  <span className="size-6 grid place-items-center rounded-full border border-control bg-toast text-ink text-sm">×</span>
                 </button>
               )}
             </li>
@@ -178,7 +178,7 @@ export function MatchPhotos({ item, onItem, onTake, onDone }: {
       {asking && (
         <Ask title={`Which photo is ${asking.title}?`} onClose={() => setAsking(undefined)}>
           <ul className="flex flex-wrap gap-2">
-            {loose.map((id, i) => <li key={id}><button type="button" aria-label={`Photo ${i + 1}`} onClick={() => void place(id, asking)}>{thumb(id, "size-21")}</button></li>)}
+            {loose.map((id, i) => <li key={id}><button type="button" aria-label={`Photo ${i + 1}`} className="block rounded-control outline-none focus-visible:ring-2 ring-accent" onClick={() => void place(id, asking)}>{thumb(id, "size-21")}</button></li>)}
           </ul>
           <Button className="w-full min-h-11" onClick={() => { const shot = isWear(asking) ? "wear" : asking.id; setAsking(undefined); onTake(shot); }}>Take it now</Button>
         </Ask>

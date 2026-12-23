@@ -360,11 +360,11 @@ export function Stage(props: StageProps) {
     paint.stroke.points.push(at.x, at.y);
     paint.last = p;
   };
-  /** A band's points are fractions of the unturned photo, as for brush strokes and taps. */
+  /** A band's points are fractions of the unturned photo, as for brush strokes and taps. Below 0 or above 1 beside the photo. */
   const addBandPoint = (band: Extract<Gesture, { kind: "band" }>, p: Point) => {
     const place = renderer.place(state, pictures, out);
     const at = outputToPhoto(toOutput(p), place, state);
-    const point: TapPoint = [Math.min(1, Math.max(0, at.x)), Math.min(1, Math.max(0, at.y))];
+    const point: TapPoint = [at.x, at.y];
     // Shift-drag: a straight band from where it started, for the straight edges of laptops, consoles and monitors
     if (band.straight && band.points.length > 0) band.points.splice(1, band.points.length - 1, point);
     else band.points.push(point);

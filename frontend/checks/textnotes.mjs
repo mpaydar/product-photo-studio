@@ -67,6 +67,10 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  ok("no item question over the sheet",!(await body()).includes("Is this your item?"));
  const fit=await ev("(()=>{const b=[...document.querySelectorAll('[role=dialog] button, [role=dialog] a')].filter(e=>/Save as it is|Make an eBay-safe copy/.test(e.textContent));return b.map(e=>Math.round(e.getBoundingClientRect().bottom))})()");ok("both buttons visible "+JSON.stringify(fit)+" of "+H,fit.length===2&&fit.every(y=>y<=H));
  ok("no Good for eBay",!t.includes("Good for eBay"));ok("Save as it is",t.includes("Save as it is"));await shot("3-sheet");
+ // Nothing on the page floats over the sheet. Radix takes pointer events off the page behind it, which would hide that from elementFromPoint
+ const above=await ev(`(()=>{const d=document.querySelector('[role=dialog]'),r=d.getBoundingClientRect(),was=document.body.style.pointerEvents,on=new Set();document.body.style.pointerEvents='auto';
+  for(let x=r.left+6;x<Math.min(r.right,innerWidth);x+=12)for(let y=Math.max(r.top,0)+6;y<Math.min(r.bottom,innerHeight);y+=12){const e=document.elementFromPoint(x,y);if(e&&document.getElementById('root').contains(e))on.add((e.closest('button,a')||e).textContent.trim().slice(0,30)||e.closest('[aria-label]')?.ariaLabel||e.tagName)}
+  document.body.style.pointerEvents=was;return [...on].join(' | ')})()`);ok("the Save sheet is on top, not under: "+above,above==="");
  await click("Make an eBay-safe copy");await sleep(1500);const files=fs.readdirSync(DL);console.log(W,"downloads:",files.join(", "));
  ok("safe copy named laptop-ebay-safe.jpg",files.includes("laptop-ebay-safe.jpg"));ok("safe message",(await body()).includes("Saved a copy without the text."));
  await click("Save as it is");await sleep(1500);console.log(W,"downloads:",fs.readdirSync(DL).join(", "));await shot("4-saved");
