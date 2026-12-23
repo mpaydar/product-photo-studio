@@ -204,6 +204,51 @@ it("waits for an upload's id before looking at the server's list", async () => {
   expect(store.getState().photos.map((p) => p.name)).toEqual(["laptop.jpg"]);
 });
 
+describe("the order after a reload", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 22, 20, 0, s)).toISOString();
+  it("shows the newest batch first, each in the order it was picked", async () => {
+    const { module } = await openApp();
+    const list = [
+      { id: "a1", created_at: at(0) }, { id: "a2", created_at: at(5) },
+      { id: "b1", created_at: at(200) }, { id: "b2", created_at: at(210) }, { id: "b3", created_at: at(215) },
+    ];
+    expect(module.homeOrder(list).map((x) => x.id)).toEqual(["b1", "b2", "b3", "a1", "a2"]);
+  });
+  it("keeps the order this page showed while adding", async () => {
+    api.removeBg.mockImplementation(() => new Promise(() => {}));
+    const { store } = await openApp();
+    api.listImages.mockResolvedValue([]);
+    await store.getState().load();
+    store.getState().add([file("hero.jpg"), file("back.jpg"), file("label.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    const before = store.getState().photos.map((p) => p.name);
+    expect(before).toEqual(["hero.jpg", "back.jpg", "label.jpg"]);
+    // A reload: the server's list, oldest first, sent seconds apart
+    const listed = store.getState().photos.map((p, i) => ({ ...image(p.imageId!), filename: p.name, created_at: at(i * 3), processing: true }));
+    const { store: again } = await openApp();
+    api.listImages.mockResolvedValue(listed);
+    await again.getState().load();
+    expect(again.getState().photos.map((p) => p.name)).toEqual(before);
+  });
+  it("keeps two adds seconds apart as shown, and puts a photo from another device first", async () => {
+    api.removeBg.mockImplementation(() => new Promise(() => {}));
+    const { store } = await openApp();
+    api.listImages.mockResolvedValue([]);
+    await store.getState().load();
+    store.getState().add([file("first.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().add([file("second.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    const before = store.getState().photos.map((p) => p.name);
+    expect(before).toEqual(["second.jpg", "first.jpg"]);
+    const listed = [...store.getState().photos].reverse().map((p, i) => ({ ...image(p.imageId!), filename: p.name, created_at: at(i * 3), processing: true }));
+    const { store: again } = await openApp();
+    api.listImages.mockResolvedValue([...listed, { ...image("elsewhere"), filename: "phone.jpg", created_at: at(20) }]);
+    await again.getState().load();
+    expect(again.getState().photos.map((p) => p.name)).toEqual(["phone.jpg", ...before]);
+  });
+});
+
 it("explains an unusable file and drops it from the list", async () => {
   api.uploadFiles.mockResolvedValue({ images: [], problem: "Couldn't add 1 of 1 files." });
   const { store } = await openApp();
