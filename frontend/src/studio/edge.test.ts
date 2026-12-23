@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
+import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, farFromOutline, refineEdge, SMALL_CHANGE, stretchBands, type EdgeCheck, type EdgeJob, type EdgeStroke } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -40,10 +40,34 @@ it("sends again once when the server restarted and lost the job", async () => {
 
 it("says what happened, honestly", () => {
   expect(edgeMessage({ job_id: "", state: "done", changed: 0.12, method: "refine" })).toEqual({ text: "Edge refined.", undo: true, grey: false });
-  expect(edgeMessage({ job_id: "", state: "done", changed: 0.01, method: "refine" }).text).toBe("Edge refined: a small change.");
+  expect(edgeMessage({ job_id: "", state: "done", changed: 0.01, method: "refine" })).toEqual({ text: "A small change.", undo: true, grey: false });
   expect(edgeMessage({ job_id: "", state: "done", changed: 0.12, method: "quick" }).text).toBe("Quick refine used. Try again later for a finer edge.");
   expect(edgeMessage({ job_id: "", state: "done", changed: 0 })).toMatchObject({ undo: false, grey: true });
   expect(edgeMessage({ job_id: "", state: "undecided" }).text).toBe("This edge is hard to tell apart. Use Bring back or Erase here.");
+});
+
+it("calls it refined only from 2% of the band", () => {
+  const text = (changed: number) => edgeMessage({ job_id: "", state: "done", changed, method: "refine" }).text;
+  expect(SMALL_CHANGE).toBe(0.02);
+  expect(text(0.0199)).toBe("A small change.");
+  expect(text(0.02)).toBe("Edge refined.");
+});
+
+describe("a band far from the outline", () => {
+  const far = (job: Partial<EdgeJob>) => edgeMessage({ job_id: "", state: "done", method: "refine", ...job }, true);
+  it("points to the item's edge, never says refined, and keeps Undo for what was applied", () => {
+    expect(far({ changed: 0.01 })).toEqual({ text: "That's away from the outline. Paint along the item's edge.", undo: true, grey: false });
+    expect(far({ changed: 0.12 })).toEqual({ text: "That changed a spot away from the outline. Paint along the item's edge.", undo: true, grey: false });
+    expect(far({ changed: 0.12, method: "quick" }).text).toBe("That changed a spot away from the outline. Paint along the item's edge.");
+  });
+  it("offers no Undo when nothing was applied", () => {
+    const nothing = { text: "That's away from the outline. Paint along the item's edge.", undo: false, grey: true };
+    expect(far({ changed: 0 })).toEqual(nothing);
+    expect(far({ state: "undecided", changed: 0.6 })).toEqual(nothing);
+  });
+  it("still says when the refine failed", () => {
+    expect(far({ state: "failed" }).text).toBe("The edge couldn't be refined. Please try again.");
+  });
 });
 
 it("estimates from recent refines, starting at about 7 s", () => {
@@ -104,6 +128,38 @@ describe("a stroke along the outline", () => {
   it("cleans away from it, or crosses it once", () => {
     expect(alongOutline([0.9, 0.1, 0.9, 0.5, 0.9, 0.9], map)).toBe(false);
     expect(alongOutline([0.1, 0.5, 0.3, 0.5, 0.5, 0.5, 0.7, 0.5, 0.9, 0.5], map)).toBe(false);
+  });
+});
+
+describe("how far a band is from the outline", () => {
+  // A 200x200 cutout: the item is the square from 50 to 150
+  const square = (inside: number, outside: number) => ({
+    width: 200, height: 200,
+    alpha: new Uint8ClampedArray(200 * 200).map((_, i) => (i % 200 >= 50 && i % 200 < 150 && i >= 50 * 200 && i < 150 * 200 ? inside : outside)),
+  });
+  const map = square(255, 0);
+  const band = (size: EdgeStroke["size"], ...points: EdgeStroke["points"]): EdgeStroke => ({ size, points });
+  it("is far in the empty margin and deep inside the item", () => {
+    expect(farFromOutline([band("M", [0.2, 0.05], [0.8, 0.05])], map)).toBe(true);
+    expect(farFromOutline([band("M", [0.5, 0.45], [0.5, 0.55])], map)).toBe(true);
+    expect(farFromOutline([band("M", [0.05, 0.05])], map)).toBe(true);
+  });
+  it("is near along the edge, a little off it, or where a fast stroke crosses it between two points", () => {
+    expect(farFromOutline([band("M", [0.25, 0.3], [0.25, 0.7])], map)).toBe(false);
+    expect(farFromOutline([band("M", [0.23, 0.3], [0.23, 0.7])], map)).toBe(false);
+    expect(farFromOutline([band("S", [0.05, 0.5], [0.5, 0.5])], map)).toBe(false);
+  });
+  it("reaches further with a wider band", () => {
+    expect(farFromOutline([band("S", [0.215, 0.3], [0.215, 0.7])], map)).toBe(true);
+    expect(farFromOutline([band("L", [0.215, 0.3], [0.215, 0.7])], map)).toBe(false);
+  });
+  it("is not far when any band sent with it is near", () => {
+    expect(farFromOutline([band("M", [0.2, 0.05], [0.8, 0.05]), band("M", [0.25, 0.3], [0.25, 0.7])], map)).toBe(false);
+  });
+  it("can't tell without an outline, or without a band", () => {
+    expect(farFromOutline([band("M", [0.5, 0.05])], square(255, 255))).toBe(false);
+    expect(farFromOutline([band("M", [0.5, 0.05])], square(0, 0))).toBe(false);
+    expect(farFromOutline([], map)).toBe(false);
   });
 });
 

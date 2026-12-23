@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import { EditSaver, loadLocalEdit } from "./edits";
-import { EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, refineEdge, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
+import { cutoutMap, EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, farFromOutline, refineEdge, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
+import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import type { TapPoint } from "./select";
+import { photoUrl } from "./server";
 
 /** An open editor of a photo, for results that end after the editor that started them closed. */
 interface OpenEditor {
@@ -109,6 +111,15 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     putBands([]);
     if (open.current) setSent(strokes);
     setPhase({ kind: "running", ahead: 0, since: Date.now() });
+    // Against the cutout the bands were painted on, the same picture the editor shows. Never waited for: no hint without it
+    let far = false;
+    loadPicture(photoUrl(id, { revision, preview: true }), PREVIEW_SIDE).then(
+      (picture) => {
+        const map = cutoutMap(picture);
+        far = map !== undefined && farFromOutline(strokes, map);
+      },
+      () => {},
+    );
     try {
       const job: EdgeJob = await refineEdge(id, edgeBody(revision, strokes, size), (j) => {
         if (open.current && (j.state === "queued" || j.state === "running")) setPhase((p) => ({ kind: "running", ahead: j.ahead ?? 0, since: p.kind === "running" ? p.since : Date.now() }));
@@ -120,7 +131,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
       if (outcome.kind === "save") new EditSaver(photoKey, id, () => {}).save(outcome.state);
       if (outcome.kind === "again") return to!.take(strokes);
       if (outcome.kind === "apply") to!.apply(outcome.state);
-      to?.say({ kind: "result", ...edgeMessage(job) });
+      to?.say({ kind: "result", ...edgeMessage(job, far) });
     } catch (err) {
       const offline = err instanceof ApiError && (err.status === 0 || err.status >= 500);
       // Offline or the server restarting: kept for Try again. A refused band (4xx) would only be refused again
