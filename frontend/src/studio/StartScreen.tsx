@@ -6,6 +6,7 @@ import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
 import { SaveAllBar } from "./SaveAllBar";
 import { DeletedToast } from "./DeletedToast";
+import { DeleteAllDialog } from "./DeleteAllDialog";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
@@ -89,6 +90,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [askDeleteAll, setAskDeleteAll] = useState<string[] | null>(null);
   const [barHeight, setBarHeight] = useState(0);
   const stopSelecting = () => { setSelecting(false); setSelected([]); setCollageNote(undefined); };
   // Escape leaves select mode, unless a dialog is open over it
@@ -359,7 +361,17 @@ export function StartScreen({ missing }: { missing: boolean }) {
       {selecting && (
         <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
           collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
-          onDelete={() => { const keys = selected; stopSelecting(); void removeMany(keys); }} onHeight={setBarHeight} />
+          onDelete={() => {
+            const keys = selected;
+            // Every photo at once asks first; one or some go at once, with Undo
+            if (photos.length > 1 && photos.every((p) => keys.includes(p.key))) return setAskDeleteAll(keys);
+            stopSelecting();
+            void removeMany(keys);
+          }} onHeight={setBarHeight} />
+      )}
+      {askDeleteAll && (
+        <DeleteAllDialog count={askDeleteAll.length} onClose={() => setAskDeleteAll(null)}
+          onDelete={() => { const keys = askDeleteAll; setAskDeleteAll(null); stopSelecting(); void removeMany(keys); }} />
       )}
     </div>
   );
