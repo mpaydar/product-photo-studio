@@ -12,11 +12,29 @@ import { ShotWalk } from "./ShotWalk";
 
 const TIP_SEEN = (id: string) => `studio.item.tip.${id}`;
 
+type Walk = { start?: string } | undefined;
+/**
+ * The walk a "#/item/<id>/walk?shot=<id>" link asks for ("" means from the first missing shot), or undefined.
+ * Followed while the page is open (same tab, no reload), a new link opens the walk; leaving it for the plain
+ * item page keeps whatever is open.
+ */
+export function followWalkLink(seen: string | undefined, walkFrom: string | undefined, walk: Walk): { seen: string | undefined; walk: Walk } {
+  if (walkFrom === seen) return { seen, walk };
+  return { seen: walkFrom, walk: walkFrom === undefined ? walk : { start: walkFrom || undefined } };
+}
+
 /** The item page (UX Items G-item): the main photo, the tray, and the shots buyers look for. */
 export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: string }) {
   const [served, setServed] = useState<Item>();
   const [problem, setProblem] = useState<string>();
-  const [walk, setWalk] = useState<{ start?: string } | undefined>(walkFrom !== undefined ? { start: walkFrom || undefined } : undefined);
+  const [walk, setWalk] = useState<Walk>(() => followWalkLink(undefined, walkFrom, undefined).walk);
+  // The walk link followed again in this tab: read on every change, not only when the page opens
+  const [seenLink, setSeenLink] = useState(walkFrom);
+  if (walkFrom !== seenLink) {
+    const next = followWalkLink(seenLink, walkFrom, walk);
+    setSeenLink(next.seen);
+    setWalk(next.walk);
+  }
   const [matched, setMatched] = useState(false);
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
   const matching = useRef(false);
