@@ -73,7 +73,7 @@ def render(state: EditState, sources: Sources, longest_side: Optional[int] = Non
     if state.shadow and state.source.removeBackground:
         canvas.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out))
     subject = _view(photo, crop, place, Rect(0, 0, *out), out)
-    canvas.alpha_composite(_adjusted(subject, state.adjust))
+    canvas.alpha_composite(_toned(subject, state))
     _draw_covers(canvas, state, photo.size, crop, place)
     for text in state.texts:
         _draw_text(canvas, text)
@@ -202,7 +202,7 @@ def _draw_layer_on(canvas: Image.Image, picture, layer, sources: Sources, frame:
         drawn.alpha_composite(_shadow(state.shadow, photo.getchannel("A"), crop, place, out, min(size)))
     subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size
     del photo  # one photo in memory at a time
-    drawn.alpha_composite(_adjusted(subject, state.adjust))
+    drawn.alpha_composite(_toned(subject, state))
     _draw_covers(drawn, state, turned, crop, place)
     canvas.alpha_composite(drawn, (int(region.x), int(region.y)))
 
@@ -221,7 +221,7 @@ def _draw_turned(canvas: Image.Image, picture, layer, state, photo: Image.Image,
     out = (int(region.width), int(region.height))
     subject, turned = _view(photo, crop, place, Rect(0, 0, *out), out), photo.size
     del photo
-    drawn.alpha_composite(_adjusted(subject, state.adjust))
+    drawn.alpha_composite(_toned(subject, state))
     _draw_covers(drawn, state, turned, crop, place)
     whole = Image.new("RGBA", canvas.size)
     whole.alpha_composite(drawn, (int(region.x), int(region.y)))
@@ -444,6 +444,38 @@ def _draw_covers(canvas: Image.Image, state: EditState, turned: Size, crop: Rect
         left, top, right, bottom = max(left, seen[0]), max(top, seen[1]), min(right, seen[2]), min(bottom, seen[3])
         if left < right and top < bottom:
             draw.rectangle((left, top, right - 1, bottom - 1), fill=(*_rgb(cover.color), 255))
+
+
+def _toned(subject: Image.Image, state: EditState) -> Image.Image:
+    """Richer darks (cutouts only), then brightness and contrast: the browser's order (render.ts preparedSubject)."""
+    if state.adjust.richerDarks and state.source.removeBackground:
+        subject = _richer_darks(subject)
+    return _adjusted(subject, state.adjust)
+
+
+# The browser's table (frontend/src/editor/richerDarks.ts): blacks lowered 5%, then contrast 1.1 about the middle
+RICHER_TABLE = np.array([int(np.floor(min(max((max(0.0, (v / 255 - 0.05) / 0.95) - 0.5) * 1.1 + 0.5, 0.0), 1.0) * 255
+                                       + 0.5)) for v in range(256)], np.int32)
+RICHER_ITEM_ALPHA, RICHER_SPAN = 128, 2  # item pixels; a 5x5 window
+
+
+def _richer_darks(img: Image.Image) -> Image.Image:
+    """Each colour moves toward the table by the share of item pixels around it (s of 25), so the edge blends:
+    (c * (25 - s) + T[c] * s + 12) // 25, integers, the same bytes as the browser. Alpha unchanged."""
+    data = np.asarray(img.convert("RGBA"))
+    item = np.pad((data[..., 3] >= RICHER_ITEM_ALPHA).astype(np.int32), RICHER_SPAN + 1)
+    sums = item.cumsum(0).cumsum(1)
+    k = 2 * RICHER_SPAN + 1
+    h, w = data.shape[:2]
+    s = sums[k:k + h, k:k + w] - sums[:h, k:k + w] - sums[k:k + h, :w] + sums[:h, :w]
+    if not s.any():
+        return img
+    rgb = data[..., :3].astype(np.int32)
+    s3 = s[..., None]
+    toned = (rgb * (25 - s3) + RICHER_TABLE[rgb] * s3 + 12) // 25
+    out = data.copy()
+    out[..., :3] = np.where(s3 > 0, toned, rgb).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
 
 
 def _adjusted(img: Image.Image, adjust: Adjust) -> Image.Image:
