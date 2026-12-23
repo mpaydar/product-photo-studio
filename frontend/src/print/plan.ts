@@ -2,6 +2,7 @@
  * The printable catalog and flyer, as plain data: which items go where. No prices are made here: the only
  * price that can appear is one the seller typed.
  */
+import { buildTitle, type Listing } from "../listing/listing";
 
 export const PER_PAGE_MIN = 2;
 export const PER_PAGE_MAX = 4;
@@ -146,3 +147,25 @@ export function categoriesLine(categories: (string | undefined)[]): string {
   const plural = seen.map((c) => (/s$/i.test(c) ? c : `${c}s`));
   return `${plural.join(", ")} and more`;
 }
+
+/** True when the seller has started a listing draft: answered what it is, or typed a title. */
+export const hasDraft = (l?: Listing) => Boolean(l?.category || l?.brand || l?.model || Object.values(l?.title ?? {}).some((t) => t?.trim()));
+
+/**
+ * What the catalog calls an item: the title of its listing draft ("Dell Latitude E6430"), the one the seller
+ * typed when there is one, else the one built from the answers; with no draft, the file's name without its
+ * extension.
+ */
+export function itemTitle(listing: Listing | undefined, fileName: string): string {
+  const typed = listing && [listing.title.ebay, listing.title.facebook, ...Object.values(listing.title)].find((t) => t?.trim())?.trim();
+  if (typed) return typed;
+  const built = listing && (listing.category || listing.brand || listing.model) ? buildTitle(listing, "ebay").trim() : "";
+  return built || fileName.replace(/\.[^./]+$/, "") || fileName;
+}
+
+/**
+ * The catalog's page numbers count the cover, so they match the PDF: a cover and one page of items is
+ * "Page 2 of 2". The cover itself prints no number. `index` is the item page's place, from 0.
+ */
+export const catalogPageCount = (itemPages: number) => (itemPages > 0 ? itemPages + 1 : 1);
+export const pageLabel = (index: number, itemPages: number) => `Page ${index + 2} of ${catalogPageCount(itemPages)}`;

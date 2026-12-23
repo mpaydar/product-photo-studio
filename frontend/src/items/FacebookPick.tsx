@@ -58,7 +58,7 @@ export function FacebookPick({ item, onComputer }: { item: Item; onComputer: boo
         {pick.map((id, i) => (
           <li key={id} className="relative">
             {thumb(id, "size-12")}
-            <span className="absolute top-0.5 left-0.5 rounded-full bg-ink/80 text-white text-xs px-1.5">{i + 1}</span>
+            <span className="absolute top-0.5 left-0.5 rounded-full bg-toast text-ink text-xs px-1.5">{i + 1}</span>
           </li>
         ))}
       </ol>

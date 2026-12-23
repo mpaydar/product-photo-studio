@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from backend.services import activity, batch_work, text_read
+from backend.services import activity, batch_work, model_process, text_read
 from backend.services.text_read import analyse, keyed_hash, luhn_ok
 
 from .conftest import png, product_photo
@@ -116,7 +116,7 @@ def ocr(monkeypatch, library):
     monkeypatch.setattr(activity, "ACTIVE_SECONDS", 0)  # tests' own requests aren't a seller (see below)
     seen = []
 
-    def read_lines(rgb, turns):
+    def read_lines(rgb, turns, stop_when=None):
         seen.append(turns)
         return LABEL
     monkeypatch.setattr(text_read, "read_lines", read_lines)
@@ -250,3 +250,45 @@ def test_idle_reads_wait_while_a_seller_is_active(client, upload, library, ocr, 
     assert batch_work.process_next_text(library, idle=True)
     client.get(f"/api/images/{b}/listing")  # the seller opened something
     assert activity.seller_active()
+
+
+def test_an_idle_read_gives_way_when_a_seller_comes_back(client, upload, library, ocr, monkeypatch):
+    a = upload(png(product_photo()))
+    monkeypatch.setattr(activity, "_last", -1e9)
+    asked_to_stop = []
+
+    def read_lines(rgb, turns, stop_when=None):
+        assert stop_when is not None and not stop_when(), "an idle read can be stopped, and isn't yet"
+        client.post(f"/api/images/{a}/cutout")  # the seller is back
+        asked_to_stop.append(stop_when())
+        raise model_process.Stopped
+    monkeypatch.setattr(text_read, "read_lines", read_lines)
+    assert batch_work.process_next_text(library, idle=True), "it hands back at once, for the cutout"
+    assert asked_to_stop == [True]
+    assert client.get(f"/api/images/{a}/text").json()["status"] == "none", "and will be read again later"
+
+
+def test_a_read_the_seller_asked_for_is_never_stopped(client, upload, library, monkeypatch, ocr):
+    a = upload(png(product_photo()))
+    client.post(f"/api/images/{a}/text")
+    given = []
+    monkeypatch.setattr(text_read, "read_lines", lambda rgb, turns, stop_when=None: given.append(stop_when) or LABEL)
+    assert batch_work.process_next_text(library, idle=False)
+    assert given == [None]
+
+
+def test_turned_reads_can_be_switched_off(monkeypatch):
+    from backend.services import fake_models
+
+    sent = []
+
+    def run(op, params, *arrays, stop_when=None):
+        sent.append(params)
+        return np.frombuffer(b"[]", np.uint8)
+    monkeypatch.setattr(fake_models, "enabled", lambda: False)
+    monkeypatch.setattr(model_process.models, "run", run)
+    rgb = np.zeros((40, 60, 3), np.uint8)
+    text_read.read_lines(rgb, turns=True)
+    monkeypatch.setattr(text_read, "TURNS", False)
+    text_read.read_lines(rgb, turns=True)
+    assert sent == [{"turns": True}, {"turns": False}]

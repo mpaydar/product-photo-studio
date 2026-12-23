@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { categoriesLine, clampPerPage, dateText, hoursText, paginate, pickFeatured, priceText, whereLines } from "./plan";
+import { catalogPageCount, categoriesLine, clampPerPage, dateText, hasDraft, hoursText, itemTitle, pageLabel, paginate, pickFeatured, priceText, whereLines } from "./plan";
+import { emptyListing, type Listing } from "../listing/listing";
 import { flagOn } from "../lib/flags";
 
 const items = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `k${i + 1}` }));
@@ -90,5 +91,36 @@ describe("flag", () => {
   it("is off by default and on only when set", () => {
     expect(flagOn("printCatalog", { getItem: () => null })).toBe(false);
     expect(flagOn("printCatalog", { getItem: (k) => (k === "flag.printCatalog" ? "1" : null) })).toBe(true);
+  });
+});
+
+describe("item titles", () => {
+  const draft = (patch: Partial<Listing>): Listing => ({ ...emptyListing(), ...patch });
+  it("prefers the listing draft's title to the file name", () => {
+    expect(itemTitle(draft({ brand: "Dell", model: "Latitude E6430" }), "IMG_2041.jpg")).toBe("Dell Latitude E6430");
+    expect(itemTitle(draft({ brand: "Dell", model: "Latitude E6430", title: { ebay: "  Dell Latitude E6430 14in  " } }), "IMG_2041.jpg")).toBe("Dell Latitude E6430 14in");
+    expect(itemTitle(draft({ title: { facebook: "Dell Latitude E6430" } }), "IMG_2041.jpg")).toBe("Dell Latitude E6430");
+    expect(hasDraft(draft({ title: { ebay: "Dell Latitude E6430" } }))).toBe(true);
+  });
+  it("falls back to the file name without its extension", () => {
+    expect(itemTitle(undefined, "IMG_2041.jpg")).toBe("IMG_2041");
+    expect(itemTitle(draft({}), "dell.laptop.HEIC")).toBe("dell.laptop");
+    expect(itemTitle(draft({ title: { ebay: "   ", facebook: null } }), "IMG_2041.jpeg")).toBe("IMG_2041");
+    expect(hasDraft(draft({}))).toBe(false);
+  });
+});
+
+describe("page numbers", () => {
+  it("count the cover, so the last footer is the PDF's page count", () => {
+    for (let n = 1; n <= 25; n++) for (const per of [2, 3, 4]) {
+      const pages = paginate(items(n), per);
+      // The PDF holds the cover and one sheet per page of items
+      const pdfPages = 1 + pages.length;
+      expect(catalogPageCount(pages.length)).toBe(pdfPages);
+      expect(pageLabel(pages.length - 1, pages.length)).toBe(`Page ${pdfPages} of ${pdfPages}`);
+    }
+    expect(pageLabel(0, 1)).toBe("Page 2 of 2");
+    expect(pageLabel(0, 3)).toBe("Page 2 of 4");
+    expect(catalogPageCount(0)).toBe(1);
   });
 });

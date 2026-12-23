@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { allShots, isWear, kicker, listFor, listingOrder, nextShot, progress, readiness, walkFor, type Item } from "./shots";
 import { orderedChoices, sureCategory } from "./CategoryPicker";
 import { facebookExtra, facebookPhotos } from "./FacebookPick";
+import general from "./generalShots.json";
 import lists from "./shotLists.json";
 
 const item = (category: string | null, shots: Record<string, string | [string, number]> = {}, more: Partial<Item> = {}): Item => ({
@@ -12,7 +13,7 @@ const item = (category: string | null, shots: Record<string, string | [string, n
 });
 
 describe("the shot lists", () => {
-  it("are Market research's 72 shots, unchanged, and every one has seller words", () => {
+  it("are Market research's 72 shots, and every one has seller words", () => {
     expect(Object.values(lists.categories).flat()).toHaveLength(72);
     for (const shot of allShots()) {
       expect(shot.title, shot.id).toBeTruthy();
@@ -20,6 +21,12 @@ describe("the shot lists", () => {
       expect(shot.chip.length, shot.id).toBeGreaterThan(0);
       expect(shot.chip.length, `${shot.id}: ${shot.chip}`).toBeLessThanOrEqual(12);
     }
+  });
+  it("carry no research tags, such as [U] or [S], in any text", () => {
+    const shots = [...Object.values(lists.categories).flat(), ...general.shots];
+    const tagged = shots.flatMap((shot) => Object.entries(shot).flatMap(([field, text]) =>
+      [text].flat().some((t) => typeof t === "string" && /\[[^\]]*\]/.test(t)) ? [`${shot.id} ${field}`] : []));
+    expect(tagged).toEqual([]);
   });
   it("have unique ids", () => {
     const ids = allShots().map((s) => s.id);
