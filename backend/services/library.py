@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS photos (
     review TEXT NOT NULL DEFAULT 'unreviewed', cutout INTEGER, last_number INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL, started REAL,
     stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, stage TEXT, stage_started REAL,
-    guess TEXT DEFAULT 'none', shot_id TEXT, shot_index INTEGER, UNIQUE (batch_id, client_key)
+    guess TEXT DEFAULT 'none', shot_id TEXT, shot_index INTEGER, real_background INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
 CREATE TABLE IF NOT EXISTS items (
@@ -163,6 +164,7 @@ ALTER TABLE batches ADD COLUMN title TEXT;
 ALTER TABLE batches ADD COLUMN category TEXT;
 ALTER TABLE photos ADD COLUMN shot_id TEXT;
 ALTER TABLE photos ADD COLUMN shot_index INTEGER;
+ALTER TABLE photos ADD COLUMN real_background INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS listings (
     batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, key TEXT NOT NULL, revision INTEGER NOT NULL,
     state TEXT NOT NULL, updated REAL NOT NULL, PRIMARY KEY (batch_id, key)
@@ -1288,7 +1290,10 @@ class Library:
         with self._tx() as db:
             image = self._image(owner, image_id)
             if image["state"] == "waiting":
-                db.execute("UPDATE batches SET mode = 'manual' WHERE id = ?", (image["batch_id"],))
+                # An item's other photos stay queued: only this one goes idle
+                db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (image_id,))
+                if not self._one("SELECT 1 FROM photos WHERE batch_id = ? AND state = 'waiting'", image["batch_id"]):
+                    db.execute("UPDATE batches SET mode = 'manual' WHERE id = ?", (image["batch_id"],))
                 self._bump(image["batch_id"])
 
     def _progress(self, image: sqlite3.Row) -> dict:
@@ -1445,9 +1450,31 @@ class Library:
                 "guess": json.loads(guess) if guess and guess != "none" else None,
                 "photo_ids": [p["id"] for p in photos],
                 "shots": {p["id"]: {"shot_id": p["shot_id"], "shot_index": p["shot_index"]} for p in photos if p["shot_id"]},
+                "real_background": [p["id"] for p in photos if p["real_background"]],
+                "cutouts": self._cutout_counts(photos),
                 "created_at": _iso(item["created"]), "last_used_at": _iso(_last_use(item, used)),
                 "expires_at": _iso(max(_last_use(item, used) + SINGLE_RETENTION, self.held_until(item_id))),
                 "revision": item["revision"]}
+
+    def _cutout_counts(self, photos: list[sqlite3.Row]) -> dict:
+        """For "Cleaning 3 of 8 photos…" and "2 photos still have their real background": done, queued (waiting or
+        being cut out) and none (never cut out, not kept whole). Photos kept with their real background count in
+        none of them."""
+        counts = {"done": 0, "queued": 0, "none": 0}
+        cut = {r["photo_id"] for r in self._all(
+            "SELECT DISTINCT photo_id FROM revisions WHERE name = 'nobg' AND photo_id IN"
+            " (SELECT id FROM photos WHERE batch_id = ?)", photos[0]["batch_id"])} if photos else set()
+        active = self._one("SELECT mode FROM batches WHERE id = ?", photos[0]["batch_id"])["mode"] == "active" if photos else False
+        for p in photos:
+            if p["real_background"]:
+                continue
+            if p["state"] == "working" or (p["state"] == "waiting" and active):
+                counts["queued"] += 1
+            elif p["id"] in cut:
+                counts["done"] += 1
+            else:
+                counts["none"] += 1
+        return counts
 
     def single_items(self, owner: str) -> list[dict]:
         """Items (not a batch's groupings, which items() lists). Oldest first, as /api/images. Items whose every photo is being deleted are left out."""
@@ -1483,22 +1510,40 @@ class Library:
     def _cut_main(self, owner: str, item_id: str) -> None:
         """The main photo is the one cut out by default (UX Items §8.2): queue it if it has no cutout."""
         photos = self._item_photos(item_id)
-        if photos:
+        if photos and not photos[0]["real_background"]:
             self.queue_cutout(owner, photos[0]["id"], CUTOUT_MODEL)  # nothing if it has one or is queued
 
-    def set_shot(self, owner: str, item_id: str, photo_id: str, shot_id: Optional[str],
-                 shot_index: Optional[int] = None) -> dict:
-        """Which shot of the shot list a photo is (shot-lists-2026-12-22.json ids). Repeated shots (flaws) share an
-        id, told apart by shot_index."""
-        if shot_id is not None:
-            _check_shot(shot_id, shot_index)
+    def patch_photo(self, owner: str, item_id: str, photo_id: str, fields: dict) -> dict:
+        """shot_id and shot_index: which shot of the shot list a photo is (shot-lists-2026-12-22.json ids); repeated
+        shots (flaws) share an id, told apart by shot_index. real_background: the seller keeps this photo's real
+        background (UX Items §8): it leaves the queue, and showing it whole is the app's. Unset, it is cut out again
+        if it has no cutout."""
+        if fields.get("shot_id") is not None:
+            _check_shot(fields["shot_id"], fields.get("shot_index"))
         with self._tx() as db:
             self._item(owner, item_id)
-            if self._one(f"SELECT 1 FROM photos p WHERE id = ? AND batch_id = ? AND {_PHOTO_SHOWN}", photo_id, item_id) is None:
+            photo = self._one(f"SELECT * FROM photos p WHERE id = ? AND batch_id = ? AND {_PHOTO_SHOWN}",
+                              photo_id, item_id)
+            if photo is None:
                 raise not_found("Image")
-            db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?",
-                       (shot_id, shot_index if shot_id else None, photo_id))
+            if "shot_id" in fields:
+                db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?",
+                           (fields["shot_id"], fields.get("shot_index") if fields["shot_id"] else None, photo_id))
+            if "real_background" in fields:
+                db.execute("UPDATE photos SET real_background = ? WHERE id = ?", (int(fields["real_background"]), photo_id))
             self._bump(item_id)
+        if fields.get("real_background") is True:
+            self.withdraw_cutout(owner, photo_id)
+        elif fields.get("real_background") is False and photo["real_background"]:
+            self.queue_cutout(owner, photo_id, CUTOUT_MODEL)  # nothing if it has a cutout
+        return self.item_info(owner, item_id)
+
+    def clean_item(self, owner: str, item_id: str) -> dict:
+        """"Clean them": queue every photo without a cutout, except those kept with their real background."""
+        self._item(owner, item_id)
+        for photo in self._item_photos(item_id):
+            if not photo["real_background"]:
+                self.queue_cutout(owner, photo["id"], CUTOUT_MODEL)
         return self.item_info(owner, item_id)
 
     def delete_item_photo(self, owner: str, item_id: str, photo_id: str, collages: Optional[str] = None) -> float:

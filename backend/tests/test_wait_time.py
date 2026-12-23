@@ -200,7 +200,7 @@ def test_an_older_library_is_upgraded(tmp_path):
     lib = library_module.Library(tmp_path)
     lib._db.executescript("ALTER TABLE photos DROP COLUMN stage; ALTER TABLE photos DROP COLUMN stage_started;"
                           " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; ALTER TABLE revisions DROP COLUMN edge_check;"
-                          " ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category; ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index;"
+                          " ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category; ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
                           " PRAGMA user_version = 5;")
     lib.close()
     lib = library_module.Library(tmp_path)

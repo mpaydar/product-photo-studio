@@ -30,9 +30,10 @@ class ItemPatch(BaseModel):
     photo_ids: Optional[Annotated[list[str], Field(min_length=1, max_length=100)]] = None
 
 
-class Shot(BaseModel):
-    shot_id: Optional[str]
+class PhotoPatch(BaseModel):
+    shot_id: Optional[str] = None
     shot_index: Optional[int] = None
+    real_background: Optional[bool] = None
 
 
 @router.get("")
@@ -58,8 +59,18 @@ async def patch_item(item_id: str, req: ItemPatch, owner: Owner, library: Lib):
 
 
 @router.patch("/{item_id}/photos/{photo_id}")
-async def set_shot(item_id: str, photo_id: str, req: Shot, owner: Owner, library: Lib):
-    return library.set_shot(owner, item_id, photo_id, req.shot_id, req.shot_index)
+async def patch_photo(item_id: str, photo_id: str, req: PhotoPatch, owner: Owner, library: Lib):
+    """Any of shot_id (null clears it) with shot_index, and real_background."""
+    fields = req.model_dump(exclude_unset=True)
+    if fields.get("real_background") is None:
+        fields.pop("real_background", None)
+    return library.patch_photo(owner, item_id, photo_id, fields)
+
+
+@router.post("/{item_id}/clean")
+async def clean_item(item_id: str, owner: Owner, library: Lib):
+    """Queue every photo without a cutout, except those kept with their real background."""
+    return library.clean_item(owner, item_id)
 
 
 @router.delete("/{item_id}/photos/{photo_id}")

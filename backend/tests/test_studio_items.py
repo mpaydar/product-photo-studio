@@ -189,7 +189,7 @@ def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_pat
     lib.close()
     db = sqlite3.connect(tmp_path / "library.db")
     db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
-                     " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index;"
+                     " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
                      " DROP TABLE deleting_photos; PRAGMA user_version = 8;")
     db.execute("INSERT INTO listings VALUES (?, ?, 1, ?, 0)", (batch, photo, '{"brand": "Mug Co"}'))
     db.commit()
@@ -286,3 +286,39 @@ def test_move_is_off_unless_items_are_on(client, batch, monkeypatch):
     add(client, batch, "a")
     monkeypatch.setenv("STUDIO_ITEMS", "0")
     assert_error(client.post(f"{batch}/move-to-items"), 404, "not_found")
+
+
+def test_real_background_leaves_the_queue_and_clean_them_skips_it(client, library):
+    item_id, ids = new_item(client, 3, remove_bg="true")
+    assert item(client, item_id)["cutouts"] == {"done": 0, "queued": 3, "none": 0}
+    body = client.patch(f"/api/items/{item_id}/photos/{ids[2]}", json={"real_background": True}).json()
+    assert body["real_background"] == [ids[2]] and body["cutouts"] == {"done": 0, "queued": 2, "none": 0}
+    run(library)
+    assert cutouts(client, ids) == [True, True, False], "the others stay queued"
+    assert item(client, item_id)["cutouts"] == {"done": 2, "queued": 0, "none": 0}
+    # Photos added without remove_bg: "2 photos still have their real background · [Clean them]"
+    client.post("/api/upload", files=files(2), data={"item_id": item_id})
+    assert item(client, item_id)["cutouts"] == {"done": 2, "queued": 0, "none": 2}
+    assert client.post(f"/api/items/{item_id}/clean").json()["cutouts"] == {"done": 2, "queued": 2, "none": 0}
+    run(library)
+    assert cutouts(client, item(client, item_id)["photo_ids"]) == [True, True, False, True, True]
+    # Undo: it is cut out after all
+    body = client.patch(f"/api/items/{item_id}/photos/{ids[2]}", json={"real_background": False}).json()
+    assert body["real_background"] == [] and body["cutouts"]["queued"] == 1
+    run(library)
+    assert cutouts(client, ids) == [True, True, True]
+
+
+def test_withdrawing_one_photo_keeps_the_rest_of_the_item_queued(client, library):
+    item_id, ids = new_item(client, 3, remove_bg="true")
+    client.delete(f"/api/images/{ids[0]}/cutout")
+    run(library)
+    assert cutouts(client, ids) == [False, True, True]
+
+
+def test_a_shot_and_real_background_change_independently(client):
+    item_id, ids = new_item(client, 2, shot_id="laptop.flaw", shot_index=1)
+    client.patch(f"/api/items/{item_id}/photos/{ids[0]}", json={"real_background": True})
+    assert item(client, item_id)["shots"][ids[0]] == {"shot_id": "laptop.flaw", "shot_index": 1}
+    client.patch(f"/api/items/{item_id}/photos/{ids[0]}", json={"shot_id": "laptop.side"})
+    assert item(client, item_id)["real_background"] == [ids[0]]
