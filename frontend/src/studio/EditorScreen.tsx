@@ -1,3 +1,6 @@
+import { useTextRead } from "./useTextRead";
+import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
+import { requestFocus } from "./zoom";
 import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { LAND, useMedia, WIDE } from "../lib/screen";
@@ -380,6 +383,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  // Serials and names covered by default, screen text noted (UX Items §4)
+  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd });
   // Any edit answers "Is this your item?" for good
   const edits = history.past.length;
   const asking = taps.confirming;
@@ -417,23 +422,27 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // behind a chip, except notes marked data-keep (privacy: what buyers can read), which always stay in view.
   // Folded notes stay laid out, unseen, so the sums never depend on folding and it never flips back and forth
   const [notesEl, setNotesEl] = useState<HTMLElement | null>(null);
-  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, stage: 0 });
+  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, kept: 0, stage: 0 });
   const [notesOpen, setNotesOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const foldable = !wide && !land && tool !== "touchup";
   const folded = foldable && notes.count >= 2 && notes.folding > 0 && notes.stage - notes.height < window.innerHeight * 0.6;
+  // A privacy note that alone would leave the photo under 60%: one line, with Look now
+  const compactNotes = foldable && notes.kept > 0 && notes.stage - notes.kept < window.innerHeight * 0.6;
   useEffect(() => {
     if (!notesEl || !stageEl || !foldable) return;
     const measure = () => {
       const shown = [...notesEl.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.offsetHeight > 0);
-      const kept = shown.filter((c) => c.matches("[data-keep]"));
-      const folding = shown.filter((c) => !kept.includes(c));
+      const keptNotes = shown.filter((c) => c.matches("[data-keep]"));
+      const folding = shown.filter((c) => !keptNotes.includes(c));
       const height = shown.reduce((sum, c) => sum + c.offsetHeight, 0);
+      // Measured at full size (data-full-height), so the compact form doesn't undo itself
+      const kept = keptNotes.reduce((sum, c) => sum + (Number(c.dataset.fullHeight) || c.offsetHeight), 0);
       // The photo's height with no notes at all: as it is, plus what sits in line with it now
       const stage = stageEl.offsetHeight + notesEl.offsetHeight;
       const warn = folding.some((c) => c.matches("[data-warn]") || c.querySelector("[data-warn]"));
-      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.stage === stage
-        ? n : { count: shown.length, folding: folding.length, warn, height, stage }));
+      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.kept === kept && n.stage === stage
+        ? n : { count: shown.length, folding: folding.length, warn, height, kept, stage }));
     };
     measure();
     const watch = new ResizeObserver(measure);
@@ -486,6 +495,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // What the photo, a tap or the check has to say. On a phone held sideways, at the top of the panel, never over the photo
   const messages = (
     <>
+      {/* Privacy first (UX smart camera §10), and never folded away */}
+      {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
+      {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
+      {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
@@ -518,7 +531,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <PhotoMenu photo={photo} switcher={switcher} onShortcuts={(from) => {
           helpFrom.current = from;
           setHelpOpen(true);
-        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
+        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)}
+          onHideSerials={imageId ? () => void privacy.hideSerials() : undefined} onHideScreen={imageId ? () => void privacy.blurScreen() : undefined} onDelete={() => {
           deleteNow();
         }} />
         {original && usesCutout && tool !== "crop" && (
@@ -626,7 +640,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
@@ -721,7 +735,7 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete, onHideSerials, onHideScreen }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void; onHideSerials?: () => void; onHideScreen?: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -758,6 +772,8 @@ function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDele
           {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}
           {canBringBack && item("Bring back the earlier photo", onBringBack)}
+          {onHideSerials && item("Hide serials", onHideSerials)}
+          {onHideScreen && item("Hide screen text", onHideScreen)}
           {!touchOnly() && item("Keyboard shortcuts", () => onShortcuts(trigger.current))}
           {item("Delete photo", onDelete, true)}
         </div>

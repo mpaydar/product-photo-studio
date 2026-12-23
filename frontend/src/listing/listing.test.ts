@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { marketsFor, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { foundIn, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, marketCondition, readiness, TITLE_LIMIT, marketsFor, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -95,6 +95,18 @@ describe("kept lines", () => {
     expect(keptLines(undefined, 168, now).kept).toBe("Kept with this photo for 7 days. Copy it into your listing before then.");
     expect(keptLines(undefined, 24, now).kept).toBe("Kept with this photo for 24 hours. Copy it into your listing before then.");
     expect(keptLines(undefined, undefined, now)).toEqual({});
+  });
+});
+
+describe("serials found in the listing", () => {
+  const text = "Apple MacBook Air M1. S/N: C02XK1ABCD12, IMEI 356938035643809 in the box.";
+  it("quotes what was found, in order, once each", () => {
+    const at = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length });
+    expect(foundIn(text, [at("356938035643809"), at("S/N: C02XK1ABCD12"), at("356938035643809")])).toEqual(["S/N: C02XK1ABCD12", "356938035643809"]);
+  });
+  it("cuts a long find and ignores positions outside the text", () => {
+    expect(foundIn("x".repeat(40), [{ start: 0, end: 40 }])).toEqual([`${"x".repeat(23)}…`]);
+    expect(foundIn("short", [{ start: 10, end: 20 }])).toEqual([]);
   });
 });
 

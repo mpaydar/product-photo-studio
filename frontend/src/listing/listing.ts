@@ -43,6 +43,29 @@ export interface Listing {
   description: Partial<Record<Market, string | null>>;
   cards_done: string[];
   cards_dismissed: boolean;
+  /** Read only, from the server: serials and IMEIs found in the typed fields. Warn only, never change. */
+  warnings?: ListingWarning[];
+}
+
+/** A serial or IMEI the server found, by position in a field (`title.ebay`, `model`, `included.2`...). Never the text. */
+export interface ListingWarning {
+  field: string;
+  kind: "from_photo" | "imei" | "serial";
+  start: number;
+  end: number;
+}
+
+export const SERIAL_WARNING =
+  "This looks like a serial number or IMEI. Buyers don't need it, and it can be used to report a device as lost or to fake a warranty claim.";
+
+/** What was found, quoted from the seller's own text for them to spot it: "“S/N: C02XK…”", at most 3, each cut at 24 characters. */
+export function foundIn(text: string, warnings: Pick<ListingWarning, "start" | "end">[]): string[] {
+  const seen = new Set<string>();
+  for (const { start, end } of [...warnings].sort((a, b) => a.start - b.start)) {
+    const part = text.slice(Math.max(0, start), Math.min(text.length, end)).trim();
+    if (part) seen.add(part.length > 24 ? `${part.slice(0, 23)}…` : part);
+  }
+  return [...seen].slice(0, 3);
 }
 
 export const emptyListing = (): Listing => ({

@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
 import type { Size } from "../editor/geometry";
 import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
@@ -49,10 +49,12 @@ export async function makeFile(state: EditState, imageId: string, name: string, 
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
+  /** The server is still reading the photo for serials (UX Items §4.1): saving waits for it, never blocked. */
+  checking?: boolean;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -106,6 +108,25 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
     };
   }, [state, imageId, name, format, photoWidth, photoHeight]);
 
+  // Download while it's still checking: saved by itself once the check is done and its covers are in the file
+  const [waiting, setWaiting] = useState(false);
+  const [skipCheck, setSkipCheck] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const downloadLink = useRef<HTMLAnchorElement>(null);
+  const holding = checking && !skipCheck;
+  useEffect(() => {
+    if (!waiting || checking) return setSettled(false);
+    // A moment for the covers it found to reach the edit, and the file to be made again
+    if (!settled) {
+      const t = setTimeout(() => setSettled(true), 800);
+      return () => clearTimeout(t);
+    }
+    if (finished) {
+      setWaiting(false);
+      downloadLink.current?.click();
+    }
+  }, [waiting, checking, settled, finished]);
+
   // Browsers only offer sharing on secure (https) addresses
   const shareable = finished && navigator.canShare?.({ files: [finished.file] });
   const share = async () => {
@@ -157,8 +178,13 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+              {holding ? (
+                <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
+                  {waiting ? "Saving when the check is done…" : "Download when checked"}
+                </Button>
+              ) : null}
               {finished ? (
-                <a href={finished.url} download={finished.file.name} onClick={() => {
+                <a ref={downloadLink} hidden={holding} href={finished.url} download={finished.file.name} onClick={() => {
                   setDownloaded(true);
                   markSaved(key);
                 }} className={`${buttonClass(shareFirst ? "plain" : "primary")} min-h-13`}>
@@ -169,6 +195,12 @@ export function SaveSheet({ photo, state, removing, onEdit, onClose }: {
                 <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
               )}
             </div>
+            {holding && (
+              <p role="status" className="text-sm text-muted text-center">
+                Still checking this photo for serials…{" "}
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
+              </p>
+            )}
             {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
