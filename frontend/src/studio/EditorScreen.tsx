@@ -785,7 +785,8 @@ function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: strin
   const { strong, text } = retakeText(line, cutting);
   const warn = line.kind === "problem" || (line.kind === "done" && line.coversDropped > 0);
   return (
-    <div role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">
+    // Kept in view (data-keep): it answers what the seller just did, and its Undo lasts only a few seconds
+    <div data-keep role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">
       <div className={`flex-1 min-w-0 py-1.5 ${warn ? "text-warn" : ""}`}>
         {strong && <span className="font-semibold">{strong} </span>}
         {text}
