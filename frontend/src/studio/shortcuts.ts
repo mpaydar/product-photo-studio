@@ -1,27 +1,53 @@
-/** What a key on a computer keyboard does in the editor. Logic only: the editor decides what each one means. */
+/** What a key does in the editor (UX quick wins A2). Logic only: the editor decides what each one means. */
 export type Shortcut =
-  | { kind: "erase" }
-  | { kind: "restore" }
-  | { kind: "tap" }
-  | { kind: "brush"; step: -1 | 1 }
   | { kind: "undo" }
   | { kind: "redo" }
   | { kind: "save" }
-  | { kind: "photo"; step: -1 | 1 }
+  | { kind: "compare" }
+  | { kind: "look"; index: number }
+  | { kind: "listing" }
+  | { kind: "delete" }
+  | { kind: "brush"; step: -1 | 1 }
   | { kind: "help" };
 
-/** The cheat sheet's rows, in this order. `keys` are shown as they are written on most keyboards. */
-export const SHORTCUT_LIST: { keys: string[]; what: string }[] = [
-  { keys: ["←", "→"], what: "Previous or next photo" },
-  { keys: ["E"], what: "Erase" },
-  { keys: ["B"], what: "Bring back" },
-  { keys: ["T"], what: "Tap to choose" },
-  { keys: ["[", "]"], what: "Smaller or bigger brush" },
-  { keys: ["Ctrl", "Z"], what: "Undo" },
-  { keys: ["Ctrl", "Shift", "Z"], what: "Redo" },
-  { keys: ["Ctrl", "S"], what: "Save" },
-  { keys: ["?"], what: "Show these shortcuts" },
-];
+export interface ShortcutRow {
+  keys: string[][];
+  what: string;
+}
+
+/** The "?" sheet, in its groups. Each row's `keys` are alternatives, each a set of keys pressed together. */
+export function shortcutGroups(mac: boolean): { name: string; rows: ShortcutRow[] }[] {
+  const cmd = mac ? "⌘" : "Ctrl";
+  return [
+    { name: "Photos", rows: [
+      { keys: [["←"], ["→"]], what: "Previous or next photo, with no tool open" },
+      { keys: [["PageUp"], ["PageDown"]], what: "Previous or next photo" },
+      { keys: [["Delete"], ["Backspace"]], what: "Delete this photo (asks first)" },
+    ] },
+    { name: "Editing", rows: [
+      { keys: [[cmd, "Z"]], what: "Undo" },
+      { keys: [["⇧", cmd, "Z"], ...(mac ? [] : [["Ctrl", "Y"]])], what: "Redo" },
+      { keys: [["B"]], what: "Hold to see the original photo" },
+      { keys: [["1"], ["2"], ["3"], ["4"]], what: "Pick the 1st to 4th look" },
+      { keys: [["["], ["]"]], what: "Smaller or bigger brush, in Fix" },
+      { keys: [[cmd, "S"]], what: "Save" },
+      { keys: [["Esc"]], what: "Close the tool or sheet that's open" },
+      { keys: [["?"]], what: "Show these shortcuts" },
+    ] },
+    { name: "Listing", rows: [
+      { keys: [["L"]], what: "Open the listing" },
+      { keys: [["⇧", cmd, "C"]], what: "Copy the whole listing, when it's open" },
+    ] },
+    { name: "In a collage", rows: [
+      { keys: [["Tab"], ["⇧", "Tab"]], what: "Choose the next or previous photo" },
+      { keys: [["←"], ["→"], ["↑"], ["↓"]], what: "Move the chosen photo; with ⇧, further" },
+      { keys: [["["], ["]"]], what: "Turn the chosen item in a Group; with ⇧, 15°" },
+      { keys: [["Delete"], ["Backspace"]], what: "Take the chosen photo out" },
+      { keys: [[cmd, "Z"], ["⇧", cmd, "Z"]], what: "Undo, redo" },
+      { keys: [["Esc"]], what: "Stop choosing" },
+    ] },
+  ];
+}
 
 /** On a Mac the shortcuts use ⌘ in place of Ctrl. */
 export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -30,7 +56,7 @@ export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform || navigato
 export function busyTarget(target: EventTarget | null): boolean {
   const element = target as Element | null;
   if (typeof element?.closest !== "function") return false;
-  if (element.closest("[contenteditable=''], [contenteditable=true], [role=menu], [role=dialog], [role=listbox], [role=slider]")) return true;
+  if (element.closest("[contenteditable=''], [contenteditable=true], [role=menu], [role=dialog], [role=alertdialog], [role=listbox], [role=slider]")) return true;
   const field = element.closest("input, textarea, select") as HTMLInputElement | null;
   if (!field) return false;
   // Buttons, checkboxes and the like don't take letters
@@ -41,6 +67,7 @@ const NOT_TYPING = ["button", "checkbox", "radio", "range", "submit", "reset", "
 
 export interface KeyPress {
   key: string;
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
@@ -58,7 +85,10 @@ export function nextBrushSize(size: number, step: -1 | 1): number {
   return [...BRUSH_SIZES].reverse().find((s) => s < size) ?? BRUSH_SIZES[0];
 }
 
-/** The shortcut this key press means, or nothing. Never while typing in a field. */
+/**
+ * The shortcut this key press means, or nothing. Never while typing in a field or inside a dialog or menu.
+ * Next and previous photo are PhotoSwitch's; Escape stays with each sheet.
+ */
 export function shortcutFor(e: KeyPress): Shortcut | undefined {
   if (e.altKey || busyTarget(e.target)) return undefined;
   const command = e.ctrlKey || e.metaKey;
@@ -69,17 +99,13 @@ export function shortcutFor(e: KeyPress): Shortcut | undefined {
     if (key === "s" && !e.shiftKey) return { kind: "save" };
     return undefined;
   }
-  if (e.key === "?") return { kind: "help" };
-  if (e.repeat && key !== "[" && key !== "]") return undefined;
-  if (e.shiftKey) return undefined;
-  switch (key) {
-    case "e": return { kind: "erase" };
-    case "b": return { kind: "restore" };
-    case "t": return { kind: "tap" };
-    case "[": return { kind: "brush", step: -1 };
-    case "]": return { kind: "brush", step: 1 };
-    case "ArrowLeft": return { kind: "photo", step: -1 };
-    case "ArrowRight": return { kind: "photo", step: 1 };
-  }
+  if (e.key === "?") return e.repeat ? undefined : { kind: "help" };
+  if (e.code === "BracketLeft" || key === "[") return { kind: "brush", step: -1 };
+  if (e.code === "BracketRight" || key === "]") return { kind: "brush", step: 1 };
+  if (e.repeat || e.shiftKey) return undefined;
+  if (key === "b") return { kind: "compare" };
+  if (key === "l") return { kind: "listing" };
+  if (key === "Delete" || key === "Backspace") return { kind: "delete" };
+  if (/^[1-4]$/.test(key)) return { kind: "look", index: Number(key) - 1 };
   return undefined;
 }
