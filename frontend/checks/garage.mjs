@@ -72,6 +72,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("no handle",!doc.includes("@someone"));
  ok("noindex",doc.includes('content="noindex"'));
  ok("no external URLs",!/https?:|blob:/.test(doc));
+ ok("one Download button in view",(await ev("[...document.querySelectorAll('button')].filter(b=>b.offsetParent&&b.textContent.trim()==='Download page (.html)').length"))===1);
  ok("no page overflow",!(await overflow()));
  const tiny=await small();ok("small targets: "+tiny,!tiny);
  await shot("2-form");
@@ -81,6 +82,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await c2("Page.enable");const fr=await c2("Page.getFrameTree");await c2("Page.setDocumentContent",{frameId:fr.frameTree.frame.id,html:doc});await sleep(600);
  ok("page: no overflow",!(await ev2("document.documentElement.scrollWidth>innerWidth")));
  fs.writeFileSync(`${D}/garage-${W}x${H}-4-page.png`,Buffer.from((await c2("Page.captureScreenshot")).data,"base64"));close2();
+ // The preview frame at 1x and without mobile emulation: a scaled, sandboxed frame can be drawn at half size by headless Chrome
+ if(touch){for(const[n,o]of[["5-dpr1",{deviceScaleFactor:1,mobile:true}],["6-desktop-mode",{deviceScaleFactor:2,mobile:false}]]){await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,...o});await sleep(500);await ev("document.querySelector('section[aria-label=\"Page preview\"]').scrollIntoView()");await sleep(400);await shot(n)}
+  await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:2,mobile:true});await sleep(300)}
  // Show exact address
  await ev("document.querySelectorAll('input[type=radio]')[1].click()");await sleep(400);
  ok("address shown when chosen",(await ev("document.querySelector('iframe').srcdoc")).includes("123 Example Ln"));

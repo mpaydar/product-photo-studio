@@ -62,7 +62,8 @@ export function GarageScreen() {
     const embed = embedOf(c);
     return { title: titleOf(c), description: descriptionOf(c), price: choiceOf(c).price, photo: embed && embed !== "failed" ? embed.url : undefined };
   });
-  const html = useMemo(() => buildGaragePage(sale, pageItems), [sale, JSON.stringify(pageItems)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Plain string work; React only touches the frame when the text changes
+  const html = buildGaragePage(sale, pageItems);
   const waiting = picked.filter((c) => !embedOf(c)).length;
   const handles = [sale.title, sale.notes, sale.crossStreets, ...pageItems.flatMap((i) => [i.title, i.description])].flatMap(findHandles);
   const showing = shownAddress(sale) !== undefined;
@@ -166,9 +167,12 @@ export function GarageScreen() {
             </div>
             {/* No scripts in the page, and none allowed in the frame */}
             <iframe title="Garage sale page preview" sandbox="" srcDoc={html} className="block w-full h-[70dvh] lg:h-[calc(100dvh-14rem)] rounded-control border bg-paper" />
-            <Button kind="primary" icon="download" className="w-full hidden lg:inline-flex" disabled={waiting > 0} onClick={() => downloadPage(sale, html)}>
-              Download page (.html)
-            </Button>
+            {/* Phones have it in the bar below */}
+            <div className="hidden lg:block">
+              <Button kind="primary" icon="download" className="w-full" disabled={waiting > 0} onClick={() => downloadPage(sale, html)}>
+                Download page (.html)
+              </Button>
+            </div>
             <p className="text-sm text-muted">The page is made on this device and nothing is posted online. Share the file yourself, for example by text or in a group.</p>
           </div>
         </section>
@@ -176,8 +180,8 @@ export function GarageScreen() {
 
       {/* Phones: Download and the preview stay in reach */}
       <div className="lg:hidden fixed inset-x-0 bottom-0 bg-panel border-t p-3 safe-bottom flex gap-2">
-        <Button className="flex-1" onClick={() => preview.current?.scrollIntoView({ behavior: "smooth" })}>Preview</Button>
-        <Button kind="primary" icon="download" className="flex-[2]" disabled={waiting > 0} onClick={() => downloadPage(sale, html)}>
+        <Button className="shrink-0" onClick={() => preview.current?.scrollIntoView({ behavior: "smooth" })}>Preview</Button>
+        <Button kind="primary" icon="download" className="flex-1 whitespace-nowrap" disabled={waiting > 0} onClick={() => downloadPage(sale, html)}>
           {waiting > 0 ? "Getting photos ready…" : "Download page (.html)"}
         </Button>
       </div>

@@ -127,6 +127,7 @@ describe("payment handles", () => {
     expect(html).not.toMatch(/@jane|JaneCash|venmo\.com|example\.com/);
     expect(html).toContain("a@b.com");
     expect(withoutHandles("Cash only @me")).toBe("Cash only");
+    expect(withoutHandles("Pay @someone, cash preferred.")).toBe("Pay, cash preferred.");
   });
 });
 

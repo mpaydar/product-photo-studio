@@ -63,7 +63,8 @@ export function shownAddress(sale: Pick<GarageSale, "exactAddress" | "showExactA
  */
 const HANDLE = /(^|[\s(,;])(?:[@$][A-Za-z][\w.-]*|(?:https?:\/\/|www\.)\S+|[\w-]+(?:\.[\w-]+)*\.(?:com|me|app|net|org|io|co)\/\S*)/g;
 export const findHandles = (text: string): string[] => [...text.matchAll(HANDLE)].map((m) => m[0].slice(m[1].length));
-export const withoutHandles = (text: string): string => text.replace(HANDLE, "$1").replace(/[ \t]{2,}/g, " ").trim();
+export const withoutHandles = (text: string): string =>
+  text.replace(HANDLE, "$1").replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([,.;:!?])/g, "$1").trim();
 
 /** The seller's price as shown: "$25", "$7.50"; blank for no price, or for one with no digits in it. */
 export function priceText(typed: string): string {
