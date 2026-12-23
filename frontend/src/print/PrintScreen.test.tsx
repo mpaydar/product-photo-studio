@@ -60,7 +60,7 @@ describe("PrintScreen", () => {
       expect(atLeast44(classes, "h") && atLeast44(classes, "w"), tag).toBe(true);
     }
     const labels = html.match(/<label\b[^>]*>(?=<input type="checkbox")/g) ?? [];
-    expect(labels).toHaveLength(3);
+    expect(labels).toHaveLength(4); // 3 items and "Show exact address"
     for (const tag of labels) expect(atLeast44(classOf(tag), "h") && atLeast44(classOf(tag), "w"), tag).toBe(true);
     // The star in particular, once 43 px wide
     const stars = html.match(/<button[^>]*aria-label="Feature [^"]*"[^>]*>/g) ?? [];
