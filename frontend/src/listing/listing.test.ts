@@ -47,7 +47,7 @@ describe("conditions per marketplace", () => {
   });
   it("maps Mercari and Swappa conditions; Swappa has none for a broken item", () => {
     expect(marketCondition("mercari", "for_parts")).toEqual({ value: "Poor" });
-    expect(marketCondition("mercari", "used_like_new")).toEqual({ value: "Like new" });
+    expect(marketCondition("mercari", "used_like_new")).toEqual({ value: "Like New" });
     expect(marketCondition("swappa", "for_parts")).toBeNull();
     expect(marketCondition("swappa", "open_box")).toEqual({ value: "Mint" });
     expect(marketCondition("facebook", "open_box")).toEqual({ value: "Used – Like New" });

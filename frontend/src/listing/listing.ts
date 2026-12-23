@@ -178,11 +178,12 @@ export function marketCondition(market: Market, c: Condition | null): { value: s
   if (market === "mercari") {
     // Mercari's own five; a broken item is Poor, said plainly in the description
     const map: Record<Condition, string> = {
-      new_sealed: "New", open_box: "Like new", used_like_new: "Like new", used_good: "Good", used_fair: "Fair", for_parts: "Poor",
+      new_sealed: "New", open_box: "Like New", used_like_new: "Like New", used_good: "Good", used_fair: "Fair", for_parts: "Poor",
     };
     return { value: map[c] };
   }
-  // Swappa sells working devices only: no condition for a broken one
+  // Swappa sells working devices only, with no cracked glass or water damage: no condition for a broken one.
+  // New is factory-sealed only, so open box is Mint (Market research, swappa.com/about/conditions)
   const map: Record<Condition, string | null> = {
     new_sealed: "New", open_box: "Mint", used_like_new: "Mint", used_good: "Good", used_fair: "Fair", for_parts: null,
   };

@@ -93,7 +93,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           {market === "facebook" && <p className="text-sm text-muted">Facebook's text also works on OfferUp.</p>}
           {market === "swappa" && (
             <div className="space-y-1 text-sm">
-              {listing.condition === "for_parts" && <p className="text-warn">Swappa takes working devices only, so it has no condition for one that's broken.</p>}
+              {listing.condition === "for_parts" && <p className="text-warn">Swappa takes only working devices with no cracked glass or water damage, so it has no condition for this one.</p>}
               <p>Swappa asks for the IMEI in its own private box. Don't put it in the description or photos.</p>
               <p className="text-muted">Swappa also needs a verification photo: write your listing code on paper, put it next to the item with the screen on, and take the photo after you create the listing.</p>
             </div>
