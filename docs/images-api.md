@@ -93,7 +93,8 @@ it again while it is queued or running starts nothing; after a failure it starts
   sent again by the same owner, even while the first is still arriving, it answers the photo that arrived with
   `"existing": true` and makes or queues nothing. A different file with the same id is 409 `key_conflict`; a bad
   id or several files 422 `invalid_client_id`. Each entry of `GET /api/images` (and of the upload answer) has
-  `client_id` (null if none was sent). After a delete the same id makes a new photo; an Undo of the old one keeps
+  `client_id` (null if none was sent). `GET /api/images?client_id=a&client_id=b` (at most 200) lists only the
+  photos sent with those ids: "did these arrive?" without the whole list. After a delete the same id makes a new photo; an Undo of the old one keeps
   both, the id staying with the new one.
 
 The older `/remove-bg` answers only when the work is done, and stops if the server does.
