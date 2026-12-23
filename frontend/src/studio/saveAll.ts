@@ -53,9 +53,14 @@ export function leftOutNote(count: number, zip: boolean): string | undefined {
 /** Photos per listing: eBay takes 24; Facebook takes 10, kept to 7 for the seller's comfort (the user's call). */
 export const PER_LISTING: Record<"ebay" | "facebook", number> = { ebay: 24, facebook: 7 };
 
-/** "Facebook: first 7 photos. The rest are in 'extra'." when any item has more. */
-export function extraNote(result: { items: { extra: unknown[] }[] }, target: "ebay" | "facebook"): string | undefined {
-  if (!result.items.some((item) => item.extra.length)) return undefined;
+/**
+ * "Facebook: first 7 photos. The rest are in 'extra'." when any item has more; "the 7 most useful photos" when an
+ * item with more had its 7 chosen by facebookPick.
+ */
+export function extraNote(result: { items: { extra: unknown[]; picked?: boolean }[] }, target: "ebay" | "facebook"): string | undefined {
+  const more = result.items.filter((item) => item.extra.length);
+  if (!more.length) return undefined;
+  if (target === "facebook" && more.some((item) => item.picked)) return `Facebook: the ${PER_LISTING.facebook} most useful photos. The rest are in \u2018extra\u2019.`;
   return `${target === "facebook" ? "Facebook" : "eBay"}: first ${PER_LISTING[target]} photos. The rest are in ‘extra’.`;
 }
 

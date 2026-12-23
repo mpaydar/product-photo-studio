@@ -5,6 +5,7 @@ import { getListing } from "../listing/listings";
 import { download, extraNote, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
+import type { Item } from "../items/shots";
 import { Button, Chip } from "./ui";
 
 type Problem = { text: string; retry?: "pick" | "again" };
@@ -29,8 +30,10 @@ const TARGETS: { id: SaveAllTarget; label: string }[] = [{ id: "ebay", label: "e
  * computer, Chrome and Edge save straight into a folder picked once, one folder per item; other browsers get
  * a ZIP. Built in this browser from what the app has.
  */
-export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
+export function SaveAllBar({ chosen, items, collage, onDelete, onHeight }: {
   chosen: StudioPhoto[];
+  /** The seller's Items: Facebook gets each item's 7 as the Items screen chooses them. */
+  items?: Item[];
   collage?: { label: string; onClick: () => void };
   onDelete: () => void;
   /** The bar's height, so the page can leave room for it below the photos. */
@@ -82,6 +85,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     const result = await prepareSaveAll(chosen, {
       target: to,
       withText: withText && drafts && !phone,
+      items,
       signal: controller.signal,
       onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
     });
