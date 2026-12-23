@@ -1,0 +1,61 @@
+# Text on labels and screens
+
+The server reads the text on a photo (RapidOCR, on this server only, never a cloud service), for two things:
+- the **brand and model** printed on a label or shown on an About screen, offered as "Is this right?";
+- **what to cover**: serial numbers, IMEIs, device and account names, Wi-Fi and Bluetooth addresses, emails and
+  phone numbers, barcodes, and with "Hide screen" every line on a screen.
+
+It's on when the server has `STUDIO_OCR_DIR` (rapidocr 3.10.1's three model files, each checked by its SHA-256;
+nothing is downloaded at run time). Without it, every answer has `"status": "unavailable"`.
+
+**Privacy:** the text of a covered line is never stored or returned, only its box and kind. A keyed hash
+(HMAC-SHA256, per-install key) of each covered value is kept on the server, so the same serial can be recognised
+if it's typed into a listing later. Brand and model text are kept.
+
+## When it runs
+
+- **The seller asks** (`POST`): first in line, after photos waiting for their cutout, with two extra reads of the
+  photo turned a quarter each way (sideways labels). About 3 times as long.
+- **Otherwise, when the server is idle:** every photo, newest first, upright only. Never while a photo waits for
+  its cutout, and never while a seller is active (any request in the last 60 s, not counting the app's own
+  polling). A retaken photo is read again.
+
+| Call | Answer |
+|---|---|
+| `GET /api/images/{id}/text` | `text` |
+| `POST /api/images/{id}/text` `{"screen"?: true}` | 202 `text` (queued). 503 `text_unavailable` |
+| `GET`, `POST /api/batches/{b}/photos/{p}/text` | The same, for a photo in a batch |
+
+```jsonc
+text = {
+  "status": "none" | "queued" | "running" | "done" | "failed" | "unavailable",  // none: not read yet
+  "brand": {"value": "Dell", "conf": 0.98} | null,
+  "model": {"value": "P26S", "conf": 0.97, "source": "label" | "screen", "keyed": true,
+            "corrected": false,   // a letter was read as a digit (AGB-OO1 → AGB-001): "check the 0s and Os"
+            "turned": false,      // read from sideways text
+            "suggest": true,      // "Is this right? Dell · P26S": conf ≥ 0.90, keyed, not corrected or turned
+            "box": [x0, y0, x1, y1]} | null,
+  "cover": [{"id": "c1",
+             "kind": "serial" | "imei" | "name" | "address" | "contact" | "barcode" | "serial-like",
+             "conf": "high" | "medium",
+             "apply": true,        // cover by default (high, and barcodes); false: offer "Also hide 3 more?"
+             "why": "serial on a label",
+             "box": [x0, y0, x1, y1],   // padded by 15% of the text height
+             "line_height": 20.0}],     // text height in px, for the mosaic's "line"; null for barcodes
+  "screen": [{"box": [...], "conf": 0.93, "line_height": 21.4}],  // only after POST {"screen": true}
+  "summary": {"lines": 7,          // lines read well (conf >= 0.5): 3 or more, "Buyers can read what's on the screen"
+              "personal": true} | null,  // an applied cover is a name, contact or address
+  "unread": [{"box": [...], "lines": 3}],  // text found but read badly (blurry, angled), largest first: "Label photo:
+                                           // we couldn't check it for serials. Look before you post."
+  "error": null | "processing_failed" | "model_unavailable"
+}
+```
+
+- **Boxes** are padded already (screen boxes and unread regions by half a line, covers by 15% of the text
+  height): use them as they are.
+- **Boxes** are in the photo's own pixels, upright (after EXIF rotation), the same space as the editor's boxes.
+- **Covering:** the app turns the boxes it applies into the edit's `covers` with `"style": "mosaic"` and
+  `"line": line_height / photo height` (edit version 3, images-api.md "Covers"), so every saved file has them, and
+  the seller can undo them. The app says "We hid 2 things that look like serial numbers. Show · Undo".
+- **Never applied silently:** a model or brand is a suggestion the seller confirms. A covered value is never
+  offered as the model.

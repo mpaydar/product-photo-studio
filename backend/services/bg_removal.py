@@ -136,6 +136,18 @@ def remove_background(
     on_stage: Optional[Callable[[str], None]] = None,
 ) -> bytes:
     """on_stage("edges") is called when the model is done and the edges are cleaned, for honest progress."""
+    predicted = predict(image_path, model)
+    if on_stage:
+        on_stage("edges")
+    return finish(predicted, bgcolor)
+
+
+Predicted = Tuple[Image.Image, Image.Image, Image.Image]  # the upload, its RGB, the mask at full size
+
+
+def predict(image_path: Path, model: str = DEFAULT_MODEL) -> Predicted:
+    """The model's part (in the model process's turn). finish() does the rest, which needs no model: the batch
+    worker runs it alongside the next photo's model run."""
     img = load_image(image_path)
     rgb = flatten(img)
 
@@ -155,10 +167,12 @@ def remove_background(
     # Areas that were already transparent in the upload stay transparent
     if img.mode == "RGBA":
         mask = ImageChops.darker(mask, img.getchannel("A"))
+    return img, rgb, mask
 
-    # Apply mask to original full-res image, without the old background's colour in its edges
-    if on_stage:
-        on_stage("edges")
+
+def finish(predicted: Predicted, bgcolor: Optional[Tuple[int, int, int, int]] = None) -> bytes:
+    """The mask applied to the full-size photo, without the old background's colour in its edges, as a PNG."""
+    img, rgb, mask = predicted
     cutout = (img if fake_models.enabled() else clean_edges(rgb, mask)).convert("RGBA")
     if img.mode == "RGBA":  # pixels that were already see-through have their own colour, without a background
         cutout.paste(img, mask=img.getchannel("A").point(lambda a: 0 if a == 255 else 255))

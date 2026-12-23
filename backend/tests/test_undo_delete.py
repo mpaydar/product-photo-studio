@@ -9,9 +9,16 @@ from .test_collages import state
 from .test_safety import assert_error
 
 
+WINDOW = library_module.UNDO_DELETE_SECONDS  # before conftest's delete_at_once sets 0
+
+
 @pytest.fixture(autouse=True)
 def real_window(monkeypatch):
-    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", 8)
+    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", WINDOW)
+
+
+def test_the_window_outlasts_the_apps_undo_toast():
+    assert WINDOW >= 30, "the toast shows 10 s; a slow phone may tap Undo late"
 
 
 def _expire(library):

@@ -220,8 +220,20 @@ function ShadowControls({ state, pending, onEdit, onEnd }: PanelProps) {
 
 function LightPanel({ state, onEdit, onEnd }: PanelProps) {
   const { adjust } = state;
+  const richer = adjust.richerDarks === true;
+  // Item only, so it needs the cutout. Tapping it again takes it off
+  const toggleRicher = () => {
+    const rest = { brightness: adjust.brightness, contrast: adjust.contrast };
+    onEdit(edit(state, { adjust: richer ? rest : { ...rest, richerDarks: true } }));
+    onEnd();
+  };
   return (
     <div className="space-y-2">
+      {state.source.removeBackground && (
+        <div className="flex flex-wrap gap-1.5">
+          <Chip active={richer} aria-pressed={richer} className="min-h-11" onClick={toggleRicher}>Richer darks</Chip>
+        </div>
+      )}
       <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />
       <Slider label="Contrast" min={-1} max={1} value={adjust.contrast} onChange={(contrast) => onEdit(edit(state, { adjust: { ...adjust, contrast } }), "contrast")} onEnd={onEnd} />
     </div>

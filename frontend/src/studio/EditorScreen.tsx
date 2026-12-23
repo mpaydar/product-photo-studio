@@ -2,6 +2,7 @@ import { useTextRead } from "./useTextRead";
 import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
 import { requestFocus } from "./zoom";
 import { createPortal } from "react-dom";
+import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
@@ -53,6 +54,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const state = history.present;
   const [original, setOriginal] = useState<Picture>();
   const [cutout, setCutout] = useState<Picture>();
+  // Richer darks goes on by itself once when rule B fires: a step in the history, with a chip to take it off
+  const [autoRicher, setAutoRicher] = useState(false);
+  /** The state the automatic step made, to tell it from the seller's own edits. */
+  const autoStep = useRef<EditState>(undefined);
   const [backdrop, setBackdrop] = useState<{ id: string; picture: Picture }>();
   const [problem, setProblem] = useState<string>();
   const [fontsReady, setFontsReady] = useState(false);
@@ -146,6 +151,34 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       current = false;
     };
   }, [imageId, shownRevision, width, height]);
+
+  useEffect(() => {
+    if (!cutout || !state.source.removeBackground) return;
+    let mark = richerMark(key);
+    if (!mark) {
+      mark = firesOn(cutout) ? "apply" : "checked";
+      setRicherMark(key, mark);
+    }
+    if (mark !== "apply") return;
+    // Once only: taken off, it isn't put back. Not when the seller has already changed Light
+    setRicherMark(key, "applied");
+    if (!lightUntouched(state)) return;
+    setHistory((h) => {
+      if (!lightUntouched(h.present)) return h;
+      const next = endGroup(change(h, withRicherDarks(h.present, true), "richer-auto"));
+      autoStep.current = next.present;
+      return next;
+    });
+    setAutoRicher(true);
+    countRicher("applied");
+    // When the cutout arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cutout, key, state.source.removeBackground]);
+  const undoRicher = () => {
+    setHistory((h) => endGroup(change(h, withRicherDarks(h.present, false), "richer-off")));
+    setAutoRicher(false);
+    countRicher("undone");
+  };
 
   // Waits for the finger to lift, because a drag in progress would put the old photo back
   useEffect(() => {
@@ -241,7 +274,15 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     let current = true;
     void next.newer().then((newer) => {
       // Someone who has already started editing keeps what they see
-      if (newer && current) setHistory((h) => (h.past.length === 0 ? startHistory(newer) : h));
+      // Richer darks put on by itself doesn't count as starting: the newer edit comes in, and gets it if its Light is untouched
+      if (newer && current) setHistory((h) => {
+        const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
+        if (h.past.length !== 0 && !onlyAuto) return h;
+        if (!onlyAuto || !lightUntouched(newer)) return startHistory(newer);
+        const next = endGroup(change(startHistory(newer), withRicherDarks(newer, true), "richer-auto"));
+        autoStep.current = next.present;
+        return next;
+      });
     });
     return () => {
       current = false;
@@ -560,6 +601,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}</SwitchingStage>
+          {autoRicher && state.adjust.richerDarks && !comparing && (
+            <div role="status" className="absolute z-10 bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-ink text-white text-sm pl-3 pr-1 shadow-float">
+              <span>Richer darks applied</span>
+              <span aria-hidden="true">·</span>
+              <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2" onClick={undoRicher}>Undo</button>
+            </div>
+          )}
         </main>
         {/* One message place, right above the panel */}
         <div ref={setNotesEl} className={tool === "touchup" && !wide

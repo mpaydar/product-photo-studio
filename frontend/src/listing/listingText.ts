@@ -19,7 +19,7 @@ export function specificsOf(listing: Listing, market: Market): [string, string][
  * title and description win over the built ones.
  */
 export function listingText(listing: Listing, market: Market = "ebay"): string {
-  const title = listing.title[market] ?? buildTitle(listing);
+  const title = listing.title[market] ?? buildTitle(listing, market);
   const description = listing.description[market] ?? buildDescription(listing);
   const condition = marketCondition(market, listing.condition);
   const specifics = specificsOf(listing, market).filter(([k]) => k !== "Condition" && k !== "Condition note");
