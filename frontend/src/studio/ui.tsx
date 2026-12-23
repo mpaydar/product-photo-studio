@@ -126,3 +126,25 @@ export const Notice = ({ children, onClose }: { children: ReactNode; onClose?: (
     {onClose && <IconButton icon="close" label="Close message" onClick={onClose} />}
   </div>
 );
+
+/**
+ * Readiness (Spotlight §3): the track in line, the arc in accent with round caps, the % in the middle from 48 px.
+ * Sizes: 26 (header), 48 (editor card), 56-64 (computer panel), 84 (finish).
+ */
+export function Ring({ percent, size = 26, label = true }: { percent: number; size?: number; label?: boolean }) {
+  const stroke = size < 40 ? 3 : 5;
+  const r = (size - stroke) / 2;
+  const length = 2 * Math.PI * r;
+  const shown = Math.max(0, Math.min(100, Math.round(percent)));
+  return (
+    <span role={label ? "img" : undefined} aria-label={label ? `Listing ${shown}% ready` : undefined} aria-hidden={label ? undefined : true}
+      className="relative inline-grid place-items-center shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 -rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-line" />
+        {shown > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-accent"
+          strokeDasharray={`${(length * shown) / 100} ${length}`} />}
+      </svg>
+      {size >= 48 && <span className="font-display font-extrabold text-ink" style={{ fontSize: size * 0.28 }}>{shown}%</span>}
+    </span>
+  );
+}

@@ -14,7 +14,7 @@ import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
-import { itemName } from "../listing/listing";
+import { emptyListing, itemName, readiness } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -27,7 +27,7 @@ import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName 
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
 import { photoMarket } from "./saving";
-import { Button, buttonClass, Icon, IconButton } from "./ui";
+import { Button, buttonClass, Icon, IconButton, Ring } from "./ui";
 import { SwitchingStage, usePhotoSwitch, type PhotoSwitch } from "./PhotoSwitch";
 import { RuleWhy } from "../collage/RuleBox";
 import { nextBrushSize, shortcutFor } from "./shortcuts";
@@ -39,6 +39,8 @@ import { applyLook, LOOKS } from "../editor/looks";
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
   const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
   const listingEntry = useListings((s) => s.entries[photo.key]);
+  // The small ring on Listing (Spotlight §4)
+  const ready = readiness(listingEntry?.listing ?? emptyListing(), photo.status === "ready" && !!photo.cutoutRevision);
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
   const retentionHours = useListings((s) => s.retentionHours);
@@ -493,8 +495,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         )}
         <span className="relative shrink-0">
           {/* Labelled (Spotlight §4); just the tag on the narrowest phones */}
-          <Button className="px-3! max-[379px]:px-0! max-[379px]:size-11" aria-label="Listing draft" title="Listing draft" onClick={() => setDraftOpen(true)}>
-            <Icon name="listing" className="size-5" /><span className="max-[379px]:hidden">Listing</span>
+          <Button className="px-3! max-[379px]:px-0! max-[379px]:size-11" aria-label="Listing draft" title={`Listing draft, ${ready}% ready`} onClick={() => setDraftOpen(true)}>
+            <Ring percent={ready} label={false} /><span className="max-[379px]:hidden">Listing</span>
           </Button>
           {/* Questions still unanswered: the quiet way back after Not now */}
           {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
