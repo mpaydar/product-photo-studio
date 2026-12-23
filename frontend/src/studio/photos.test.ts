@@ -913,6 +913,42 @@ describe("photos with the same name, as iPhones make them", () => {
     expect(other).not.toBe(a);
   });
 
+  it("takes a new id when its own belongs to another file, and keeps to it after a reload", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    const before = await openApp();
+    await before.store.getState().load();
+    let calls = 0;
+    api.uploadFiles.mockImplementation(async (_: File[], options: { clientId?: string }) => {
+      if (++calls > 1) {
+        arrive(options.clientId);
+        return new Promise(() => {}); // it arrives, but the page is left before the answer
+      }
+      arrive(options.clientId); // another file's
+      throw new ApiError("Another photo was sent with this id.", 409, { code: "key_conflict" });
+    });
+    const [key] = before.store.getState().add([file("image.jpg")]);
+    await vi.advanceTimersByTimeAsync(100);
+    const [first, second] = api.uploadFiles.mock.calls.map(([, options]) => options.clientId);
+    expect(first).toBe(key);
+    expect(second).toMatch(/^[0-9a-f]{32}$/);
+    expect(second).not.toBe(first);
+    const { store } = await openApp();
+    await store.getState().load();
+    expect(store.getState().photos.find((p) => p.key === key)?.imageId).toBe("id2");
+  });
+
+  it("gives up when a new id is refused too", async () => {
+    serverWith([]);
+    const { store, photo } = await openApp();
+    await store.getState().load();
+    api.uploadFiles.mockRejectedValue(new ApiError("Another photo was sent with this id.", 409, { code: "key_conflict" }));
+    store.getState().add([file("image.jpg")]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.uploadFiles).toHaveBeenCalledTimes(2);
+    expect(photo().status).toBe("failed");
+  });
+
   it("doesn't send again what arrived when only the answer was lost", async () => {
     const known: { image_id: string; client_id?: string }[] = [];
     const arrive = serverWith(known);

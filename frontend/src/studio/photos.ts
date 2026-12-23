@@ -5,7 +5,7 @@ import { deleteImage, listImages, removeBg, restoreImage, uploadFiles } from "..
 import { ApiError } from "../lib/http";
 import { onBack, useConnection, whenBack } from "../lib/connection";
 import { forgetEdit, restartEdit, sendUnsent } from "./edits";
-import { beganPending, donePending, findArrived, keepPending, pendingList, randomId, unfinished, type Unfinished } from "./pendingUploads";
+import { beganPending, donePending, findArrived, idFor, keepPending, newIdFor, pendingList, randomId, unfinished, type Unfinished } from "./pendingUploads";
 
 /** How long Undo is offered after a delete, unless the server keeps the photos for less. */
 export const UNDO_MS = 10_000;
@@ -615,7 +615,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
   /** The photo an earlier try did bring to the server, although its answer never came. */
   const lookForArrived = async (key: string): Promise<ServerPhoto | undefined> => {
     const images = await Promise.race([listImages().catch(() => []), new Promise<ServerPhoto[]>((r) => setTimeout(r, LOOK_LIMIT_MS, []))]);
-    return findArrived(images, key);
+    return findArrived(images, idFor(key));
   };
 
   /** Uploads one file, trying again after a lost connection. undefined: the photo was deleted meanwhile. */
@@ -623,6 +623,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
     // Tried before, perhaps by the page before a reload: it may have arrived since
     const triedBefore = pendingList().find((p) => p.key === key)?.began !== undefined;
     beganPending(key);
+    let conflicts = 0;
     for (let attempt = 0; ; attempt++) {
       if (useConnection.getState().down) {
         // Without a connection a try can only fail, so none is spent
@@ -636,8 +637,13 @@ export const usePhotos = create<PhotosState>((set, get) => {
       }
       patch(key, { note: undefined, sent: 0, size: file.size });
       try {
-        return await uploadFiles([file], options);
+        return await uploadFiles([file], { ...options, clientId: idFor(key) });
       } catch (err) {
+        // The id belongs to a different file: sent again under a new one, at once
+        if (err instanceof ApiError && err.code === "key_conflict" && conflicts++ === 0) {
+          newIdFor(key);
+          continue;
+        }
         if (!worthAnotherTry(err)) throw err;
         if (attempt >= UPLOAD_WAITS_MS.length) {
           const image = await lookForArrived(key);
@@ -669,7 +675,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         shown = Date.now();
         patch(key, { sent, size });
       };
-      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, clientId: key, onProgress });
+      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, onProgress });
       if (!answer) return;
       const { images, problem } = answer;
       donePending(key);
@@ -744,7 +750,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         // Uploaded before the page was left, although it never heard so: the photo keeps its key, and so its edits
         for (const p of images ? pendingList() : []) {
           if (p.began === undefined || get().photos.some((x) => x.key === p.key)) continue;
-          const image = findArrived(images!, p.key);
+          const image = findArrived(images!, idFor(p.key));
           if (!image) continue;
           // Listed already when an earlier page took it from the server's list
           if (!known.some((k) => k.imageId === image.image_id)) known.unshift({ key: p.key, name: p.name, imageId: image.image_id, addedAt: p.addedAt, group: p.group, stopped: p.whole });

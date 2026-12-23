@@ -7,6 +7,8 @@ import { dropFile, getFile, putFile } from "./keptFiles";
 export interface PendingUpload {
   /** Random, made when the file is picked. The server gets it too (client_id), to know a second try of the same file. */
   key: string;
+  /** Sent as client_id instead of the key, when the server had another file under that. */
+  id?: string;
   name: string;
   addedAt: number;
   group?: string;
@@ -59,7 +61,8 @@ async function openTabs(): Promise<Set<string | undefined>> {
 export async function keepPending(entries: (Omit<PendingUpload, "tab"> & { file: File })[]): Promise<void> {
   lock();
   const keys = new Set(entries.map((e) => e.key));
-  write([...pendingList().filter((p) => !keys.has(p.key)), ...entries.map(({ file: _, ...entry }) => ({ ...entry, tab: TAB }))]);
+  const ids = new Map(pendingList().map((p) => [p.key, p.id]));
+  write([...pendingList().filter((p) => !keys.has(p.key)), ...entries.map(({ file: _, ...entry }) => ({ ...entry, id: ids.get(entry.key), tab: TAB }))]);
   const waiting = (key: string) => pendingList().some((p) => p.key === key);
   // One at a time: a phone has little memory for many large photos
   for (const { key, file } of entries) {
@@ -75,6 +78,18 @@ export async function keepPending(entries: (Omit<PendingUpload, "tab"> & { file:
 }
 
 export const beganPending = (key: string) => write(pendingList().map((p) => (p.key === key ? { ...p, began: p.began ?? Date.now() } : p)));
+
+/** Also here, for a browser that keeps nothing. */
+const newIds = new Map<string, string>();
+/** The client_id this photo's upload is sent with. */
+export const idFor = (key: string): string => newIds.get(key) ?? pendingList().find((p) => p.key === key)?.id ?? key;
+/** Another client_id, after the server had a different file under the last one. */
+export function newIdFor(key: string): string {
+  const id = randomId();
+  newIds.set(key, id);
+  write(pendingList().map((p) => (p.key === key ? { ...p, id } : p)));
+  return id;
+}
 
 /** Uploaded, deleted, or not wanted any more. */
 export function donePending(...keys: string[]) {

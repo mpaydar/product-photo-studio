@@ -28,6 +28,17 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("keeps a new id for the upload, also when the file is offered again after a reload", async () => {
+  const first = await page();
+  await first.keepPending([entry("1-1", "mug.jpg")]);
+  expect(first.idFor("1-1")).toBe("1-1");
+  const id = first.newIdFor("1-1");
+  expect(first.idFor("1-1")).toBe(id);
+  const next = await page();
+  await next.keepPending([entry("1-1", "mug.jpg")]);
+  expect(next.idFor("1-1")).toBe(id);
+});
+
 it("lists what wasn't uploaded after a reload, with its file", async () => {
   const before = await page();
   await before.keepPending([entry("a", "a.jpg"), entry("b", "b.jpg")]);
