@@ -38,10 +38,11 @@ const shapeOf = (layer: Layer, photo: { width: number; height: number }) => {
 
 /** A new collage: Layout with whole photos, in the best shape and the best suggested template. */
 export function newCollage(photos: CollagePhoto[], kind: PictureState["kind"] = "layout"): PictureState {
+  // Group starts with cutouts; so does Layout when every photo has one (otherwise whole photos). Never screenshots
+  const allCut = photos.every((p) => p.screenshot === true || p.cutoutRevision !== null);
   const layers: Layer[] = photos.map((p, i) => {
     const screenshot = p.screenshot === true;
-    // Group starts with cutouts, except screenshots; Layout with whole photos
-    const cut = kind === "group" && !screenshot && p.cutoutRevision !== null;
+    const cut = (kind === "group" || allCut) && !screenshot && p.cutoutRevision !== null;
     const state: EditState = edit(newEditState(p.cutoutRevision), { source: { removeBackground: cut, originalRevision: null, cutoutRevision: p.cutoutRevision } });
     return {
       id: `layer-${i + 1}`, photo: { imageId: p.imageId, batchId: null }, kind: screenshot ? "screenshot" : "photo",
