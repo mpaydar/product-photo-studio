@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.services import batch_work, guess, library as library_module
+from backend.services import batch_work, bg_removal, guess, library as library_module
 
 from .conftest import png, product_photo
 from .test_safety import assert_error
@@ -84,7 +84,7 @@ def test_queue_ahead_is_the_real_count(client, library, upload):
 def test_a_failed_cutout_says_so(client, library, upload, monkeypatch):
     photo = f"/api/images/{upload(png(product_photo()))}"
     client.post(f"{photo}/cutout")
-    monkeypatch.setattr(batch_work, "remove_background", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(bg_removal, "predict", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     while run(library):
         pass
     assert client.get(f"{photo}/status").json()["progress"]["stage"] == "failed"

@@ -11,9 +11,13 @@ edge_check() measures it on the cutout's own mask, in well under a second, and r
   share     - share of the outline (0-1) that is low-contrast, photo borders left out
   check     - share >= TRIGGER
   stretches - the low-contrast stretches, longest first, each {"points": polyline [[x, y], ...] in the photo's
-              pixels, "box": its bounding box, "luminance": 0-1 mean brightness on both sides of it}.
+              pixels, "box": its bounding box, "luminance": 0-1 mean brightness on both sides of it,
+              "bright_inside": a dark stretch with a much brighter inside 8-40 px in, like a rim round a lit screen}.
               UX: zoom to each box in turn; below DARK say the item is dark on a dark surface, otherwise that
               its edges blend into the background
+  rim_dropped_share - share of the outline with a lit screen just inside (luminance > 0.6) and dark just
+              outside (< 0.25): the outline sits on a screen's edge with its black rim cut away. Also high for
+              any bright item on a dark surface, so UX uses it only on screen-on shots of screens (>= 10%)
   box       - the bounding box of all stretches, in the photo's pixels and as fractions of its size, or None
 """
 import cv2
@@ -22,6 +26,9 @@ import numpy as np
 WORK = 1024        # measured at this long side
 LOW_STEP = 24      # colour difference (RGB distance, 0-441) below which inside and outside look alike
 RING = (2, 8)      # px from the outline (at WORK size) whose brightness counts as inside / outside
+DEEP = (8, 40)     # px further inside, where a lit screen behind a dark rim shows
+RIM_BRIGHT, RIM_DARK = 0.6, 0.25  # a dropped rim: the outline has a lit screen just inside and dark just outside
+BRIGHT_STEP = 0.35  # a dark stretch is "bright inside" when DEEP is this much brighter (luminance) than the stretch
 SMOOTH = 13        # px window along which the ring brightness is averaged
 MIN_STRETCH = 0.02  # stretches shorter than this share of the outline are noise
 GAP = 6            # low stretches separated by at most this many outline points are one stretch
@@ -32,9 +39,10 @@ LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)  # Rec. 709 weights on the
 MAX_STRETCHES = 5
 
 
-def _ring_mean(rgb: np.ndarray, ring: np.ndarray) -> np.ndarray:
-    num = cv2.blur(rgb * ring[..., None], (SMOOTH, SMOOTH))
-    den = cv2.blur(ring, (SMOOTH, SMOOTH))
+def _ring_mean(rgb: np.ndarray, ring: np.ndarray, size: int = 0) -> np.ndarray:
+    size = size or SMOOTH
+    num = cv2.blur(rgb * ring[..., None], (size, size))
+    den = cv2.blur(ring, (size, size))
     return num / np.maximum(den, 1e-3)[..., None]
 
 
@@ -73,7 +81,7 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
     size = (max(1, round(W * f)), max(1, round(H * f)))
     small = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA).astype(np.float32)
     item = cv2.resize(alpha, size, interpolation=cv2.INTER_AREA) > 127
-    empty = {"share": 0.0, "check": False, "stretches": [], "box": None}
+    empty = {"share": 0.0, "check": False, "stretches": [], "box": None, "rim_dropped_share": 0.0}
     if not item.any() or item.all():
         return empty
     d_in = cv2.distanceTransform(item.astype(np.uint8), cv2.DIST_L2, 5)
@@ -86,13 +94,16 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
     total = int(item.sum())
     contours = [c[:, 0, :] for c in contours if cv2.contourArea(c) >= MIN_PIECE * total]
     w, h = size
-    counted = lows = 0
+    in_luma, out_luma = inside @ LUMA / 255, outside @ LUMA / 255
+    rim = (in_luma > RIM_BRIGHT) & (out_luma < RIM_DARK)
+    counted = lows = rims = 0
     pieces: list[np.ndarray] = []
     for c in contours:
         on_border = (c[:, 0] <= 1) | (c[:, 1] <= 1) | (c[:, 0] >= w - 2) | (c[:, 1] >= h - 2)
         flags = low[c[:, 1], c[:, 0]] & ~on_border
         counted += int((~on_border).sum())
         lows += int(flags.sum())
+        rims += int((rim[c[:, 1], c[:, 0]] & ~on_border).sum())
         for s, length in _runs(flags):
             pieces.append(np.take(c, np.arange(s, s + length), axis=0, mode="wrap"))
     if counted == 0:
@@ -102,14 +113,24 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
     pieces.sort(key=len, reverse=True)
     scale = np.array([W / w, H / h])
     luma = (inside + outside) @ LUMA / 2 / 255  # both sides of the outline, 0 (black) to 1 (white)
+    deep = _ring_mean(small, ((d_in > DEEP[0]) & (d_in <= DEEP[1])).astype(np.float32), 2 * DEEP[1] + 1) @ LUMA / 255
     stretches = []
     for p in pieces[:MAX_STRETCHES]:
         simple = cv2.approxPolyDP(p.reshape(-1, 1, 2).astype(np.int32), 2.0, False)[:, 0, :]
         points = [[round(float(x)), round(float(y))] for x, y in simple * scale]
         stretches.append({"points": points, "box": _box(points, W, H),
-                          "luminance": round(float(luma[p[:, 1], p[:, 0]].mean()), 3)})
+                          "luminance": round(float(luma[p[:, 1], p[:, 0]].mean()), 3),
+                          "bright_inside": _bright_inside(luma, deep, p)})
     box = _box([pt for s in stretches for pt in s["points"]], W, H) if stretches else None
-    return {"share": round(share, 3), "check": share >= TRIGGER, "stretches": stretches, "box": box}
+    return {"share": round(share, 3), "check": share >= TRIGGER, "stretches": stretches, "box": box,
+            "rim_dropped_share": round(rims / counted, 3)}
+
+
+def _bright_inside(luma: np.ndarray, deep: np.ndarray, p: np.ndarray) -> bool:
+    """A dark stretch with something much brighter just inside it: a dark rim round a lit screen (the bezel case).
+    UX picks "Turn the screen off for this shot, or fix the rim" over the paper retake for these."""
+    rim = float(luma[p[:, 1], p[:, 0]].mean())
+    return bool(rim < DARK and float(np.median(deep[p[:, 1], p[:, 0]])) - rim >= BRIGHT_STEP)
 
 
 def _box(points: list, W: int, H: int) -> dict:

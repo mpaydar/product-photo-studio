@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.services import batch_work
+from backend.services import batch_work, bg_removal
 from backend.services import library as library_module
 from backend.services.library import Library
 
@@ -45,7 +45,7 @@ def run_all(library):
 @pytest.fixture
 def break_model(monkeypatch):
     """Makes the model fail for the next N calls."""
-    real, left = batch_work.remove_background, [0]
+    real, left = bg_removal.predict, [0]
 
     def flaky(path, **kwargs):
         if left[0] > 0:
@@ -53,7 +53,7 @@ def break_model(monkeypatch):
             raise RuntimeError("model failed")
         return real(path, **kwargs)
 
-    monkeypatch.setattr(batch_work, "remove_background", flaky)
+    monkeypatch.setattr(bg_removal, "predict", flaky)
     return lambda n: left.__setitem__(0, n)
 
 
@@ -210,7 +210,7 @@ def test_batch_deleted_during_processing_and_export_leaves_nothing(client, batch
     add(batch, "a")
     run_all(library)
     add(batch, "b")
-    real_remove, real_render = batch_work.remove_background, batch_work.render_for_marketplace
+    real_remove, real_render = bg_removal.predict, batch_work.render_for_marketplace
 
     def delete_then(real):
         def run(*args, **kwargs):
@@ -220,12 +220,12 @@ def test_batch_deleted_during_processing_and_export_leaves_nothing(client, batch
         return run
 
     target = [batch]
-    monkeypatch.setattr(batch_work, "remove_background", delete_then(real_remove))
+    monkeypatch.setattr(bg_removal, "predict", delete_then(real_remove))
     run_all(library)
     assert not (library.root / batch).exists()
     assert client.get(f"/api/batches/{batch}").status_code == 404
 
-    monkeypatch.setattr(batch_work, "remove_background", real_remove)
+    monkeypatch.setattr(bg_removal, "predict", real_remove)
     target[0] = client.post("/api/batches", json={}).json()["id"]
     add(target[0])
     run_all(library)

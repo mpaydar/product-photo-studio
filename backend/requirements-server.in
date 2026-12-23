@@ -1,5 +1,6 @@
-# What a server runs: the backend, background removal (rembg on onnxruntime) and the optional clutter
-# detector (ai-edge-litert). Pinned to the versions the preview has run with. Compile to requirements-server.txt:
+# What a server runs: the backend, background removal (rembg on onnxruntime), the optional clutter
+# detector (ai-edge-litert) and reading text on labels and screens (rapidocr, Apache-2.0; its model files come
+# from STUDIO_OCR_DIR, never downloaded at run time). Pinned to the versions the preview has run with. Compile to requirements-server.txt:
 #   uv pip compile requirements-server.in -o requirements-server.txt --python-version 3.12 --universal --generate-hashes \
 #     --override requirements-detector-overrides.txt --constraint requirements-server-tested.txt
 # Install it with pip's --no-deps (the lock is complete; see requirements-detector.in on backports.strenum).
@@ -7,3 +8,4 @@
 rembg[cpu]==2.0.94
 onnxruntime==1.32.0
 ai-edge-litert==2.5.0
+rapidocr==3.10.1
