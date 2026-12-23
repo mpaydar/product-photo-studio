@@ -88,6 +88,12 @@ it again while it is queued or running starts nothing; after a failure it starts
   then the error is `processing_failed`. The two tries count across restarts.
 - `POST /api/upload` with the form field `remove_bg=true` queues each photo in the same request, so
   that nothing is lost if the phone is locked right after the upload.
+- `POST /api/upload` with `client_id` (one file; 1-64 of `A-Z a-z 0-9 -`, the app sends 128 random bits as hex):
+  sent again by the same owner, even while the first is still arriving, it answers the photo that arrived with
+  `"existing": true` and makes or queues nothing. A different file with the same id is 409 `key_conflict`; a bad
+  id or several files 422 `invalid_client_id`. Each entry of `GET /api/images` (and of the upload answer) has
+  `client_id` (null if none was sent). After a delete the same id makes a new photo; an Undo of the old one keeps
+  both, the id staying with the new one.
 
 The older `/remove-bg` answers only when the work is done, and stops if the server does.
 If a phone loses its connection during `/remove-bg`, the work continues: poll `GET /api/images`
