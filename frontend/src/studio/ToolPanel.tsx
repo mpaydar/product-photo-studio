@@ -121,7 +121,7 @@ function BackgroundPanel(props: PanelProps) {
             {/* Last in the row, so the panel stays short */}
             <button type="button" aria-label="Use your own picture" title="Use your own picture" aria-pressed={background.kind === "image"} disabled={upload.busy}
               onClick={() => input.current?.click()}
-              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2" : ""}`}>
+              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2 ring-offset-panel" : ""}`}>
               <Icon name="photos" />
             </button>
           </div>
@@ -308,8 +308,8 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
       <div className="grid grid-cols-3 gap-2">
         {SIZES.map((size) => (
           <Chip key={size.name} className="text-left py-1.5 px-2.5! leading-tight" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>
-            <span className="block">{size.name}</span>
-            <span className="block text-[13px] text-muted font-normal whitespace-nowrap">{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
+            <span className="whitespace-nowrap">{size.name}</span>
+            <span className={`block text-[13px] font-normal whitespace-nowrap ${sizeOf(state) === size ? "" : "text-muted"}`}>{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
           </Chip>
         ))}
       </div>
