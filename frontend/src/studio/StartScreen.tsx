@@ -15,7 +15,7 @@ import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
 import { tileLabel } from "./tile";
-import { hasStartPicture, StartPicture } from "./StartPicture";
+import { StartPicture } from "./StartPicture";
 import { Button, IconButton, Notice } from "./ui";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
@@ -224,29 +224,40 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet ${returning ? "py-2" : "py-4 lg:py-10"} ${hasStartPicture && !returning ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
-          <div>
+        <section className={`rounded-sheet ${returning ? "py-2" : "lg:py-10 grid gap-4 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-14 lg:gap-y-7"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
           {returning ? (
             // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-extrabold text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance">
+              <h1 className="font-display font-extrabold text-[40px] lg:text-[clamp(52px,5.3vw,76px)] leading-[0.97] tracking-[-0.02em] text-balance">
                 Make your item look worth buying.
               </h1>
-              <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
-                Add a photo. The background is removed for you, then pick a look and save it for your listing.
-              </p>
+              {/* What they'll get, before the button that starts it */}
+              <StartPicture className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2" />
             </>
           )}
-          <div className={returning ? "grid grid-cols-2 pointer-fine:flex gap-3" : "mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none"}>
-            <Button kind="primary" icon="camera" className={`${returning ? "min-h-13" : "min-h-14.5 px-7! text-[19px]!"} hidden pointer-coarse:inline-flex`} onClick={() => camera.current?.click()}>
+          <div>
+          {returning ? (
+          <div className="grid grid-cols-2 pointer-fine:flex gap-3">
+            <Button kind="primary" icon="camera" className="min-h-13 hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()}>
               Take photo
             </Button>
-            <Button icon="photos" className={`${returning ? "min-h-13 pointer-coarse:col-auto col-span-2" : "min-h-14.5 px-7! text-[19px]! font-bold!"} pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink`} onClick={() => library.current?.click()}>
+            <Button icon="photos" className="min-h-13 pointer-coarse:col-auto col-span-2 pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
               Choose photos
             </Button>
           </div>
+          ) : (
+            <>
+              <div className="flex flex-col gap-3 pointer-fine:items-start">
+                <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
+                <Button icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
+              </div>
+              <p className="mt-4 text-muted text-pretty lg:text-lg">
+                <span className="font-semibold text-ink">Made for resellers:</span> many photos at once, marketplace sizes, eBay rule warnings, location removed.
+              </p>
+            </>
+          )}
           {returning ? (
             <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
               <CollageIcon />
@@ -270,7 +281,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
           )}
           <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden pointer-fine:block`}>You can also drop photos here or paste one.</p>
           </div>
-          {!returning && <StartPicture className="mt-8 lg:mt-0" />}
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {

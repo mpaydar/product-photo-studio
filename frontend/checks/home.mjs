@@ -43,6 +43,17 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  for(const x of (await (await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
  await c("Page.navigate",{url:U+"/"});await sleep(300);await ev("localStorage.clear()");await c("Page.reload");await sleep(1200);
  ok("first visit: the welcome shows",(await text()).includes("Make your item look worth buying."));await shot("1-first");
+ // The example: the slider and the two results, really loaded, with the button on the first screen (about 660 px of a phone's 844 are left by the browser's bars)
+ const example=()=>ev("JSON.stringify([...document.querySelectorAll('figure[aria-label^=\"Used headphones\"] img')].map(i=>i.complete&&i.naturalWidth>0))").then(JSON.parse);
+ const pics=await example();ok("first visit: the example's 4 pictures "+JSON.stringify(pics),pics.length===4&&pics.every(Boolean));
+ for(const s of ["Your photo","Background gone","eBay ready","Facebook ready"])ok("example says "+s,(await text()).includes(s));
+ const buttons=await ev("JSON.stringify(Object.fromEntries([...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>[b.textContent.trim(),b.getBoundingClientRect()]).map(([t,r])=>[t,[r.left,r.top,r.right,r.bottom].map(Math.round)])))").then(JSON.parse);
+ const add=buttons["Add your photos"],take=buttons["Take photos"];console.log(W,"Add your photos at",JSON.stringify(add),"Take photos at",JSON.stringify(take));
+ ok("Add your photos on the first screen",add&&add[3]<=(touch?660:H-80));
+ ok(touch?"Take photos right under it, as wide":"no Take photos on a computer",touch?take&&add&&take[1]>=add[3]&&take[1]-add[3]<=16&&take[0]===add[0]&&take[2]===add[2]:!take);
+ await ev("document.querySelector('[aria-label=\"Compare before and after\"]')?.focus()");const at=()=>ev("document.querySelector('[aria-label=\"Compare before and after\"]')?.value");const p0=await at();
+ for(const e of ["keyDown","keyUp"])await c("Input.dispatchKeyEvent",{type:e,key:"ArrowRight",code:"ArrowRight",windowsVirtualKeyCode:39});await sleep(150);ok("arrow keys move the divider",await at()!==p0);
+ ok("first visit: no page overflow",!(await overflow()));{const tiny=await small();ok("first visit: small targets: "+tiny,!tiny)}
  await files(["laptop","headphones"]);await sleep(1500);
  await c("Page.navigate",{url:U+"/#/"});await sleep(1500);
  // A collage too, so both lists are there
@@ -52,6 +63,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(2500);
  const t=await text();
  ok("returning: no welcome",!t.includes("Make your item look worth buying."));
+ ok("returning: no example",(await example()).length===0);
  ok("returning: compact Collage row",t.includes("several photos in one picture"));
  const pos=await ev("JSON.stringify((()=>{const h=[...document.querySelectorAll('h2')];const at=s=>h.find(e=>e.textContent.trim()===s)?.getBoundingClientRect().top??null;return{photos:at('Your photos'),collages:at('Your collages')}})())").then(JSON.parse);
  console.log(W,"headings at",JSON.stringify(pos));
