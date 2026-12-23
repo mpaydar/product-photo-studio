@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newEditState } from "../editor/editState";
-import { autoCovers, coveredLine, screenCovers, screenHasText, unreadLabel, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { autoCovers, coveredLine, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -58,5 +58,20 @@ describe("text found on a photo", () => {
     expect(covered.version).toBe(3);
     expect(covered.covers).toHaveLength(3);
     expect(withoutCovers(covered, auto).covers).toEqual([own]);
+  });
+});
+
+describe("how long a read has left", () => {
+  it("rounds up to 5 s under a minute, then minutes, and says when it's past the estimate", () => {
+    expect(waitText(28)).toBe("about 30 s");
+    expect(waitText(30)).toBe("about 30 s");
+    expect(waitText(1)).toBe("about 5 s");
+    expect(waitText(54)).toBe("about 55 s");
+    expect(waitText(60)).toBe("about a minute");
+    expect(waitText(89)).toBe("about a minute");
+    expect(waitText(150)).toBe("about 3 min");
+    expect(waitText(0)).toBe("taking a little longer");
+    expect(waitText(-4)).toBe("taking a little longer");
+    expect(waitText(Number.NaN)).toBe("taking a little longer");
   });
 });
