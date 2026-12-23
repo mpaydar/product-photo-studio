@@ -46,17 +46,24 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  // Save all draws in the browser, so the check compares: the never-opened photo saved with the simulated serial
  // must differ from the same photo saved again with no serial found (covered here only by Save all)
  let serialOn=true;
- globalThis.onPaused=async(p)=>{const body=serialOn?{status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.2*w3),Math.round(.7*h3),Math.round(.45*w3),Math.round(.74*h3)],line_height:.03*h3}]}:{status:"done",brand:null,model:null,error:null,summary:{lines:0,personal:false},cover:[]};
+ globalThis.onPaused=async(p)=>{const body=serialOn?{status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.35*w3),Math.round(.47*h3),Math.round(.65*w3),Math.round(.53*h3)],line_height:.04*h3}]}:{status:"done",brand:null,model:null,error:null,summary:{lines:0,personal:false},cover:[]};
   return c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from(JSON.stringify(body)).toString("base64")})};
  await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+k3[1]+"/text*",requestStage:"Request"}]});
- const entryHash=(zip,suffix)=>execFileSync("python3",["-c","import hashlib,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nn=[x for x in z.namelist() if x.endswith(sys.argv[2])]\nprint(hashlib.md5(z.read(n[0])).hexdigest() if n else '')",zip,suffix]).toString().trim();
+ const here=new URL(".",import.meta.url).pathname;
  const coveredCheck=async(where,again)=>{
-  const first=fs.readdirSync(dl).find(f=>f.endsWith(".zip"));const a=first?entryHash(dl+"/"+first,"watch-ebay.jpg"):"";
+  const first=fs.readdirSync(dl).find(f=>f.endsWith(".zip"));const keep=D+"/cover-with-"+W+".zip";if(first)fs.copyFileSync(dl+"/"+first,keep);
   ok(where+": the saved line says covered on 1",await has("Serial numbers covered on 1",3000));
   fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});serialOn=false;await again();
-  const second=await zipWait();const b=second?entryHash(dl+"/"+second,"watch-ebay.jpg"):"";serialOn=true;
-  console.log(W,where,"never-opened photo with serial",a.slice(0,8),"without",b.slice(0,8));
-  ok(where+": the never-opened photo is saved covered (differs from the no-serial save)",!!a&&!!b&&a!==b);
+  const second=await zipWait();serialOn=true;
+  // The pixels: only a small strip, wider than tall like the serial's line, changed; inside it the serial save
+  // is a mosaic (far less detail than the same place unsaved-covered); outside it the two match but for JPEG noise
+  let d={};try{d=JSON.parse(execFileSync(process.env.PYTHON||"python",[here+"coverdiff.py",keep,dl+"/"+second,"watch-ebay.jpg"]).toString())}catch(e){d={error:String(e).slice(0,200)}}
+  console.log(W,where,"never-opened photo, with vs without the serial:",JSON.stringify(d));
+  const [x0,y0,x1,y1]=d.box||[0,0,0,0];
+  ok(where+": the serial's place changed, and only there ("+(d.changed??"?")+")",d.changed>0&&d.changed<0.08);
+  ok(where+": the changed place is a line, wider than tall",(x1-x0)>(y1-y0)*1.5);
+  ok(where+": inside it, a mosaic ("+d.detail_with+" vs "+d.detail_without+")",d.detail_with<d.detail_without*0.6);
+  ok(where+": outside it, the same picture ("+d.outside_p999+")",d.outside_p999<=20);
   ok(where+": no covered line when nothing was found",!(await body()).includes("Serial numbers covered"));
   fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await again();await zipWait()};
  // the fake model cuts one photo at a time: wait for the first two
