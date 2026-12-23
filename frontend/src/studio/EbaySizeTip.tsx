@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMedia, WIDE } from "../lib/screen";
 
 /** eBay's picture policy (id=4370), checked by Market research [S]. */
@@ -15,6 +15,22 @@ const seen = () => {
   }
 };
 
+// Whether the card is showing, for the phone sheet: its readiness row waits until "Got it", so neither is cut off
+let showing = false;
+const watchers = new Set<() => void>();
+const setShowing = (now: boolean) => {
+  showing = now;
+  for (const watcher of watchers) watcher();
+};
+export const useEbayTipShowing = () =>
+  useSyncExternalStore(
+    (watcher) => {
+      watchers.add(watcher);
+      return () => void watchers.delete(watcher);
+    },
+    () => showing,
+  );
+
 /** Once per device, the first time eBay is chosen; after "Got it" only an ⓘ that opens the same words. */
 export function EbaySizeTip() {
   const [open, setOpen] = useState(() => !seen());
@@ -22,6 +38,10 @@ export function EbaySizeTip() {
   const wide = useMedia(WIDE);
   const [whole, setWhole] = useState(false);
   const first = EBAY_SIZE_TIP.slice(0, EBAY_SIZE_TIP.indexOf(". ") + 1);
+  useEffect(() => {
+    setShowing(open);
+    return () => setShowing(false);
+  }, [open]);
   const close = () => {
     setOpen(false);
     try {

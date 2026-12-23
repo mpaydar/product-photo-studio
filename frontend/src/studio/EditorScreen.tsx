@@ -34,6 +34,7 @@ import { nextBrushSize, shortcutFor } from "./shortcuts";
 import { ShortcutHint, ShortcutsSheet, touchOnly } from "./ShortcutsSheet";
 import { applyLook, LOOKS } from "../editor/looks";
 import { washBackground, washOf } from "./wash";
+import { useEbayTipShowing } from "./EbaySizeTip";
 
 
 /** `from` is the collage this photo was opened from, to go back to. */
@@ -46,6 +47,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const next = nextStep(listingEntry?.listing ?? emptyListing(), photoReady);
   // The sheet's readiness row: tall phones only, where the stage keeps its 60% (Spotlight §5.1)
   const tall = useMedia("(min-height: 700px)");
+  const tipShowing = useEbayTipShowing();
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
   const retentionHours = useListings((s) => s.retentionHours);
@@ -554,7 +556,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
                 {tool !== "looks" && <Button kind="quiet" className="land:inline-flex -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
               </div>
-              {tool === "looks" && !wide && tall && (
+              {tool === "looks" && !wide && tall && !tipShowing && (
                 <button type="button" onClick={() => setDraftOpen(true)}
                   className={`flex items-center gap-2.5 w-full min-h-11 px-4 mb-2 text-left text-sm outline-none focus-visible:ring-2 ring-accent rounded-control ${next ? "" : "text-accent font-semibold"}`}>
                   <Ring percent={ready} label={false} />
