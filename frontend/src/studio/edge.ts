@@ -1,0 +1,105 @@
+import { ApiError, postJson, request } from "../lib/http";
+import type { Box, TapPoint } from "./select";
+
+/**
+ * Edge in Fix cutout: the seller paints a band along an unclear edge and the server finds the line inside it
+ * (UX's edge-brush spec, 2026-12-22, §1.1 measured by Accuracy). No preview: one result after a shimmer.
+ */
+export type EdgeSize = "S" | "M" | "L";
+/** Band widths in pixels of the 1600 px output; the server scales them to the photo (and keeps 24–128). */
+export const EDGE_WIDTH: Record<EdgeSize, number> = { S: 32, M: 48, L: 64 };
+/** Strokes are sent together once painting stops for this long, or on Refine now or Done. */
+export const EDGE_PAUSE_MS = 1500;
+/** Until real refines say otherwise (Accuracy measured about 6.2 s on moeserver). */
+export const EDGE_FIRST_GUESS_S = 7;
+const POLL_MS = 700;
+
+/** A painted band: points as fractions of the unturned photo, as for brush strokes. */
+export interface EdgeStroke {
+  points: TapPoint[];
+  size: EdgeSize;
+}
+
+export type EdgeState = "queued" | "running" | "done" | "undecided" | "failed";
+
+export interface EdgeJob {
+  job_id: string;
+  state: EdgeState;
+  ahead?: number | null;
+  /** The new cutout revision, once done. */
+  revision?: number | null;
+  /** The revision it was applied on top of: Undo goes back to it. */
+  base_revision?: number | null;
+  /** Share of the band that changed. */
+  changed?: number | null;
+  box?: Box | null;
+  /** "quick" when the model couldn't get memory and the simple method ran instead. */
+  method?: "refine" | "quick" | null;
+  seconds?: number | null;
+  error?: { code: string; message: string } | null;
+}
+
+const base = (imageId: string) => `/api/images/${encodeURIComponent(imageId)}/edge`;
+
+/** The server wants cutout pixels; the app keeps fractions of the photo. */
+export function edgeBody(revision: number, strokes: EdgeStroke[], size: { width: number; height: number }) {
+  return {
+    revision,
+    strokes: strokes.map((s) => ({
+      points: s.points.map(([x, y]) => [Math.round(x * size.width), Math.round(y * size.height)]),
+      width: EDGE_WIDTH[s.size],
+    })),
+  };
+}
+
+export async function startEdge(imageId: string, body: ReturnType<typeof edgeBody>): Promise<EdgeJob> {
+  return (await postJson(base(imageId), body)).json();
+}
+
+export async function edgeJob(imageId: string, jobId: string): Promise<EdgeJob> {
+  return (await request(`${base(imageId)}/${encodeURIComponent(jobId)}`)).json();
+}
+
+/**
+ * Sends the strokes and follows the job until it ends. A job lost to a server restart is sent once more.
+ * `onState` hears queued and running, for the shimmer's words.
+ */
+export async function refineEdge(
+  imageId: string, body: ReturnType<typeof edgeBody>, onState: (job: EdgeJob) => void, wait = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+): Promise<EdgeJob> {
+  let job = await startEdge(imageId, body);
+  let resent = false;
+  for (;;) {
+    onState(job);
+    if (job.state === "done" || job.state === "undecided" || job.state === "failed") return job;
+    await wait(POLL_MS);
+    try {
+      job = await edgeJob(imageId, job.job_id);
+    } catch (err) {
+      if (!resent && err instanceof ApiError && err.status === 404 && err.code === "edge_job_expired") {
+        resent = true;
+        job = await startEdge(imageId, body);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+/** The message after a refine (UX §6 and §1.1). */
+export function edgeMessage(job: EdgeJob): { text: string; undo: boolean; grey: boolean } {
+  if (job.state === "failed") return { text: job.error?.message ?? "The edge couldn't be refined. Please try again.", undo: false, grey: true };
+  if (job.state === "undecided") return { text: "This edge is hard to tell apart. Use Bring back or Erase here.", undo: false, grey: true };
+  const changed = job.changed ?? 0;
+  if (changed <= 0) return { text: "No clearer edge found here. Try a smaller size, or use Bring back or Erase.", undo: false, grey: true };
+  if (job.method === "quick") return { text: "Quick refine used. Try again later for a finer edge.", undo: true, grey: false };
+  if (changed < 0.02) return { text: "Edge refined: a small change.", undo: true, grey: false };
+  return { text: "Edge refined.", undo: true, grey: false };
+}
+
+/** "Refining… about 7 s": a running estimate from recent refines, never a fixed number. */
+export function edgeEstimate(recent: number[]): number {
+  if (recent.length === 0) return EDGE_FIRST_GUESS_S;
+  const last = recent.slice(-5);
+  return Math.max(1, Math.round(last.reduce((a, b) => a + b, 0) / last.length));
+}
