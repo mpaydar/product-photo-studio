@@ -42,7 +42,7 @@ for (const size of sizes) {
   const files = async (...names) => {
     await home();
     const doc = await c("DOM.getDocument"), q = await c("DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector: "input[type=file][multiple]" });
-    await c("DOM.setFileInputFiles", { nodeId: q.nodeIds[0], files: names.map((f) => P + f) });
+    await c("DOM.setFileInputFiles", { nodeId: q.nodeIds[0], files: names.map((f) => (f.startsWith("/") ? f : P + f)) });
     await sleep(400);
     await home();
   };
@@ -125,7 +125,11 @@ for (const size of sizes) {
   if (await ev("document.body.innerText.includes('Not now')")) await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Not now'))?.click()");
   ok("nothing said when all is saved", await ev("!document.querySelector('[role=status]:is(.fixed,.sticky) p')"));
   const revision = () => ev("fetch('/api/images/'+window.__id+'/edit').then(r=>r.json()).then(r=>r.revision)");
-  const look = (name) => ev(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}&&b.offsetParent);b?.click();return b?.textContent.trim()})()`);
+  // The looks come with the editor, which can take a while on a busy computer
+  const look = async (name) => {
+    await until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()===${JSON.stringify(name)}&&b.offsetParent)`, 10000);
+    return ev(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}&&b.offsetParent);b?.click();return b?.textContent.trim()})()`);
+  };
   const before = await revision();
   await net(true);
   const chose = await look("Soft shadow");
@@ -145,6 +149,27 @@ for (const size of sizes) {
   ok("a slow one says Saving…", await says("Saving…", 3000));
   await shot("saving");
   ok("and then nothing", await quiet("Saving…", 9000));
+  await c("Fetch.disable");
+
+  // 8. Two photos of the same name, as iPhones make them: the first one's try fails once the second has arrived
+  const twins = ["cam-1080.png", "laptop-gps.png"].map((f, i) => {
+    const dir = `${prof}-twin${i}`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(P + f, `${dir}/image.png`);
+    return `${dir}/image.png`;
+  });
+  const already = await tiles();
+  let held;
+  await c("Fetch.enable", { patterns: [{ urlPattern: "*/api/upload", requestStage: "Request" }] });
+  onPaused = (p) => { if (held) void c("Fetch.continueRequest", { requestId: p.requestId }); else held = p.requestId; };
+  await files(twins[0]);
+  await files(twins[1]);
+  for (let t = 0; t < 15000 && (await onServer()) !== already + 1; t += 150) await sleep(150);
+  await c("Fetch.failRequest", { requestId: held, errorReason: "ConnectionReset" });
+  await uploaded("two photos of the same name both arrive", already + 2);
+  const twinIds = await ev("JSON.parse(localStorage['studio.photos']).filter(p=>p.name==='image.png').map(p=>p.imageId)");
+  ok("each tile has its own photo", twinIds?.length === 2 && twinIds[0] !== twinIds[1], `(${twinIds})`);
+  await c("Fetch.disable");
   ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
   ws.close();
 }

@@ -741,9 +741,9 @@ describe("uploads on a weak connection", () => {
 
   it("doesn't send a photo twice when only the answer was lost", async () => {
     api.uploadFiles.mockRejectedValue(offline());
-    api.listImages.mockImplementation(async () => [{ ...settled, filename: "mug.jpg", created_at: new Date().toISOString() }]);
     const { store, photo } = await openApp();
-    store.getState().add([file()]);
+    const [key] = store.getState().add([file()]);
+    api.listImages.mockResolvedValue([{ ...settled, filename: "mug.jpg", client_id: key }]);
     await vi.runAllTimersAsync();
     expect(api.uploadFiles).toHaveBeenCalledTimes(1);
     expect(photo()).toMatchObject({ imageId: "up", status: "ready" });
@@ -752,8 +752,8 @@ describe("uploads on a weak connection", () => {
   it("looks for a photo that arrived late before a tap on Try again sends it", async () => {
     api.uploadFiles.mockRejectedValue(offline());
     const { store, photo } = await openApp();
-    store.getState().add([file()]);
-    const arrived = { ...settled, filename: "mug.jpg", created_at: new Date().toISOString() };
+    const [key] = store.getState().add([file()]);
+    const arrived = { ...settled, filename: "mug.jpg", client_id: key };
     await vi.runAllTimersAsync();
     expect(photo().status).toBe("failed");
     api.listImages.mockResolvedValue([arrived]);
@@ -808,11 +808,138 @@ describe("uploads on a weak connection", () => {
     const first = await openApp();
     const [key] = first.store.getState().add([file("a.jpg")]);
     await vi.advanceTimersByTimeAsync(10);
-    api.listImages.mockResolvedValue([{ ...settled, filename: "a.jpg", created_at: new Date().toISOString() }]);
+    api.listImages.mockResolvedValue([{ ...settled, filename: "a.jpg", client_id: key }]);
     const { store } = await openApp();
     await store.getState().load();
     await vi.advanceTimersByTimeAsync(5000);
     expect(store.getState().photos.map((p) => [p.key, p.imageId])).toEqual([[key, "up"]]);
     expect(store.getState().unfinished).toEqual([]);
+  });
+});
+
+describe("photos with the same name, as iPhones make them", () => {
+  /** A server that keeps each photo under the id it was sent with. */
+  const serverWith = (known: { image_id: string; client_id?: string }[]) => {
+    api.listImages.mockImplementation(async () => known.map((k) => ({ ...image(k.image_id, 1), filename: "image.jpg", created_at: new Date().toISOString(), client_id: k.client_id })));
+    return (clientId?: string) => {
+      const entry = { image_id: `id${known.length + 1}`, client_id: clientId };
+      known.push(entry);
+      return { images: [image(entry.image_id, 1)] };
+    };
+  };
+
+  it("keeps both when the first one's try fails and the second is on the server", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    const { store } = await openApp();
+    await store.getState().load();
+    const [first, second] = [file("image.jpg"), file("image.jpg")];
+    let failed = false;
+    api.uploadFiles.mockImplementation(async (sent: File[], options: { clientId?: string }) => {
+      if (sent[0] === first && !failed) {
+        failed = true;
+        arrive("another-device"); // the other image.jpg gets there while this try fails
+        throw offline();
+      }
+      return arrive(options.clientId);
+    });
+    store.getState().add([first, second]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const ids = store.getState().photos.filter((p) => p.name === "image.jpg" && p.file).map((p) => p.imageId);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(known).toHaveLength(3);
+    expect(api.uploadFiles.mock.calls.filter(([sent]) => sent[0] === first)).toHaveLength(2);
+  });
+
+  it("keeps both when they upload side by side and the first one fails", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    const { store } = await openApp();
+    await store.getState().load();
+    const [first, second] = [file("image.jpg"), file("image.jpg")];
+    let failFirst: (() => void) | undefined;
+    api.uploadFiles.mockImplementation((sent: File[], options: { clientId?: string }) => {
+      if (sent[0] === first && !failFirst) return new Promise((_, reject) => (failFirst = () => reject(offline())));
+      const answer = arrive(options.clientId);
+      // On the server at once, but this page hears of it only later
+      return sent[0] === second ? new Promise((resolve) => setTimeout(() => resolve(answer), 5000)) : Promise.resolve(answer);
+    });
+    store.getState().add([first]);
+    store.getState().add([second]);
+    await vi.advanceTimersByTimeAsync(100);
+    failFirst!();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(known).toHaveLength(2);
+    expect(new Set(store.getState().photos.map((p) => p.imageId)).size).toBe(2);
+    // Its kept copy goes only because it is really there
+    expect(known.map((k) => k.client_id).sort()).toEqual(store.getState().photos.map((p) => p.key).sort());
+  });
+
+  it("shows one tile when the server's list brought the photo before the retry", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+    const before = await openApp();
+    await before.store.getState().load();
+    const [key] = before.store.getState().add([file("image.jpg")]);
+    await vi.advanceTimersByTimeAsync(100);
+    // It arrived, but the next page opens without a connection and sees the list only later
+    arrive(key);
+    api.listImages.mockRejectedValueOnce(offline());
+    const { store } = await openApp();
+    await store.getState().load();
+    await vi.advanceTimersByTimeAsync(3000);
+    await store.getState().refresh();
+    store.getState().addUnfinished();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(store.getState().photos.map((p) => p.imageId)).toEqual(["id1"]);
+  });
+
+  it("sends the same id with every try, another for each photo", async () => {
+    serverWith([]);
+    const { store } = await openApp();
+    await store.getState().load();
+    let calls = 0;
+    api.uploadFiles.mockImplementation(async () => {
+      if (++calls === 1) throw offline();
+      return { images: [image(`id${calls}`, 1)] };
+    });
+    store.getState().add([file("image.jpg"), file("image.jpg")]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const [a, b, other] = api.uploadFiles.mock.calls.map(([, options]) => options.clientId);
+    expect(a).toMatch(/^[0-9a-f]{32}$/);
+    expect(b).toBe(a);
+    expect(other).not.toBe(a);
+  });
+
+  it("doesn't send again what arrived when only the answer was lost", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    const { store } = await openApp();
+    await store.getState().load();
+    api.uploadFiles.mockImplementation(async (_: File[], options: { clientId?: string }) => {
+      arrive(options.clientId);
+      throw offline();
+    });
+    store.getState().add([file("image.jpg")]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.uploadFiles).toHaveBeenCalledTimes(1);
+    expect(store.getState().photos.map((p) => p.imageId)).toEqual(["id1"]);
+  });
+
+  it("after a reload, takes only its own photo from the server's list", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    serverWith(known);
+    const before = await openApp();
+    await before.store.getState().load();
+    api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+    before.store.getState().add([file("image.jpg")]);
+    await vi.advanceTimersByTimeAsync(100);
+    known.push({ image_id: "someone-elses", client_id: "9-9" });
+    const after = await openApp();
+    await after.store.getState().load();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(after.store.getState().unfinished.map((p) => p.name)).toEqual(["image.jpg"]);
   });
 });

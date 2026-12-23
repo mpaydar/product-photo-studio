@@ -5,6 +5,7 @@ import { dropFile, getFile, putFile } from "./keptFiles";
  * word; their files are kept beside them where the browser has room.
  */
 export interface PendingUpload {
+  /** Random, made when the file is picked. The server gets it too (client_id), to know a second try of the same file. */
   key: string;
   name: string;
   addedAt: number;
@@ -17,6 +18,9 @@ export interface PendingUpload {
   tab?: string;
 }
 export type Unfinished = PendingUpload & { file?: File };
+
+/** 128 random bits. Not crypto.randomUUID, which plain http doesn't have. */
+export const randomId = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 const LIST = "studio.uploads";
 const TAB = `studio-tab-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
@@ -95,15 +99,9 @@ export async function unfinished(): Promise<Unfinished[]> {
   );
 }
 
-/** The server's clock may be a little behind this device's. */
-const CLOCK_MS = 30_000;
-
 /**
- * The photo on the server's list that an upload of this name made, when only its answer was lost. Without a time it
- * can't be told from an older photo with the same name, and a photo twice is better than one lost.
+ * The photo on the server's list that this upload made, when only its answer was lost. By the id it was sent with,
+ * never by name: iPhones call every camera photo image.jpg, and a wrong match loses a photo without a word. A server
+ * that doesn't list the ids finds none, and a photo twice is better than one lost.
  */
-export function findArrived<T extends { image_id: string; filename: string; created_at?: string | null }>(
-  images: T[], name: string, began: number, known: ReadonlySet<string | undefined>,
-): T | undefined {
-  return images.find((i) => i.filename === name && !known.has(i.image_id) && Date.parse(i.created_at ?? "") >= began - CLOCK_MS);
-}
+export const findArrived = <T extends { client_id?: string | null }>(images: T[], key: string): T | undefined => images.find((i) => i.client_id === key);

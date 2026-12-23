@@ -65,17 +65,13 @@ it("leaves alone what another open tab is still uploading", async () => {
   }
 });
 
-it("finds an upload that arrived although its answer was lost", async () => {
+it("finds an upload that arrived although its answer was lost, by its id and never its name", async () => {
   const { findArrived } = await page();
-  const at = (ms: number) => new Date(ms).toISOString();
   const list = [
-    { image_id: "old", filename: "image.jpg", created_at: at(100_000) },
-    { image_id: "mine", filename: "image.jpg", created_at: at(900_000) },
-    { image_id: "new", filename: "image.jpg", created_at: at(901_000) },
-    { image_id: "other", filename: "b.jpg", created_at: at(901_000) },
+    { image_id: "another", client_id: "2-2" },
+    { image_id: "mine", client_id: "1-1" },
+    { image_id: "older" },
   ];
-  expect(findArrived(list, "image.jpg", 900_000, new Set(["mine"]))?.image_id).toBe("new");
-  expect(findArrived(list, "image.jpg", 900_000, new Set(["mine", "new"]))).toBeUndefined();
-  // Without a time it can't be told apart from an older photo: better twice than lost
-  expect(findArrived([{ image_id: "x", filename: "image.jpg" }], "image.jpg", 900_000, new Set())).toBeUndefined();
+  expect(findArrived(list, "1-1")?.image_id).toBe("mine");
+  expect(findArrived(list, "3-3")).toBeUndefined();
 });
