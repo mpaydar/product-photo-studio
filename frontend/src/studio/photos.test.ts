@@ -194,6 +194,18 @@ it("doesn't list a photo twice when it was added while the list was loading", as
   expect(store.getState().photos.map((p) => p.key)).toEqual([photo.key]);
 });
 
+it("doesn't bring a deleted photo back while its delete waits for the editor's last save", async () => {
+  const { store } = await openApp();
+  const listed = [{ ...image("gone"), filename: "laptop.jpg" }];
+  api.listImages.mockResolvedValue(listed);
+  await store.getState().load();
+  const [photo] = store.getState().photos;
+  // The last save hasn't answered, so the delete isn't sent yet and the server still lists the photo
+  void store.getState().removeMany([photo.key], new Promise(() => {}));
+  await store.getState().refresh();
+  expect(store.getState().photos).toEqual([]);
+});
+
 it("waits for an upload's id before looking at the server's list", async () => {
   api.uploadFiles.mockImplementation(() => new Promise(() => {}));
   const { store } = await openApp();
