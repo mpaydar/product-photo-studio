@@ -1233,7 +1233,7 @@ class Library:
     def list_images(self, owner: str) -> list[tuple[str, str]]:
         """Pairs of image id and file name, oldest first."""
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created, b.rowid", owner)
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:
