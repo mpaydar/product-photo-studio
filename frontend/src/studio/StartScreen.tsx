@@ -6,6 +6,7 @@ import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
+import { useNear } from "../lib/useNear";
 import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
 import { photoUrl } from "./server";
@@ -442,9 +443,12 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
   const server = photo.imageId && !photo.file ? photoUrl(photo.imageId, { revision, preview: true }) : undefined;
   const src = photo.thumb ?? url ?? server;
   const srcSet = src === server && photo.imageId ? photoSources(photo.imageId, revision) : undefined;
+  const tile = useRef<HTMLSpanElement>(null);
+  // What's in this browser already costs nothing to show
+  const show = useNear(tile) || src !== server;
   return (
-    <span className="block aspect-square checkerboard">
-      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" loading="lazy" className="size-full object-contain" />}
+    <span ref={tile} className="block aspect-square checkerboard">
+      {src && show && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" loading="lazy" className="size-full object-contain" />}
     </span>
   );
 }
