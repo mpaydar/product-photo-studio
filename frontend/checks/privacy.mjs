@@ -100,7 +100,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Listing draft");await sleep(800);
  await type("#draft-title","Lenovo ThinkPad T480 S/N: PF1ABCDE");
  ok("serial warned in the title",await has("looks like a serial number or IMEI",5000));
- ok("the find is quoted",(await text()).includes("“S/N: PF1ABCDE”"));
+ ok("the find is quoted",(await text()).includes("“PF1ABCDE”"));
  await shot("3-serial");
  await click("Rebuild from answers");ok("the warning goes with it",!(await has("looks like a serial number",3000)));
  await key("Escape");await sleep(500);
