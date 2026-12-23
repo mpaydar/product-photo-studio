@@ -87,14 +87,23 @@ export async function refineEdge(
   }
 }
 
-/** The message after a refine (UX §6 and §1.1). */
-export function edgeMessage(job: EdgeJob): { text: string; undo: boolean; grey: boolean } {
+/** Less than this share of the band changing sides is a small change (docs/edge-brush-api.md): about 1 px of an M band. */
+export const SMALL_CHANGE = 0.02;
+
+/** The message after a refine (UX §6 and §1.1). `far`: no band was near the cutout's outline. */
+export function edgeMessage(job: EdgeJob, far = false): { text: string; undo: boolean; grey: boolean } {
   if (job.state === "failed") return { text: job.error?.message ?? "The edge couldn't be refined. Please try again.", undo: false, grey: true };
+  if (far) {
+    const applied = job.state === "done" && (job.changed ?? 0) > 0;
+    // A real change is named: it may be a part the first cutout missed, or a mistake to undo
+    const what = applied && job.changed! >= SMALL_CHANGE ? "That changed a spot away from the outline." : "That's away from the outline.";
+    return { text: `${what} Paint along the item's edge.`, undo: applied, grey: !applied };
+  }
   if (job.state === "undecided") return { text: "This edge is hard to tell apart. Use Bring back or Erase here.", undo: false, grey: true };
   const changed = job.changed ?? 0;
   if (changed <= 0) return { text: "No clearer edge found here. Try a smaller size, or use Bring back or Erase.", undo: false, grey: true };
   if (job.method === "quick") return { text: "Quick refine used. Try again later for a finer edge.", undo: true, grey: false };
-  if (changed < 0.02) return { text: "Edge refined: a small change.", undo: true, grey: false };
+  if (changed < SMALL_CHANGE) return { text: "A small change.", undo: true, grey: false };
   return { text: "Edge refined.", undo: true, grey: false };
 }
 
@@ -277,6 +286,39 @@ export function alongOutline(points: number[], map: AlphaMap, reach = 0.02): boo
   }
   // Mostly along it: a stroke that only crosses the outline once is cleaning, not edging
   return count > 0 && near / count >= 0.6;
+}
+
+/**
+ * Every band is far from the cutout's outline: none comes within its own width of it (the band reaches half its
+ * width, and as much again is allowed for a hand that's a little off). False when the cutout has no outline.
+ */
+export function farFromOutline(strokes: EdgeStroke[], map: AlphaMap): boolean {
+  const { width: w, height: h, alpha } = map;
+  const outline: [number, number][] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const item = alpha[i] >= 128;
+      if ((x + 1 < w && alpha[i + 1] >= 128 !== item) || (y + 1 < h && alpha[i + w] >= 128 !== item)) outline.push([x + 0.5, y + 0.5]);
+    }
+  }
+  if (outline.length === 0 || strokes.length === 0) return false;
+  return strokes.every(({ points, size }) => {
+    // One pixel more for the small map's rounding
+    const reach = (EDGE_WIDTH[size] / 1600) * Math.max(w, h) + 1;
+    return points.every(([px, py], n) => {
+      const [qx, qy] = points[n + 1] ?? [px, py];
+      const ax = px * w;
+      const ay = py * h;
+      const dx = qx * w - ax;
+      const dy = qy * h - ay;
+      const length = dx * dx + dy * dy;
+      return outline.every(([x, y]) => {
+        const t = length > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
+        return Math.hypot(x - ax - t * dx, y - ay - t * dy) > reach;
+      });
+    });
+  });
 }
 
 /** UX edge brush §5: 3 Erase or Bring back strokes along the outline in one visit suggest Edge, once a device. */
