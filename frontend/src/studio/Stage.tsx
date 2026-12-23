@@ -54,6 +54,8 @@ interface StageProps {
   callout?: { box: Box; content?: ReactNode };
   /** Next/previous photo: a one-finger touch that isn't on a text swipes instead of moving the item. */
   swipe?: StageSwipe;
+  /** The CSS background behind the photo: the product's colour wash (Spotlight §2). UI only, never in the file. */
+  wash?: string;
 }
 
 export interface StageSwipe {
@@ -569,6 +571,7 @@ export function Stage(props: StageProps) {
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
       onPointerLeave={() => ring.current && (ring.current.hidden = true)}
+      style={props.wash ? { background: props.wash } : undefined}
     >
       <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-photo" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />

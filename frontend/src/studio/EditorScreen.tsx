@@ -33,6 +33,7 @@ import { RuleWhy } from "../collage/RuleBox";
 import { nextBrushSize, shortcutFor } from "./shortcuts";
 import { ShortcutHint, ShortcutsSheet, touchOnly } from "./ShortcutsSheet";
 import { applyLook, LOOKS } from "../editor/looks";
+import { washBackground, washOf } from "./wash";
 
 
 /** `from` is the collage this photo was opened from, to go back to. */
@@ -195,6 +196,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const backdropReady = backdropId === undefined || backdrop?.id === backdropId;
   const pictures = picture && { photo: picture, original, background: backdropReady ? backdrop?.picture : undefined };
   const shown: EditState = backdropReady ? state : { ...state, background: { kind: "transparent" } };
+  // The stage's wash comes from the cutout's colours, once per photo; the whole photo gets the plain base
+  const wash = washBackground(cutout ? washOf(cutout, `${key}.${photo.cutoutRevision ?? 0}`) : { glows: [] });
 
   // ---- eBay's rule on added text (ux-marketplace-rules §7): a note once per photo, then a marker ----
   const [rules, setRules] = useState<RulesList>();
@@ -546,7 +549,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage wash={wash} swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}

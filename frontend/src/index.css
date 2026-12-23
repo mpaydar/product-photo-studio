@@ -22,7 +22,8 @@
  */
 @theme {
   /* Spotlight (UX 2026-12-22 §1): dark, one lime accent. Ratios are on panel unless noted */
-  --color-paper: #0d0e11; /* the page, and behind the photo */
+  --color-paper: #0d0e11;
+  --color-wash-base: #24252b; /* the stage's dark radial base, under the product's glows */ /* the page, and behind the photo */
   --color-panel: #17181c; /* bars, sheets, cards, pills (surface-1) */
   --color-raised: #212228; /* chips, inner cards, secondary buttons (surface-2) */
   --color-ink: #f5f6f8; /* text, 17.9:1 on paper */
