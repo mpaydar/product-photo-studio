@@ -63,7 +63,8 @@ def test_coordinates_are_in_the_photos_own_pixels():
 def test_empty_and_full_masks():
     rgb, alpha = _photo()
     for a in (np.zeros_like(alpha), np.full_like(alpha, 255)):
-        assert edge_check(rgb, a) == {"share": 0.0, "check": False, "stretches": [], "box": None}
+        assert edge_check(rgb, a) == {"share": 0.0, "check": False, "stretches": [], "box": None,
+                                      "rim_dropped_share": 0.0}
 
 
 def test_small_specks_are_ignored():
@@ -134,3 +135,16 @@ def test_a_light_stretch_is_never_bright_inside():
     rgb[150:650, 200:800][rgb[150:650, 200:800] == 40] = 220  # a light rim
     out = edge_check(rgb, alpha)
     assert not any(s["bright_inside"] for s in out["stretches"])
+
+
+def test_a_cut_away_rim_shows_as_rim_dropped():
+    rgb, alpha = _laptop_lid(screen_on=True)
+    assert edge_check(rgb, alpha)["rim_dropped_share"] == 0  # the rim is kept
+    dropped = np.zeros_like(alpha)
+    dropped[160:640, 210:790] = 255  # the cutout stops at the screen's edge
+    assert edge_check(rgb, dropped)["rim_dropped_share"] > 0.9
+
+
+def test_empty_masks_have_no_dropped_rim():
+    rgb = np.zeros((100, 100, 3), np.uint8)
+    assert edge_check(rgb, np.zeros((100, 100), np.uint8))["rim_dropped_share"] == 0.0
