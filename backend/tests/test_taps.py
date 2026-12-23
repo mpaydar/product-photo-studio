@@ -282,3 +282,18 @@ def test_remove_does_not_take_a_bite_the_model_rates_lower():
     # A larger area that adds only what isn't kept (or a sliver of it) is still chosen, as before
     wider = wedge | box(70, 70, 90, 78)
     assert choose([wedge, wider], [0.78, 0.46], kept, "remove")["suggested"] == 1
+
+
+def test_remove_areas_say_how_much_of_them_is_the_confirmed_item(client, photo):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    tap = {"revision": cutout_revision(client, photo), "points": [[0.5, 0.5]], "action": "remove"}
+    plain = client.post(f"{url}/select", json=tap).json()
+    assert {a["inside_item"] for a in plain["areas"]} == {None}, "no item confirmed: the app can't tell"
+    confirmed = client.post(f"{url}/select", json={**tap, "item_confirmed": True}).json()["areas"]
+    assert confirmed[0]["inside_item"] == 1.0, "a spot in the middle of the item is the item"
+    assert 0 < confirmed[-1]["inside_item"] < 1, "the largest reaches past it"
+    kept = client.post(f"{url}/select", json={**tap, "keep_points": [[0.5, 0.5]]}).json()["areas"]
+    assert kept[0]["inside_item"] > 0.5, "the keep taps chose the item there"
+    keep = client.post(f"{url}/select", json={**tap, "action": "keep", "item_confirmed": True}).json()["areas"]
+    assert all("inside_item" not in a for a in keep)
