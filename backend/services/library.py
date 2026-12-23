@@ -1326,13 +1326,13 @@ class Library:
 
         photo = self._editable(owner, photo_id, batch_id)
         row = self._one("SELECT * FROM text_reads WHERE photo_id = ?", photo_id)
-        empty = {"brand": None, "model": None, "cover": [], "screen": []}
+        empty = {"brand": None, "model": None, "cover": [], "screen": [], "summary": None, "unread": []}
         if not text_read.available():
             return {"status": "unavailable", **empty}
         if row is None or row["source"] != self._text_source(photo)[1]:
             return {"status": "none", **empty}
         state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
-        return {"status": state, **(json.loads(row["result"]) if row["result"] else empty),
+        return {"status": state, **empty, **(json.loads(row["result"]) if row["result"] else {}),
                 "error": row["error"]}
 
     def request_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None, screen: bool = False) -> dict:

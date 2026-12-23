@@ -336,7 +336,39 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
     if screen:
         screen_boxes = [{"box": _padded(line["box"], line["line_height"], 0.5, size), "conf": line["conf"],
                          "line_height": line["line_height"]} for line in lines]
-    return {"brand": brand, "model": model, "cover": cover, "screen": screen_boxes}, hashes
+    summary = {"lines": len(readable),
+               "personal": any(c["apply"] and c["kind"] in ("name", "contact", "address") for c in cover)}
+    return {"brand": brand, "model": model, "cover": cover, "screen": screen_boxes, "summary": summary,
+            "unread": unread_regions(lines, size)}, hashes
+
+
+UNREAD_LINES = 2  # a region needs this many badly read lines: one is often a scratch or a logo
+
+
+def unread_regions(lines: list[dict], size: tuple[int, int]) -> list[dict]:
+    """Where text was found but not read well (a blurry or angled label): lines read under READ_MIN, grouped when
+    within two line heights of each other. Largest first. The app says "We couldn't check it for serials"."""
+    bad = [line for line in lines if line["conf"] < READ_MIN]
+    groups: list[list[dict]] = []
+    for line in bad:
+        near = [g for g in groups if any(_close(line, other) for other in g)]
+        merged = [line] + [other for g in near for other in g]
+        groups = [g for g in groups if not any(g is n for n in near)] + [merged]
+    regions = []
+    for group in groups:
+        if len(group) < UNREAD_LINES:
+            continue
+        box = [min(g["box"][0] for g in group), min(g["box"][1] for g in group),
+               max(g["box"][2] for g in group), max(g["box"][3] for g in group)]
+        height = max(g["line_height"] for g in group)
+        regions.append({"box": _padded(box, height, 0.5, size), "lines": len(group)})
+    return sorted(regions, key=lambda r: -(r["box"][2] - r["box"][0]) * (r["box"][3] - r["box"][1]))
+
+
+def _close(a: dict, b: dict) -> bool:
+    gap = 2 * max(a["line_height"], b["line_height"])
+    return (a["box"][0] - gap <= b["box"][2] and b["box"][0] - gap <= a["box"][2]
+            and a["box"][1] - gap <= b["box"][3] and b["box"][1] - gap <= a["box"][3])
 
 
 def install_secret(root: Path) -> bytes:

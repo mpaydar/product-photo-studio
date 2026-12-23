@@ -43,10 +43,16 @@ text = {
              "box": [x0, y0, x1, y1],   // padded by 15% of the text height
              "line_height": 20.0}],     // text height in px, for the mosaic's "line"; null for barcodes
   "screen": [{"box": [...], "conf": 0.93, "line_height": 21.4}],  // only after POST {"screen": true}
+  "summary": {"lines": 7,          // lines read well (conf >= 0.5): 3 or more, "Buyers can read what's on the screen"
+              "personal": true} | null,  // an applied cover is a name, contact or address
+  "unread": [{"box": [...], "lines": 3}],  // text found but read badly (blurry, angled), largest first: "Label photo:
+                                           // we couldn't check it for serials. Look before you post."
   "error": null | "processing_failed" | "model_unavailable"
 }
 ```
 
+- **Boxes** are padded already (screen boxes and unread regions by half a line, covers by 15% of the text
+  height): use them as they are.
 - **Boxes** are in the photo's own pixels, upright (after EXIF rotation), the same space as the editor's boxes.
 - **Covering:** the app turns the boxes it applies into the edit's `covers` with `"style": "mosaic"` and
   `"line": line_height / photo height` (edit version 3, images-api.md "Covers"), so every saved file has them, and
