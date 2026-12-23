@@ -2,45 +2,13 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { photoUrl } from "../studio/server";
 import { Button } from "../studio/ui";
-import { facebookPick, listingOrder, type Item } from "./shots";
+import { facebookPhotos, FB_LIMIT, keepFacebookChoice as keep } from "./facebookChoice";
+import { listingOrder, type Item } from "./shots";
+
+export { facebookExtra, facebookPhotos } from "./facebookChoice";
 
 /** Not mounted yet: it belongs on Ready to post → Facebook and in the Save sheet with Facebook chosen (UX), not on the item page.
- * B9: Facebook's 7. The seller's own choice is kept per item in this browser; otherwise the most useful 7. */
-const FB_LIMIT = 7;
-const key = (id: string) => `studio.item.facebook.${id}`;
-
-function chosen(id: string): string[] | undefined {
-  try {
-    const raw = localStorage.getItem(key(id));
-    const ids = raw ? (JSON.parse(raw) as unknown) : undefined;
-    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function keep(id: string, ids: string[] | undefined) {
-  try {
-    if (ids) localStorage.setItem(key(id), JSON.stringify(ids));
-    else localStorage.removeItem(key(id));
-  } catch {
-    // Not kept
-  }
-}
-
-/** The photos Facebook gets, in listing order: the seller's choice (photos still on the item), else facebookPick. */
-export function facebookPhotos(item: Item): string[] {
-  const mine = chosen(item.id)?.filter((id) => item.photo_ids.includes(id));
-  if (!mine?.length) return facebookPick(item, FB_LIMIT);
-  return listingOrder(item).filter((id) => mine.includes(id)).slice(0, FB_LIMIT);
-}
-
-/** The rest go to "extra", never dropped. */
-export const facebookExtra = (item: Item): string[] => {
-  const pick = facebookPhotos(item);
-  return listingOrder(item).filter((id) => !pick.includes(id));
-};
-
+ * B9: Facebook's 7. The choice itself is in facebookChoice, shared with Save all. */
 export function FacebookPick({ item, onComputer }: { item: Item; onComputer: boolean }) {
   const [, redraw] = useState(0);
   const [changing, setChanging] = useState<string[]>();
