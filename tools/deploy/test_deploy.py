@@ -292,6 +292,12 @@ def test_prune_dates_a_backup_made_by_hand_from_its_files(tmp_path):
     assert deploy.old_copies(tmp_path)["backups/before-abc1234"]["photos"] is None  # unreadable: said, not hidden
 
 
+def test_server_is_recognised_when_ps_would_cut_its_command_short(site, monkeypatch):
+    root, port, _ = site
+    monkeypatch.setenv("COLUMNS", "20")
+    assert deploy.running_pid(root, port) is not None
+
+
 def test_one_deploy_at_a_time(tmp_path):
     with deploy.locked(tmp_path), pytest.raises(deploy.DeployError, match="another deploy"):
         with deploy.locked(tmp_path):

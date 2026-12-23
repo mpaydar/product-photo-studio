@@ -209,7 +209,8 @@ def running_pid(root: Path, port: int):
         return None
     if not alive(pid):
         return None
-    command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    # -ww: the whole command line. Without it, ps may cut it off before "serve.py"
+    command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
     return pid if "serve.py" in command else None
 
 
@@ -449,6 +450,7 @@ def go_live(root: Path, release: Path, port: int, quiet: float = QUIET_SECONDS, 
 
     wait_quiet(data, quiet, quiet_timeout)
     count = image_count(base)
+    stopped = time.monotonic()
     stop(root, port)
     previous = root / f"app-prev-{(old or 'unknown')[:12]}-{stamp()}"
     try:
@@ -474,11 +476,13 @@ def go_live(root: Path, release: Path, port: int, quiet: float = QUIET_SECONDS, 
         raise
     try:
         start(root, port)
+        down = time.monotonic() - stopped
         check(base, count, commit, has_scan_test(root / "app"))
     except DeployError as error:
         say(f"the new version is not healthy: {error}")
         roll_back(root, port, count=count)  # stops and asks if the database was upgraded
         raise DeployError("the new version failed and the previous one is running again") from error
+    say(f"the app was down for {down:.0f} s")
     say(f"live: {commit}. Previous app: {previous.name}; backup: backups/{backup.name}")
 
 

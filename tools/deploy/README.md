@@ -18,13 +18,14 @@ python3 tools/deploy/deploy.py go-live --root $ROOT --port 8023 --release $REL
 python3 tools/deploy/deploy.py rollback --root $ROOT --port 8023     # only if needed
 ```
 
-- **build** uses exactly what is committed at `--ref` and writes the commit to `frontend/dist/.build-commit`. That
+- **build** makes a release folder that holds `app/` (`backend/` and `frontend/dist/`) and `release.json`. It uses
+  exactly what is committed at `--ref` and writes the commit to `frontend/dist/.build-commit`. That
   is the one place the running commit is read from (`/.build-commit`, and `/api/health` once it reports it).
 - **trial** runs the release on a spare port with a copy of the data, then deletes that copy. It says if the release
   upgrades the database. The server's log stays in the release folder as `trial.log`.
 - **go-live** refuses a release that has not passed a trial, or changed after it. It copies the data while the app
   runs, waits for 90 s without writes and no photo being processed, stops the app, tops up and verifies the copy,
-  swaps, starts and checks.
+  swaps, starts and checks. It prints how long the app was down.
 - **A changed serve.py**: put it in the release folder before the trial. Rollback puts the old one back.
 
 Exit codes: 0 done, 1 failed, 3 stopped for a person to decide.
