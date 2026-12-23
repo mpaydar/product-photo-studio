@@ -8,6 +8,8 @@ export type Shortcut =
   | { kind: "listing" }
   | { kind: "delete" }
   | { kind: "brush"; step: -1 | 1 }
+  /** Edge mode in Fix. */
+  | { kind: "edge" }
   | { kind: "help" };
 
 export interface ShortcutRow {
@@ -29,7 +31,9 @@ export function shortcutGroups(mac: boolean): { name: string; rows: ShortcutRow[
       { keys: [["⇧", cmd, "Z"], ...(mac ? [] : [["Ctrl", "Y"]])], what: "Redo" },
       { keys: [["B"]], what: "Hold to see the original photo" },
       { keys: [["1"], ["2"], ["3"], ["4"]], what: "Pick the 1st to 4th look" },
-      { keys: [["["], ["]"]], what: "Smaller or bigger brush, in Fix" },
+      { keys: [["["], ["]"]], what: "Smaller or bigger brush or band, in Fix" },
+      { keys: [["E"]], what: "Edge: paint along an unclear edge, in Fix" },
+      { keys: [["⇧", "drag"]], what: "A straight band, in Edge" },
       { keys: [[cmd, "S"]], what: "Save" },
       { keys: [["Esc"]], what: "Close the tool or sheet that's open" },
       { keys: [["?"]], what: "Show these shortcuts" },
@@ -105,6 +109,7 @@ export function shortcutFor(e: KeyPress): Shortcut | undefined {
   if (e.repeat || e.shiftKey) return undefined;
   if (key === "b") return { kind: "compare" };
   if (key === "l") return { kind: "listing" };
+  if (key === "e") return { kind: "edge" };
   if (key === "Delete" || key === "Backspace") return { kind: "delete" };
   if (/^[1-4]$/.test(key)) return { kind: "look", index: Number(key) - 1 };
   return undefined;

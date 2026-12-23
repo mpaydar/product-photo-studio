@@ -294,7 +294,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         break;
       case "brush":
         if (tool !== "touchup" || fixMode === "tap") return;
+        if (fixMode === "edge") {
+          const sizes = ["S", "M", "L"] as const;
+          edge.setSize(sizes[Math.max(0, Math.min(2, sizes.indexOf(edge.size) + shortcut.step))]);
+          return;
+        }
         setBrush((b) => ({ ...b, size: nextBrushSize(b.size, shortcut.step) }));
+        break;
+      case "edge":
+        if (tool !== "touchup" || !taps.canTap) return;
+        onFixMode("edge");
         break;
       case "help":
         helpFrom.current = null;

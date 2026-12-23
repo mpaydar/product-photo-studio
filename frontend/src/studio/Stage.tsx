@@ -92,7 +92,7 @@ type Gesture =
   | { kind: "view"; distance: number; middle: Point; from: View }
   | { kind: "tap"; start: Point; time: number }
   | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean; blocked: boolean }
-  | { kind: "band"; points: TapPoint[]; last: Point; touch: boolean; ring: number };
+  | { kind: "band"; points: TapPoint[]; last: Point; touch: boolean; ring: number; straight: boolean };
 
 interface View {
   zoom: number;
@@ -333,7 +333,10 @@ export function Stage(props: StageProps) {
   const addBandPoint = (band: Extract<Gesture, { kind: "band" }>, p: Point) => {
     const place = renderer.place(state, pictures, out);
     const at = outputToPhoto(toOutput(p), place, state);
-    band.points.push([Math.min(1, Math.max(0, at.x)), Math.min(1, Math.max(0, at.y))]);
+    const point: TapPoint = [Math.min(1, Math.max(0, at.x)), Math.min(1, Math.max(0, at.y))];
+    // Shift-drag: a straight band from where it started, for the straight edges of laptops, consoles and monitors
+    if (band.straight && band.points.length > 0) band.points.splice(1, band.points.length - 1, point);
+    else band.points.push(point);
     band.last = p;
     setLiveBand([...band.points]);
   };
@@ -387,7 +390,7 @@ export function Stage(props: StageProps) {
     if (edging) {
       const place = renderer.place(state, pictures, out);
       const ring = edge!.width * ((Math.max(place.width, place.height) / out.width) * rect.width / 1600);
-      const band = { kind: "band" as const, points: [] as TapPoint[], last: p, touch: e.pointerType !== "mouse", ring: Math.max(4, ring) };
+      const band = { kind: "band" as const, points: [] as TapPoint[], last: p, touch: e.pointerType !== "mouse", ring: Math.max(4, ring), straight: e.shiftKey };
       addBandPoint(band, p);
       gesture.current = band;
       schedule();
