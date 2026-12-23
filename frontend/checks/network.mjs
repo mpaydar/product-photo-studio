@@ -211,6 +211,8 @@ for (const size of sizes) {
   const firstTile = "[...document.querySelectorAll('a[href^=\"#/photo/\"]')][0]";
   const pressed = (name) => `[...document.querySelectorAll('button')].some(b=>b.textContent.trim()===${JSON.stringify(name)}&&b.ariaPressed==='true')`;
   const openFirst = async () => { await until(`!!${firstTile}`); await ev(`${firstTile}.click()`); return until(canSave); };
+  // Listing questions still open from before cover the looks. A full storage can't remember they were closed, so they come back
+  const closeQuestions = async () => { await sleep(1500); await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Not now'))?.click()"); };
   for (const [how, source, name] of [
     ["full", "Storage.prototype.setItem=()=>{throw new DOMException('full','QuotaExceededError')}", "Soft shadow"],
     ["off", "Object.defineProperty(window,'localStorage',{get(){throw new DOMException('denied','SecurityError')}})", "Light gray"],
@@ -220,10 +222,10 @@ for (const size of sizes) {
     await c("Page.reload");
     await sleep(1500);
     ok(`storage ${how}: a photo opens`, await openFirst());
-    await sleep(1500);
+    await closeQuestions();
     ok(`storage ${how}: another look to choose`, !(await ev(pressed(name))));
     await net(true);
-    await look(name);
+    ok(`storage ${how}: chooses ${name}`, (await look(name)) === name);
     ok(`storage ${how}: says it isn't saved while offline`, await says("Not saved yet", 6000));
     await net(false);
     ok(`storage ${how}: the note goes once it's saved`, await quiet("Not saved yet", 15000));
@@ -231,6 +233,7 @@ for (const size of sizes) {
     await c("Page.reload");
     await sleep(1500);
     ok(`storage ${how}: the photo opens again`, await openFirst());
+    await closeQuestions();
     ok(`storage ${how}: with its edit`, await until(pressed(name), 5000));
     await shot("storage-" + how);
     await c("Page.removeScriptToEvaluateOnNewDocument", { identifier });
