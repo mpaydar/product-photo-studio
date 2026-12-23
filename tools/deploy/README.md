@@ -69,4 +69,5 @@ clone (never push), then run the same command with `--continue`.
 python -m pytest tools/deploy
 ```
 
-They run real processes, SQLite, rsync and git against a small stand-in for the app. CI does not run them yet.
+They run real processes, SQLite, rsync and git against a small stand-in for the app. CI runs
+them when `tools/deploy/` changes (`.github/workflows/deploy-tests.yml`).
