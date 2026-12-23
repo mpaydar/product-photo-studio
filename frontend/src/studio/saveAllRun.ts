@@ -42,10 +42,12 @@ export interface SaveAllResult {
   extra: File[];
   /** Photos left out because they are still being uploaded or processed. */
   leftOut: number;
-  /** Left out because their serial-number check was still running: never saved silently uncovered. */
-  checking: number;
-  /** Saved, but their serial-number check failed or can't run here: the seller looks before posting. */
-  unchecked: number;
+  /** Left out because their serial-number check was still running: never saved silently uncovered (photo keys). */
+  checking: string[];
+  /** Saved, but their serial-number check failed or can't run here: the seller looks before posting (photo keys). */
+  unchecked: string[];
+  /** Photos saved with serial-number covers Save all added. */
+  covered: number;
 }
 
 /** Still being uploaded or processed, so there is nothing to save yet. */
@@ -94,8 +96,9 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
 }): Promise<SaveAllResult> {
   const made: MadeFile[] = [];
   let leftOut = 0;
-  let checking = 0;
-  let unchecked = 0;
+  const checking: string[] = [];
+  const unchecked: string[] = [];
+  let covered = 0;
   // Serial numbers are covered as the editor would on opening the photo; reads still running get one wait in all
   const until = covers.now() + COVER_WAIT_MS;
   onProgress(0, photos.length);
@@ -106,11 +109,12 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     } else {
       const check = await withSerialCovers(photo, await editOf(photo), until, covers);
       if (check.kind === "reading") {
-        checking++;
+        checking.push(photo.key);
         onProgress(i + 1, photos.length);
         continue;
       }
-      if (check.kind === "unchecked") unchecked++;
+      if (check.kind === "unchecked") unchecked.push(photo.key);
+      if (check.kind === "covered") covered++;
       const saved = check.state;
       const size = SIZES.find((s) => s.slug === target)!;
       const state = sizeOf(saved)?.slug === target ? saved : edit(saved, withSize(saved, size.output));
@@ -127,7 +131,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     }
     onProgress(i + 1, photos.length);
   }
-  return { ...groupItems(made, target, withText), leftOut, checking, unchecked };
+  return { ...groupItems(made, target, withText), leftOut, checking, unchecked, covered };
 }
 
 /** One photo made for Save all, before it's put in its item's folder. */
@@ -137,7 +141,7 @@ export interface MadeFile { file: File; group: string; item: string; stem: strin
  * One folder per item, in the grid's order; photos numbered inside it, main photo first. The marketplace's photos per
  * listing (Facebook 7, eBay 24) are the item's files; the rest are its extra, never dropped.
  */
-export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut" | "checking" | "unchecked"> {
+export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut" | "checking" | "unchecked" | "covered"> {
   const groups = [...new Set(made.map((m) => m.group))];
   const used = new Map<string, number>();
   const items: SavedItem[] = groups.map((group, i) => {

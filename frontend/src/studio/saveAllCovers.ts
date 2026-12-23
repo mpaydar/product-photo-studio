@@ -69,14 +69,20 @@ export async function withSerialCovers(
   return { kind: "covered", state: withCovers(state, found.covers), count: found.covers.length };
 }
 
-/** The note after Save all: photos not saved because they're still being checked, and ones to check by hand. */
-export function coversNote(checking: number, unchecked: number): string | undefined {
-  const parts: string[] = [];
-  if (checking) parts.push(checking === 1
-    ? "1 photo is still being checked for serial numbers, so it isn't saved. Try Save all again in a minute."
-    : `${checking} photos are still being checked for serial numbers, so they aren't saved. Try Save all again in a minute.`);
-  if (unchecked) parts.push(unchecked === 1
-    ? "1 photo couldn't be checked for serial numbers. Look at it before posting."
-    : `${unchecked} photos couldn't be checked for serial numbers. Look at them before posting.`);
-  return parts.length ? parts.join(" ") : undefined;
+/** Still being checked, so not saved (normal note style); a Save it / Save them button follows. */
+export function checkingLine(count: number): string {
+  return count === 1 ? "1 photo is still being checked for serial numbers, so it wasn't saved."
+    : `${count} photos are still being checked for serial numbers, so they weren't saved.`;
 }
+
+/** Saved, but couldn't be checked (warning colour); a Show button follows. */
+export function uncheckedLine(count: number): string {
+  return count === 1 ? "1 photo couldn't be checked for serial numbers. Look for any before you post."
+    : `${count} photos couldn't be checked for serial numbers. Look for any before you post.`;
+}
+
+/** In the saved line itself, neutral: the saved files differ from what the seller shot. */
+export const coveredPart = (photos: number) => (photos ? `Serial numbers covered on ${photos}` : undefined);
+
+/** The button after the still-checking line: dimmed until every one of them has been read. */
+export const saveCheckingLabel = (count: number) => (count === 1 ? "Save it" : "Save them");

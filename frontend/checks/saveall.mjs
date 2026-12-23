@@ -51,7 +51,8 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   return c("Fetch.continueRequest",{requestId:p.requestId})};
  await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+k3[1]+"/text*",requestStage:"Request"},{urlPattern:"*/api/images/*/render*",requestStage:"Request"}]});
  const coveredCheck=(where)=>{const r=renders.filter(x=>x.id===k3[1]);console.log(W,where,"renders of the never-opened photo:",JSON.stringify(r));
-  ok(where+": the simulated serial is covered (a mosaic) though the photo was never opened",r.length>0&&r.every(x=>x.covers>=1&&x.mosaic));renders.length=0};
+  ok(where+": the simulated serial is covered (a mosaic) though the photo was never opened",r.length>0&&r.every(x=>x.covers>=1&&x.mosaic));renders.length=0;
+  return has("Serial numbers covered on 1",3000).then(x=>ok(where+": the saved line says covered on 1",x))};
  // the fake model cuts one photo at a time: wait for the first two
  for(let i=0;i<240;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').every(p=>p.cutoutRevision)"))break;await sleep(250)}
  // an item name for the first; the second stays untitled; the third is never opened, so it has no look yet
@@ -67,7 +68,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const ebayNames=["01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg","02-headphones/01-headphones-ebay.jpg","03-watch/01-watch-ebay.jpg"];
  if(touch){
   // the phone: a ZIP (headless has no file sharing), one folder per item
-  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);coveredCheck("phone ZIP");
+  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);await coveredCheck("phone ZIP");
   if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
    const got=zipList(dl+"/"+zip).filter(Array.isArray);const names=got.map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("eBay size 1600",got.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1600));
@@ -101,7 +102,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await click("eBay");await click("Save to eBay photos");await sleep(4000);got=await saved();
   ok("never overwrites or mixes: a -2 folder",got.some(e=>e[0]==="01-dell-latitude-7490-3/01-dell-latitude-7490-ebay.jpg"));
   // the ZIP instead: one folder per item, with listing.txt
-  await click("Download a ZIP instead");const zip=await zipWait();coveredCheck("computer ZIP");
+  await click("Download a ZIP instead");const zip=await zipWait();await coveredCheck("computer ZIP");
   if(zip){const all=zipList(dl+"/"+zip);const names=all.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("ZIP: one folder per item",ebayNames.every(n=>names.includes(n))&&names.includes("01-dell-latitude-7490/listing.txt"));
    const txt=all.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),txt.includes("Brand: Dell"))}else ok("a ZIP is saved",false);

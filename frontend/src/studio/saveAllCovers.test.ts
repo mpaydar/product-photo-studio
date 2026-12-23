@@ -14,7 +14,7 @@ vi.mock("./edits", async () => {
   const { newEditState } = await import("../editor/editState");
   return { loadLocalEdit: () => undefined, startState: () => ({ ...newEditState(), background: { kind: "color", color: "#ffffff" } }) };
 });
-const { withSerialCovers, coversNote } = await import("./saveAllCovers");
+const { withSerialCovers, checkingLine, uncheckedLine, coveredPart, saveCheckingLabel } = await import("./saveAllCovers");
 const { prepareSaveAll } = await import("./saveAllRun");
 globalThis.URL.revokeObjectURL = () => undefined;
 
@@ -80,12 +80,18 @@ describe("Save all covers serial numbers as the editor would", () => {
     const result = await prepareSaveAll([PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers });
     expect(made).toHaveLength(1);
     expect(made[0].state.covers).toHaveLength(1);
-    expect(result.checking).toBe(1);
-    expect(result.unchecked).toBe(0);
-    expect(coversNote(result.checking, result.unchecked)).toBe("1 photo is still being checked for serial numbers, so it isn't saved. Try Save all again in a minute.");
+    expect(result.checking).toEqual(["k2"]);
+    expect(result.unchecked).toEqual([]);
+    expect(result.covered).toBe(1);
+    expect(checkingLine(result.checking.length)).toBe("1 photo is still being checked for serial numbers, so it wasn't saved.");
+    expect(saveCheckingLabel(1)).toBe("Save it");
   });
-  it("says nothing when every photo was checked", () => {
-    expect(coversNote(0, 0)).toBeUndefined();
-    expect(coversNote(0, 2)).toBe("2 photos couldn't be checked for serial numbers. Look at them before posting.");
+  it("the lines, as UX worded them: one each per Save all, with a count", () => {
+    expect(checkingLine(2)).toBe("2 photos are still being checked for serial numbers, so they weren't saved.");
+    expect(saveCheckingLabel(2)).toBe("Save them");
+    expect(uncheckedLine(1)).toBe("1 photo couldn't be checked for serial numbers. Look for any before you post.");
+    expect(uncheckedLine(3)).toBe("3 photos couldn't be checked for serial numbers. Look for any before you post.");
+    expect(coveredPart(2)).toBe("Serial numbers covered on 2");
+    expect(coveredPart(0)).toBeUndefined();
   });
 });
