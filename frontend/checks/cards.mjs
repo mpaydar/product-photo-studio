@@ -70,7 +70,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("draft opens",await has("Listing draft"));
  await sleep(400);
  const title=await ev("document.querySelector('#draft-title')?.value");
- ok("title "+title,title==="Lenovo ThinkPad T480 Laptop – Tested, Works – With Charger");
+ ok("title "+title,title==="Lenovo ThinkPad T480 Laptop – With Charger");
  await shot("6-draft");
  const kept=await text();ok("kept and more lines",/Kept with this photo until \w{3}, \w{3} \d+\./.test(kept)&&/Opening the photo again keeps it \d+ more (days|hours)\./.test(kept));
  ok("no cut values",!(await ev("[...document.querySelectorAll('dd')].some(d=>d.scrollWidth>d.clientWidth+1)")));

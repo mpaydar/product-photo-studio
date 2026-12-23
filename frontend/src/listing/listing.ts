@@ -102,14 +102,17 @@ const itemWord = (l: Listing) => (l.category === "other" ? l.category_other?.tri
 
 export const TITLE_LIMIT = 80;
 
-/** `{Brand} {Model} {Category} – {Tested} – {Included}`, shortened from the end to fit. */
+/**
+ * `{Brand} {Model} {Category} – {Included}`, shortened from the end to fit. No condition words: eBay's own
+ * guides put condition in the item specifics, so the characters go to what identifies the item. Only
+ * "For Parts" stays, so nobody buys a broken one by its title.
+ */
 export function buildTitle(l: Listing): string {
   const name = [l.brand, l.model, itemWord(l)].map((s) => s?.trim()).filter(Boolean).join(" ");
   const forParts = l.condition === "for_parts" || l.tested === "no";
-  const tested = forParts ? "Not Working" : l.tested === "yes" ? "Tested, Works" : l.tested === "issue" ? "Works, See Description" : l.tested === "untested" ? "Untested" : "";
   const extras = l.included.filter((i) => i !== ONLY_ITEM);
   const included = extras.length > 0 ? `With ${extras.join(", ")}` : "";
-  const parts = [forParts ? `For Parts: ${name}` : name, tested, included].filter(Boolean);
+  const parts = [forParts ? `For Parts: ${name}` : name, included].filter(Boolean);
   // Drop whole parts from the end first, then cut the name itself at a word
   while (parts.length > 1 && parts.join(" – ").length > TITLE_LIMIT) parts.pop();
   let title = parts.join(" – ");
@@ -126,12 +129,15 @@ export function buildDescription(l: Listing): string {
   const item = lower(itemWord(l)) || "item";
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const out: string[] = [];
+  // What the title no longer says comes first here
   if (forParts) out.push("For parts / not working.");
+  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   if (name) out.push(`${name.charAt(0).toUpperCase()}${name.slice(1)}.`);
   const condition = CONDITIONS.find((c) => c.value === l.condition);
   if (condition && !forParts) out.push(`Condition: ${lower(condition.label)}.`);
-  if (l.tested === "yes") out.push("Tested: turns on and works.");
-  else if (l.tested === "issue") out.push(l.issue_note?.trim() ? `Works, with one issue: ${l.issue_note.trim().replace(/\.$/, "")}.` : "Works, with one issue.");
+  if (l.tested === "yes") {
+    // Said first
+  } else if (l.tested === "issue") out.push(l.issue_note?.trim() ? `Works, with one issue: ${l.issue_note.trim().replace(/\.$/, "")}.` : "Works, with one issue.");
   else if (l.tested === "untested") out.push("Not tested; sold as is.");
   else if (l.tested === "no") out.push("Does not work; sold for parts.");
   const extras = l.included.filter((i) => i !== ONLY_ITEM).map(lower);
