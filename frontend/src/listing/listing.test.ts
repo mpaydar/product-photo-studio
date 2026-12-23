@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { marketsFor, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -55,9 +55,11 @@ describe("conditions per marketplace", () => {
     expect(marketCondition("ebay", "used_good")).toEqual({ value: "Used", note: "Good" });
     expect(marketCondition("ebay", "for_parts")).toEqual({ value: "For parts or not working" });
   });
-  it("has no Poshmark value for parts", () => {
-    expect(marketCondition("poshmark", "for_parts")).toBeNull();
-    expect(marketCondition("poshmark", "new_sealed")).toEqual({ value: "New With Tags" });
+  it("maps Mercari and Swappa conditions; Swappa has none for a broken item", () => {
+    expect(marketCondition("mercari", "for_parts")).toEqual({ value: "Poor" });
+    expect(marketCondition("mercari", "used_like_new")).toEqual({ value: "Like New" });
+    expect(marketCondition("swappa", "for_parts")).toBeNull();
+    expect(marketCondition("swappa", "open_box")).toEqual({ value: "Mint" });
     expect(marketCondition("facebook", "open_box")).toEqual({ value: "Used – Like New" });
   });
 });
@@ -93,6 +95,14 @@ describe("kept lines", () => {
     expect(keptLines(undefined, 168, now).kept).toBe("Kept with this photo for 7 days. Copy it into your listing before then.");
     expect(keptLines(undefined, 24, now).kept).toBe("Kept with this photo for 24 hours. Copy it into your listing before then.");
     expect(keptLines(undefined, undefined, now)).toEqual({});
+  });
+});
+
+describe("the marketplace tabs", () => {
+  it("offers eBay, Facebook and Mercari, and Swappa only for phones, laptops and consoles", () => {
+    expect(marketsFor(t480({}))).toEqual(["ebay", "facebook", "mercari", "swappa"]);
+    expect(marketsFor(t480({ category: "headphones" }))).toEqual(["ebay", "facebook", "mercari"]);
+    expect(marketsFor(emptyListing())).toEqual(["ebay", "facebook", "mercari"]);
   });
 });
 
