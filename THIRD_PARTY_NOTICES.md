@@ -60,6 +60,7 @@ These libraries are bundled into the files sent to the browser. Their licence te
 | @floating-ui/react-dom | 2.1.10 | MIT |
 | @floating-ui/utils | 0.2.13 | MIT |
 | get-nonce | 1.0.1 | MIT |
+| qrcode-generator | 2.0.4 | MIT |
 | @radix-ui/react-arrow | 1.1.21 | MIT |
 | @radix-ui/react-collection | 1.2.4 | MIT |
 | @radix-ui/react-compose-refs | 1.1.7 | MIT |

@@ -1,0 +1,38 @@
+{
+ "about": "The list for an item of unknown category (Items §4): UX's general block from ux-shot-copy-2026-12-22.json. Ids are the app's own; flaw last.",
+ "shots": [
+  {
+   "id": "general.main",
+   "required": true,
+   "angle": "front",
+   "title": "Front, face-on",
+   "chip": "Front",
+   "hint": "The whole item, face-on, filling most of the frame."
+  },
+  {
+   "id": "general.sides",
+   "required": false,
+   "angle": "side",
+   "title": "All sides",
+   "chip": "Sides",
+   "hint": "Turn it to show each side."
+  },
+  {
+   "id": "general.included",
+   "required": false,
+   "angle": "together",
+   "title": "What's included",
+   "chip": "Included",
+   "hint": "Lay out only what's included."
+  },
+  {
+   "id": "general.flaw",
+   "required": true,
+   "repeatable": true,
+   "angle": "closeup",
+   "title": "Any wear",
+   "chip": "Wear",
+   "hint": "Get close to scratches, dents or marks, with light from the side."
+  }
+ ]
+}
