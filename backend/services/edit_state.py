@@ -103,6 +103,7 @@ class Fit(_Part):
 class Adjust(_Part):
     brightness: Adjustment = 0
     contrast: Adjustment = 0
+    richerDarks: bool = False  # "Richer darks": deeper blacks on a cutout's item (render._richer_darks)
 
 
 class Shadow(_Part):
