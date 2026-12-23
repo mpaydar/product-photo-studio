@@ -229,6 +229,7 @@ class Library:
         self._in_tx = False
         self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
         self.short_of_memory: set[str] = set()  # single photos waiting for it
+        self.text_cancelled: set[str] = set()  # photos whose running text read the seller cancelled
         self._db = sqlite3.connect(root / "library.db", check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -1705,8 +1706,37 @@ class Library:
         if row is None or row["source"] != self._text_source(photo)[1]:
             return {"status": "none", **empty}
         state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
+        timing = {"estimate_seconds": self._text_estimate(row)} if state in ("queued", "running") else {}
         return {"status": state, **empty, **(json.loads(row["result"]) if row["result"] else {}),
-                "error": row["error"]}
+                "error": row["error"], **timing}
+
+    def _text_estimate(self, row: sqlite3.Row) -> int:
+        """Seconds until this read is done, from now: the read running, the seller's reads ahead in line, then its
+        own. Cutouts asked for meanwhile go first, so it can take longer (the app says so)."""
+        from backend.services import text_read
+
+        now = time.time()
+
+        def left(r: sqlite3.Row) -> float:  # of a running read; `updated` is when it started
+            return max(1.0, text_read.expected_seconds(r["requested"] is not None) - (now - r["updated"]))
+        if row["state"] == "working":
+            return round(left(row))
+        running = self._all("SELECT requested, updated FROM text_reads WHERE state = 'working'")
+        ahead = self._one("SELECT COUNT(*) n FROM text_reads WHERE state = 'queued' AND requested < ?",
+                          row["requested"])["n"]
+        return round(sum(left(r) for r in running) + (ahead + 1) * text_read.expected_seconds(True))
+
+    def cancel_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        """The seller's Cancel: a read in line is taken out; one running stops within a moment
+        (batch_work.process_next_text). Either way nothing of it is kept: the photo is as if never read."""
+        with self._tx() as db:
+            self._editable(owner, photo_id, batch_id)
+            row = self._one("SELECT state FROM text_reads WHERE photo_id = ?", photo_id)
+            if row is not None and row["state"] in ("queued", "working"):
+                if row["state"] == "working":
+                    self.text_cancelled.add(photo_id)
+                db.execute("DELETE FROM text_reads WHERE photo_id = ?", (photo_id,))
+        return self.text_info(owner, photo_id, batch_id)
 
     def request_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None, screen: bool = False) -> dict:
         """The seller asked ("Hide serials", "Hide screen"): first in line, with the turned reads."""
