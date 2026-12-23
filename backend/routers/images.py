@@ -9,6 +9,7 @@ from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, Size, render_edit, send_image
+from backend.routers.items import items_on
 from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
@@ -22,7 +23,8 @@ class Cutout(BaseModel):
     model: BgModel = DEFAULT_MODEL
 
 
-async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single") -> tuple[str, int, int]:
+async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single", item_id: Optional[str] = None,
+                 shot: Optional[tuple[str, Optional[int]]] = None) -> tuple[str, int, int]:
     """Check and save one upload. Returns its id, width and height."""
     data = await file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
@@ -31,7 +33,7 @@ async def _store(library: Library, owner: str, file: UploadFile, kind: str = "si
     def work() -> tuple[str, int, int]:
         prepared = prepare_upload(data)
         name = (file.filename or "image")[:255]
-        image_id = library.add_image(owner, name, len(data), prepared, kind)
+        image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot)
         if kind == "single":  # the listing cards' first question, in about a second
             guess.queue(library, image_id, prepared.data)
         return image_id, prepared.width, prepared.height
@@ -50,22 +52,39 @@ def _entry(library: Library, owner: str, image_id: str, filename: Optional[str],
 
 @router.post("/upload")
 async def upload_images(owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()],
-                        remove_bg: Annotated[bool, Form()] = False):
+                        remove_bg: Annotated[bool, Form()] = False, item_id: Annotated[Optional[str], Form()] = None,
+                        one_item: Annotated[bool, Form()] = False, shot_id: Annotated[Optional[str], Form()] = None,
+                        shot_index: Annotated[Optional[int], Form()] = None,
+                        real_background: Annotated[bool, Form()] = False, screenshot: Annotated[bool, Form()] = False):
     """Unusable files are listed in "errors". The request fails only if no file is usable.
 
-    remove_bg also queues each photo for background removal, as POST .../cutout does.
+    remove_bg also queues each photo for background removal, as POST .../cutout does. With Items on
+    (STUDIO_ITEMS=1): item_id adds the photos to that item; one_item makes one new item of them all; shot_id
+    (and shot_index) say which shot of the shot list they are.
+
+    real_background (a size shot with a coin) or screenshot (the app saw a screen grab): the photo keeps its real
+    background and is never cut out, even with remove_bg. The text check still reads a screenshot.
     """
+    if item_id is not None or one_item or shot_id is not None:
+        items_on()
+    shot = (shot_id, shot_index) if shot_id is not None else None
     results: list[dict] = []
     errors: list[dict] = []
     failure = None
     for f in files:
         try:
-            image_id, _, _ = await _store(library, owner, f)
+            image_id, _, _ = await _store(library, owner, f, item_id=item_id, shot=shot)
         except ApiError as exc:
+            if exc.code in ("not_found", "invalid_shot"):
+                raise  # the item is gone or the shot is wrong: none of the files can go in
             failure = failure or exc
             errors.append({"filename": f.filename, "code": exc.code, "message": exc.detail})
             continue
-        if remove_bg:
+        if one_item and item_id is None:
+            item_id = library.single_batch(owner, image_id)
+        if real_background or screenshot:
+            library.keep_real_background(image_id)
+        elif remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
             library.queue_cutout(owner, image_id, DEFAULT_MODEL)
         results.append(_entry(library, owner, image_id, f.filename))
     if failure and not results:
@@ -139,7 +158,7 @@ async def delete_image(image_id: str, owner: Owner, library: Lib, collages: Opti
 @router.post("/images/{image_id}/restore")
 async def restore_image(image_id: str, owner: Owner, library: Lib):
     """Undo a delete within its undo_until. 410 undo_expired once it's gone for good."""
-    library.restore(owner, library.single_batch(owner, image_id))
+    library.restore_image(owner, image_id)
     return _entry(library, owner, image_id, library.image_name(owner, image_id), used=True)
 
 
@@ -160,3 +179,20 @@ async def list_images(owner: Owner, library: Lib, request: Request):
     if etag in [tag.strip() for tag in (request.headers.get("if-none-match") or "").split(",")]:
         return Response(status_code=304, headers=headers)
     return Response(text, media_type="application/json", headers=headers)
+
+
+class EdgeChoice(BaseModel):
+    choice: Literal["check_edges", "keep_as_is"]
+
+
+@router.post("/edge-check/choices")
+async def count_edge_choice(req: EdgeChoice, owner: Owner, library: Lib):
+    """The seller answered "Check the edges": counted, to tune when it's shown. Nothing about the photo or seller."""
+    return library.count_choice(f"edges.{req.choice}")
+
+
+@router.get("/edge-check/choices")
+async def edge_choices(owner: Owner, library: Lib):
+    from backend.services.edge_check import TRIGGER
+
+    return {**library.choices(), "trigger": TRIGGER}

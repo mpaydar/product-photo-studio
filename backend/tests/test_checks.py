@@ -69,6 +69,18 @@ def test_a_person_at_the_item_is_only_ever_a_hand():
     assert run([[170, 0, 30, 30, 0.9, PERSON]]) == []  # someone in the background: never mentioned
 
 
+def test_a_hand_only_when_sure_and_on_the_item():
+    hand = ITEM & ~box(100, 50, 140, 80)  # the hand hides the item's corner
+    unsure = run([[100, 50, 80, 50, 0.45, PERSON]], item=hand)
+    assert [t["name"] for t in unsure] == [None], "unsure: never named a hand; what the cutout kept is still shown"
+    # A chair with clothes beside the item (laptop-close.jpg): sure enough, but barely over the item's outline
+    assert run([[0, 0, 62, 100, 0.8, PERSON]]) == []
+    assert run([[0, 0, 62, 100, 0.8, PERSON]], cutout=ITEM | box(30, 30, 59, 70)) != [], \
+        "what the cutout kept there is still shown, as a piece without a name"
+    assert [t["name"] for t in run([[0, 0, 62, 100, 0.8, PERSON]], cutout=ITEM | box(30, 30, 59, 70))] == [None]
+    assert [t["name"] for t in run([[100, 50, 80, 50, 0.5, PERSON]], item=hand)] == ["hand"]
+
+
 def test_a_table_the_cutout_kept_is_never_clutter():
     table = box(40, 80, 160, 100)  # the cutout kept the table under the item
     assert run([[40, 80, 120, 20, 0.6, TABLE]], cutout=ITEM | table) == []
