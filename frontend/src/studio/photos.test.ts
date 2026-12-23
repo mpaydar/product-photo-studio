@@ -144,6 +144,111 @@ it("lists photos added on another device, newest first, and starts no cutout for
   expect(api.removeBg).not.toHaveBeenCalled();
 });
 
+it("doesn't list a photo twice when the list is looked at again while its cutout runs", async () => {
+  api.removeBg.mockImplementation(() => new Promise(() => {}));
+  const { store } = await openApp();
+  api.listImages.mockResolvedValue([]);
+  await store.getState().load();
+  store.getState().add([file("laptop.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  const [photo] = store.getState().photos;
+  expect(photo).toMatchObject({ status: "removing" });
+  // Back to the page (focus): the server lists this same photo, still processing
+  api.listImages.mockResolvedValue([{ ...image(photo.imageId!), filename: "laptop.jpg", processing: true }]);
+  await store.getState().refresh();
+  expect(store.getState().photos.map((p) => p.key)).toEqual([photo.key]);
+  expect(api.removeBg).toHaveBeenCalledTimes(1);
+});
+
+it("doesn't list a batch twice when the seller opens one photo mid-batch and comes back", async () => {
+  api.removeBg.mockImplementation(() => new Promise(() => {}));
+  const { store } = await openApp();
+  api.listImages.mockResolvedValue([]);
+  await store.getState().load();
+  store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  const photos = store.getState().photos;
+  // One is having its background removed, the others wait their turn
+  expect(photos.map((p) => p.status).sort()).toEqual(["removing", "waiting", "waiting"]);
+  // Back on All photos: the server lists all three, still processing
+  api.listImages.mockResolvedValue(photos.map((p) => ({ ...image(p.imageId!), filename: p.name, processing: true })));
+  await store.getState().refresh();
+  expect(store.getState().photos.map((p) => p.key).sort()).toEqual(photos.map((p) => p.key).sort());
+  expect(api.removeBg).toHaveBeenCalledTimes(1);
+});
+
+it("doesn't list a photo twice when it was added while the list was loading", async () => {
+  // Every look at the list waits until the test answers
+  const waiting: ((images: unknown[]) => void)[] = [];
+  const answer = (images: unknown[]) => waiting.splice(0).forEach((resolve) => resolve(images));
+  api.listImages.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+  const { store } = await openApp();
+  const loading = store.getState().load();
+  store.getState().add([file("a.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  const [photo] = store.getState().photos;
+  answer([{ ...image(photo.imageId!), filename: "a.jpg", processing: true }]);
+  await loading;
+  expect(store.getState().photos.map((p) => p.key)).toEqual([photo.key]);
+});
+
+it("waits for an upload's id before looking at the server's list", async () => {
+  api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+  const { store } = await openApp();
+  api.listImages.mockResolvedValue([]);
+  await store.getState().load();
+  store.getState().add([file("laptop.jpg")]);
+  await vi.advanceTimersByTimeAsync(10);
+  api.listImages.mockResolvedValue([{ ...image("on-server"), filename: "laptop.jpg", processing: true }]);
+  await store.getState().refresh();
+  expect(store.getState().photos.map((p) => p.name)).toEqual(["laptop.jpg"]);
+});
+
+describe("the order after a reload", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 22, 20, 0, s)).toISOString();
+  it("shows the newest batch first, each in the order it was picked", async () => {
+    const { module } = await openApp();
+    const list = [
+      { id: "a1", created_at: at(0) }, { id: "a2", created_at: at(5) },
+      { id: "b1", created_at: at(200) }, { id: "b2", created_at: at(210) }, { id: "b3", created_at: at(215) },
+    ];
+    expect(module.homeOrder(list).map((x) => x.id)).toEqual(["b1", "b2", "b3", "a1", "a2"]);
+  });
+  it("keeps the order this page showed while adding", async () => {
+    api.removeBg.mockImplementation(() => new Promise(() => {}));
+    const { store } = await openApp();
+    api.listImages.mockResolvedValue([]);
+    await store.getState().load();
+    store.getState().add([file("hero.jpg"), file("back.jpg"), file("label.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    const before = store.getState().photos.map((p) => p.name);
+    expect(before).toEqual(["hero.jpg", "back.jpg", "label.jpg"]);
+    // A reload: the server's list, oldest first, sent seconds apart
+    const listed = store.getState().photos.map((p, i) => ({ ...image(p.imageId!), filename: p.name, created_at: at(i * 3), processing: true }));
+    const { store: again } = await openApp();
+    api.listImages.mockResolvedValue(listed);
+    await again.getState().load();
+    expect(again.getState().photos.map((p) => p.name)).toEqual(before);
+  });
+  it("keeps two adds seconds apart as shown, and puts a photo from another device first", async () => {
+    api.removeBg.mockImplementation(() => new Promise(() => {}));
+    const { store } = await openApp();
+    api.listImages.mockResolvedValue([]);
+    await store.getState().load();
+    store.getState().add([file("first.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().add([file("second.jpg")]);
+    await vi.advanceTimersByTimeAsync(10);
+    const before = store.getState().photos.map((p) => p.name);
+    expect(before).toEqual(["second.jpg", "first.jpg"]);
+    const listed = [...store.getState().photos].reverse().map((p, i) => ({ ...image(p.imageId!), filename: p.name, created_at: at(i * 3), processing: true }));
+    const { store: again } = await openApp();
+    api.listImages.mockResolvedValue([...listed, { ...image("elsewhere"), filename: "phone.jpg", created_at: at(20) }]);
+    await again.getState().load();
+    expect(again.getState().photos.map((p) => p.name)).toEqual(["phone.jpg", ...before]);
+  });
+});
+
 it("explains an unusable file and drops it from the list", async () => {
   api.uploadFiles.mockResolvedValue({ images: [], problem: "Couldn't add 1 of 1 files." });
   const { store } = await openApp();
