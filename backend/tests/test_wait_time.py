@@ -199,10 +199,11 @@ def test_an_item_keeps_its_listing_until_it_is_gone(client, library):
 def test_an_older_library_is_upgraded(tmp_path):
     lib = library_module.Library(tmp_path)
     lib._db.executescript("ALTER TABLE photos DROP COLUMN stage; ALTER TABLE photos DROP COLUMN stage_started;"
-                          " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; PRAGMA user_version = 5;")
+                          " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; ALTER TABLE revisions DROP COLUMN edge_check;"
+                          " PRAGMA user_version = 5;")
     lib.close()
     lib = library_module.Library(tmp_path)
-    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 7
+    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 8
     assert lib.made_before_colours
     assert lib._one("SELECT COUNT(*) n FROM listings")["n"] == 0
     lib.close()
