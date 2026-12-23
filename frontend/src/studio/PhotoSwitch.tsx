@@ -1,3 +1,4 @@
+import { carryTool } from "./tools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { categoryName, type Category } from "../listing/listing";
 import { useListings } from "../listing/listings";
@@ -34,6 +35,7 @@ export function usePhotoSwitch(photo: StudioPhoto, from: string | undefined, sav
     if (!to) return false;
     // Written on this device at once, and sent from there, so switching never drops an edit
     saveNow();
+    carryTool();
     window.location.replace(`#/photo/${to.key}${from ? `?from=${encodeURIComponent(from)}` : ""}`);
     return true;
   };
@@ -46,9 +48,11 @@ export type PhotoSwitch = ReturnType<typeof usePhotoSwitch>;
  * The stage, which follows a sideways swipe with the neighbour's saved look beside it, and the chevrons at its
  * edges. `active`: no tool but Looks is open and nothing covers the stage. Logic and layout only.
  */
-export function SwitchingStage({ switcher, active, keys = true, children }: {
+export function SwitchingStage({ switcher, active, nav = active, keys = true, children }: {
   switcher: PhotoSwitch;
   active: boolean;
+  /** The chevrons and ← →, also with a tool open; swiping stays for Looks (`active`). */
+  nav?: boolean;
   /** Off while a sheet is open, so PageUp and PageDown never switch photo behind it. */
   keys?: boolean;
   children: (swipe: StageSwipe | undefined) => ReactNode;
@@ -110,11 +114,11 @@ export function SwitchingStage({ switcher, active, keys = true, children }: {
       }
     : undefined;
 
-  // ← → with no tool open; PageUp and PageDown always. Never in a text field.
+  // ← → whenever nothing covers the stage; PageUp and PageDown always. Never in a field or on a slider.
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       if (!keys || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || busyTarget(e.target)) return;
-      const step = e.key === "PageDown" || (active && e.key === "ArrowRight") ? 1 : e.key === "PageUp" || (active && e.key === "ArrowLeft") ? -1 : undefined;
+      const step = e.key === "PageDown" || (nav && e.key === "ArrowRight") ? 1 : e.key === "PageUp" || (nav && e.key === "ArrowLeft") ? -1 : undefined;
       if (!step) return;
       e.preventDefault();
       if (!go(step)) bounce(step);
@@ -155,8 +159,8 @@ export function SwitchingStage({ switcher, active, keys = true, children }: {
         {peek(prev, -1)}
         {peek(next, 1)}
       </div>
-      {active && (prev || next) && chevron(-1)}
-      {active && (prev || next) && chevron(1)}
+      {nav && (prev || next) && chevron(-1)}
+      {nav && (prev || next) && chevron(1)}
     </div>
   );
 }

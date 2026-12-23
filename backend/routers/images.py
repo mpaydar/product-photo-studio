@@ -160,3 +160,20 @@ async def list_images(owner: Owner, library: Lib, request: Request):
     if etag in [tag.strip() for tag in (request.headers.get("if-none-match") or "").split(",")]:
         return Response(status_code=304, headers=headers)
     return Response(text, media_type="application/json", headers=headers)
+
+
+class EdgeChoice(BaseModel):
+    choice: Literal["check_edges", "keep_as_is"]
+
+
+@router.post("/edge-check/choices")
+async def count_edge_choice(req: EdgeChoice, owner: Owner, library: Lib):
+    """The seller answered "Check the edges": counted, to tune when it's shown. Nothing about the photo or seller."""
+    return library.count_choice(f"edges.{req.choice}")
+
+
+@router.get("/edge-check/choices")
+async def edge_choices(owner: Owner, library: Lib):
+    from backend.services.edge_check import TRIGGER
+
+    return {**library.choices(), "trigger": TRIGGER}
