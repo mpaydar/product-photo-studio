@@ -454,7 +454,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
 
 /** A muted line, not a card: no Keep button; the link goes back to that shot and the retake replaces its photo. */
 function RetakeLine({ tip, onRetake }: { tip: { shot: Shot; photo: string; blend: Blend }; onRetake: () => void }) {
-  const text = retakeText(tip.shot.title, tip.blend);
+  const text = retakeText(tip.shot.title);
   return (
     <p className="flex items-center gap-2 text-sm text-muted">
       <img src={photoUrl(tip.photo, { preview: true })} alt="" className="size-10 shrink-0 rounded-control object-cover" />

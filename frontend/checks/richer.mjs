@@ -37,36 +37,36 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  for(const p of list){
   const name=(p.name||"").replace(/\.jpg$/,"");
   await c("Page.navigate",{url:U+"/#/photo/"+p.key});await sleep(2500);if(await has("Not now",300))await click("Not now ×");
-  const on=await has("Richer darks applied",4000);
+  const on=await has("Deeper blacks applied",4000);
   if(on){fired.push(name);
    // The chip sits on the stage, inside the screen, with a 44 px Undo
-   const box=await ev("(()=>{const s=[...document.querySelectorAll('[role=status]')].find(e=>e.innerText.includes('Richer darks applied'));if(!s)return null;const r=s.getBoundingClientRect(),u=[...s.querySelectorAll('button')].find(b=>b.textContent.trim()==='Undo')?.getBoundingClientRect();const m=document.querySelector('main').getBoundingClientRect();return{inside:r.left>=m.left-1&&r.right<=m.right+1&&r.bottom<=innerHeight,undo:u?u.height>=43.5:false}})()");
+   const box=await ev("(()=>{const s=[...document.querySelectorAll('[role=status]')].find(e=>e.innerText.includes('Deeper blacks applied'));if(!s)return null;const r=s.getBoundingClientRect(),u=[...s.querySelectorAll('button')].find(b=>b.textContent.trim()==='Undo')?.getBoundingClientRect();const m=document.querySelector('main').getBoundingClientRect();return{inside:r.left>=m.left-1&&r.right<=m.right+1&&r.bottom<=innerHeight,undo:u?u.height>=43.5:false}})()");
    ok(name+": chip on the stage",box?.inside);ok(name+": Undo 44 px",box?.undo);await shot(name+"-chip");
-   await click("Undo");ok(name+": Undo takes it off",!(await has("Richer darks applied",1200)));
+   await click("Undo");ok(name+": Undo takes it off",!(await has("Deeper blacks applied",1200)));
    // Light shows the chip not pressed
-   await click("Light");await sleep(400);ok(name+": Light chip off after Undo",await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Richer darks')?.getAttribute('aria-pressed')==='false'"));
+   await click("Light");await sleep(400);ok(name+": Light chip off after Undo",await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Deeper blacks')?.getAttribute('aria-pressed')==='false'"));
    // Once only: opening it again doesn't put it back
-   await c("Page.reload");await sleep(2500);ok(name+": not put back",!(await has("Richer darks applied",2500)));
+   await c("Page.reload");await sleep(2500);ok(name+": not put back",!(await has("Deeper blacks applied",2500)));
   }
   ok(name+": no sideways scroll",!(await overflow()));
  }
  // The Light chip by hand, on a photo it didn't fire on
  const other=list.find(p=>!fired.includes((p.name||"").replace(/\.jpg$/,"")));
  if(other){await c("Page.navigate",{url:U+"/#/photo/"+other.key});await sleep(2500);await click("Light");await sleep(400);
-  const pressed=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent).map(b=>b.getAttribute('aria-pressed')).join(',')");
+  const pressed=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Deeper blacks'&&b.offsetParent).map(b=>b.getAttribute('aria-pressed')).join(',')");
   // Not ready yet until the cutout is in: dimmed, aria-disabled, "Ready once the background is removed"
-  const waiting=()=>ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-disabled')==='true')");
+  const waiting=()=>ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Deeper blacks'&&b.offsetParent&&b.getAttribute('aria-disabled')==='true')");
   const w0=Date.now();const wasWaiting=await waiting();
-  if(wasWaiting){ok("Light chip says why it waits",await has("Ready once the background is removed",500));await click("Richer darks");await sleep(300);ok("Light chip waiting: a tap does nothing",(await pressed())!=="true")}
+  if(wasWaiting){ok("Light chip says why it waits",await has("Ready once the background is removed",500));await click("Deeper blacks");await sleep(300);ok("Light chip waiting: a tap does nothing",(await pressed())!=="true")}
   for(let i=0;i<150&&(await waiting());i++)await sleep(100);
   console.log(W,"Light chip",wasWaiting?`waited ${Date.now()-w0} ms for the cutout`:"ready at once");
-  await click("Richer darks");for(let i=0;i<30&&(await pressed())!=="true";i++)await sleep(100);
-  const st=await ev("JSON.stringify({light:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Light').map(b=>[b.offsetParent!==null,b.ariaPressed]),chips:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Richer darks').map(b=>[b.offsetParent!==null,b.ariaPressed])})");
-  if(!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')")))console.log(W,"LIGHTDBG",st);
-  ok("Light chip by hand turns on",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')"));await shot("light-chip")}
+  await click("Deeper blacks");for(let i=0;i<30&&(await pressed())!=="true";i++)await sleep(100);
+  const st=await ev("JSON.stringify({light:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Light').map(b=>[b.offsetParent!==null,b.ariaPressed]),chips:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Deeper blacks').map(b=>[b.offsetParent!==null,b.ariaPressed])})");
+  if(!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Deeper blacks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')")))console.log(W,"LIGHTDBG",st);
+  ok("Light chip by hand turns on",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Deeper blacks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')"));await shot("light-chip")}
  // Home: the tag marks only what turned on by itself and is still on (none here: taken off, or set by hand)
  await c("Page.navigate",{url:U+"/"});await sleep(1500);
- const tags=await ev("[...document.querySelectorAll('span')].filter(s=>s.textContent.trim()==='Richer darks'&&s.offsetParent).length");
+ const tags=await ev("[...document.querySelectorAll('span')].filter(s=>s.textContent.trim()==='Deeper blacks'&&s.offsetParent).length");
  ok("card tags: "+tags,tags===0);await shot("home");
  console.log(`${W}x${H}: fired on ${fired.join(", ")||"none"} (expected two-handhelds only)`);
  ok("fires on two-handhelds",fired.includes("two-handhelds"));

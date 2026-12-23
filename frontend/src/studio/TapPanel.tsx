@@ -310,9 +310,17 @@ export function EdgeCheckLine({ offer, onCheck, onRetake, onKeep }: { offer: Edg
   return (
     <div className={`${line} min-h-11`}>
       <span className="mr-auto py-1.5 font-semibold">{offer.text}</span>
+      {offer.pale ? (
+        <>
+          {/* Both plain: a quick look, not a problem; Looks fine is Keep as is, once per photo */}
+          <Button className="text-sm! shrink-0 px-3!" onClick={onCheck}>Look at the edges</Button>
+          <Button className="text-sm! shrink-0 px-3!" onClick={onKeep}>Looks fine</Button>
+        </>
+      ) : (<>
       <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={onCheck}>{offer.rim ? "Fix the rim" : "Check the edges"}</Button>
       {offer.retake && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onRetake}>{offer.retake}</Button>}
       <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onKeep}>Keep as is</Button>
+      </>)}
       {offer.tip && <span className="basis-full pb-1 text-muted">{offer.tip}</span>}
     </div>
   );

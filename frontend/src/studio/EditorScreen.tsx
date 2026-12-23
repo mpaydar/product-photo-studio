@@ -284,7 +284,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <div role="status" className="rounded-control note-card px-3 py-2 text-sm space-y-1">
       <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(ruleNote)}</span> {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
-        <button type="button" className="min-h-11 font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Fix for eBay and save</button>
         <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent">Read the rule</a>
         <button type="button" className="min-h-11 min-w-11 ml-auto font-semibold rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setOpenRule(undefined)}>Got it</button>
       </div>
@@ -789,7 +789,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}</SwitchingStage>
           {autoRicher && state.adjust.richerDarks && !comparing && (
             <div role="status" className="absolute z-10 bottom-3 lg:bottom-auto lg:top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-toast text-ink text-sm pl-3 pr-1 shadow-float">
-              <span>Richer darks applied</span>
+              <span>Deeper blacks applied</span>
               <span aria-hidden="true">·</span>
               <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2 rounded-full outline-none focus-visible:ring-2 ring-inset ring-accent" onClick={undoRicher}>Undo</button>
             </div>
@@ -1012,6 +1012,7 @@ function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: strin
     // Kept in view (data-keep): it answers what the seller just did, and its Undo lasts only a few seconds
     <div data-keep role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">
       <div className={`flex-1 min-w-0 py-1.5 ${warn ? "text-warn" : ""}`}>
+        {warn && <Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />}
         {strong && <span className="font-semibold">{strong} </span>}
         {text}
         {line.kind === "sending" && <ProgressBar bar={{ kind: "bytes", fraction: line.size ? line.sent / line.size : 0 }} className="mt-1.5" />}

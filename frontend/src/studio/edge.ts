@@ -183,6 +183,8 @@ export interface EdgeOffer {
   retake?: string;
   /** The computer's muted line, where a retake would help. */
   tip?: string;
+  /** Every flagged stretch very light (white on white): [Look at the edges] and [Looks fine], both plain, no retake. */
+  pale?: true;
   /** A screen's dark rim: [Fix the rim] instead of [Check the edges]. */
   rim?: boolean;
 }
@@ -197,16 +199,15 @@ export function edgeOffer(check: EdgeCheck, { camera, screenOn }: { camera: bool
   const lums = check.stretches.map((s) => s.luminance);
   const rimLike = check.stretches.some((s) => s.bright_inside);
   if (screenOn && rimLike) return { text: "The dark rim blends into the bright screen.", rim: true };
-  const first = lums[0] ?? 0.5;
-  const kind = first < DARK ? "dark" : first > LIGHT ? "light" : "mid";
-  const both = lums.some((l) => l < DARK) && lums.some((l) => l > LIGHT);
-  // A retake on paper made screens worse, and paper fights an item with both dark and very light parts
-  const offer = kind !== "mid" && !both && screenOn !== true && !(screenOn === undefined && rimLike);
+  // White on white (UX): usually fine, so a light question, never a retake
+  if (lums.length > 0 && lums.every((l) => l > LIGHT)) return { text: "White on white: the edges are hard to see. Worth a quick look.", pale: true };
+  // Dark: any dark stretch, and none very light (paper fights an item with both); mid or mixed keeps the plain line
+  const dark = lums.some((l) => l < DARK) && !lums.some((l) => l > LIGHT);
+  // A retake on paper made screens worse
+  const offer = dark && screenOn !== true && !(screenOn === undefined && rimLike);
   if (!offer) return { text: edgeCheckLine(check) };
   if (!camera) return { text: edgeCheckLine(check), tip: "Tip: a retake on a contrasting surface fixes this best." };
-  return kind === "dark"
-    ? { text: "Dark edges blend into this surface. Check the edges, or retake it on a sheet of paper for a cleaner edge.", retake: "Retake on paper" }
-    : { text: "Light edges blend into this surface. Check the edges, or retake it on a dark cloth for a cleaner edge.", retake: "Retake on a dark cloth" };
+  return { text: "Dark edges blend into this surface. Check the edges, or retake it on a sheet of paper for a cleaner edge.", retake: "Retake on paper" };
 }
 
 /** Below this the item is dark on a dark surface, and the line says so. */

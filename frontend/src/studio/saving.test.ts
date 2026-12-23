@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
 import { edit, newEditState, newText } from "../editor/editState";
-import { fileName, fileState, saveCheck, SIZES, withSize } from "./saving";
+import { ebayFixLine, fileName, fileState, saveCheck, SIZES, withSize } from "./saving";
+
+it("names what Fix for eBay and save fixes", () => {
+  expect(ebayFixLine(["no added text"], ["Like new"])).toBe("Not allowed on eBay: added text. The copy leaves out “Like new”.");
+  expect(ebayFixLine(["no added text", "no contact details in pictures"], ["Like new", " Call 555 "])).toBe("Not allowed on eBay: added text, contact details in pictures. The copy leaves out “Like new” and “Call 555”.");
+  expect(ebayFixLine(["no added text", "no added text"], ["a", "b", "c", "d"])).toBe("Not allowed on eBay: added text. The copy leaves out “a”, “b” and 2 more.");
+  expect(ebayFixLine([], [""])).toBe("Not allowed on eBay: added text.");
+  expect(ebayFixLine(["no added text"], ["x".repeat(40)])).toContain(`“${"x".repeat(29)}…”`);
+});
 
 const photo = { width: 3000, height: 2000 };
 const file = { bytes: 400_000, format: "jpg" as const, reduced: false };

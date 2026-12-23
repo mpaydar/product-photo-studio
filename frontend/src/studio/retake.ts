@@ -115,8 +115,11 @@ export function retakeText(line: RetakeLine, cutting = false): { strong?: string
     ? ` It's also updated in ${n === 1 ? "1 collage" : `${n} collages`}. Covers there were removed too; check ${n === 1 ? "it" : "them"} before saving.`
     : ` It's also updated in ${n === 1 ? "1 collage" : `${n} collages`}.`;
   if (line.coversDropped > 0) {
-    const covers = line.coversDropped === 1 ? "Your cover was removed because the photo changed." : `Your ${line.coversDropped} covers were removed because the photo changed.`;
-    return { strong: `New photo in. ${covers}`, text: `Check it for private details again.${inCollages}` };
+    // A privacy point (UX): what the seller hid shows again in the new photo
+    const covers = line.coversDropped === 1
+      ? "Your hidden part is showing again because the photo changed. Check it for private details."
+      : `Your ${line.coversDropped} hidden parts are showing again because the photo changed. Check them for private details.`;
+    return { strong: `New photo in. ${covers}`, text: inCollages.trim() || undefined };
   }
   // Over the raw photo "kept" would read as false: the look shows once the background is removed
   const strong = line.queued && cutting ? "New photo in. Its look comes back once the background is removed." : "New photo in. Its look is kept.";

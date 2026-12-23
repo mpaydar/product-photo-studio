@@ -65,6 +65,19 @@ export function safeName(normal: string): string {
   return `${base}${base.endsWith("-ebay") ? "-safe" : "-ebay-safe"}${normal.slice(dot)}`;
 }
 
+/**
+ * Over "Fix for eBay and save": the problem it fixes, named, and what the copy leaves out.
+ * "Not allowed on eBay: added text. The copy leaves out “Like new”." `rules`: the broken rules' own words ("no added text").
+ */
+export function ebayFixLine(rules: string[], texts: string[]): string {
+  const problems = [...new Set(rules.map((r) => r.trim().replace(/^no /i, "").replace(/\.$/, "")).filter(Boolean))];
+  const what = `Not allowed on eBay: ${problems.length ? problems.join(", ") : "added text"}.`;
+  const words = texts.map((t) => t.trim()).filter(Boolean).map((t) => `“${t.length > 30 ? `${t.slice(0, 29)}…` : t}”`);
+  if (words.length === 0) return what;
+  const list = words.length <= 2 ? words.join(" and ") : `${words.slice(0, 2).join(", ")} and ${words.length - 2} more`;
+  return `${what} The copy leaves out ${list}.`;
+}
+
 /** Where the photo is going: eBay when its size or the seller's last choice says so. Notes are only for eBay. */
 export const photoMarket = (state: EditState, last: string | undefined) => (sizeOf(state)?.slug === "ebay" || last === "ebay" ? "ebay" : "other");
 
