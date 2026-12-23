@@ -88,6 +88,19 @@ describe("turning", () => {
   /** The photo point seen in the crop's top left corner */
   const corner = (state: typeof start, x = 0, y = 0) => outputToPhoto({ x, y }, whole, state);
 
+  it("places the item afresh when it turns or mirrors, so a held position can't push it out of the picture", () => {
+    // A brush stroke holds the item still as a manual position (the tester's file: scale 1.49, off-centre)
+    const held = edit(start, { output: { width: 1600, height: 1600 }, source: { ...start.source, removeBackground: true }, subject: { mode: "manual", x: 0.545, y: 0.468, scale: 1.486 } });
+    expect(turnRight(held).subject).toEqual({ mode: "fit", padding: 0.05 });
+    expect(mirror(held).subject).toEqual({ mode: "fit", padding: 0.05 });
+    // Fitted stays fitted, with its own space
+    const fitted = edit(held, { subject: { mode: "fit", padding: 0.12 } });
+    expect(turnRight(fitted).subject).toEqual({ mode: "fit", padding: 0.12 });
+    // The whole photo at its own size: centred
+    const whole = edit(start, { output: null, subject: { mode: "manual", x: 0.3, y: 0.6, scale: 2 } });
+    expect(turnRight(whole).subject).toEqual({ mode: "manual", x: 0.5, y: 0.5, scale: 1 });
+  });
+
   it("keeps the same part of the photo in the crop, mirrored or not", () => {
     for (const state of [start, mirror(start)]) {
       const turned = turnRight(state);

@@ -372,6 +372,50 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [stageEl, setStageEl] = useState<HTMLElement | null>(null);
   // Until the photo opens there is no panel: the notes stay in their usual place
   const notesInPanel = land && Boolean(original);
+  // UX §17: in portrait the photo keeps at least 60% of the height. Two or more notes that would take more fold
+  // behind a chip, except notes marked data-keep (privacy: what buyers can read), which always stay in view.
+  // Folded notes stay laid out, unseen, so the sums never depend on folding and it never flips back and forth
+  const [notesEl, setNotesEl] = useState<HTMLElement | null>(null);
+  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, stage: 0 });
+  const [notesOpen, setNotesOpen] = useState(false);
+  const chip = useRef<HTMLButtonElement>(null);
+  const foldable = !wide && !land && tool !== "touchup";
+  const folded = foldable && notes.count >= 2 && notes.folding > 0 && notes.stage - notes.height < window.innerHeight * 0.6;
+  useEffect(() => {
+    if (!notesEl || !stageEl || !foldable) return;
+    const measure = () => {
+      const shown = [...notesEl.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.offsetHeight > 0);
+      const kept = shown.filter((c) => c.matches("[data-keep]"));
+      const folding = shown.filter((c) => !kept.includes(c));
+      const height = shown.reduce((sum, c) => sum + c.offsetHeight, 0);
+      // The photo's height with no notes at all: as it is, plus what sits in line with it now
+      const stage = stageEl.offsetHeight + notesEl.offsetHeight;
+      const warn = folding.some((c) => c.matches("[data-warn]") || c.querySelector("[data-warn]"));
+      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.stage === stage
+        ? n : { count: shown.length, folding: folding.length, warn, height, stage }));
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(notesEl);
+    watch.observe(stageEl);
+    for (const c of notesEl.children) watch.observe(c);
+    const children = new MutationObserver(() => {
+      for (const c of notesEl.children) watch.observe(c);
+      measure();
+    });
+    children.observe(notesEl, { childList: true, subtree: true });
+    return () => {
+      watch.disconnect();
+      children.disconnect();
+    };
+  }, [notesEl, stageEl, foldable]);
+  const hideNotes = () => {
+    setNotesOpen(false);
+    chip.current?.focus();
+  };
+  useEffect(() => {
+    if (!folded) setNotesOpen(false);
+  }, [folded]);
   // Said before asking for a photo, so nothing is lost
   const askRetake = () => {
     const blocked = retakeBlocked(photo.status, imageId);
@@ -416,10 +460,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         openFix();
         taps.startOver();
       }} />}
-      <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
+      {/* One card at a time: a tap's note (such as "part of your item") first; the check card waits for it, and on a phone for Done */}
+      {!taps.note && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
         openFix();
         void taps.eraseChecks();
-      }} />
+      }} />}
       {wide && !land && <ShortcutHint />}
     </>
   );
@@ -471,7 +516,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
-                {tool !== "looks" && <Button kind="quiet" className="-mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
+                {tool !== "looks" && <Button kind="quiet" className="land:inline-flex -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
               </div>
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
@@ -482,6 +527,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
+          {folded && (
+            <button ref={chip} type="button" aria-expanded={notesOpen} onClick={() => (notesOpen ? hideNotes() : setNotesOpen(true))}
+              className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
+              {notesOpen ? "Hide notes" : notes.folding < notes.count ? `${notes.folding} more ${notes.folding === 1 ? "note" : "notes"}` : `${notes.count} notes`}
+            </button>
+          )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
             <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
@@ -497,11 +548,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}</SwitchingStage>
         </main>
         {/* One message place, right above the panel */}
-        <div className={tool === "touchup" && !wide
+        <div ref={setNotesEl} className={tool === "touchup" && !wide
           // Fixing on a phone: over the bottom of the photo, so the photo never moves under the next tap
           ? "absolute inset-x-0 z-20 pointer-events-none"
-          : notesInPanel ? "hidden" : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
-          style={tool === "touchup" && !wide ? { bottom: panelHeight } : undefined}>
+          : notesInPanel ? "hidden"
+          // Too many to fit with 60% left for the photo: behind the "2 notes" chip, opened over the photo
+          : folded ? (notesOpen ? "absolute inset-x-0 z-30 max-h-[50dvh] overflow-y-auto shadow-lg"
+            // Only the kept notes stay in line; the others are laid out out of the way, unseen
+            : "order-2 relative [&>*:not([data-keep])]:absolute [&>*:not([data-keep])]:inset-x-0 [&>*:not([data-keep])]:top-0 [&>*:not([data-keep])]:invisible")
+          : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
+          style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && notesOpen && stageEl ? { top: stageEl.offsetTop + 52 } : undefined}>
           {!notesInPanel && messages}
         </div>
         {/* Retake: the new photo replaces this one and keeps its look. Cancelling changes nothing */}
@@ -512,7 +568,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         }} />
         <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom ${tool === "looks" ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
-            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-13 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
+            <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-10 land:gap-0 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />
               {label}
             </button>
@@ -683,7 +739,8 @@ function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: strin
   const { strong, text } = retakeText(line, cutting);
   const warn = line.kind === "problem" || (line.kind === "done" && line.coversDropped > 0);
   return (
-    <div role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">
+    // Kept in view (data-keep): it answers what the seller just did, and its Undo lasts only a few seconds
+    <div data-keep role="status" className="flex items-start gap-2 px-3 lg:px-4 py-2 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">
       <div className={`flex-1 min-w-0 py-1.5 ${warn ? "text-warn" : ""}`}>
         {strong && <span className="font-semibold">{strong} </span>}
         {text}
