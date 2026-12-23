@@ -90,13 +90,15 @@ export interface SaleDetails {
   zip: string;
   /** Only when the seller types one. */
   address: string;
+  /** Yard signs print the address only when this is ticked. Off by default. */
+  showAddress: boolean;
   payments: string[];
   /** Printed beside the QR spot. */
   shortUrl: string;
 }
 
 export const emptyDetails = (): SaleDetails => ({
-  title: "", date: "", start: "", end: "", area: "", crossStreets: "", zip: "", address: "", payments: ["Cash"], shortUrl: "",
+  title: "", date: "", start: "", end: "", area: "", crossStreets: "", zip: "", address: "", showAddress: false, payments: ["Cash"], shortUrl: "",
 });
 
 /** "2026-12-27" as "Sunday, December 27" (no time zone shifts it). */
