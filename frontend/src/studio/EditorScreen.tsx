@@ -92,6 +92,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setDraftOpen(false);
   };
   const deleteNow = async () => {
+    // A save still waiting would answer "not found" once the photo is gone
+    saver.current?.stop();
     useListings.getState().forget(key);
     await remove(key);
     window.location.hash = "/";
