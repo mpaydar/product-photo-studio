@@ -79,7 +79,7 @@ automatically; `processing_timeout` can be retried but is not retried automatica
 
 - **Changes only.** If `since` is too old or higher than the current revision, the full state
   comes back with `"full": true`. Replace local state instead of merging.
-- **Images.** `original_url` and `cutout_url` accept `size=preview` (WebP, at most 1600 px a side).
+- **Images.** `original_url` and `cutout_url` accept `size=preview` (WebP, at most 1600 px a side) and `size=medium` (640 px).
   `.../cutout?revision=N` returns an exact earlier cutout; the last 20 and the first are kept.
   The ZIP uses the newest cutout, unless a saved edit names another.
 - **Repeated uploads.** `client_key` is the SHA-256 of the file, or path + name + size +
