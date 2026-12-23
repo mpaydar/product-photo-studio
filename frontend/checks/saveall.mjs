@@ -43,16 +43,22 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  // it. Save all must cover it as the editor would, though the editor never saw this photo. Each render it asks
  // for is noted with its covers.
  const k3s=await (await fetch(U+"/api/images/"+k3[1]+"/status")).json();const [w3,h3]=[k3s.width,k3s.height];
- const renders=[];
- globalThis.onPaused=async(p)=>{const u=p.request.url;
-  if(u.includes("/api/images/"+k3[1]+"/text")){const body={status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.2*w3),Math.round(.7*h3),Math.round(.45*w3),Math.round(.74*h3)],line_height:.03*h3}]};
-   return c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from(JSON.stringify(body)).toString("base64")})}
-  if(u.includes("/render")){try{const st=JSON.parse(p.request.postData||"{}").state;renders.push({id:u.split("/api/images/")[1]?.split("/")[0],covers:(st?.covers||[]).length,mosaic:(st?.covers||[]).some(c=>c.style==="mosaic")})}catch{}}
-  return c("Fetch.continueRequest",{requestId:p.requestId})};
- await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+k3[1]+"/text*",requestStage:"Request"},{urlPattern:"*/api/images/*/render*",requestStage:"Request"}]});
- const coveredCheck=(where)=>{const r=renders.filter(x=>x.id===k3[1]);console.log(W,where,"renders of the never-opened photo:",JSON.stringify(r));
-  ok(where+": the simulated serial is covered (a mosaic) though the photo was never opened",r.length>0&&r.every(x=>x.covers>=1&&x.mosaic));renders.length=0;
-  return has("Serial numbers covered on 1",3000).then(x=>ok(where+": the saved line says covered on 1",x))};
+ // Save all draws in the browser, so the check compares: the never-opened photo saved with the simulated serial
+ // must differ from the same photo saved again with no serial found (covered here only by Save all)
+ let serialOn=true;
+ globalThis.onPaused=async(p)=>{const body=serialOn?{status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.2*w3),Math.round(.7*h3),Math.round(.45*w3),Math.round(.74*h3)],line_height:.03*h3}]}:{status:"done",brand:null,model:null,error:null,summary:{lines:0,personal:false},cover:[]};
+  return c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from(JSON.stringify(body)).toString("base64")})};
+ await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+k3[1]+"/text*",requestStage:"Request"}]});
+ const entryHash=(zip,suffix)=>execFileSync("python3",["-c","import hashlib,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nn=[x for x in z.namelist() if x.endswith(sys.argv[2])]\nprint(hashlib.md5(z.read(n[0])).hexdigest() if n else '')",zip,suffix]).toString().trim();
+ const coveredCheck=async(where,again)=>{
+  const first=fs.readdirSync(dl).find(f=>f.endsWith(".zip"));const a=first?entryHash(dl+"/"+first,"watch-ebay.jpg"):"";
+  ok(where+": the saved line says covered on 1",await has("Serial numbers covered on 1",3000));
+  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});serialOn=false;await again();
+  const second=await zipWait();const b=second?entryHash(dl+"/"+second,"watch-ebay.jpg"):"";serialOn=true;
+  console.log(W,where,"never-opened photo with serial",a.slice(0,8),"without",b.slice(0,8));
+  ok(where+": the never-opened photo is saved covered (differs from the no-serial save)",!!a&&!!b&&a!==b);
+  ok(where+": no covered line when nothing was found",!(await body()).includes("Serial numbers covered"));
+  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await again();await zipWait()};
  // the fake model cuts one photo at a time: wait for the first two
  for(let i=0;i<240;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').every(p=>p.cutoutRevision)"))break;await sleep(250)}
  // an item name for the first; the second stays untitled; the third is never opened, so it has no look yet
@@ -68,7 +74,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const ebayNames=["01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg","02-headphones/01-headphones-ebay.jpg","03-watch/01-watch-ebay.jpg"];
  if(touch){
   // the phone: a ZIP (headless has no file sharing), one folder per item
-  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);await coveredCheck("phone ZIP");
+  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);await coveredCheck("phone ZIP",()=>click("Save all for eBay"));
   if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
    const got=zipList(dl+"/"+zip).filter(Array.isArray);const names=got.map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("eBay size 1600",got.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1600));
@@ -102,7 +108,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await click("eBay");await click("Save to eBay photos");await sleep(4000);got=await saved();
   ok("never overwrites or mixes: a -2 folder",got.some(e=>e[0]==="01-dell-latitude-7490-3/01-dell-latitude-7490-ebay.jpg"));
   // the ZIP instead: one folder per item, with listing.txt
-  await click("Download a ZIP instead");const zip=await zipWait();await coveredCheck("computer ZIP");
+  await click("Download a ZIP instead");const zip=await zipWait();await coveredCheck("computer ZIP",()=>click("Download a ZIP instead"));
   if(zip){const all=zipList(dl+"/"+zip);const names=all.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("ZIP: one folder per item",ebayNames.every(n=>names.includes(n))&&names.includes("01-dell-latitude-7490/listing.txt"));
    const txt=all.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),txt.includes("Brand: Dell"))}else ok("a ZIP is saved",false);
