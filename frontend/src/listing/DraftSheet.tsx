@@ -3,11 +3,11 @@ import { listingText, specificsOf } from "./listingText";
 import type { StudioPhoto } from "../studio/photos";
 import { Button, IconButton } from "../studio/ui";
 import {
-  buildDescription, buildTitle, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
+  buildDescription, buildTitle, emptyListing, foundIn, keptLines, LIMITS, SERIAL_WARNING, marketCondition, marketsFor, needsReset, readiness, soldSearchUrl, type ListingWarning, type Market,
 } from "./listing";
-import { useListings } from "./listings";
+import { useListings, useTextWarnings } from "./listings";
 
-const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", poshmark: "Poshmark" };
+const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", mercari: "Mercari", swappa: "Swappa" };
 
 /** The listing draft: copy each part into the marketplace. It never posts anything anywhere. */
 export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: {
@@ -22,7 +22,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
 }) {
   const listing = useListings((s) => s.entries[photo.key]?.listing) ?? emptyListing();
   const { answer, asking, setAsking } = useListings();
-  const [market, setMarket] = useState<Market>("ebay");
+  const [chosen, setMarket] = useState<Market>("ebay");
   const [toast, setToast] = useState<string>();
   useEffect(() => {
     if (!toast) return;
@@ -38,12 +38,19 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
   const copy = (text: string, what: string) => {
     void navigator.clipboard?.writeText(text).then(() => setToast(`${what} copied`), () => setToast("Couldn't copy. Select the text and copy it."));
   };
+  // Swappa goes when the item isn't one it takes: back to eBay rather than an empty tab
+  const markets = marketsFor(listing);
+  const market = markets.includes(chosen) ? chosen : "ebay";
+  const limits = LIMITS[market];
   const edit = (field: "title" | "description", value: string | null) => answer(photo.key, photo.imageId, { [field]: { [market]: value } });
 
   const builtTitle = buildTitle(listing, market);
   const title = listing.title[market] ?? builtTitle;
   const builtDescription = buildDescription(listing);
   const description = listing.description[market] ?? builtDescription;
+  // Serials and IMEIs in what the seller will copy (Backend §7.2): warn only, the text stays theirs
+  const titleWarnings = useTextWarnings(photo.imageId, title);
+  const descriptionWarnings = useTextWarnings(photo.imageId, description);
   const condition = marketCondition(market, listing.condition);
   const { kept, more } = keptLines(photo.expiresAt, retentionHours);
   const phone = window.matchMedia("(pointer: coarse)").matches;
@@ -80,23 +87,29 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           </div>
 
           <div role="tablist" aria-label="Marketplace" className="flex rounded-control border p-0.5">
-            {MARKETS.map((m) => (
+            {markets.map((m) => (
               <button key={m} type="button" role="tab" aria-selected={market === m} onClick={() => setMarket(m)}
                 className={`flex-1 min-h-11 rounded-[calc(var(--radius-control)-2px)] font-semibold ${market === m ? "bg-accent text-accent-ink" : ""}`}>{MARKET_NAMES[m]}</button>
             ))}
           </div>
 
-          {market === "poshmark" && listing.condition === "for_parts" && (
-            <p className="text-sm text-warn">Poshmark has no 'for parts' condition. Check its electronics rules before listing a broken item there.</p>
+          {market === "facebook" && <p className="text-sm text-muted">Facebook's text also works on OfferUp.</p>}
+          {market === "swappa" && (
+            <div className="space-y-1 text-sm">
+              {listing.condition === "for_parts" && <p className="text-warn">Swappa takes only working devices with no cracked glass or water damage, so it has no condition for this one.</p>}
+              <p>Swappa asks for the IMEI in its own private box. Don't put it in the description or photos.</p>
+              <p className="text-muted">Swappa also needs a verification photo: write your listing code on paper, put it next to the item with the screen on, and take the photo after you create the listing.</p>
+            </div>
           )}
 
           <section className="space-y-2">
             <div className="flex items-center justify-between">
               <label htmlFor="draft-title" className="font-semibold">Title</label>
-              <span className={`text-sm tabular-nums ${title.length > TITLE_LIMIT ? "text-warn" : "text-muted"}`}>{title.length} / {TITLE_LIMIT}</span>
+              {limits.title && <span className={`text-sm tabular-nums ${title.length > limits.title ? "text-warn" : "text-muted"}`}>{title.length} / {limits.title}</span>}
             </div>
             <textarea id="draft-title" rows={2} value={title} maxLength={200} onChange={(e) => edit("title", e.target.value)}
-              className="w-full rounded-control border px-3 py-2" />
+              aria-describedby={titleWarnings.length ? "draft-title-serial" : undefined} className="w-full rounded-control border px-3 py-2" />
+            <SerialNote id="draft-title-serial" text={title} warnings={titleWarnings} />
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => copy(title, "Title")}>Copy</Button>
               {listing.title[market] != null && listing.title[market] !== builtTitle && <Button kind="quiet" onClick={() => edit("title", null)}>Rebuild from answers</Button>}
@@ -128,9 +141,13 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
           )}
 
           <section className="space-y-2">
-            <label htmlFor="draft-description" className="block font-semibold">Description</label>
+            <div className="flex items-center justify-between">
+              <label htmlFor="draft-description" className="font-semibold">Description</label>
+              {limits.description && <span className={`text-sm tabular-nums ${description.length > limits.description ? "text-warn" : "text-muted"}`}>{description.length} / {limits.description}</span>}
+            </div>
             <textarea id="draft-description" rows={6} value={description} maxLength={4000} onChange={(e) => edit("description", e.target.value)}
-              className="w-full rounded-control border px-3 py-2" />
+              aria-describedby={descriptionWarnings.length ? "draft-description-serial" : undefined} className="w-full rounded-control border px-3 py-2" />
+            <SerialNote id="draft-description-serial" text={description} warnings={descriptionWarnings} />
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => copy(description, "Description")}>Copy</Button>
               {listing.description[market] != null && listing.description[market] !== builtDescription && <Button kind="quiet" onClick={() => edit("description", null)}>Rebuild from answers</Button>}
@@ -155,5 +172,17 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
         {toast && <p role="status" className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-ink text-white text-sm px-4 py-2 shadow-float">{toast}</p>}
       </div>
     </div>
+  );
+}
+
+/** Under a field: what looks like a serial or IMEI, quoted so the seller can find it. Never blocks a copy. */
+function SerialNote({ id, text, warnings }: { id: string; text: string; warnings: ListingWarning[] }) {
+  if (warnings.length === 0) return null;
+  const found = foundIn(text, warnings);
+  return (
+    <p id={id} role="status" className="text-sm text-warn">
+      {found.length > 0 && <span className="font-semibold">{found.map((f) => `“${f}”`).join(", ")}: </span>}
+      {SERIAL_WARNING}
+    </p>
   );
 }

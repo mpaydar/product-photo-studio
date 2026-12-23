@@ -1,7 +1,13 @@
+import { useTextRead } from "./useTextRead";
+import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
+import { postJson } from "../lib/http";
+import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
+import { requestFocus } from "./zoom";
+import { useEdge } from "./useEdge";
 import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { LAND, useMedia, WIDE } from "../lib/screen";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
@@ -18,8 +24,8 @@ import { useListings } from "../listing/listings";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
-import { Stage, type BrushSettings } from "./Stage";
-import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode } from "./TapPanel";
+import { Stage, type BrushSettings, type StageEdge } from "./Stage";
+import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
@@ -352,7 +358,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         break;
       case "brush":
         if (tool !== "touchup" || fixMode === "tap") return;
+        if (fixMode === "edge") {
+          const sizes = ["S", "M", "L"] as const;
+          edge.setSize(sizes[Math.max(0, Math.min(2, sizes.indexOf(edge.size) + shortcut.step))]);
+          return;
+        }
         setBrush((b) => ({ ...b, size: nextBrushSize(b.size, shortcut.step) }));
+        break;
+      case "edge":
+        if (tool !== "touchup" || !taps.canTap) return;
+        onFixMode("edge");
         break;
       case "help":
         helpFrom.current = null;
@@ -380,6 +395,91 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  // Serials and names covered by default, screen text noted (UX Items §4)
+  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd });
+  // Edge in Fix cutout: bands refined on the server, one undo step each
+  // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
+  const stretchLight = photo.edgeCheck?.revision === state.source.cutoutRevision ? photo.edgeCheck.stretches[0]?.luminance : undefined;
+  const rimLight = useMemo(() => {
+    if (stretchLight !== undefined || !picture || !state.source.removeBackground) return stretchLight;
+    const map = cutoutMap(picture);
+    return map && outlineLuminance(map);
+  }, [stretchLight, picture, state.source.removeBackground]);
+  const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd, autoBackdrop: autoBackdrop(rimLight) });
+  const edging = tool === "touchup" && fixMode === "edge" && usesCutout && Boolean(cutout);
+  const stageEdge: StageEdge | undefined = edging ? {
+    bands: edge.bands.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
+    sent: edge.sent.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
+    width: EDGE_WIDTH[edge.size],
+    onBand: edge.addBand,
+    backdrop: edge.backdrop,
+  } : undefined;
+  // UX edge brush §5: several Erase or Bring back strokes along the outline suggest Edge. Once a device
+  const [nudgeShown, setNudgeShown] = useState(() => {
+    try {
+      return localStorage.getItem(NUDGE_KEY) === "1";
+    } catch {
+      return true;
+    }
+  });
+  const [nudge, setNudge] = useState(false);
+  const alongStrokes = useRef(0);
+  const countStroke = (along: boolean) => {
+    if (!along) return;
+    alongStrokes.current += 1;
+    if (alongStrokes.current < NUDGE_AFTER) return;
+    setNudge(true);
+    setNudgeShown(true);
+    try {
+      localStorage.setItem(NUDGE_KEY, "1");
+    } catch {
+      // Storage off: shown again another visit at most
+    }
+  };
+  const endNudge = () => setNudge(false);
+  // "Check the edges": once per cutout the server flagged, when nothing else asks
+  const flagged = photo.edgeCheck?.check && photo.edgeCheck.revision === state.source.cutoutRevision && state.source.removeBackground ? photo.edgeCheck : undefined;
+  const [edgesAnswered, setEdgesAnswered] = useState(() => answeredEdges(key));
+  const answerEdges = (choice: "check_edges" | "keep_as_is") => {
+    if (!flagged) return;
+    rememberEdges(key, flagged.revision);
+    setEdgesAnswered(flagged.revision);
+    // Counted only, to tune when it's offered: nothing about the photo or the seller
+    void postJson("/api/edge-check/choices", { choice }).catch(() => {});
+  };
+  // The card's offer (§9.3). screen_on comes from the photo's shot once Items gives photos one; unknown until then
+  const camera = window.matchMedia("(pointer: coarse)").matches;
+  const edgeCard = flagged ? edgeOffer(flagged, { camera }) : { text: "" };
+  // A rim round a lit screen: Bring back, zoomed to the rim (the model tends to drop it)
+  const fixRim = () => {
+    const rim = flagged?.stretches.find((s) => s.bright_inside);
+    if (!flagged || !rim || !width || !height) return;
+    answerEdges("check_edges");
+    openFix();
+    setFixMode("restore");
+    const points = rim.points.map(([x, y]): [number, number] => [x / width, y / height]);
+    requestAnimationFrame(() => requestAnimationFrame(() => requestFocus(points)));
+  };
+  // A low-key retake on a contrasting surface: the photo is replaced in place and keeps its look (retake.ts)
+  const retakeForEdges = () => {
+    if (!flagged) return;
+    rememberEdges(key, flagged.revision);
+    setEdgesAnswered(flagged.revision);
+    askRetake();
+  };
+  const checkEdges = () => {
+    if (!flagged || !width || !height) return;
+    answerEdges("check_edges");
+    openFix();
+    setFixMode("edge");
+    edge.prefill(stretchBands(flagged, { width, height }));
+  };
+  // Done, or another tool: bands still waiting for the pause run now
+  const edgeNow = useRef(edge.refineNow);
+  edgeNow.current = edge.refineNow;
+  useEffect(() => {
+    if (!edging) edgeNow.current();
+  }, [edging]);
   // Any edit answers "Is this your item?" for good
   const edits = history.past.length;
   const asking = taps.confirming;
@@ -393,7 +493,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const onFixMode = (mode: FixMode) => {
     if (mode !== "tap") taps.dropQuestion();
     setFixMode(mode);
-    if (mode !== "tap") setBrush((b) => ({ ...b, mode }));
+    if (mode === "erase" || mode === "restore") setBrush((b) => ({ ...b, mode }));
   };
   const retake = useRef<HTMLInputElement>(null);
   // The panel's height on a phone, so messages can sit just above it, over the photo
@@ -417,23 +517,27 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // behind a chip, except notes marked data-keep (privacy: what buyers can read), which always stay in view.
   // Folded notes stay laid out, unseen, so the sums never depend on folding and it never flips back and forth
   const [notesEl, setNotesEl] = useState<HTMLElement | null>(null);
-  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, stage: 0 });
+  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, kept: 0, stage: 0 });
   const [notesOpen, setNotesOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const foldable = !wide && !land && tool !== "touchup";
   const folded = foldable && notes.count >= 2 && notes.folding > 0 && notes.stage - notes.height < window.innerHeight * 0.6;
+  // A privacy note that alone would leave the photo under 60%: one line, with Look now
+  const compactNotes = foldable && notes.kept > 0 && notes.stage - notes.kept < window.innerHeight * 0.6;
   useEffect(() => {
     if (!notesEl || !stageEl || !foldable) return;
     const measure = () => {
       const shown = [...notesEl.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.offsetHeight > 0);
-      const kept = shown.filter((c) => c.matches("[data-keep]"));
-      const folding = shown.filter((c) => !kept.includes(c));
+      const keptNotes = shown.filter((c) => c.matches("[data-keep]"));
+      const folding = shown.filter((c) => !keptNotes.includes(c));
       const height = shown.reduce((sum, c) => sum + c.offsetHeight, 0);
+      // Measured at full size (data-full-height), so the compact form doesn't undo itself
+      const kept = keptNotes.reduce((sum, c) => sum + (Number(c.dataset.fullHeight) || c.offsetHeight), 0);
       // The photo's height with no notes at all: as it is, plus what sits in line with it now
       const stage = stageEl.offsetHeight + notesEl.offsetHeight;
       const warn = folding.some((c) => c.matches("[data-warn]") || c.querySelector("[data-warn]"));
-      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.stage === stage
-        ? n : { count: shown.length, folding: folding.length, warn, height, stage }));
+      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.kept === kept && n.stage === stage
+        ? n : { count: shown.length, folding: folding.length, warn, height, kept, stage }));
     };
     measure();
     const watch = new ResizeObserver(measure);
@@ -486,6 +590,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // What the photo, a tap or the check has to say. On a phone held sideways, at the top of the panel, never over the photo
   const messages = (
     <>
+      {/* Privacy first (UX smart camera §10), and never folded away */}
+      {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
+      {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
+      {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
@@ -493,7 +601,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
       )}
-      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
+      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
+      <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
+      {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
+        <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />
+      )}
       {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
       {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
       {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
@@ -501,6 +613,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         openFix();
         taps.startOver();
       }} />}
+      {tool === "looks" && !saving && flagged && edgesAnswered !== flagged.revision && !taps.confirming && !taps.checking && taps.canTap && (
+        <EdgeCheckLine offer={edgeCard} onCheck={edgeCard.rim ? fixRim : checkEdges} onRetake={retakeForEdges} onKeep={() => answerEdges("keep_as_is")} />
+      )}
       {/* One card at a time: a tap's note (such as "part of your item") first; the check card waits for it, and on a phone for Done */}
       {!taps.note && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
         openFix();
@@ -518,7 +633,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <PhotoMenu photo={photo} switcher={switcher} onShortcuts={(from) => {
           helpFrom.current = from;
           setHelpOpen(true);
-        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
+        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)}
+          onHideSerials={imageId ? () => void privacy.hideSerials() : undefined} onHideScreen={imageId ? () => void privacy.blurScreen() : undefined} onDelete={() => {
           deleteNow();
         }} />
         {original && usesCutout && tool !== "crop" && (
@@ -562,7 +678,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
               )}
             </div>
           </aside>
@@ -576,7 +692,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
@@ -626,7 +742,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
@@ -721,7 +837,7 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete, onHideSerials, onHideScreen }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void; onHideSerials?: () => void; onHideScreen?: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -758,6 +874,8 @@ function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDele
           {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}
           {canBringBack && item("Bring back the earlier photo", onBringBack)}
+          {onHideSerials && item("Hide serials", onHideSerials)}
+          {onHideScreen && item("Hide screen text", onHideScreen)}
           {!touchOnly() && item("Keyboard shortcuts", () => onShortcuts(trigger.current))}
           {item("Delete photo", onDelete, true)}
         </div>
@@ -802,4 +920,20 @@ function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: strin
       {lasting && <IconButton icon="close" label="Hide this message" onClick={clear} />}
     </div>
   );
+}
+
+/** The cutout revision whose "Check the edges" the seller answered, on this device. */
+function answeredEdges(key: string): number | undefined {
+  try {
+    return Number(localStorage.getItem(`studio.edges.${key}`)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+function rememberEdges(key: string, revision: number) {
+  try {
+    localStorage.setItem(`studio.edges.${key}`, String(revision));
+  } catch {
+    // Storage off: it may ask again next visit
+  }
 }
