@@ -126,7 +126,7 @@
           "serial",
           "user_name"
         ],
-        "why": "The Windows battery report shows the computer name, the battery serial and the user name in its file path; the Mac Battery Health screen shows none [U]",
+        "why": "The Windows battery report shows the computer name, the battery serial and the user name in its file path; the Mac Battery Health screen shows none",
         "order": 8,
         "required": false,
         "screen_on": true,
@@ -155,7 +155,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "If the retail box is in frame, its label usually carries the serial [U]",
+        "why": "If the retail box is in frame, its label usually carries the serial",
         "angle": "together",
         "title": "Charger and cable",
         "chip": "Charger",
@@ -508,7 +508,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "If the retail box is in frame, its label usually carries the serial [U]",
+        "why": "If the retail box is in frame, its label usually carries the serial",
         "angle": "together",
         "title": "Everything included",
         "chip": "Everything",
@@ -730,7 +730,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "If the retail box is in frame, its label usually carries the serial [U]",
+        "why": "If the retail box is in frame, its label usually carries the serial",
         "angle": "together",
         "title": "Cables and accessories",
         "chip": "Included",
@@ -816,7 +816,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "Camera serial stickers are usually on the bottom [U]",
+        "why": "Camera serial stickers are usually on the bottom",
         "order": 4,
         "required": true,
         "angle": "under",
@@ -859,7 +859,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "Some info screens show the serial [U]",
+        "why": "Some info screens show the serial",
         "order": 7,
         "required": false,
         "screen_on": true,
@@ -885,7 +885,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "If the retail box is in frame, its label usually carries the serial [U]",
+        "why": "If the retail box is in frame, its label usually carries the serial",
         "angle": "together",
         "title": "Battery, charger and strap",
         "chip": "Included",
@@ -945,7 +945,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "Some watches have the serial engraved on the back [U]",
+        "why": "Some watches have the serial engraved on the back",
         "order": 2,
         "required": false,
         "angle": "back",
@@ -1016,7 +1016,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "If the retail box is in frame, its label usually carries the serial [U]",
+        "why": "If the retail box is in frame, its label usually carries the serial",
         "angle": "together",
         "title": "Charger",
         "chip": "Charger",
@@ -1164,7 +1164,7 @@
         "may_show": [
           "serial"
         ],
-        "why": "If the retail box is in frame, its label usually carries the serial [U]",
+        "why": "If the retail box is in frame, its label usually carries the serial",
         "angle": "together",
         "title": "Keyboard, mouse and cables",
         "chip": "Included",
