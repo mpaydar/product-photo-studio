@@ -1,4 +1,5 @@
 import { ApiError, postJson, request } from "../lib/http";
+import type { EditState } from "../editor/editState";
 import type { Box, TapPoint } from "./select";
 
 /**
@@ -102,4 +103,26 @@ export function edgeEstimate(recent: number[]): number {
   if (recent.length === 0) return EDGE_FIRST_GUESS_S;
   const last = recent.slice(-5);
   return Math.max(1, Math.round(last.reduce((a, b) => a + b, 0) / last.length));
+}
+
+export type EdgeOutcome =
+  /** Into the open editor, as one undo step. */
+  | { kind: "apply"; state: EditState }
+  /** A newer cutout was made meanwhile (a tap, Erase applied, Undo): the same strokes go again, on top of it. */
+  | { kind: "again" }
+  /** The seller left the photo: into its saved edit. */
+  | { kind: "save"; state: EditState }
+  | { kind: "nothing" };
+
+/**
+ * What a finished refine does. `sent` is the cutout revision the strokes were sent with; `open` the editor's state
+ * when it's still open on this photo, `saved` the photo's saved edit when it isn't.
+ */
+export function edgeOutcome(job: EdgeJob, sent: number, where: { open: EditState } | { saved: EditState | undefined }): EdgeOutcome {
+  if (job.state !== "done" || !job.revision || (job.changed ?? 0) <= 0) return { kind: "nothing" };
+  const revision = job.revision;
+  const withResult = (s: EditState): EditState => ({ ...s, source: { ...s.source, removeBackground: true, cutoutRevision: revision } });
+  if ("open" in where) return where.open.source.cutoutRevision === sent ? { kind: "apply", state: withResult(where.open) } : { kind: "again" };
+  // Changed elsewhere since, or deleted: nothing is overwritten
+  return where.saved && where.saved.source.cutoutRevision === sent ? { kind: "save", state: withResult(where.saved) } : { kind: "nothing" };
 }

@@ -1,6 +1,7 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
-import { edgeBody, edgeEstimate, edgeMessage, refineEdge, type EdgeJob } from "./edge";
+import { edit, newEditState } from "../editor/editState";
+import { edgeBody, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, type EdgeJob } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -48,4 +49,26 @@ it("says what happened, honestly", () => {
 it("estimates from recent refines, starting at about 7 s", () => {
   expect(edgeEstimate([])).toBe(7);
   expect(edgeEstimate([5, 6, 7])).toBe(6);
+});
+
+describe("a finished refine", () => {
+  const at = (revision: number) => edit(newEditState(revision), { source: { removeBackground: true, originalRevision: null, cutoutRevision: revision } });
+  const done: EdgeJob = { job_id: "j", state: "done", revision: 9, base_revision: 5, changed: 0.1 };
+  it("goes into the open editor when its cutout is still the one sent", () => {
+    const out = edgeOutcome(done, 5, { open: at(5) });
+    expect(out.kind === "apply" && out.state.source.cutoutRevision).toBe(9);
+  });
+  it("never overwrites a tap made meanwhile: the strokes go again on top", () => {
+    expect(edgeOutcome(done, 5, { open: at(7) }).kind).toBe("again");
+  });
+  it("goes into the photo's saved edit after the seller left, unless it changed or is gone", () => {
+    const out = edgeOutcome(done, 5, { saved: at(5) });
+    expect(out.kind === "save" && out.state.source.cutoutRevision).toBe(9);
+    expect(edgeOutcome(done, 5, { saved: at(6) }).kind).toBe("nothing");
+    expect(edgeOutcome(done, 5, { saved: undefined }).kind).toBe("nothing");
+  });
+  it("changes nothing when undecided or unchanged", () => {
+    expect(edgeOutcome({ job_id: "j", state: "undecided" }, 5, { open: at(5) }).kind).toBe("nothing");
+    expect(edgeOutcome({ ...done, changed: 0 }, 5, { open: at(5) }).kind).toBe("nothing");
+  });
 });

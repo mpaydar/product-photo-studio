@@ -323,7 +323,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
   // Edge in Fix cutout: bands refined on the server, one undo step each
-  const edge = useEdge({ imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd });
+  const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd });
   const edging = tool === "touchup" && fixMode === "edge" && usesCutout && Boolean(cutout);
   const stageEdge: StageEdge | undefined = edging ? {
     bands: edge.bands.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
