@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+import numpy as np
 from PIL import Image, ImageOps
 
 from backend.errors import ApiError
@@ -157,8 +158,11 @@ def process_next_photo(library: Library) -> bool:
     if job is None:
         from backend.services.taps import get_taps
 
-        get_taps().prepare_ahead()  # the photo open in the editor, now that nothing waits
-        return False
+        if process_next_text(library, idle=False):  # a seller asked for it
+            return True
+        if get_taps().prepare_ahead():  # the photo open in the editor, now that nothing waits
+            return False
+        return process_next_text(library, idle=True)
     started = time.monotonic()
     try:
         load_image(job.source).close()
@@ -182,6 +186,33 @@ def process_next_photo(library: Library) -> bool:
     except Exception:
         logger.exception("Processing photo %s failed", job.photo_id)
         library.fail(job, "processing_failed")
+    return True
+
+
+def process_next_text(library: Library, idle: bool) -> bool:
+    """Read the text on one photo (text_read.py): a seller's request, or with idle one never read. Only when no
+    photo waits for its cutout; the idle reads also wait while a seller is active (any request in the last 60 s)."""
+    from backend.services import activity, text_read
+
+    if not text_read.available():
+        return False
+    claimed = library.claim_text(idle and not activity.seller_active())  # a seller's own request still goes
+    if claimed is None:
+        return False
+    photo_id, path, source, screen, asked = claimed
+    try:
+        rgb = np.asarray(flatten(load_image(path)))
+        lines = text_read.read_lines(rgb, turns=asked)  # the turned reads (sideways labels) when asked: 3x the time
+        result, hashes = text_read.analyse(lines, rgb, library.text_secret, screen)
+        library.finish_text(photo_id, source, result, hashes)
+    except model_process.LowMemory:
+        library.release_text(photo_id, asked)
+        return False
+    except ApiError as exc:
+        library.finish_text(photo_id, source, None, [], exc.code)
+    except Exception:
+        logger.exception("Reading the text on photo %s failed", photo_id)
+        library.finish_text(photo_id, source, None, [], "processing_failed")
     return True
 
 

@@ -126,12 +126,15 @@ class Text(_Part):
 
 
 class Cover(_Part):
-    """A solid box over private details, in fractions of the photo before turning."""
+    """A box over private details, in fractions of the photo before turning: solid, or (version 3) a mosaic of
+    blocks at least one text line tall, blurred, so the text under it can't be read back (OCR spike §9)."""
     x: Position
     y: Position
     width: Annotated[Number, Ge(0.0001), Le(3)]
     height: Annotated[Number, Ge(0.0001), Le(3)]
     color: Literal["#14161a", "#ffffff"] = "#14161a"
+    style: Literal["solid", "mosaic"] = "solid"
+    line: Optional[Annotated[Number, Ge(0.0001), Le(1)]] = None  # mosaic: the text's height, a fraction of the photo's
 
 
 class Output(_Part):
@@ -140,7 +143,7 @@ class Output(_Part):
 
 
 class EditState(_Part):
-    version: Literal[1, 2] = 1
+    version: Literal[1, 2, 3] = 1
     source: Source = Source()
     orient: Orient = Orient()
     crop: Crop = Crop()
@@ -160,8 +163,12 @@ class EditState(_Part):
         if isinstance(value, dict):
             if value.get("version", 1) == 1 and "covers" in value:
                 raise ValueError("covers need version 2")
-            if value.get("version") == 2 and "covers" not in value:
+            if value.get("version") in (2, 3) and "covers" not in value:
                 raise ValueError("version 2 needs covers")
+            # Version 3 is 2 plus mosaic covers, so an app that only knows solid ones can't open it and save over them
+            styled = any(isinstance(c, dict) and ("style" in c or "line" in c) for c in value.get("covers") or [])
+            if styled and value.get("version") != 3:
+                raise ValueError("cover styles need version 3")
         return value
 
     @property
