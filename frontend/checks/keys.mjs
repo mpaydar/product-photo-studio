@@ -94,6 +94,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  ok("letters in the text field do nothing: "+await dialog(),!(await dialog()));
  // Delete with a text chosen (not typing) is about the text, not the photo
  await ev("document.activeElement.blur()");await key("Delete");await sleep(400);ok("Delete with a text chosen doesn't ask to delete the photo: "+await dialog(),!(await dialog()));
+ if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}
-end(0);
+end(globalThis.failed?1:0);

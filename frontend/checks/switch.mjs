@@ -106,6 +106,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await click("Previous photo: headphones".replace("headphones","laptop"));await sleep(1500);ok("← chevron opens photo 1",await here()===order[0]);
  }
  const kept=await ev("[...document.querySelectorAll('button[aria-pressed=true]')].map(b=>b.textContent.trim()).join('|')");ok("the look is kept: "+kept,kept.includes("Soft shadow"));await shot("3-back");
+ if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}
-end(0);
+end(globalThis.failed?1:0);

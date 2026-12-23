@@ -72,6 +72,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  ok("asks: "+await dialog(),(await dialog()).includes("Delete 2 photos and their listing drafts?")&&(await body()).includes("This can't be undone."));await shot("3-delete");
  await click("Delete");let left;for(let i=0;i<40;i++){left=(await stored()).length;if(left===1)break;await sleep(250)}
  ok("two deleted, one left: "+left,left===1);ok("select mode closed",!(await body()).includes("selected"));
+ if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}
-end(0);
+end(globalThis.failed?1:0);
