@@ -50,20 +50,50 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  ok("3 selected",(await body()).includes("3 selected"));ok("no sideways scroll",!(await overflow()));
  ok("44 px targets: "+await small(),!(await small()));await shot("1-selected");
  ok("the earlier version line is gone",!(await body()).includes("Open the earlier version"));
- await click("Save all for eBay");
- let zip;for(let i=0;i<120&&!zip;i++){await sleep(250);zip=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}
- ok("a ZIP is saved",!!zip);
- if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
-  const got=zipList(dl+"/"+zip);const names=got.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
-  ok("eBay size 1600: "+JSON.stringify(got.filter(Array.isArray)),got.filter(e=>Array.isArray(e)&&e[0].endsWith(".jpg")).every(e=>e[2]===1600));
-  ok("all three, the unopened one too, named by item or photo name",JSON.stringify(names.filter(n=>n.endsWith(".jpg")))===JSON.stringify(["01-dell-latitude-7490-ebay.jpg","02-headphones-ebay.jpg","03-watch-ebay.jpg"])&&names.length===(touch?3:4));
-  if(!touch){const txt=got.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),names.includes("dell-latitude-7490.txt")&&txt.includes("Dell")&&txt.includes("Brand: Dell"))}}
- ok("nothing left out",!(await body()).includes("still processing"));ok("still 3 selected after saving",(await body()).includes("3 selected"));
- ok("the first row is above the bar",await ev("(()=>{const r=document.querySelector('#your-photos li').getBoundingClientRect(),b=document.querySelector('[aria-label=\"Selected photos\"]').getBoundingClientRect();window.scrollTo(0,0);document.getElementById('your-photos').scrollIntoView({block:'start'});const r2=document.querySelector('#your-photos li').getBoundingClientRect();return r2.top<b.top})()"));await shot("2-saved");
- // for Facebook: 1200 px, named for Facebook
- fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await click("Save all for Facebook");
- let fb;for(let i=0;i<120&&!fb;i++){await sleep(250);fb=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}
- if(fb){const g=zipList(dl+"/"+fb).filter(Array.isArray);console.log(W,"facebook zip:",g.map(e=>e[0]+":"+e[2]).join(", "));ok("Facebook: 1200 px, named for it",JSON.stringify(g.map(e=>e[0]).filter(n=>n.endsWith(".jpg")))===JSON.stringify(["01-dell-latitude-7490-facebook.jpg","02-headphones-facebook.jpg","03-watch-facebook.jpg"])&&g.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1200))}else ok("a Facebook ZIP is saved",false);
+ const zipWait=async()=>{let z;for(let i=0;i<120&&!z;i++){await sleep(250);z=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}return z};
+ const ebayNames=["01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg","02-headphones/01-headphones-ebay.jpg","03-watch/01-watch-ebay.jpg"];
+ if(touch){
+  // the phone: a ZIP (headless has no file sharing), one folder per item
+  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);
+  if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
+   const got=zipList(dl+"/"+zip).filter(Array.isArray);const names=got.map(e=>e[0]);console.log(W,"zip:",names.join(", "));
+   ok("eBay size 1600",got.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1600));
+   ok("one folder per item, the unopened one too: "+names,JSON.stringify(names)===JSON.stringify(ebayNames))}
+  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await click("Save all for Facebook");
+  const fb=await zipWait();if(fb){const g=zipList(dl+"/"+fb).filter(Array.isArray);console.log(W,"facebook zip:",g.map(e=>e[0]+":"+e[2]).join(", "));ok("Facebook: 1200 px",g.every(e=>e[2]===1200)&&g.length===3)}else ok("a Facebook ZIP is saved",false);
+ }else{
+  // the computer: Chrome saves into a folder picked once. The picker is a stand-in: headless can't show the real one
+  await ev(`(()=>{window.__files={};let picks=0;
+   const dir=(name,path)=>({kind:'directory',name,
+    getDirectoryHandle:async(n,o)=>{const k=path+n+'/';if(!o?.create&&!Object.keys(__files).some(f=>f.startsWith(k)))throw new DOMException('no','NotFoundError');return dir(n,k)},
+    removeEntry:async(n)=>{delete __files[path+n]},
+    getFileHandle:async(n,o)=>{const k=path+n;if(!(k in __files)){if(!o?.create)throw new DOMException('no','NotFoundError');__files[k]=null}
+     return{createWritable:async()=>({write:async d=>{__files[k]=d},close:async()=>{},abort:async()=>{}})}},
+    queryPermission:async()=>'granted',requestPermission:async()=>'granted'});
+   window.showDirectoryPicker=async()=>{picks++;window.__picks=picks;return dir('eBay photos','')};})()`);
+  const saved=()=>ev("Promise.all(Object.entries(__files).map(async([k,v])=>[k,v instanceof Blob&&v.type.startsWith('image')?(await createImageBitmap(v)).width:typeof v])).then(JSON.stringify)").then(JSON.parse);
+  ok("first time: Save to folder…, with the line",(await body()).includes("Pick a folder once")&&!!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Save to folder…')")));
+  await click("Save to folder…");ok("Saved to eBay photos › 3 item folders",await has("Saved to eBay photos › 3 item folders",30000));
+  let got=await saved();console.log(W,"folder:",got.map(e=>e.join(":")).join(", "));
+  ok("one folder per item, numbered, main photo first, 1600 px",ebayNames.every(n=>got.some(e=>e[0]===n&&e[1]===1600)));
+  ok("listing.txt in the item's folder",got.some(e=>e[0]==="01-dell-latitude-7490/listing.txt"&&e[1]==="string"));
+  ok("how to add them on eBay, once",await has("Add your photos on eBay",2000));await shot("2-how-to");await click("Got it");await sleep(300);
+  ok("the button names the folder",!!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Save to eBay photos')")));
+  ok("nothing left out",!(await body()).includes("still processing"));ok("still 3 selected after saving",(await body()).includes("3 selected"));
+  ok("the first row is above the bar",await ev("(()=>{const b=document.querySelector('[aria-label=\"Selected photos\"]').getBoundingClientRect();window.scrollTo(0,0);document.getElementById('your-photos').scrollIntoView({block:'start'});return document.querySelector('#your-photos li').getBoundingClientRect().top<b.top})()"));await shot("2-saved");
+  // Facebook into the same folder, no picker again; then eBay again: nothing overwritten
+  await click("Facebook");await click("Save to eBay photos");await has("Saved to eBay photos",30000);await sleep(500);
+  got=await saved();ok("Facebook 1200 px in its own folder, no second pick",got.some(e=>e[0]==="01-dell-latitude-7490-2/01-dell-latitude-7490-facebook.jpg"&&e[1]===1200)&&await ev("__picks")===1);
+  ok("how-to not again",!(await has("Add your photos on eBay",500)));
+  await click("eBay");await click("Save to eBay photos");await sleep(4000);got=await saved();
+  ok("never overwrites or mixes: a -2 folder",got.some(e=>e[0]==="01-dell-latitude-7490-3/01-dell-latitude-7490-ebay.jpg"));
+  // the ZIP instead: one folder per item, with listing.txt
+  await click("Download a ZIP instead");const zip=await zipWait();
+  if(zip){const all=zipList(dl+"/"+zip);const names=all.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
+   ok("ZIP: one folder per item",ebayNames.every(n=>names.includes(n))&&names.includes("01-dell-latitude-7490/listing.txt"));
+   const txt=all.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),txt.includes("Brand: Dell"))}else ok("a ZIP is saved",false);
+  ok("ZIP note by system",await has("Saved to Downloads.",2000));
+ }
  // Delete two at once; Keep first
  if(!touch){await key("Escape");await sleep(300);ok("Escape leaves select mode",!(await body()).includes("selected"))}else await click("Cancel");
  await click("Select…");await sleep(300);

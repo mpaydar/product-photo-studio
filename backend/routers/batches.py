@@ -2,7 +2,7 @@ import os
 from typing import Annotated, Literal, Optional
 
 from annotated_types import Len
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -10,6 +10,7 @@ from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
 from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, Size, render_edit, send_image
+from backend.routers.items import items_on
 from backend.services import guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
@@ -89,6 +90,17 @@ async def update_batch(batch_id: str, req: UpdateBatch, owner: Owner, library: L
 async def set_items(batch_id: str, req: SetItems, owner: Owner, library: Lib):
     library.set_items(owner, batch_id, req.grouping_revision, [item.model_dump() for item in req.items])
     return library.batch_with_photos(owner, batch_id)
+
+
+class MoveToItems(BaseModel):
+    item_ids: Optional[Annotated[list[str], Len(0, MAX_PHOTOS)]] = None
+
+
+@router.post("/{batch_id}/move-to-items", dependencies=[Depends(items_on)])
+async def move_to_items(batch_id: str, owner: Owner, library: Lib, req: Optional[MoveToItems] = None):
+    """"Move to my items" (STUDIO_ITEMS=1): batch items become items, keeping their photos, order and listing."""
+    ids = library.move_to_items(owner, batch_id, req.item_ids if req else None)
+    return {"items": [library.item_info(owner, item_id, used=False) for item_id in ids]}
 
 
 @router.delete("/{batch_id}", status_code=204)

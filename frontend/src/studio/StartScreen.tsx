@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { loadLocalEdit } from "./edits";
+import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
 import { SaveAllBar } from "./SaveAllBar";
 import { DeletedToast } from "./DeletedToast";
+import { DeleteAllDialog } from "./DeleteAllDialog";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
@@ -60,6 +63,9 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
+  // Each ready photo's cutout is checked once for lifted blacks; the cards then show the tag
+  const [, recheck] = useState(0);
+  useRicherCheck(photos, () => recheck((n) => n + 1));
   // Photos taken on another device show up when this page comes back into view
   useEffect(() => {
     const look = () => document.visibilityState === "visible" && void usePhotos.getState().refresh();
@@ -84,6 +90,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [askDeleteAll, setAskDeleteAll] = useState<string[] | null>(null);
   const [barHeight, setBarHeight] = useState(0);
   const stopSelecting = () => { setSelecting(false); setSelected([]); setCollageNote(undefined); };
   // Escape leaves select mode, unless a dialog is open over it
@@ -296,7 +303,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </button>
                   )}
                   <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <Thumb photo={photo} />
+                    <span className="relative block">
+                      <Thumb photo={photo} />
+                      {/* Applied by itself, so the card says so */}
+                      {richerTagged(photo.key, loadLocalEdit(photo.key)) && (
+                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">Richer darks</span>
+                      )}
+                    </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">{photo.name}</span>
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>
@@ -348,7 +361,17 @@ export function StartScreen({ missing }: { missing: boolean }) {
       {selecting && (
         <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
           collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
-          onDelete={() => { const keys = selected; stopSelecting(); void removeMany(keys); }} onHeight={setBarHeight} />
+          onDelete={() => {
+            const keys = selected;
+            // Every photo at once asks first; one or some go at once, with Undo
+            if (photos.length > 1 && photos.every((p) => keys.includes(p.key))) return setAskDeleteAll(keys);
+            stopSelecting();
+            void removeMany(keys);
+          }} onHeight={setBarHeight} />
+      )}
+      {askDeleteAll && (
+        <DeleteAllDialog count={askDeleteAll.length} onClose={() => setAskDeleteAll(null)}
+          onDelete={() => { const keys = askDeleteAll; setAskDeleteAll(null); stopSelecting(); void removeMany(keys); }} />
       )}
     </div>
   );

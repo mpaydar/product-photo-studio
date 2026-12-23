@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.services import batch_work, guess, library as library_module
+from backend.services import batch_work, bg_removal, guess, library as library_module
 
 from .conftest import png, product_photo
 from .test_safety import assert_error
@@ -84,7 +84,7 @@ def test_queue_ahead_is_the_real_count(client, library, upload):
 def test_a_failed_cutout_says_so(client, library, upload, monkeypatch):
     photo = f"/api/images/{upload(png(product_photo()))}"
     client.post(f"{photo}/cutout")
-    monkeypatch.setattr(batch_work, "remove_background", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(bg_removal, "predict", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     while run(library):
         pass
     assert client.get(f"{photo}/status").json()["progress"]["stage"] == "failed"
@@ -137,7 +137,7 @@ def test_a_listing_merges_field_by_field(client, upload):
     url = f"/api/images/{upload(png(product_photo()))}/listing"
     empty = client.get(url).json()
     assert empty["revision"] == 0 and empty["included"] == [] and empty["title"] == {
-        "ebay": None, "facebook": None, "poshmark": None}
+        "ebay": None, "facebook": None, "mercari": None, "swappa": None, "poshmark": None}
     first = client.patch(url, json={"category": "laptop", "guess_label": "laptop", "guess_confirmed": True}).json()
     assert first["revision"] == 1
     client.patch(url, json={"brand": "Dell", "title": {"ebay": "Dell Laptop"}, "cards_done": ["what", "brand"]})
@@ -146,7 +146,8 @@ def test_a_listing_merges_field_by_field(client, upload):
     listing = after["listing"]
     assert after["revision"] == 3 == listing["revision"] and listing["updated_at"].endswith("Z")
     assert listing["category"] == "laptop" and listing["brand"] == "Dell" and listing["guess_confirmed"] is True
-    assert listing["title"] == {"ebay": "Dell Laptop", "facebook": "Dell laptop, works", "poshmark": None}
+    assert listing["title"] == {"ebay": "Dell Laptop", "facebook": "Dell laptop, works", "mercari": None,
+                                "swappa": None, "poshmark": None}
     assert client.get(url).json() == listing
     cleared = client.patch(url, json={"brand": None}).json()["listing"]
     assert cleared["brand"] is None and cleared["category"] == "laptop"
@@ -199,10 +200,23 @@ def test_an_item_keeps_its_listing_until_it_is_gone(client, library):
 def test_an_older_library_is_upgraded(tmp_path):
     lib = library_module.Library(tmp_path)
     lib._db.executescript("ALTER TABLE photos DROP COLUMN stage; ALTER TABLE photos DROP COLUMN stage_started;"
-                          " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; PRAGMA user_version = 5;")
+                          " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; ALTER TABLE revisions DROP COLUMN edge_check;"
+                          " ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
+                          " ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
+                          " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
+                          " PRAGMA user_version = 5;")
     lib.close()
     lib = library_module.Library(tmp_path)
-    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 7
+    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 9
     assert lib.made_before_colours
     assert lib._one("SELECT COUNT(*) n FROM listings")["n"] == 0
     lib.close()
+
+
+def test_mercari_and_swappa_and_older_poshmark_drafts(client, upload):
+    url = f"/api/images/{upload(png(product_photo()))}/listing"
+    listing = client.patch(url, json={"title": {"mercari": "Dell Latitude 7490", "swappa": "Dell Latitude 7490 i5"},
+                                      "description": {"poshmark": "kept from before"}}).json()["listing"]
+    assert listing["title"]["mercari"] == "Dell Latitude 7490" and listing["title"]["swappa"] == "Dell Latitude 7490 i5"
+    assert listing["description"]["poshmark"] == "kept from before"
+    assert client.patch(url, json={"title": {"offerup": "x"}}).status_code == 422, "OfferUp uses Facebook's text"
