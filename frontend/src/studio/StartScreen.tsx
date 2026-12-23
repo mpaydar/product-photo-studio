@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ItemCards } from "../items/ItemCards";
 import { itemOf, useItems } from "../items/useItems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
-import { JOB, type FileJob } from "../collage/SaveCollageSheet";
+import { JOB, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
-import { SaveAllBar } from "./SaveAllBar";
+import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
-import { DeleteAllDialog } from "./DeleteAllDialog";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
@@ -277,7 +275,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         </section>
 
         {/* Items (only when the server has them): the Continue card and one card per started item */}
-        {items && <ItemCards items={items} />}
+        {items && items.length > 0 && <ItemCards items={items} />}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -440,7 +438,7 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
   const srcSet = src === server && photo.imageId ? `${photoUrl(photo.imageId, { revision, thumb: true })} 320w, ${server} 1600w` : undefined;
   return (
     <span className="block aspect-square checkerboard">
-      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" className="size-full object-contain" />}
+      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" loading="lazy" className="size-full object-contain" />}
     </span>
   );
 }

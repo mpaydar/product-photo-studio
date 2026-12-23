@@ -1,6 +1,8 @@
-import interBold from "./fonts/Inter-Bold.ttf?url";
+// The server's own TTF files, compressed for the way here (a third of the size, every glyph and metric the same).
+// Made with fontTools: f = TTFont("Inter-Bold.ttf"); f.flavor = "woff2"; f.save("Inter-Bold.woff2")
+import interBold from "./fonts/Inter-Bold.woff2?url";
 import { applyRicherDarks } from "./richerDarks";
-import interRegular from "./fonts/Inter-Regular.ttf?url";
+import interRegular from "./fonts/Inter-Regular.woff2?url";
 import { edit, type Cover, type EditState, type Rect, type Shadow, type Stroke, type TextLayer } from "./editState";
 import {
   adjustTable, coverRect, croppedSize, FONT_ASCENT, FONT_DESCENT, gradientLine, LINE_HEIGHT, outputSize, placeSubject,
