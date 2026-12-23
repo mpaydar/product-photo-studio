@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
-import { leftOutNote } from "./saveAll";
-import { download, extraNote, hasDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
+import { getListing } from "../listing/listings";
+import { download, extraNote, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
 import { Button, Chip } from "./ui";
@@ -46,7 +47,18 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       onHeight(0);
     };
   }, [onHeight]);
-  const drafts = chosen.some(hasDraft);
+  // Drafts kept here, or on the server (after a reload, or made on another device): asked once per photo
+  const [served, setServed] = useState<Set<string>>(new Set());
+  const chosenKeys = chosen.map((p) => `${p.key}:${p.imageId ?? ""}`).join(",");
+  useEffect(() => {
+    let current = true;
+    void findDrafts(chosen, localDraft, (id) => getListing(id)).then((found) => current && setServed(found));
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosenKeys]);
+  const drafts = chosen.some((p) => hasDraft(p) || served.has(p.key));
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [withText, setWithText] = useState(true);
   const [target, setTarget] = useState<SaveAllTarget>("ebay");
@@ -57,6 +69,8 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     if (folders) void savedFolder().then(setFolder);
   }, [folders]);
   const [howTo, setHowTo] = useState(false);
+  // The how-to names the seller's own first folder
+  const [firstFolder, setFirstFolder] = useState<string>();
   const stop = useRef<AbortController>(undefined);
   useEffect(() => () => stop.current?.abort(), []);
   // What the last try already wrote, so Try again skips it
@@ -137,6 +151,8 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       await writeItems(to, result.items, written.current.done);
       const where = result.items.length === 1 ? result.items[0].label : `${result.items.length} item folders`;
       setStep({ kind: "idle", saved: `Saved to ${to.name} \u203a ${where}`, note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
+      // As written: a second save of the item is "01-laptop-2"
+      setFirstFolder(written.current.done.dirs.get(result.items[0]?.folder) ?? result.items[0]?.folder);
       written.current = { key: "", done: newProgress() };
       // The four steps for eBay, once, after the first folder save
       if (!howToSeen()) setHowTo(true);
@@ -154,11 +170,11 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     }
   };
 
-  const share = async (result: SaveAllResult) => {
+  const share = async (result: SaveAllResult, to: SaveAllTarget) => {
     try {
       await navigator.share({ files: result.files });
-      // The phone shares only the listing's photos (Facebook 7); the rest stay in the app
-      setStep({ kind: "idle", note: leftOutNote(result.leftOut, false) });
+      // The phone shares only the listing's photos (Facebook 7); it says what stayed in the app
+      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
       if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
@@ -189,7 +205,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
           <p role="status" className="flex-1 text-sm">
             {step.result.files.length} photo{step.result.files.length === 1 ? " is" : "s are"} ready.
           </p>
-          <Button kind="primary" icon="share" className="min-h-11" onClick={() => void share(step.result)}>Save {step.result.files.length} to Photos</Button>
+          <Button kind="primary" icon="share" className="min-h-11" onClick={() => void share(step.result, step.to)}>Save {step.result.files.length} to Photos</Button>
         </div>
       ) : (
         <>
@@ -200,7 +216,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
               {changeFolder}
             </div>
           )}
-          {idle?.note && <p role="status" className="text-sm text-muted">{idle.note}</p>}
+          {idle?.note && <p role="status" className="text-sm text-muted whitespace-pre-line">{idle.note}</p>}
           {idle?.problem && (
             <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">
               <span>{idle.problem.text}</span>
@@ -247,7 +263,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
           )}
         </>
       )}
-      {howTo && <EbayHowTo onClose={() => setHowTo(false)} />}
+      {howTo && <EbayHowTo folder={firstFolder} onClose={() => setHowTo(false)} />}
     </div>
   );
 }

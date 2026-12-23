@@ -32,6 +32,8 @@ FILES = {  # rapidocr 3.10.1's own files and hashes (its default_models.yaml)
     "rec": ("PP-OCRv6_rec_small.onnx", "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"),
     "cls": ("ch_ppocr_mobile_v2.0_cls_mobile.onnx", "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"),
 }
+# Off (0) on a slow computer: a seller's own read is then upright only, about a third of the time (the iMac: 25 s)
+TURNS = os.environ.get("STUDIO_OCR_TURNS", "1") != "0"
 MAX_SIDE = 1920        # the photo is read at most this size (the spike's size)
 BOX_THRESH = 0.3       # recall first: a missed line on a screen is the costly mistake (spike §8: 91 of 91)
 READ_MIN = 0.5         # brand and model come only from lines read at least this well
@@ -100,8 +102,9 @@ def unload() -> None:
 
 # --- in the server
 
-def read_lines(rgb: np.ndarray, turns: bool) -> list[dict]:
-    """The lines of a photo, at most MAX_SIDE, in the photo's own pixels."""
+def read_lines(rgb: np.ndarray, turns: bool, stop_when=None) -> list[dict]:
+    """The lines of a photo, at most MAX_SIDE, in the photo's own pixels. Turned reads only if TURNS allows them.
+    stop_when: as model_process.run's (model_process.Stopped)."""
     if fake_models.enabled():
         return fake_models.text_lines(rgb)
     from backend.services import model_process
@@ -109,7 +112,7 @@ def read_lines(rgb: np.ndarray, turns: bool) -> list[dict]:
     h, w = rgb.shape[:2]
     scale = min(1.0, MAX_SIDE / max(h, w))
     small = rgb if scale == 1 else cv2.resize(rgb, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
-    raw = model_process.models.run("ocr", {"turns": turns}, np.ascontiguousarray(small))
+    raw = model_process.models.run("ocr", {"turns": turns and TURNS}, np.ascontiguousarray(small), stop_when=stop_when)
     lines = json.loads(raw.tobytes().decode())
     for line in lines:
         line["box"] = [round(v / scale) for v in line["box"]]

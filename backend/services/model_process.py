@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 # file (STUDIO_MODEL_FILE) a photo peaked at 2.0-2.2 GB, model loading included; rembg's own file at 6.2-6.4 GB.
 MIN_MEMORY_MB = int(os.environ.get("STUDIO_MODEL_MEMORY_MB") or (2800 if os.environ.get("STUDIO_MODEL_FILE") else 7500))
 TIMEOUT_SECONDS = float(os.environ.get("STUDIO_MODEL_TIMEOUT") or 600)
+STOP_CHECK_SECONDS = 0.2
 MEMORY_SAMPLE_SECONDS = 0.5  # for the log at the end of each run
 MEMORY_WAIT_SECONDS = 120.0  # for a photo someone is looking at; batches wait as long as needed
 IDLE_SECONDS = 600.0  # then a model is unloaded; with none left the process stops
@@ -99,6 +100,10 @@ def _read_mb(path: str, field: str) -> Optional[int]:
     return None
 
 
+class Stopped(Exception):
+    """The run was stopped by its caller (stop_when), not by a fault: the process is restarted for the next run."""
+
+
 class ModelProcess:
     def __init__(self, command: Optional[list[str]] = None):
         self._command = command or [sys.executable, "-m", "backend.services.model_worker"]
@@ -147,11 +152,14 @@ class ModelProcess:
             if self._closing.wait(1):
                 return
 
-    def run(self, op: str, params: dict, *arrays: np.ndarray) -> np.ndarray:
-        return self.run_all(op, params, *arrays)[0]
+    def run(self, op: str, params: dict, *arrays: np.ndarray,
+            stop_when: Optional[Callable[[], bool]] = None) -> np.ndarray:
+        return self.run_all(op, params, *arrays, stop_when=stop_when)[0]
 
-    def run_all(self, op: str, params: dict, *arrays: np.ndarray) -> list[np.ndarray]:
-        """Every array the operation returns."""
+    def run_all(self, op: str, params: dict, *arrays: np.ndarray,
+                stop_when: Optional[Callable[[], bool]] = None) -> list[np.ndarray]:
+        """Every array the operation returns. stop_when, checked a few times a second while it runs: true stops the
+        run (the process is ended, Stopped raised), for work that should give way."""
         model = OP_MODEL.get(op, op)
         with self._lock:
             if self._idle:
@@ -176,6 +184,17 @@ class ModelProcess:
 
             timer = threading.Timer(TIMEOUT_SECONDS, give_up)
             timer.start()
+            finished, stopped = threading.Event(), threading.Event()
+
+            def watch_stop() -> None:
+                while not finished.wait(STOP_CHECK_SECONDS):
+                    if stop_when():
+                        stopped.set()
+                        process.kill()
+                        return
+
+            if stop_when is not None:
+                threading.Thread(target=watch_stop, daemon=True).start()
             watch = _MemoryWatch(process.pid)
             try:
                 send(process.stdin, {"op": op, "params": params}, list(arrays))
@@ -183,11 +202,15 @@ class ModelProcess:
             except OSError:  # it died while we were writing
                 reply = None
             finally:
+                finished.set()
                 self.current = None
                 timer.cancel()
                 watch.finish(op, "ended" if reply else "stopped")
             if reply is None:
                 self._discard()
+                if stopped.is_set():
+                    logger.info("%s stopped to give way", op)
+                    raise Stopped
                 if timed_out.is_set():
                     raise ModelFailed("processing_timeout", "Processing this photo took too long.")
                 logger.error("The model process stopped with code %s. -9 usually means out of memory.",
