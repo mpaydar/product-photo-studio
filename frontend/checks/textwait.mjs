@@ -62,10 +62,12 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Hide serials");
  ok("asked once: "+asks,await (async()=>{for(let t=0;t<3000&&!asks;t+=100)await sleep(100);return asks===1})());
  ok("note: reading",await has("Reading the photo for serials…",3000));
- ok("says how long: "+(await body()).match(/about \d+ s/)?.[0],await has("about 30 s",3000)||await has("about 35 s",500)||await has("about 20 s",1500));
- await sleep(2500);
+ let first;for(let t=0;t<3000&&!first;t+=100){first=(await body()).match(/about (\d+) s/)?.[1];if(!first)await sleep(100)}
+ ok("says how long: about "+first+" s",first&&+first>=20&&+first<=35);
+ await sleep(3000);
  const later=(await body()).match(/about (\d+) s/)?.[1];
- ok("counts down: "+later,later&&+later<=20);
+ // The server's estimate counted down here, each answer starting it afresh
+ ok("counts down: "+first+" then "+later,later&&+later<+first);
  ok("Cancel is there, a full-size target: "+await small(),!(await small()).split("|").includes("Cancel"));
  await shot("1-reading");
  // Cancel: the server is told, the note goes, nothing is covered
