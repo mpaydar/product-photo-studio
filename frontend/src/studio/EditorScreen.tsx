@@ -800,12 +800,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
-              textActions={selectedText && !comparing ? (
-                <>
-                  <button type="button" onClick={editChosenText} className="flex-1 min-h-11 rounded-full font-semibold text-ink outline-none focus-visible:ring-2 ring-inset ring-accent">Edit text</button>
-                  <button type="button" onClick={removeText} className="flex-1 min-h-11 rounded-full font-semibold text-warn outline-none focus-visible:ring-2 ring-inset ring-accent">Remove label</button>
-                </>
-              ) : undefined}
+              textActions={selectedText && !comparing ? { onEdit: editChosenText, onRemove: removeText } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
               // Beside the questions on a phone, a label is too easy to touch by accident: only the rail opens a tool there
