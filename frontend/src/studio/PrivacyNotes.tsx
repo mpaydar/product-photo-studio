@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./ui";
 import type { ScreenNote } from "./useTextRead";
 
@@ -9,11 +9,30 @@ const small = "text-sm! shrink-0 px-3!";
  * UX Items §4: what's on a lit screen. Retake first, as the best fix. Never folds behind the notes chip
  * (data-keep): it's about privacy.
  */
-export function ScreenTextNote({ note, onRetake, onBlur, onKeep }: { note: ScreenNote; onRetake: () => void; onBlur: () => void; onKeep: () => void }) {
+export function ScreenTextNote({ note, compact = false, onRetake, onBlur, onKeep }: { note: ScreenNote; compact?: boolean; onRetake: () => void; onBlur: () => void; onKeep: () => void }) {
+  const [looked, setLooked] = useState(false);
+  const full = useRef<HTMLDivElement>(null);
+  // Its full height, for the editor to tell whether it fits; kept while compact, so that form never undoes itself
+  const fullHeight = useRef(0);
+  useLayoutEffect(() => {
+    if (full.current) {
+      fullHeight.current = full.current.offsetHeight;
+      full.current.dataset.fullHeight = String(fullHeight.current);
+    }
+  });
   switch (note.kind) {
     case "ask":
+      // Too tall for the photo to keep 60%: one line, and Look now opens it whole
+      if (compact && !looked) {
+        return (
+          <div data-keep data-full-height={fullHeight.current || undefined} role="status" className={line}>
+            <span className="mr-auto py-1.5 font-semibold truncate">Buyers can read what's on the screen.</span>
+            <Button className={small} onClick={() => setLooked(true)}>Look now</Button>
+          </div>
+        );
+      }
       return (
-        <div data-keep role="status" className={line}>
+        <div ref={full} data-keep role="status" className={line}>
           <span className="mr-auto py-1.5"><span className="font-semibold">Buyers can read what's on the screen.</span> eBay doesn't allow personal information in photos.</span>
           <Button kind="primary" className={small} onClick={onRetake}>Retake</Button>
           <Button className={small} onClick={onBlur}>Blur the text</Button>

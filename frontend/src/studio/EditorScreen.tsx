@@ -362,23 +362,27 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // behind a chip, except notes marked data-keep (privacy: what buyers can read), which always stay in view.
   // Folded notes stay laid out, unseen, so the sums never depend on folding and it never flips back and forth
   const [notesEl, setNotesEl] = useState<HTMLElement | null>(null);
-  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, stage: 0 });
+  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, kept: 0, stage: 0 });
   const [notesOpen, setNotesOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const foldable = !wide && !land && tool !== "touchup";
   const folded = foldable && notes.count >= 2 && notes.folding > 0 && notes.stage - notes.height < window.innerHeight * 0.6;
+  // A privacy note that alone would leave the photo under 60%: one line, with Look now
+  const compactNotes = foldable && notes.kept > 0 && notes.stage - notes.kept < window.innerHeight * 0.6;
   useEffect(() => {
     if (!notesEl || !stageEl || !foldable) return;
     const measure = () => {
       const shown = [...notesEl.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.offsetHeight > 0);
-      const kept = shown.filter((c) => c.matches("[data-keep]"));
-      const folding = shown.filter((c) => !kept.includes(c));
+      const keptNotes = shown.filter((c) => c.matches("[data-keep]"));
+      const folding = shown.filter((c) => !keptNotes.includes(c));
       const height = shown.reduce((sum, c) => sum + c.offsetHeight, 0);
+      // Measured at full size (data-full-height), so the compact form doesn't undo itself
+      const kept = keptNotes.reduce((sum, c) => sum + (Number(c.dataset.fullHeight) || c.offsetHeight), 0);
       // The photo's height with no notes at all: as it is, plus what sits in line with it now
       const stage = stageEl.offsetHeight + notesEl.offsetHeight;
       const warn = folding.some((c) => c.matches("[data-warn]") || c.querySelector("[data-warn]"));
-      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.stage === stage
-        ? n : { count: shown.length, folding: folding.length, warn, height, stage }));
+      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.kept === kept && n.stage === stage
+        ? n : { count: shown.length, folding: folding.length, warn, height, kept, stage }));
     };
     measure();
     const watch = new ResizeObserver(measure);
@@ -432,7 +436,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const messages = (
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
-      {privacy.screen && <ScreenTextNote note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
+      {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
