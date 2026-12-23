@@ -23,8 +23,9 @@ AVAILABLE_MODELS = [
     "birefnet-portrait",
 ]
 
-# The default model exported again at ONNX opset 22 by the accuracy work: the same weights and cutouts
-# (99.96% overlap), but native deformable convolutions, so a photo needs about 2.1 GB instead of 6.4 GB.
+# Exported from the author's BiRefNet_lite (commit 2ae66b9) at ONNX opset 22 with native deformable convolutions:
+# it matches the author's PyTorch output (checked on 5 public photos: no pixel changes side) and needs about 2.1 GB
+# per photo instead of 6.4 GB for rembg's file, whose emulated convolutions drift slightly (IoU 0.964 on one).
 # Kept out of git; set STUDIO_MODEL_FILE to its path. Without it rembg's own, larger file is used.
 LITE_FILE = os.environ.get("STUDIO_MODEL_FILE") or None
 MODEL_UNAVAILABLE = "Background removal isn't set up correctly on this computer."
