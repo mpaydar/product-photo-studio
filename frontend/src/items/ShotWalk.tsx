@@ -1,0 +1,392 @@
+import { useEffect, useRef, useState } from "react";
+import { photoUrl } from "../studio/server";
+import { Button } from "../studio/ui";
+import { deleteItemPhoto, getItem, patchItem, patchItemPhoto, restoreItemPhoto, setNoWear, uploadShot } from "./api";
+import { AngleDrawing } from "./AngleDrawing";
+import { CategoryPicker, categoryLabel } from "./CategoryPicker";
+import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
+import { HowToSheet } from "./HowToSheet";
+import { request } from "../lib/http";
+import { kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
+
+const PRIVACY = "Anything on the screen can be read by buyers. Show a blank or plain screen, not your email or accounts.";
+const LIGHT = "Use soft, even light, and no flash.";
+
+/** A photo taken here, shown in the strip while it uploads. */
+interface Pending {
+  shotId: string;
+  url: string;
+}
+
+type Card = { kind: "shot"; shot: Shot } | { kind: "wear" } | { kind: "skipped"; shots: Shot[] };
+
+/**
+ * The walk with the phone's own camera (UX guided angles §2, §4): one shot card between photos. The photo is
+ * taken with the system camera; the next card shows at once while it uploads.
+ */
+export function ShotWalk({ item, start, onItem, onClose }: {
+  item: Item;
+  start?: string;
+  onItem: (item: Item) => void;
+  onClose: () => void;
+}) {
+  const walk = walkFor(item.category);
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [askedSkipped, setAskedSkipped] = useState(false);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [problem, setProblem] = useState<string>();
+  const [replaced, setReplaced] = useState<{ old: string; now: string }>();
+  const [moved, setMoved] = useState<{ category: string | null; shots: Item["shots"] }>();
+  // No category yet (the item page uses a sure guess first): "What is it?" opens by itself, never a wrong list
+  const [picking, setPicking] = useState(item.category === null);
+  // Close-ups: numbered after those already on the item; the count says "Close-up 2" and offers "That's all"
+  const wearOn = Object.values(item.shots).filter((s) => s.shot_id === wearShot(item.category).id);
+  const [closeUps, setCloseUps] = useState(wearOn.length);
+  const nextWearIndex = useRef(wearOn.reduce((n, s) => Math.max(n, (s.shot_index ?? 0) + 1), 0));
+  // Only the newest answer about the item counts, whatever order they arrive in
+  const asked = useRef(0);
+  const refresh = async () => {
+    const mine = ++asked.current;
+    const now = await getItem(item.id);
+    if (mine === asked.current) onItem(now);
+  };
+  const first = useRef(true);
+  const input = useRef<HTMLInputElement>(null);
+  const screenshot = useRef<HTMLInputElement>(null);
+  const [howTo, setHowTo] = useState(false);
+  const latest = useRef(item);
+  latest.current = item;
+
+  const taken = (shotId: string) => Boolean(photoFor(item, shotId)) || pending.some((p) => p.shotId === shotId);
+  const firstCard = (): Card => {
+    if (start === "wear") return { kind: "wear" };
+    const chosen = start && walk.find((s) => s.id === start);
+    if (chosen) return { kind: "shot", shot: chosen };
+    const next = nextShot(item, skipped);
+    return next?.kind === "shot" ? next : { kind: "wear" };
+  };
+  const [card, setCard] = useState<Card>(firstCard);
+
+  // Retake on paper (§2.7): this walk's photos are watched until their edge check is in
+  const watching = useRef(new Map<string, Shot>());
+  const offered = useRef<string[]>([]);
+  const [tip, setTip] = useState<{ shot: Shot; photo: string; blend: Blend; on: string }>();
+  const cardKey = card.kind === "shot" ? card.shot.id : card.kind;
+  // The line goes at the next shot
+  useEffect(() => setTip((t) => (t && t.on !== cardKey ? undefined : t)), [cardKey]);
+  const [looked, lookAgain] = useState(0);
+  useEffect(() => {
+    if (!watching.current.size) return;
+    const timer = setTimeout(async () => {
+      for (const [photo, shot] of [...watching.current]) {
+        try {
+          const info = (await (await request(`/api/images/${photo}`)).json()) as { edge_check?: EdgeCheck | null; versions?: string[] };
+          // Not cut out yet: looked at again on the next round
+          if (!info.edge_check && !(info.versions ?? []).includes("nobg")) continue;
+          watching.current.delete(photo);
+          const blend = blendOf(info.edge_check);
+          // Only for the photo still on that shot
+          if (photoFor(latest.current, shot.id) !== photo) continue;
+          if (!mayOffer({ blend, screenOn: shot.screen_on, offered: offered.current, shotId: shot.id })) continue;
+          offered.current.push(shot.id);
+          setTip({ shot, photo, blend: blend!, on: cardKeyRef.current });
+        } catch {
+          watching.current.delete(photo);
+        }
+      }
+      lookAgain((n) => n + 1);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [looked, item]);
+  const cardKeyRef = useRef(cardKey);
+  cardKeyRef.current = cardKey;
+
+  /** After a photo or a skip: the next open shot; skipped ones once, at the end; then wear. */
+  const advance = (done: Set<string>, skip: Set<string>) => {
+    first.current = false;
+    const open = walk.filter((s) => !done.has(s.id) && !taken(s.id));
+    const next = open.find((s) => !skip.has(s.id));
+    if (next) return setCard({ kind: "shot", shot: next });
+    const left = open.filter((s) => skip.has(s.id));
+    if (left.length && !askedSkipped) {
+      setAskedSkipped(true);
+      return setCard({ kind: "skipped", shots: left });
+    }
+    setCard({ kind: "wear" });
+  };
+
+  const shoot = () => input.current?.click();
+  const onFile = async (file: File, asScreenshot = false) => {
+    const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
+    const wear = card.kind === "wear";
+    const old = wear ? undefined : photoFor(item, shot.id);
+    const url = URL.createObjectURL(file);
+    setPending((p) => [...p, { shotId: shot.id, url }]);
+    if (wear) setCloseUps((n) => n + 1);
+    else advance(new Set([shot.id]), skipped);
+    try {
+      const index = wear ? nextWearIndex.current++ : undefined;
+      const image = await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot });
+      // Cut out, so its edge check will come: watched for Retake on paper (not screens, sizes or close-ups)
+      if (!wear && !asScreenshot && !shot.keep_background && !shot.screen_on) {
+        watching.current.set(image.image_id, shot);
+        lookAgain((n) => n + 1);
+      }
+      // Retake: the new photo takes the old one's place; Undo for 5 s
+      if (old) {
+        // The main photo's retake stays main: first in the order before the old one goes
+        if (old === latest.current.photo_ids[0]) {
+          const fresh = await getItem(item.id);
+          await patchItem(fresh, { photo_ids: [image.image_id, ...fresh.photo_ids.filter((id) => id !== image.image_id)] }).catch(() => undefined);
+        }
+        await deleteItemPhoto(item.id, old).catch(() => undefined);
+        setReplaced({ old, now: image.image_id });
+      }
+      await refresh();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "This photo couldn't be added. Try again.");
+    } finally {
+      setPending((p) => p.filter((x) => x.url !== url));
+      URL.revokeObjectURL(url);
+    }
+  };
+  useEffect(() => {
+    if (!replaced) return;
+    const timer = setTimeout(() => setReplaced(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [replaced]);
+  const undoReplace = async () => {
+    if (!replaced) return;
+    setReplaced(undefined);
+    try {
+      await restoreItemPhoto(item.id, replaced.old);
+      // The main photo's retake undone: the old one leads again
+      const fresh = await getItem(item.id);
+      if (fresh.photo_ids[0] === replaced.now) await patchItem(fresh, { photo_ids: [replaced.old, ...fresh.photo_ids.filter((id) => id !== replaced.old)] });
+      await deleteItemPhoto(item.id, replaced.now);
+      await refresh();
+    } catch {
+      setProblem("Too late to bring the earlier photo back.");
+    }
+  };
+
+  const skip = (shot: Shot) => {
+    const next = new Set(skipped).add(shot.id);
+    setSkipped(next);
+    advance(new Set(), next);
+  };
+
+  /** A new category: every placed photo but the main one goes to Other photos (shot ids belong to one list). */
+  const changeCategory = async (category: string | null) => {
+    setPicking(false);
+    if (category === item.category) return;
+    const before = { category: item.category, shots: item.shots };
+    try {
+      let now = await patchItem(item, { category });
+      const main = item.photo_ids[0];
+      const loose = item.photo_ids.filter((id) => id !== main && item.shots[id]?.shot_id);
+      for (const id of loose) now = await patchItemPhoto(item.id, id, { shot_id: null });
+      // The main photo is the new list's first shot
+      if (main) now = await patchItemPhoto(item.id, main, { shot_id: listFor(category)[0].id });
+      onItem(now);
+      if (loose.length) setMoved(before);
+      setSkipped(new Set());
+      const next = nextShot(now);
+      setCard(next?.kind === "shot" ? next : { kind: "wear" });
+    } catch {
+      setProblem("The category couldn't be changed. Try again.");
+    }
+  };
+  useEffect(() => {
+    if (!moved) return;
+    const timer = setTimeout(() => setMoved(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [moved]);
+  const undoMove = async () => {
+    if (!moved) return;
+    const back = moved;
+    setMoved(undefined);
+    try {
+      // The server can't set a category back to none: "Something else" is the same general list
+      let now = await patchItem(latest.current, { category: back.category ?? "other" });
+      for (const id of now.photo_ids) {
+        const was = back.shots[id] ?? { shot_id: null, shot_index: null };
+        const is = now.shots[id] ?? { shot_id: null, shot_index: null };
+        if (was.shot_id !== is.shot_id || was.shot_index !== is.shot_index) now = await patchItemPhoto(item.id, id, { shot_id: was.shot_id, shot_index: was.shot_index });
+      }
+      onItem(now);
+      setSkipped(new Set());
+      const next = nextShot(now);
+      setCard(next?.kind === "shot" ? next : { kind: "wear" });
+    } catch {
+      setProblem("That couldn't be undone. Place the photos again from the item page.");
+    }
+  };
+
+  const { done, total } = progress(item);
+  const shown = Math.min(total, done + pending.filter((p) => walk.some((s) => s.id === p.shotId && !photoFor(item, s.id))).length);
+  const current = card.kind === "shot" ? card.shot : undefined;
+  const announce = current ? `Shot ${walk.indexOf(current) + 1} of ${walk.length}, ${current.title}. ${current.required ? "Required." : "Optional."}` : card.kind === "wear" ? "Any wear to show?" : "";
+  const strip = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [card]);
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col bg-paper">
+      <header className="bg-panel border-b px-2 pt-[env(safe-area-inset-top)]">
+        <div className="flex items-center gap-2 min-h-14">
+          <button type="button" aria-label="Close" onClick={onClose} className="size-11 grid place-items-center rounded-control text-2xl leading-none outline-none focus-visible:ring-2 ring-accent">×</button>
+          <div className="flex-1 min-w-0">
+            <p className="truncate font-semibold">{item.title || categoryLabel(item.category)}</p>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted tabular-nums">{shown} of {total}</span>
+              <span aria-hidden="true" className="flex-1 flex gap-0.5 max-w-48">
+                {walk.map((s, i) => <span key={s.id} className={`h-1 flex-1 rounded-full ${i < shown ? "bg-accent" : "bg-line"}`} />)}
+              </span>
+            </div>
+          </div>
+        </div>
+        {/* Any shot, in any order */}
+        <ol ref={strip} aria-label="Shots" className="flex gap-1.5 overflow-x-auto pb-2 -mx-2 px-2 [scrollbar-width:none]">
+          {walk.map((s) => {
+            const photo = photoFor(item, s.id);
+            const wait = pending.find((p) => p.shotId === s.id);
+            const isSkipped = skipped.has(s.id) && !photo && !wait;
+            const here = current?.id === s.id;
+            return (
+              <li key={s.id}>
+                <button type="button" aria-current={here ? "step" : undefined} aria-label={`${s.title}${photo || wait ? ", done" : isSkipped ? ", skipped" : ""}`}
+                  onClick={() => setCard({ kind: "shot", shot: s })}
+                  className={`relative h-11 min-w-11 rounded-full flex items-center gap-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${photo || wait ? "p-0.5 pr-2" : "px-3"} ${here ? "ring-2 ring-accent" : ""} ${isSkipped ? "border border-dashed border-control text-muted opacity-70" : photo || wait ? "bg-accent-soft" : "bg-panel border"}`}>
+                  {photo || wait ? (
+                    <>
+                      <img src={wait?.url ?? photoUrl(photo!, { preview: true })} alt="" className={`size-10 rounded-full object-cover ${wait ? "opacity-60" : ""}`} />
+                      <span aria-hidden="true">{wait ? "…" : "✓"}</span>
+                    </>
+                  ) : isSkipped ? "Skipped" : s.chip}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </header>
+      <p className="sr-only" role="status" aria-live="polite">{announce}</p>
+
+      <main className="flex-1 overflow-y-auto p-4 land:grid land:grid-cols-2 land:gap-6 land:items-start">
+        {card.kind === "shot" && (
+          <section className="space-y-2" aria-label="Shot">
+            {first.current && (
+              <button type="button" onClick={() => setPicking(true)} className="min-h-11 rounded-full bg-panel border px-3 text-sm">
+                {categoryLabel(item.category)} · <span className="text-accent font-semibold">Change</span>
+              </button>
+            )}
+            <div className="flex gap-3 items-start">
+              <AngleDrawing angle={card.shot.angle} />
+              <div className="min-w-0">
+                <p className="text-sm text-muted">{kicker(item, card.shot)}</p>
+                <h2 className="text-[22px] font-bold leading-tight">{card.shot.title}</h2>
+              </div>
+            </div>
+            <p className="text-[15px]">{card.shot.prompt ?? card.shot.hint}</p>
+            {card.shot.label === "S" && card.shot.why && <p className="text-sm text-muted">{card.shot.why}.</p>}
+            {card.shot.sensitive && <p className="text-sm">We'll cover the serial number for you.</p>}
+            {card.shot.screen_on && <p className="text-sm text-warn">{PRIVACY}</p>}
+            {card.shot.shows_it_works && (
+              <button type="button" className="min-h-11 text-[15px] text-accent font-medium underline underline-offset-2" onClick={() => setHowTo(true)}>How do I open this screen?</button>
+            )}
+            {first.current && <p className="text-sm text-muted">{LIGHT}</p>}
+            {tip && <RetakeLine tip={tip} onRetake={() => { setTip(undefined); setCard({ kind: "shot", shot: tip.shot }); }} />}
+          </section>
+        )}
+        {card.kind === "wear" && (
+          <section className="space-y-2" aria-label="Wear">
+            <AngleDrawing angle="closeup" />
+            <h2 className="text-[22px] font-bold">{closeUps ? `Close-up ${closeUps + 1}` : "Any wear to show?"}</h2>
+            <p className="text-[15px]">{wearShot(item.category).hint}</p>
+          </section>
+        )}
+        {card.kind === "skipped" && (
+          <section className="space-y-2" aria-label="Skipped shots">
+            <h2 className="text-[19px] font-bold">{card.shots.length} shot{card.shots.length === 1 ? "" : "s"} skipped: {card.shots.map((s) => s.title).join(", ")}</h2>
+          </section>
+        )}
+
+        <div className="mt-6 land:mt-0 space-y-2">
+          {problem && <p role="alert" className="text-sm text-warn">{problem}</p>}
+          {replaced && (
+            <p role="status" className="flex items-center gap-2 text-sm">Replaced · <button type="button" className="min-h-11 font-semibold underline" onClick={() => void undoReplace()}>Undo</button></p>
+          )}
+          {moved && (
+            <p role="status" className="flex items-center gap-2 text-sm">Photos moved to Other photos · <button type="button" className="min-h-11 font-semibold underline" onClick={() => void undoMove()}>Undo</button></p>
+          )}
+          {card.kind === "shot" && (
+            <>
+              <Button kind="primary" icon="camera" className="w-full min-h-14 text-[17px]" aria-label={`Take photo: ${card.shot.title}`} onClick={shoot}>Take photo: {card.shot.title}</Button>
+              <div className="flex gap-2">
+                <Button className="flex-1 min-h-11" onClick={() => skip(card.shot)}>{card.shot.required ? "Skip shot" : "Skip, it's optional"}</Button>
+                <Button className="flex-1 min-h-11" onClick={onClose}>Done for now</Button>
+              </div>
+            </>
+          )}
+          {card.kind === "wear" && (
+            <>
+              <Button kind="primary" icon="camera" className="w-full min-h-14 text-[17px]" onClick={shoot}>{closeUps ? "Another" : "Take a close-up"}</Button>
+              <Button className="w-full min-h-11" onClick={async () => {
+                if (!closeUps) {
+                  try {
+                    onItem(await setNoWear(latest.current, true));
+                  } catch {
+                    return setProblem("That couldn't be saved. Try again.");
+                  }
+                }
+                onClose();
+              }}>{closeUps ? "That's all" : "No visible wear"}</Button>
+            </>
+          )}
+          {card.kind === "skipped" && (
+            <div className="flex gap-2">
+              <Button kind="primary" className="flex-1 min-h-11" onClick={() => {
+                // Walked in order now; not asked about again
+                setSkipped(new Set());
+                setCard({ kind: "shot", shot: card.shots[0] });
+              }}>Take them</Button>
+              <Button className="flex-1 min-h-11" onClick={() => setCard({ kind: "wear" })}>Done</Button>
+            </div>
+          )}
+        </div>
+      </main>
+      <input ref={input} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) void onFile(file);
+      }} />
+      {/* A screenshot from the phone's own pictures, for screens */}
+      <input ref={screenshot} type="file" accept="image/*" hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) void onFile(file, true);
+      }} />
+      {howTo && card.kind === "shot" && (
+        <HowToSheet itemId={item.id} shot={card.shot} onClose={() => setHowTo(false)}
+          onPhoto={() => { setHowTo(false); shoot(); }} onScreenshot={() => { setHowTo(false); screenshot.current?.click(); }} />
+      )}
+      {picking && <CategoryPicker onPick={(c) => void changeCategory(c)} onClose={() => setPicking(false)} />}
+    </div>
+  );
+}
+
+/** A muted line, not a card: no Keep button; the link goes back to that shot and the retake replaces its photo. */
+function RetakeLine({ tip, onRetake }: { tip: { shot: Shot; photo: string; blend: Blend }; onRetake: () => void }) {
+  const text = retakeText(tip.shot.title, tip.blend);
+  return (
+    <p className="flex items-center gap-2 text-sm text-muted">
+      <img src={photoUrl(tip.photo, { preview: true })} alt="" className="size-10 shrink-0 rounded-control object-cover" />
+      <span>
+        {text.lead}{" "}
+        <button type="button" className="min-h-11 font-semibold text-accent underline underline-offset-2" onClick={onRetake}>{text.link}</button>
+        {text.tail}
+      </span>
+    </p>
+  );
+}

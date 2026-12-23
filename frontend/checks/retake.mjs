@@ -35,7 +35,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const picture=()=>ev("JSON.stringify(JSON.parse(localStorage['studio.collages']||'[]').find(c=>location.hash.endsWith(c.key))?.picture)").then(s=>s&&JSON.parse(s));
  const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>P+f+".jpg")})};
  await c("Network.enable");
- const clickStart=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>b.textContent.trim().startsWith(${JSON.stringify(s)})&&b.offsetParent&&!b.disabled);b[0]?.click();return b.length})()`);ok("no button starting "+s,r>0);await sleep(300)};
+ // The photo menu: the header shows the item's name, not the file (Spotlight §4), so it's found by its role. `s` names the photo for the log
+ const openMenu=async s=>{const r=await ev("(()=>{const b=[...document.querySelectorAll('header [aria-haspopup=menu]')].find(b=>b.offsetParent);b?.click();return !!b})()");ok("no photo menu for "+s,r);await sleep(300)};
  const type=async(sel,val)=>{await ev(`(()=>{const i=document.querySelector(${JSON.stringify(sel)});Object.getOwnPropertyDescriptor(i.constructor.prototype,'value').set.call(i,${JSON.stringify(val)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(150)};
  const text=()=>ev("document.body.innerText");
  const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
@@ -57,14 +58,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const sizes=async()=>ev(`Promise.all(["?size=preview",""].map(q=>fetch("/api/images/${iid}"+q).then(r=>r.blob()).then(createImageBitmap).then(b=>b.width/b.height))).then(a=>a.map(x=>x.toFixed(3)).join(" "))`);
  // the busy case is checked on the second photo below; here: menu, Retake
  await c("Page.setInterceptFileChooserDialog",{enabled:true}).catch(()=>{});
- await clickStart("laptop.jpg");
+ await openMenu("laptop.jpg");
  const menu=await text();ok("menu has Retake",menu.includes("Retake photo"));ok("no Bring back yet",!menu.includes("Bring back the earlier photo"));
  await shot("1-menu");
  // Retaken right away: the app must send the look the seller sees first (no waiting for its save here)
  let before=await api("/api/images/"+iid+"/edit");
  console.log(W,"edit before retake: removeBackground",before?.state?.source?.removeBackground,"rev",before?.revision);
  // the file chooser: set the hidden input's file, as the picker would
- if(process.env.CACHECHECK){await key("Escape");const seen=await sizes();console.log(W,"preview/full aspect before:",seen);await clickStart("laptop.jpg")}
+ if(process.env.CACHECHECK){await key("Escape");const seen=await sizes();console.log(W,"preview/full aspect before:",seen);await openMenu("laptop.jpg")}
  await click("Retake photo");
  const doc=await c("DOM.getDocument",{depth:-1}),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][title='Choose the new photo']"});
  ok("retake input",q.nodeIds?.length===1);
@@ -72,7 +73,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const replacing=await has("Replacing the photo…",1500);
  ok("new photo line, waiting for the cutout",await has("New photo in. Its look comes back once the background is removed.",8000));
  console.log(W,"saw Replacing line:",replacing);
- const ui=()=>ev("JSON.stringify({disabledTools:document.querySelectorAll('nav[aria-label=Tools] button:disabled').length,aside:!!document.querySelector('main')?.parentElement?.querySelector('aside'),looks:document.body.innerText.includes('Choose now'),name:document.querySelector('[aria-haspopup=menu]')?.textContent})");
+ // name: the open photo's file name, from this browser's photo list (the header shows the item's name instead, Spotlight §4)
+ const ui=()=>ev("JSON.stringify({disabledTools:document.querySelectorAll('nav[aria-label=Tools] button:disabled').length,aside:!!document.querySelector('main')?.parentElement?.querySelector('aside'),looks:document.body.innerText.includes('Choose now'),name:(JSON.parse(localStorage['studio.photos']||'[]').find(p=>location.hash.endsWith('/'+p.key))?.name||'')})");
  await sleep(2000);console.log(W,"2 s after:",await ui());
  ok("editor usable while the cutout runs",JSON.parse(await ui()).disabledTools===0);
  ok("name follows the photo",JSON.parse(await ui()).name.startsWith("headphones.jpg"));
@@ -92,8 +94,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let st2;for(let i=0;i<+(process.env.CUTLOOPS||120);i++){st2=await api("/api/images/"+iid+"/status");if(st2?.version_revisions?.nobg&&st2.version_revisions.nobg!==st.version_revisions.nobg)break;await sleep(250)}
  console.log(W,"new cutout revision",st2?.version_revisions?.nobg,"was",st.version_revisions.nobg);
  // the menu now offers Bring back; Undo from the line if still there, else the menu
- await clickStart("headphones.jpg");ok("menu has Bring back",(await text()).includes("Bring back the earlier photo"));await key("Escape");
- if(await has("New photo in.",200))await click("Undo");else{await clickStart("headphones.jpg");await click("Bring back the earlier photo")}
+ await openMenu("headphones.jpg");ok("menu has Bring back",(await text()).includes("Bring back the earlier photo"));await key("Escape");
+ if(await has("New photo in.",200))await click("Undo");else{await openMenu("headphones.jpg");await click("Bring back the earlier photo")}
  ok("earlier photo back",await has("Earlier photo back, with its edits.",8000));
  if(process.env.CACHECHECK){const seen=await sizes();console.log(W,"preview/full aspect after undo:",seen);ok("preview and full show the old photo again",seen==="1.333 1.333")}
  const back=await api("/api/images/"+iid+"/status");ok("server has the earlier photo",back.width===dims0[0]&&back.height===dims0[1]);
@@ -102,7 +104,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await c("Page.navigate",{url:U+"/"});await sleep(900);
  await files(["watch"]);await sleep(1500);
  if(await has("Not now",300))await click("Not now ×");
- await clickStart("watch.jpg");await click("Retake photo");
+ await openMenu("watch.jpg");await click("Retake photo");
  ok("busy line",await has("Wait until this photo's background is removed, then retake.",2000));
  await shot("4-busy");
  ok("no page overflow",!(await overflow()));

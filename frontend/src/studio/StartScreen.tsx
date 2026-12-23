@@ -1,5 +1,7 @@
 import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
+import { ItemCards } from "../items/ItemCards";
+import { itemOf, useItems } from "../items/useItems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
@@ -64,6 +66,7 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
+  const items = useItems();
   // Each ready photo's cutout is checked once for lifted blacks; the cards then show the tag
   const [, recheck] = useState(0);
   useRicherCheck(photos, () => recheck((n) => n + 1));
@@ -227,7 +230,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
+              <h1 className="font-display font-extrabold text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance">
                 Make your item look worth buying.
               </h1>
               <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
@@ -274,6 +277,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
             e.target.value = "";
           }} />
         </section>
+
+        {/* Items (only when the server has them): the Continue card and one card per started item */}
+        {items && <ItemCards items={items} />}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -322,6 +328,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
                     void remove(photo.key);
                   }} />
+                  {/* The other angles buyers look for, from this photo's item */}
+                  {!selecting && itemOf(items, photo.imageId) && (
+                    <a href={`#/item/${itemOf(items, photo.imageId)!.id}`} aria-label={`More angles of ${photo.name}`}
+                      className="absolute top-0 right-0 min-h-11 min-w-11 grid place-items-center p-1.5">
+                      <span className="rounded-full bg-panel/90 border shadow-float px-2.5 py-1 text-xs font-semibold">+ Angles</span>
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>
