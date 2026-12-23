@@ -104,7 +104,7 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
   "condition": "new_sealed"|"open_box"|"used_like_new"|"used_good"|"used_fair"|"for_parts"|null,
   "tested": "yes"|"issue"|"untested"|"no"|null, "issue_note": ≤200,
   "included": [≤40] (at most 12),
-  "title": {"ebay", "facebook", "poshmark": ≤200 | null}, "description": {the same: ≤4000 | null},
+  "title": {"ebay", "facebook", "mercari", "swappa", "poshmark": ≤200 | null}, "description": {the same: ≤4000 | null},
   "cards_done": [ids ≤20] (at most 20), "cards_dismissed": false }
 ```
 
