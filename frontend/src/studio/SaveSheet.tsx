@@ -203,7 +203,7 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
             {holding && (
               <p role="status" className="text-sm text-muted text-center">
                 Still checking this photo for serials…{" "}
-                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
             {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
