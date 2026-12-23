@@ -104,6 +104,17 @@ def test_strokes_sent_while_one_refines_apply_on_top_of_it(client, photo):
     assert after[196, 400] > 200 and after[603, 400] > 200, "both edges refined"
 
 
+def test_after_undo_a_refine_starts_from_the_cutout_it_was_sent_with(client, photo):
+    url = f"/api/images/{photo}"
+    first = revision(client, photo)
+    one = finished(client, url, client.post(f"{url}/edge", json={"revision": first, "strokes": [TOP]}).json()["job_id"])
+    # Undone in the editor, then the other side is painted on the same first cutout
+    two = finished(client, url, client.post(f"{url}/edge", json={"revision": first, "strokes": [BOTTOM]}).json()["job_id"])
+    assert one["state"] == two["state"] == "done" and two["base_revision"] == first
+    after = alpha(client, photo)
+    assert after[196, 400] < 50 and after[603, 400] > 200, "the undone refine stays undone"
+
+
 def test_batch_photos_too(client, library, monkeypatch):
     monkeypatch.setattr(edge_jobs, "_predict", grown)
     batch = client.post("/api/batches", json={}).json()["id"]

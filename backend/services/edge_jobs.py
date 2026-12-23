@@ -14,7 +14,7 @@ import secrets
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -107,6 +107,7 @@ class Job:
     seq: int
     state: str = "queued"  # running, done, undecided, failed
     revision: Optional[int] = None
+    after: set[str] = field(default_factory=set)  # jobs still pending when this one was sent
     changed: Optional[float] = None
     box: Optional[dict] = None
     error: Optional[str] = None
@@ -148,6 +149,7 @@ class EdgeJobs:
         job = Job(secrets.token_urlsafe(12), owner, photo_id, batch_id, revision, strokes, next(self._seq),
                   box=_box_json(band))
         with self._lock:
+            job.after = {j.id for j in self._jobs.values() if j.state in ("queued", "running")}
             self._jobs[job.id] = job
             while len(self._jobs) > KEPT_JOBS:
                 old_id, old = next(iter(self._jobs.items()))
@@ -170,11 +172,12 @@ class EdgeJobs:
         return job.json(self._ahead(job))
 
     def _base_for(self, job: Job) -> int:
-        """Strokes sent while an earlier refine of the same cutout was pending apply on top of its result."""
+        """Strokes sent while an earlier refine of the same cutout was pending apply on top of its result. One that had
+        already ended doesn't count: the app knew its result, so strokes on the older cutout mean it was undone."""
         base = job.base
         with self._lock:
             for j in sorted(self._jobs.values(), key=lambda j: j.seq):
-                if j.seq < job.seq and j.photo_id == job.photo_id and j.state == "done" and j.used_base == base:
+                if j.id in job.after and j.photo_id == job.photo_id and j.state == "done" and j.used_base == base:
                     base = j.revision
         return base
 
