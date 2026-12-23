@@ -86,7 +86,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
 }): Promise<SaveAllResult> {
-  const made: { file: File; group: string; item: string; stem: string; label: string; look: string; format: FileFormat; listing?: Listing }[] = [];
+  const made: MadeFile[] = [];
   let leftOut = 0;
   onProgress(0, photos.length);
   for (const [i, photo] of photos.entries()) {
@@ -110,7 +110,17 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     }
     onProgress(i + 1, photos.length);
   }
-  // One folder per item, in the grid's order; photos numbered inside it, main photo first
+  return { ...groupItems(made, target, withText), leftOut };
+}
+
+/** One photo made for Save all, before it's put in its item's folder. */
+export interface MadeFile { file: File; group: string; item: string; stem: string; label: string; look: string; format: FileFormat; listing?: Listing }
+
+/**
+ * One folder per item, in the grid's order; photos numbered inside it, main photo first. The marketplace's photos per
+ * listing (Facebook 7, eBay 24) are the item's files; the rest are its extra, never dropped.
+ */
+export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut"> {
   const groups = [...new Set(made.map((m) => m.group))];
   const used = new Map<string, number>();
   const items: SavedItem[] = groups.map((group, i) => {
@@ -126,7 +136,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     const listing = mine.find((m) => m.listing && m.item)?.listing;
     return { folder: `${two(i + 1)}-${stem}`, label: mine[0].label, files, extra, text: withText && listing ? listingText(listing, target) : undefined };
   });
-  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra), leftOut };
+  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra) };
 }
 
 /** One item flat at the root, named after it; several items one folder each. */
