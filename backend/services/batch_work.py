@@ -225,7 +225,9 @@ def process_next_photo(library: Library) -> bool:
 
 def process_next_text(library: Library, idle: bool) -> bool:
     """Read the text on one photo (text_read.py): a seller's request, or with idle one never read. Only when no
-    photo waits for its cutout; the idle reads also wait while a seller is active (any request in the last 60 s)."""
+    photo waits for its cutout; the idle reads also wait while a seller is active (any request in the last 60 s),
+    and an idle read that has started stops as soon as one is: their cutout or tap never waits behind it. It is
+    read again later from the start."""
     from backend.services import activity, text_read
 
     if not text_read.available():
@@ -234,14 +236,20 @@ def process_next_text(library: Library, idle: bool) -> bool:
     if claimed is None:
         return False
     photo_id, path, source, screen, asked = claimed
+    started = time.monotonic()
+    give_way = None if asked else (lambda: activity.since(started) or model_process.models.taps_waiting > 0)
     try:
         rgb = np.asarray(flatten(load_image(path)))
-        lines = text_read.read_lines(rgb, turns=asked)  # the turned reads (sideways labels) when asked: 3x the time
+        # the turned reads (sideways labels) when asked: 3x the time
+        lines = text_read.read_lines(rgb, turns=asked, stop_when=give_way)
         result, hashes = text_read.analyse(lines, rgb, library.text_secret, screen)
         library.finish_text(photo_id, source, result, hashes)
     except model_process.LowMemory:
         library.release_text(photo_id, asked)
         return False
+    except model_process.Stopped:  # a seller came back: their work first
+        library.release_text(photo_id, asked)
+        return True
     except ApiError as exc:
         library.finish_text(photo_id, source, None, [], exc.code)
     except Exception:

@@ -20,7 +20,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  for(const d of["Page","DOM","Runtime"])await c(d+".enable");
  await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:touch?2:1,mobile:touch});if(touch)await c("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});if(process.env.THROTTLE)await c("Emulation.setCPUThrottlingRate",{rate:+process.env.THROTTLE});
  const shot=async s=>fs.writeFileSync(`${D}/items-${W}x${H}-${s}.png`,Buffer.from((await c("Page.captureScreenshot")).data,"base64"));
- const click=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`);ok("no button "+s,r>0);await sleep(250)};
+ const click=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()===${JSON.stringify(s)}||b.ariaLabel===${JSON.stringify(s)})&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`);ok("no button "+s,r>0);await sleep(250)};
  const overflow=()=>ev("document.documentElement.scrollWidth>innerWidth");
  const small=()=>ev("[...document.querySelectorAll('button,a[href]')].filter(b=>b.offsetParent).filter(b=>{const r=b.getBoundingClientRect();return r.width<43.5||r.height<43.5}).map(b=>b.textContent.trim()||b.ariaLabel).join('|')");
  const canvas=()=>ev("(()=>{const r=document.querySelector('[data-collage]').getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
@@ -29,7 +29,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:at(pts[0])});for(const p of pts.slice(1)){await c("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:at(p)});await sleep(16)}await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await sleep(200);return}
   await c("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:pts[0][0],y:pts[0][1]});for(const p of pts.slice(1)){await c("Input.dispatchMouseEvent",{type:"mouseMoved",button:"left",buttons:1,x:p[0],y:p[1]});await sleep(16)}const l=pts.at(-1);await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:l[0],y:l[1]});await sleep(200)};
  const line=(a,b)=>Array.from({length:9},(_,i)=>[a[0]+(b[0]-a[0])*i/8,a[1]+(b[1]-a[1])*i/8]);
- const key=async(k,mods=0)=>{await c("Input.dispatchKeyEvent",{type:"keyDown",key:k,code:k.length===1?"Key"+k.toUpperCase():k,modifiers:mods});await c("Input.dispatchKeyEvent",{type:"keyUp",key:k,code:k.length===1?"Key"+k.toUpperCase():k,modifiers:mods});await sleep(150)};
+ const key=async(k,mods=0)=>{await c("Input.dispatchKeyEvent",{type:"keyDown",...(k==="Enter"?{text:"\r",windowsVirtualKeyCode:13}:{}),key:k,code:k.length===1?"Key"+k.toUpperCase():k,modifiers:mods});await c("Input.dispatchKeyEvent",{type:"keyUp",key:k,code:k.length===1?"Key"+k.toUpperCase():k,modifiers:mods});await sleep(150)};
  const selectedId=()=>ev("document.querySelector('[aria-label=\"Photos in this collage\"] [aria-pressed=true]')?.ariaLabel||''");
  const until=async(f,ms=2000)=>{let q;for(let t=0;t<ms;t+=100){q=await picture();if(q&&f(q))return q;await sleep(100)}return q};
  const picture=()=>ev("JSON.stringify(JSON.parse(localStorage['studio.collages']||'[]').find(c=>location.hash.endsWith(c.key))?.picture)").then(s=>s&&JSON.parse(s));
@@ -112,18 +112,18 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  // B4: a chosen photo, not on a shot, placed by two taps
  await ev(`(async()=>{const bytes=Uint8Array.from(atob(${JSON.stringify(b64)}),ch=>ch.charCodeAt(0));const f=new FormData();f.append('files',new File([bytes],'more.jpg',{type:'image/jpeg'}));f.append('item_id',${JSON.stringify(itemId)});await fetch('/api/upload',{method:'POST',body:f})})()`);
  await c("Page.reload");ok("Match your photos",await has("Match your photos",8000));await shot("5-match");
- await ev("document.querySelector('[aria-label=\"Match your photos\"] button[aria-pressed]').click()");await sleep(200);
+ await ev("document.querySelector('[aria-label=\"Match your photos\"] [role=button][aria-pressed]').click()");await sleep(200);
  ok("Now tap a shot",(await text()).includes("Now tap a shot for this photo"));
- await click("Charger");let onCharger;for(let i=0;i<20;i++){onCharger=Object.values((await item()).shots||{}).some(s=>s.shot_id==="laptop.charger");if(onCharger)break;await sleep(250)}
+ await click("Charger and cable");let onCharger;for(let i=0;i<20;i++){onCharger=Object.values((await item()).shots||{}).some(s=>s.shot_id==="laptop.charger");if(onCharger)break;await sleep(250)}
  ok("placed on Charger",onCharger);
- await click("Take the photo off Charger");await sleep(800);ok("× sends it back",!Object.values((await item()).shots||{}).some(s=>s.shot_id==="laptop.charger"));
+ await click("Take the photo off Charger and cable");await sleep(800);ok("× sends it back",!Object.values((await item()).shots||{}).some(s=>s.shot_id==="laptop.charger"));
  if(!touch){
   // B7: the keyboard alone: Enter picks the photo up, arrows move between slots, Enter puts it down
-  await ev("document.querySelector('[aria-label=\"Match your photos\"] button[aria-pressed]').focus()");await key("Enter");await sleep(200);
+  await ev("document.querySelector('[aria-label=\"Match your photos\"] [role=button][aria-pressed]').focus()");await key("Enter");await sleep(200);
   await ev("document.querySelector('button[data-slot]').focus()");for(let i=0;i<8;i++)await key("ArrowRight");await key("Enter");
   let byKeys;for(let i=0;i<20;i++){byKeys=Object.values((await item()).shots||{}).some(s=>s.shot_id==="laptop.charger");if(byKeys)break;await sleep(250)}
-  ok("placed with the keyboard (Charger, 9th slot)",byKeys);ok("announced",(await text()).includes("Placed in Charger."));
-  await click("Take the photo off Charger");await sleep(800);await shot("6b-keys");
+  ok("placed with the keyboard (Charger, 9th slot)",byKeys);ok("announced",(await text()).includes("Placed in Charger and cable."));
+  await click("Take the photo off Charger and cable");await sleep(800);await shot("6b-keys");
  }
  await click("Done");ok("Done says what's missing",await has("still missing",2000));await shot("6-missing");await click("Later");
  if(!touch){

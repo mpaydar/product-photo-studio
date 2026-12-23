@@ -7,6 +7,13 @@ The server reads the text on a photo (RapidOCR, on this server only, never a clo
 
 It's on when the server has `STUDIO_OCR_DIR` (rapidocr 3.10.1's three model files, each checked by its SHA-256;
 nothing is downloaded at run time). Without it, every answer has `"status": "unavailable"`.
+`STUDIO_OCR_TURNS=0` (a slow computer) makes a read the seller asked for upright only too: about a third of the
+time (the iMac's i3: 25-28 s for a 1920 px photo instead of about 72 s), but sideways labels may be missed.
+
+An idle read (one nobody asked for) stops as soon as the seller does anything, a request or a tap, and is read
+again later from the start. Their cutout then waits only for the model process to restart: on the i3 it took
+32.8 s instead of 29.3 s warm, where waiting out the read would have added up to 28 s. A read the seller asked
+for is never stopped.
 
 **Privacy:** the text of a covered line is never stored or returned, only its box and kind. A keyed hash
 (HMAC-SHA256, per-install key) of each covered value is kept on the server, so the same serial can be recognised
