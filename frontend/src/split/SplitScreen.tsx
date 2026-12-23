@@ -3,8 +3,9 @@ import { getImageUrl } from "../lib/api";
 import { usePhotos } from "../studio/photos";
 import { Button } from "../studio/ui";
 import { DEMO_SIZE, demoImageUrl, findBoxes, mockApi, realApi, type SplitApi } from "./api";
-import { boxFromDrag, clampBox, confirmPayload, isLow, mergeBoxes, moveBox, readingOrder, resizeBox, type Box, type Corner, type Size } from "./geometry";
-import { commit, redo, start, toggle, undo, type Review } from "./history";
+import { boxFromDrag, clampBox, confirmPayload, dragBox, isLow, moveBox, nudgeStep, numberFound, type Box, type Corner, type Size } from "./geometry";
+import { addBox, canMerge, mergeLabel, mergeSelected, nudge, pick, redo, start, undo, commit, type Review } from "./history";
+import { fullView, gestureOwner, pinchView, type Pt, type View } from "./view";
 
 const TARGET = 44; // px, the smallest touch target
 type Drag =
@@ -34,6 +35,10 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
   const [drawing, setDrawing] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [adding, setAdding] = useState(false);
   const [made, setMade] = useState(0);
+  const [several, setSeveral] = useState(false);
+  const [view, setView] = useState<View>(() => fullView(size));
+  const pointers = useRef(new Map<number, Pt>()); // screen fractions of the svg, for the pinch
+  const pinch = useRef<[Pt, Pt] | null>(null);
   const [scale, setScale] = useState(1); // screen px per image px
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -41,7 +46,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
   useEffect(() => {
     let live = true;
     findBoxes(api, imageId, { everyMs: demo ? 400 : 1000 }).then(
-      (boxes) => live && (setReview(start(boxes.map((b) => clampBox(b, size)))), setPhase("review")),
+      (boxes) => live && (setReview(((f) => start(f.boxes, f.next))(numberFound(boxes.map((b) => clampBox(b, size))))), setView(fullView(size)), setPhase("review")),
       (e: Error) => live && (setError(e.message), setPhase("error")),
     );
     return () => void (live = false);
@@ -50,23 +55,24 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
   useEffect(() => {
     const el = svg.current;
     if (!el) return;
-    const measure = () => setScale(el.getBoundingClientRect().width / size.width || 1);
+    const measure = () => setScale(el.getBoundingClientRect().width / view.width || 1);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [phase, size.width]);
+  }, [phase, view.width]);
 
   const boxes = draft ?? review.boxes;
-  const order = useMemo(() => readingOrder(boxes), [boxes]);
-  const number = (id: string) => order.findIndex((b) => b.id === id) + 1;
+  // Chips keep the numbers the boxes were given. They never renumber while the seller reviews.
+  const order = useMemo(() => [...boxes].sort((a, b) => (a.num ?? 0) - (b.num ?? 0)), [boxes]);
+  const number = (b: Box) => b.num ?? 0;
   const n = review.boxes.length;
   const sel = review.selected;
   const px = (v: number) => v / scale; // screen px to image px
 
   const point = (e: { clientX: number; clientY: number }) => {
     const r = svg.current!.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * size.width, y: ((e.clientY - r.top) / r.height) * size.height };
+    return { x: view.x + ((e.clientX - r.left) / r.width) * view.width, y: view.y + ((e.clientY - r.top) / r.height) * view.height };
   };
   const apply = (next: Box[], selected?: string[]) => setReview((r) => commit(r, next, selected));
 
@@ -74,9 +80,42 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     drag.current = d;
-    if (select) setReview((r) => (r.selected.includes(select) && !(e.shiftKey || e.metaKey || e.ctrlKey) ? r : toggle(r, select, e.shiftKey || e.metaKey || e.ctrlKey)));
+    if (select) setReview((r) => pick(r, select, several || e.shiftKey));
+  };
+  const frac = (e: { clientX: number; clientY: number }): Pt => {
+    const r = svg.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  };
+  // Two or more fingers are a zoom or pan of the view, wherever they start. Any box drag is cancelled.
+  const onDownCapture = (e: React.PointerEvent) => {
+    pointers.current.set(e.pointerId, frac(e));
+    if (gestureOwner(pointers.current.size) === "view") {
+      e.stopPropagation();
+      drag.current = null;
+      setDraft(null);
+      setDrawing(null);
+      pinch.current = [...pointers.current.values()].slice(0, 2) as [Pt, Pt];
+    }
+  };
+  const endPointer = (e: React.PointerEvent) => {
+    const was = pointers.current.size;
+    pointers.current.delete(e.pointerId);
+    if (was >= 2) {
+      pinch.current = pointers.current.size >= 2 ? ([...pointers.current.values()].slice(0, 2) as [Pt, Pt]) : null;
+      drag.current = null;
+      return;
+    }
+    onUp();
   };
   const onMove = (e: React.PointerEvent) => {
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, frac(e));
+    if (gestureOwner(pointers.current.size) === "view") {
+      const now = [...pointers.current.values()].slice(0, 2) as [Pt, Pt];
+      const before = pinch.current;
+      if (before) setView((v) => pinchView(v, size, before, now));
+      pinch.current = now;
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     const p = point(e);
@@ -84,7 +123,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
       d.to = p;
       setDrawing({ x: Math.min(d.from.x, p.x), y: Math.min(d.from.y, p.y), width: Math.abs(p.x - d.from.x), height: Math.abs(p.y - d.from.y) });
     } else {
-      const next = d.kind === "move" ? moveBox(d.orig, p.x - d.from.x, p.y - d.from.y, size) : resizeBox(d.orig, d.corner, p.x, p.y, size);
+      const next = dragBox(d, p, pointers.current.size, size);
       setDraft(review.boxes.map((b) => (b.id === d.id ? next : b)));
     }
   };
@@ -95,7 +134,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
     if (d.kind === "draw") {
       setDrawing(null);
       const b = boxFromDrag(newId(), d.from, d.to, size);
-      if (b) apply([...review.boxes, b], [b.id]);
+      if (b) setReview((r) => addBox(r, b));
       setAdding(false);
     } else if (draft) {
       setDraft(null);
@@ -105,10 +144,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
 
   const remove = useCallback(() => apply(review.boxes.filter((b) => !sel.includes(b.id)), []), [review, sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const merge = () => {
-    const picked = review.boxes.filter((b) => sel.includes(b.id));
-    if (picked.length < 2) return;
-    const m = mergeBoxes(newId(), picked, size);
-    apply([...review.boxes.filter((b) => !sel.includes(b.id)), m], [m.id]);
+    setReview((r) => mergeSelected(r, newId(), size));
   };
   const keep = (id: string) => apply(review.boxes.map((b) => (b.id === id ? { ...b, score: 1 } : b)));
 
@@ -131,10 +167,11 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
       setReview((r) => ({ ...r, selected: [] }));
     } else if (e.key.startsWith("Arrow") && sel.length) {
       e.preventDefault();
-      const step = e.shiftKey ? 10 : 1;
+      const step = nudgeStep(e.shiftKey, scale);
       const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
       const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-      apply(review.boxes.map((b) => (sel.includes(b.id) ? moveBox(b, dx, dy, size) : b)));
+      const now = Date.now();
+      setReview((r) => nudge(r, r.boxes.map((b) => (r.selected.includes(b.id) ? moveBox(b, dx, dy, size) : b)), now));
     }
   };
 
@@ -184,17 +221,18 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
           ref={svg}
           role="group"
           aria-label="Your photo with a numbered box around each item"
-          viewBox={`0 0 ${size.width} ${size.height}`}
+          viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
           className="w-full max-h-[70dvh] lg:max-h-[92dvh] bg-panel select-none"
-          // One finger belongs to the boxes; two fingers still pinch-zoom the page.
-          style={{ touchAction: adding ? "pinch-zoom" : "pan-x pan-y pinch-zoom", aspectRatio: `${size.width} / ${size.height}`, cursor: adding ? "crosshair" : "default" }}
+          // One finger belongs to the boxes; two fingers zoom and pan the view (handled here, not by the browser).
+          style={{ touchAction: "none", aspectRatio: `${size.width} / ${size.height}`, cursor: adding ? "crosshair" : "default" }}
+          onPointerDownCapture={onDownCapture}
           onPointerDown={(e) => {
             if (adding) onDown(e, { kind: "draw", from: point(e), to: point(e) });
             else setReview((r) => ({ ...r, selected: [] }));
           }}
           onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerCancel={onUp}
+          onPointerUp={endPointer}
+          onPointerCancel={endPointer}
         >
           <image href={url} width={size.width} height={size.height} />
           {boxes.map((b) => {
@@ -212,7 +250,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
                   role="button"
                   tabIndex={0}
                   aria-pressed={picked}
-                  aria-label={`Box ${number(b.id)}${low ? ", not sure" : ""}`}
+                  aria-label={`Box ${number(b)}${low ? ", not sure" : ""}`}
                   fill={picked ? "var(--color-accent-soft)" : "transparent"}
                   fillOpacity={picked ? 0.35 : 1}
                   stroke={stroke}
@@ -220,12 +258,17 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
                   strokeDasharray={low ? `${px(10)} ${px(6)}` : undefined}
                   style={{ touchAction: "none", cursor: "move" }}
                   onPointerDown={(e) => onDown(e, { kind: "move", id: b.id, from: point(e), orig: b }, b.id)}
-                  onFocus={() => setReview((r) => (r.selected.length === 1 && r.selected[0] === b.id ? r : toggle(r, b.id, false)))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setReview((r) => pick(r, b.id, several || e.shiftKey));
+                    }
+                  }}
                 />
                 <g pointerEvents="none">
                   <circle cx={b.x + badge * 0.6} cy={b.y + badge * 0.6} r={badge * 0.55} fill={stroke} />
                   <text x={b.x + badge * 0.6} y={b.y + badge * 0.6} textAnchor="middle" dominantBaseline="central" fontSize={badge * 0.7} fontWeight={700} fill="#fff">
-                    {number(b.id)}
+                    {number(b)}
                   </text>
                 </g>
                 {picked &&
@@ -252,19 +295,20 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
         <p className="text-lg font-semibold" aria-live="polite">{n === 1 ? "1 item found" : `${n} items found`}</p>
         {n === 0 && <p className="text-sm text-muted">No boxes yet. Tap Add box, then drag around an item.</p>}
         <div role="group" aria-label="Pick boxes" className="flex flex-wrap gap-2">
-          {order.map((b, i) => (
+          {order.map((b) => (
             <button
               key={b.id}
               type="button"
               aria-pressed={sel.includes(b.id)}
-              aria-label={`Box ${i + 1}${isLow(b) ? ", not sure" : ""}`}
-              onClick={() => setReview((r) => toggle(r, b.id, true))}
+              aria-label={`Box ${number(b)}${isLow(b) ? ", not sure" : ""}`}
+              onClick={() => setReview((r) => pick(r, b.id, several))}
               className={`size-11 rounded-control border text-sm font-semibold ${sel.includes(b.id) ? "bg-accent-soft border-accent text-accent" : isLow(b) ? "border-dashed border-warn text-warn bg-panel" : "bg-panel border-control"}`}
             >
-              {i + 1}
+              {number(b)}
             </button>
           ))}
         </div>
+        <Button aria-pressed={several} className={several ? "bg-accent-soft! border-accent w-full" : "w-full"} onClick={() => setSeveral((v) => !v)}>Select several</Button>
         {lowSel && (
           <div className="rounded-control bg-warn-soft text-warn p-2 space-y-2">
             <p className="text-sm font-semibold">Not sure — keep?</p>
@@ -276,14 +320,14 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
         )}
         <div className="grid grid-cols-2 gap-2">
           <Button aria-pressed={adding} className={adding ? "bg-accent-soft! border-accent" : ""} onClick={() => setAdding((a) => !a)}>{adding ? "Drag on the photo" : "Add box"}</Button>
-          <Button disabled={sel.length < 2} onClick={merge}>Merge</Button>
+          <Button disabled={!canMerge(review)} onClick={merge}>{mergeLabel(sel.length)}</Button>
           <Button disabled={!sel.length} onClick={remove}>Remove</Button>
           <div className="grid grid-cols-2 gap-2">
             <Button disabled={!review.past.length} onClick={() => setReview(undo)} aria-label="Undo">Undo</Button>
             <Button disabled={!review.future.length} onClick={() => setReview(redo)} aria-label="Redo">Redo</Button>
           </div>
         </div>
-        <p className="text-sm text-muted hidden lg:block">Arrow keys nudge (Shift for more). Delete removes. Ctrl+Z undoes.</p>
+        <p className="text-sm text-muted hidden lg:block">Arrow keys nudge (Shift for more). Shift+click adds to the selection. Delete removes. Ctrl+Z undoes.</p>
         <Button kind="primary" className="w-full" disabled={n === 0 || phase === "saving"} onClick={confirm}>
           {phase === "saving" ? "Making photos…" : n === 1 ? "Make 1 photo" : `Make ${n} photos`}
         </Button>
