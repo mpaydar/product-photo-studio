@@ -7,9 +7,12 @@ import { CategoryPicker, categoryLabel } from "./CategoryPicker";
 import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
 import { HowToSheet } from "./HowToSheet";
 import { request } from "../lib/http";
-import { kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
+import { canSendAgain, whyNot } from "./problems";
+import { isWear, kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
 
 const PRIVACY = "Anything on the screen can be read by buyers. Show a blank or plain screen, not your email or accounts.";
+// A screen that shows it works can't be blank
+const PRIVACY_WORKS = "Anything on the screen can be read by buyers. Check that your name, email and accounts aren't on it.";
 const LIGHT = "Use soft, even light, and no flash.";
 
 /** A photo taken here, shown in the strip while it uploads. */
@@ -17,6 +20,23 @@ interface Pending {
   shotId: string;
   url: string;
 }
+
+/** A photo to send, on its shot. */
+interface Photo {
+  shot: Shot;
+  file: File;
+  asScreenshot: boolean;
+  /** A close-up's place among them. */
+  index?: number;
+  /** The shot's photo when this one was taken, which it replaces. */
+  before?: string;
+}
+/** One that didn't upload, kept while the walk is open; told: its message has been cleared by a later upload. */
+interface Unsent extends Photo {
+  why: string;
+  told: boolean;
+}
+const shotName = (shot: Shot) => (isWear(shot) ? "Your close-up" : shot.title);
 
 type Card = { kind: "shot"; shot: Shot } | { kind: "wear" } | { kind: "skipped"; shots: Shot[] };
 
@@ -35,6 +55,12 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   const [askedSkipped, setAskedSkipped] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [problem, setProblem] = useState<string>();
+  const [unsent, setUnsent] = useState<Unsent[]>([]);
+  /** An upload worked, so the message goes; the shots that didn't upload stay marked, with Try again. */
+  const sentOne = () => {
+    setProblem(undefined);
+    setUnsent((u) => u.map((x) => ({ ...x, told: true })));
+  };
   const [replaced, setReplaced] = useState<{ old: string; now: string }>();
   const [moved, setMoved] = useState<{ category: string | null; shots: Item["shots"] }>();
   // No category yet (the item page uses a sure guess first): "What is it?" opens by itself, never a wrong list
@@ -116,35 +142,68 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   };
 
   const shoot = () => input.current?.click();
-  const onFile = async (file: File, asScreenshot = false) => {
-    const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
+  const onFile = (file: File, asScreenshot = false) => {
     const wear = card.kind === "wear";
-    const old = wear ? undefined : photoFor(item, shot.id);
+    const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
+    // A new photo of a shot takes the place of the one that didn't upload
+    if (!wear) setUnsent((u) => u.filter((x) => x.shot.id !== shot.id));
+    void send({ shot, file, asScreenshot, index: wear ? nextWearIndex.current++ : undefined, before: wear ? undefined : photoFor(item, shot.id) });
+    if (!wear) advance(new Set([shot.id]), skipped);
+  };
+  const sendAgain = (photo: Unsent) => {
+    setUnsent((u) => u.filter((x) => x !== photo));
+    void send(photo, true);
+  };
+  const send = async (photo: Photo, again = false) => {
+    const { shot, file, asScreenshot, index } = photo;
+    const wear = isWear(shot);
     const url = URL.createObjectURL(file);
     setPending((p) => [...p, { shotId: shot.id, url }]);
     if (wear) setCloseUps((n) => n + 1);
-    else advance(new Set([shot.id]), skipped);
     try {
-      const index = wear ? nextWearIndex.current++ : undefined;
-      const image = await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot });
+      const old = photo.before;
+      let image: string;
+      try {
+        if (again) {
+          // The first try may have arrived with only its answer lost: then there is nothing to send
+          const now = await getItem(item.id);
+          const arrived = wear ? Object.values(now.shots).some((s) => s.shot_id === shot.id && s.shot_index === index) : photoFor(now, shot.id) !== old;
+          onItem(now);
+          if (arrived) return sentOne();
+        }
+        image = (await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot })).image_id;
+      } catch (err) {
+        if (wear) setCloseUps((n) => n - 1);
+        if (canSendAgain(err)) setUnsent((u) => [...u, { ...photo, why: whyNot(err), told: false }]);
+        else setProblem(`${shotName(shot)} didn't upload. ${whyNot(err)}`);
+        return;
+      }
+      // From here the photo is on the server, whatever happens to the calls after it
+      sentOne();
       // Cut out, so its edge check will come: watched for Retake on paper (not screens, sizes or close-ups)
       if (!wear && !asScreenshot && !shot.keep_background && !shot.screen_on) {
-        watching.current.set(image.image_id, shot);
+        watching.current.set(image, shot);
         lookAgain((n) => n + 1);
       }
-      // Retake: the new photo takes the old one's place; Undo for 5 s
-      if (old) {
-        // The main photo's retake stays main: first in the order before the old one goes
-        if (old === latest.current.photo_ids[0]) {
-          const fresh = await getItem(item.id);
-          await patchItem(fresh, { photo_ids: [image.image_id, ...fresh.photo_ids.filter((id) => id !== image.image_id)] }).catch(() => undefined);
+      let gone: string | undefined;
+      try {
+        // Retake: the new photo takes the old one's place; Undo for 5 s
+        if (old) {
+          // The main photo's retake stays main: first in the order before the old one goes
+          if (old === latest.current.photo_ids[0]) {
+            const fresh = await getItem(item.id);
+            await patchItem(fresh, { photo_ids: [image, ...fresh.photo_ids.filter((id) => id !== image)] }).catch(() => undefined);
+          }
+          await deleteItemPhoto(item.id, old);
+          gone = old;
+          setReplaced({ old, now: image });
         }
-        await deleteItemPhoto(item.id, old).catch(() => undefined);
-        setReplaced({ old, now: image.image_id });
+        await refresh();
+      } catch {
+        // The item couldn't be read again: shown as it will be, and read at the next chance
+        const was = latest.current;
+        onItem({ ...was, photo_ids: [...was.photo_ids.filter((id) => id !== image && id !== gone), image], shots: { ...was.shots, [image]: { shot_id: shot.id, shot_index: index ?? null } } });
       }
-      await refresh();
-    } catch (err) {
-      setProblem(err instanceof Error ? err.message : "This photo couldn't be added. Try again.");
     } finally {
       setPending((p) => p.filter((x) => x.url !== url));
       URL.revokeObjectURL(url);
@@ -227,6 +286,9 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   const shown = Math.min(total, done + pending.filter((p) => walk.some((s) => s.id === p.shotId && !photoFor(item, s.id))).length);
   const current = card.kind === "shot" ? card.shot : undefined;
   const announce = current ? `Shot ${walk.indexOf(current) + 1} of ${walk.length}, ${current.title}. ${current.required ? "Required." : "Optional."}` : card.kind === "wear" ? "Any wear to show?" : "";
+  // On the shot's own card, the photo that didn't upload; elsewhere, a line naming it until an upload works
+  const unsentHere = unsent.find((u) => u.shot.id === current?.id);
+  const unsentLine = unsent.findLast((u) => u !== unsentHere && (!u.told || (card.kind === "wear" && isWear(u.shot))));
   const strip = useRef<HTMLOListElement>(null);
   useEffect(() => {
     strip.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: "nearest", inline: "center" });
@@ -252,19 +314,20 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           {walk.map((s) => {
             const photo = photoFor(item, s.id);
             const wait = pending.find((p) => p.shotId === s.id);
-            const isSkipped = skipped.has(s.id) && !photo && !wait;
+            const lost = !wait && unsent.some((u) => u.shot.id === s.id);
+            const isSkipped = skipped.has(s.id) && !photo && !wait && !lost;
             const here = current?.id === s.id;
             return (
               <li key={s.id} className="shrink-0">
-                <button type="button" aria-current={here ? "step" : undefined} aria-label={`${s.title}${photo || wait ? ", done" : isSkipped ? ", skipped" : ""}`}
+                <button type="button" aria-current={here ? "step" : undefined} aria-label={`${s.title}${lost ? ", not uploaded" : photo || wait ? ", done" : isSkipped ? ", skipped" : ""}`}
                   onClick={() => setCard({ kind: "shot", shot: s })}
-                  className={`relative h-11 min-w-11 rounded-full flex items-center gap-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${photo || wait ? "p-0.5 pr-2" : "px-3"} ${here ? "ring-2 ring-accent" : ""} ${isSkipped ? "border border-dashed border-control text-muted" : photo || wait ? "bg-accent-soft" : "bg-panel border"}`}>
+                  className={`relative h-11 min-w-11 rounded-full flex items-center gap-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${photo || wait ? "p-0.5 pr-2" : "px-3"} ${here ? "ring-2 ring-accent" : ""} ${isSkipped ? "border border-dashed border-control text-muted" : lost ? "bg-panel border border-warn text-warn" : photo || wait ? "bg-accent-soft" : "bg-panel border"}`}>
                   {photo || wait ? (
                     <>
                       <img src={wait?.url ?? photoUrl(photo!, { preview: true })} alt="" className={`size-10 rounded-full object-cover ${wait ? "opacity-60" : ""}`} />
-                      <span aria-hidden="true">{wait ? "…" : "✓"}</span>
+                      <span aria-hidden="true">{wait ? "…" : lost ? "!" : "✓"}</span>
                     </>
-                  ) : isSkipped ? "Skipped" : s.chip}
+                  ) : lost ? `${s.chip} !` : isSkipped ? "Skipped" : s.chip}
                 </button>
               </li>
             );
@@ -289,12 +352,13 @@ export function ShotWalk({ item, start, onItem, onClose }: {
               </div>
             </div>
             <p className="text-[15px]">{card.shot.prompt ?? card.shot.hint}</p>
-            {card.shot.label === "S" && card.shot.why && <p className="text-sm text-muted">{card.shot.why}.</p>}
-            {card.shot.sensitive && <p className="text-sm">We'll cover the serial number for you.</p>}
-            {card.shot.screen_on && <p className="text-sm text-warn">{PRIVACY}</p>}
+            {/* Right under the hint, so it's on the first screen of a phone held sideways */}
             {card.shot.shows_it_works && (
               <button type="button" className="min-h-11 rounded-control text-[15px] text-accent font-medium underline underline-offset-2 outline-none focus-visible:ring-2 ring-accent" onClick={() => setHowTo(true)}>How do I open this screen?</button>
             )}
+            {card.shot.label === "S" && card.shot.why && <p className="text-sm text-muted">{card.shot.why}.</p>}
+            {card.shot.sensitive && <p className="text-sm">We'll cover the serial number for you.</p>}
+            {card.shot.screen_on && <p className="text-sm text-warn">{card.shot.shows_it_works ? PRIVACY_WORKS : PRIVACY}</p>}
             {first.current && <p className="text-sm text-muted">{LIGHT}</p>}
             {tip && <RetakeLine tip={tip} onRetake={() => { setTip(undefined); setCard({ kind: "shot", shot: tip.shot }); }} />}
           </section>
@@ -314,6 +378,12 @@ export function ShotWalk({ item, start, onItem, onClose }: {
 
         <div className="mt-6 land:mt-0 space-y-2">
           {problem && <p role="alert" className="text-sm text-warn">{problem}</p>}
+          {unsentLine && (
+            <p role="alert" className="flex items-center gap-2 text-sm text-warn">
+              <span>{shotName(unsentLine.shot)} didn't upload. {unsentLine.why}</span>
+              <button type="button" className="min-h-11 min-w-11 shrink-0 rounded-control font-semibold underline outline-none focus-visible:ring-2 ring-accent" onClick={() => sendAgain(unsentLine)}>Try again</button>
+            </p>
+          )}
           {replaced && (
             <p role="status" className="flex items-center gap-2 text-sm">Replaced · <button type="button" className="min-h-11 min-w-11 rounded-control font-semibold underline outline-none focus-visible:ring-2 ring-accent" onClick={() => void undoReplace()}>Undo</button></p>
           )}
@@ -322,7 +392,13 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           )}
           {card.kind === "shot" && (
             <>
-              <Button kind="primary" icon="camera" className="w-full min-h-14 text-[17px]" aria-label={`Take photo: ${card.shot.title}`} onClick={shoot}>Take photo: {card.shot.title}</Button>
+              {unsentHere && (
+                <>
+                  <p className="text-sm text-warn">This photo didn't upload. {unsentHere.why}</p>
+                  <Button kind="primary" className="w-full min-h-14 text-[17px]" onClick={() => { sendAgain(unsentHere); advance(new Set([card.shot.id]), skipped); }}>Try again</Button>
+                </>
+              )}
+              <Button kind={unsentHere ? undefined : "primary"} icon="camera" className="w-full min-h-14 text-[17px]" aria-label={`Take photo: ${card.shot.title}`} onClick={shoot}>Take photo: {card.shot.title}</Button>
               <div className="flex gap-2">
                 <Button className="flex-1 min-h-11" onClick={() => skip(card.shot)}>{card.shot.required ? "Skip shot" : "Skip, it's optional"}</Button>
                 <Button className="flex-1 min-h-11" onClick={onClose}>Done for now</Button>
@@ -359,13 +435,13 @@ export function ShotWalk({ item, start, onItem, onClose }: {
       <input ref={input} type="file" accept="image/*" capture="environment" hidden onChange={(e) => {
         const file = e.target.files?.[0];
         e.target.value = "";
-        if (file) void onFile(file);
+        if (file) onFile(file);
       }} />
       {/* A screenshot from the phone's own pictures, for screens */}
       <input ref={screenshot} type="file" accept="image/*" hidden onChange={(e) => {
         const file = e.target.files?.[0];
         e.target.value = "";
-        if (file) void onFile(file, true);
+        if (file) onFile(file, true);
       }} />
       {howTo && card.kind === "shot" && (
         <HowToSheet itemId={item.id} shot={card.shot} onClose={() => setHowTo(false)}
