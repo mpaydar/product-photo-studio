@@ -96,6 +96,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok(`not covered again after a reload (${(s?.covers||[]).length})`,(s?.covers||[]).length===2);
  ok("not asked again",!(await has("Buyers can read what's on the screen.",1500))&&!(await has("Label photo:",300)));
  await shot("2-after");
+ // The listing guard (Backend §7.2): a serial typed into the title is quoted and explained; warn only
+ await click("Listing draft");await sleep(800);
+ await type("#draft-title","Lenovo ThinkPad T480 S/N: PF1ABCDE");
+ ok("serial warned in the title",await has("looks like a serial number or IMEI",5000));
+ ok("the find is quoted",(await text()).includes("“S/N: PF1ABCDE”"));
+ await shot("3-serial");
+ await click("Rebuild from answers");ok("the warning goes with it",!(await has("looks like a serial number",3000)));
+ await key("Escape");await sleep(500);
  const tiny=await small();ok("44 px targets: "+tiny,!tiny);
  ok("no page overflow",!(await overflow()));
  console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));
