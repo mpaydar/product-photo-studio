@@ -10,6 +10,7 @@ import {
 } from "./listing";
 import { FIELD } from "./field";
 import { useListings, type ListingChanges } from "./listings";
+import { answered, useTyped } from "./typed";
 
 /**
  * Quick listing cards, while the first cutout runs: one question at a time, one tap each, never waiting for the
@@ -37,6 +38,7 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
 
   const save = (changes: ListingChanges, done = true) => {
     const cards_done = done && card && !listing.cards_done.includes(card) ? [...listing.cards_done, card] : listing.cards_done;
+    answered(photo.key, changes);
     answer(photo.key, photo.imageId, { ...changes, cards_done });
     if (done) next();
   };
@@ -83,14 +85,14 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
         {card === "what" && (askGuess && listing.guess_confirmed === null
           ? <GuessCard category={askGuess} onYes={() => save({ category: askGuess, guess_label: photo.guess ?? null, guess_confirmed: true })}
               onNo={() => answer(photo.key, photo.imageId, { guess_label: photo.guess ?? null, guess_confirmed: false })} />
-          : <WhatCard listing={listing} guess={categoryOfGuess(photo.guess)} onPick={(category, other) => save({ category, category_other: other ?? null, guess_label: photo.guess ?? null, guess_confirmed: photo.guess ? category === categoryOfGuess(photo.guess) : null })} />)}
-        {card === "brand" && <BrandCard listing={listing} onBrand={(brand) => save({ brand }, false)} onModel={(model) => save({ model })} />}
+          : <WhatCard photoKey={photo.key} listing={listing} guess={categoryOfGuess(photo.guess)} onPick={(category, other) => save({ category, category_other: other ?? null, guess_label: photo.guess ?? null, guess_confirmed: photo.guess ? category === categoryOfGuess(photo.guess) : null })} />)}
+        {card === "brand" && <BrandCard photoKey={photo.key} listing={listing} onBrand={(brand) => save({ brand }, false)} onModel={(model) => save({ model })} />}
         {card === "condition" && (
           <Question title="What condition?">
             {CONDITIONS.map((c) => <Answer key={c.value} chosen={listing.condition === c.value} onClick={() => save({ condition: c.value })}>{c.label}</Answer>)}
           </Question>
         )}
-        {card === "tested" && <TestedCard listing={listing} onAnswer={(changes, done) => {
+        {card === "tested" && <TestedCard photoKey={photo.key} listing={listing} onAnswer={(changes, done) => {
           save(changes, done);
           // "Doesn't work" can't sit beside "used, good": it becomes for parts, and the seller is told
           if (changes.tested === "no") setNote("Marked as for parts, so buyers know.");
@@ -194,9 +196,9 @@ function GuessCard({ category, onYes, onNo }: { category: Category; onYes: () =>
 }
 
 /** A guess that arrives meanwhile only tags its chip; chips never move. */
-function WhatCard({ listing, guess, onPick }: { listing: Listing; guess: Category | null; onPick: (c: Category, other?: string) => void }) {
-  const [more, setMore] = useState(MORE_CATEGORIES.includes(listing.category as Category) || listing.category === "other");
-  const [other, setOther] = useState(listing.category_other ?? "");
+function WhatCard({ photoKey, listing, guess, onPick }: { photoKey: string; listing: Listing; guess: Category | null; onPick: (c: Category, other?: string) => void }) {
+  const [other, setOther, left] = useTyped(photoKey, "category_other", listing.category_other ?? "");
+  const [more, setMore] = useState(left || MORE_CATEGORIES.includes(listing.category as Category) || listing.category === "other");
   const tag = (c: Category) => (c === guess ? "Looks like it" : undefined);
   return (
     <Question title="What are you selling?" after={more && (
@@ -213,11 +215,11 @@ function WhatCard({ listing, guess, onPick }: { listing: Listing; guess: Categor
   );
 }
 
-function BrandCard({ listing, onBrand, onModel }: { listing: Listing; onBrand: (b: string) => void; onModel: (m: string | null) => void }) {
+function BrandCard({ photoKey, listing, onBrand, onModel }: { photoKey: string; listing: Listing; onBrand: (b: string) => void; onModel: (m: string | null) => void }) {
   const brands = BRANDS[listing.category ?? "other"];
-  const [typing, setTyping] = useState(!!listing.brand && !brands.includes(listing.brand));
-  const [own, setOwn] = useState(listing.brand && !brands.includes(listing.brand) ? listing.brand : "");
-  const [model, setModel] = useState(listing.model ?? "");
+  const [own, setOwn, left] = useTyped(photoKey, "brand", listing.brand && !brands.includes(listing.brand) ? listing.brand : "");
+  const [typing, setTyping] = useState(left || (!!listing.brand && !brands.includes(listing.brand)));
+  const [model, setModel] = useTyped(photoKey, "model", listing.model ?? "");
   return (
     <Question title="What brand?" after={(
       <>
@@ -246,8 +248,8 @@ function BrandCard({ listing, onBrand, onModel }: { listing: Listing; onBrand: (
   );
 }
 
-function TestedCard({ listing, onAnswer }: { listing: Listing; onAnswer: (c: ListingChanges, done: boolean) => void }) {
-  const [issue, setIssue] = useState(listing.issue_note ?? "");
+function TestedCard({ photoKey, listing, onAnswer }: { photoKey: string; listing: Listing; onAnswer: (c: ListingChanges, done: boolean) => void }) {
+  const [issue, setIssue] = useTyped(photoKey, "issue_note", listing.issue_note ?? "");
   return (
     <Question title="Tested and working?" after={listing.tested === "issue" && (
       <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); onAnswer({ issue_note: issue.trim() || null }, true); }}>

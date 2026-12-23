@@ -131,7 +131,12 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
    for(let i=0;i<40&&await ev(`${rail("Background")}?.disabled!==false`);i++)await sleep(200);const row=await ev("localStorage['studio.notNowInARow']");
    ok("the questions are in the panel",await asking());await ev(`${rail("Background")}.click()`);await sleep(400);ok("Background opens from the rail",await panel("Background")&&!(await asking()));await shot("10-rail");
    ok("the questions wait",await has("Finish the listing",1500));await clickStart("Finish the listing");ok("and come back",await asking());
-   await ev(`${rail("Looks")}.click()`);await sleep(400);ok("Looks opens from the rail",await panel("Looks")&&!(await asking()));ok("not counted as Not now",await ev("localStorage['studio.notNowInARow']")===row);await clickStart("Finish the listing")}
+   await ev(`${rail("Looks")}.click()`);await sleep(400);ok("Looks opens from the rail",await panel("Looks")&&!(await asking()));ok("not counted as Not now",await ev("localStorage['studio.notNowInARow']")===row);await clickStart("Finish the listing");
+   // Words typed but not confirmed are there again, and were never saved as an answer
+   const away=async()=>{await ev(`${rail("Crop")}.click()`);await sleep(400);ok("Crop took the panel",!(await asking()));await clickStart("Finish the listing")},value=s=>ev(`document.querySelector(${JSON.stringify(s)})?.value`);
+   if(/Is this an? \w+\?/.test(await text()))await click("Yes");else await clickStart("Laptop");await has("What brand?");await click("Other…");await type('[aria-label="Brand, in your words"]',"Framew");await away();
+   ok("a typed brand is kept: "+await value('[aria-label="Brand, in your words"]'),await value('[aria-label="Brand, in your words"]')==="Framew");await sleep(600);ok("but not saved as the answer",!(await server())?.listing?.brand&&!JSON.stringify(await server()).includes("Framew"));
+   await click("Lenovo");await type("#listing-model","T48");await away();ok("a typed model is kept",await value("#listing-model")==="T48");ok("the picked brand replaces the typed one",!(await value('[aria-label="Brand, in your words"]')))}
   if(n===0&&touch&&H>W){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");
    // It may fold into "2 notes" at any moment, and the guess may be in by the time the questions are back
    let line=false;for(let i=0;i<20&&!line;i++){line=await has("Finish the listing (5 left)",300);if(!line)await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim())&&b.ariaExpanded!=='true')?.click()")}
