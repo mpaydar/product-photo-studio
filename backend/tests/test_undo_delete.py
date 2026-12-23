@@ -9,9 +9,16 @@ from .test_collages import state
 from .test_safety import assert_error
 
 
+WINDOW = library_module.UNDO_DELETE_SECONDS  # before conftest's delete_at_once sets 0
+
+
 @pytest.fixture(autouse=True)
 def real_window(monkeypatch):
-    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", 8)
+    monkeypatch.setattr(library_module, "UNDO_DELETE_SECONDS", WINDOW)
+
+
+def test_the_window_outlasts_the_apps_undo_toast():
+    assert WINDOW >= 30, "the toast shows 10 s; a slow phone may tap Undo late"
 
 
 def _expire(library):
@@ -90,3 +97,20 @@ def test_keep_moves_expiry_like_opening(client, library, upload):
     library._db.execute("UPDATE batches SET last_activity = last_activity - 86400 WHERE id = ?", (collage,))
     old = client.get("/api/collages").json()["collages"][0]["expires_at"]
     assert client.post(f"/api/collages/{collage}/keep").json()["expires_at"] > old
+
+
+def test_a_collage_in_its_undo_window_does_not_hold_up_deleting_its_photo(client, library, upload):
+    """The delete dialog's path: the collage was deleted first, then its only photo with no question."""
+    photo, other = upload(png(product_photo())), upload(png(product_photo()))
+    gone = client.post("/api/collages", json={"state": state(photo)}).json()["id"]
+    kept = client.post("/api/collages", json={"state": state(other)}).json()["id"]
+    client.delete(f"/api/collages/{gone}")
+    assert client.delete(f"/api/images/{photo}").status_code == 200
+    assert_error(client.delete(f"/api/images/{other}"), 409, "used_in_collage")  # a live collage still asks
+    # Undo the collage after all: it still has its own copy of the photo
+    assert client.post(f"/api/collages/{gone}/restore").status_code == 200
+    _expire(library)
+    assert_error(client.get(f"/api/images/{photo}"), 404, "not_found")
+    assert client.get(f"/api/collages/{gone}").status_code == 200
+    assert any(f.is_file() and f.name.startswith(photo) for f in (library.root / gone).iterdir())
+    assert client.get(f"/api/collages/{kept}").status_code == 200

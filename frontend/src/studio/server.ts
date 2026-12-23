@@ -13,6 +13,8 @@ export interface ServerPhoto extends ImageEntry {
   waiting_reason?: string | null;
   /** Photos that come first. Servers with a queue only. */
   ahead?: number | null;
+  /** When the photo was sent. */
+  created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */
   started_at?: string | null;
   error?: { code: string; message: string; retryable: boolean } | null;
