@@ -58,6 +58,8 @@ interface StageProps {
   wash?: string;
   /** Room kept free at the top for the phone's stage row (Compare, Undo), so the photo never sits under it. */
   top?: number;
+  /** Room round the photo: 16 px, or more on a computer, so the wash shows round the product (Spotlight §5.4). */
+  margin?: number;
 }
 
 export interface StageSwipe {
@@ -156,7 +158,8 @@ export function Stage(props: StageProps) {
   const shown = cropping ? uncropped(state) : state;
   const out = outputSize(shown, pictures.photo);
   const top = props.top ?? 0;
-  const fit = Math.max(0, Math.min((area.width - 2 * MARGIN) / out.width, (area.height - top - 2 * MARGIN) / out.height));
+  const margin = props.margin ?? MARGIN;
+  const fit = Math.max(0, Math.min((area.width - 2 * margin) / out.width, (area.height - top - 2 * margin) / out.height));
   const zoom = cropping ? 1 : view.zoom;
   const width = out.width * fit * zoom;
   const height = out.height * fit * zoom;

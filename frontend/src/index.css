@@ -103,6 +103,12 @@ body {
   color: var(--color-ink);
 }
 
+/* A thin dark scrollbar for the panels: the browser's grey one jars on dark (UX, Spotlight step 6) */
+@utility thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
 @utility rise-in {
   animation: rise 160ms var(--ease-out);
   @media (prefers-reduced-motion: reduce) {

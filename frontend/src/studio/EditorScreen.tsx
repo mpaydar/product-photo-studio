@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { LAND, useMedia, WIDE } from "../lib/screen";
+import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
@@ -47,6 +47,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const next = nextStep(listingEntry?.listing ?? emptyListing(), photoReady);
   // The sheet's readiness row: tall phones only, where the stage keeps its 60% (Spotlight §5.1)
   const tall = useMedia("(min-height: 700px)");
+  // A real computer screen (the CSS 'desk' variant)
+  const desk = useMedia(DESK);
   const tipShowing = useEbayTipShowing();
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
@@ -517,7 +519,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
           deleteNow();
         }} />
-        {wide && canCompare && compareButton("size-11 rounded-control")}
+        {/* With its word on a computer, like every header control (Spotlight §4) */}
+        {wide && canCompare && (desk
+          ? compareButton("min-h-11 gap-1.5 px-3 rounded-full text-sm font-semibold flex!", <span>Compare</span>)
+          : compareButton("size-11 rounded-control"))}
         <span className="relative shrink-0">
           {/* Labelled (Spotlight §4); just the tag on the narrowest phones */}
           <Button className="px-3! max-[379px]:px-0! max-[379px]:size-11" aria-label="Listing draft" title={`Listing draft, ${ready}% ready`} onClick={() => setDraftOpen(true)}>
@@ -543,13 +548,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
         {cardsShown && wide && (
-          <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
+          <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto thin-scroll bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
             {notesInPanel && <div className="-mx-4 -mt-3 mb-3">{messages}</div>}
             <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
           </aside>
         )}
         {original && !(cardsShown && wide) && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
@@ -570,6 +575,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
                 <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
               )}
             </div>
+            {/* A fade at the bottom on a computer: the next card reads as "scroll for more", not cut off */}
+            <div aria-hidden className="hidden desk:block sticky bottom-0 h-6 -mt-6 pointer-events-none bg-linear-to-t from-panel to-transparent" />
           </aside>
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
@@ -581,7 +588,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} margin={desk ? 40 : undefined} swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
