@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 
 from backend.errors import ApiError
 from backend.services.edit_state import read_edit_state
-from backend.services.render import FONTS, Sources, render
+from backend.services.render import FONTS, Sources, render, text_shaping
 
 HERE = Path(__file__).parent
 SHARED = HERE.parents[1] / "frontend" / "src" / "editor"
@@ -55,11 +55,15 @@ CUT = {"source": {"cutoutRevision": 1}}
 
 
 def test_other_sizes_show_the_same_picture(cutout):
+    # Without Raqm (Pillow's text shaping, missing from some Mac wheels) small text is laid out letter by letter
+    # and lands slightly off: 1.079 against 1, on a Mac and on Linux with Layout.BASIC forced. The text is left
+    # out there; everything else is still compared (the app warns at start that text is spaced differently)
+    texts = [{"id": "t", "text": "Winter sale", "lines": ["Winter", "sale"]}] if text_shaping() else []
     state = read_edit_state({
         **CUT, "background": {"kind": "gradient", "from": "#ffffff", "to": "#88aacc", "angle": 30},
         "subject": {"mode": "fit", "padding": 0.2}, "adjust": {"brightness": 0.3, "contrast": 0.2},
         "shadow": {"opacity": 0.4, "blur": 0.03, "offsetX": 0.01, "offsetY": 0.03}, "output": {"width": 800, "height": 600},
-        "texts": [{"id": "t", "text": "Winter sale", "lines": ["Winter", "sale"]}],
+        "texts": texts,
     })
     full, small = render(state, cutout), render(state, cutout, longest_side=200)
     assert (full.size, small.size) == ((800, 600), (200, 150))
@@ -108,3 +112,17 @@ def test_text_edges_are_not_darkened_on_transparency(cutout):
     pixels = np.array(render(state, cutout))
     soft = (pixels[..., 3] > 20) & (pixels[..., 3] < 235)
     assert soft.sum() > 50 and pixels[soft][:, :3].min() >= 250
+
+
+
+def test_a_server_without_raqm_says_so_at_start(monkeypatch, caplog):
+    import logging
+
+    from backend.services import render as render_module
+
+    with caplog.at_level(logging.WARNING):
+        monkeypatch.setattr(render_module, "text_shaping", lambda: True)
+        assert not render_module.warn_without_text_shaping()
+        monkeypatch.setattr(render_module, "text_shaping", lambda: False)
+        assert render_module.warn_without_text_shaping()
+    assert [r.getMessage()[:20] for r in caplog.records] == ["Pillow has no Raqm: "]
