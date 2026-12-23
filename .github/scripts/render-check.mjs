@@ -24,7 +24,12 @@ function finish(message, exitCode) {
   chrome.kill();
 }
 chrome.on("exit", () => {
-  rmSync(profile, { recursive: true, force: true });
+  // Chrome's helper processes can still be writing here for a moment. A leftover temp folder is not a failed check.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (err) {
+    console.warn(`Could not remove ${profile}: ${err.message}`);
+  }
   process.exit(code);
 });
 
