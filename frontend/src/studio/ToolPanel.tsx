@@ -210,7 +210,7 @@ function ShadowControls({ state, pending, onEdit, onEnd }: PanelProps) {
         <>
           <Slider label="Shadow strength" min={0} max={1} value={shadow.opacity} onChange={(opacity) => onEdit(edit(state, { shadow: { ...shadow, opacity } }), "shadow-opacity")} onEnd={onEnd} />
           <details className="group">
-            <summary className="min-h-11 flex items-center text-sm font-semibold text-accent cursor-pointer list-none">More shadow settings</summary>
+            <summary className="min-h-11 -mx-2 px-2 flex items-center text-sm font-semibold text-accent cursor-pointer list-none rounded-control outline-none focus-visible:ring-2 ring-accent">More shadow settings</summary>
             <Slider label="Shadow softness" min={0} max={0.1} value={shadow.blur} format={(v) => String(Math.round(v * 1000))} onChange={(blur) => onEdit(edit(state, { shadow: { ...shadow, blur } }), "shadow-blur")} onEnd={onEnd} />
             <Slider label="Shadow distance" min={0} max={0.1} value={shadow.offsetY} format={(v) => String(Math.round(v * 1000))} onChange={(offsetY) => onEdit(edit(state, { shadow: { ...shadow, offsetY } }), "shadow-offset")} onEnd={onEnd} />
           </details>

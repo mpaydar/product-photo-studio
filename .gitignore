@@ -13,6 +13,9 @@ uploads/
 *.png
 *.gif
 *.webp
+# The first visit's example on Home: public domain, see its SOURCES.md
+!frontend/src/studio/start/headphones*.webp
+!frontend/src/studio/start/headphones-source.jpg
 node_modules/
 frontend/dist/
 .DS_Store
