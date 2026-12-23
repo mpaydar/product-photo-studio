@@ -20,6 +20,8 @@ export interface Area {
   /** Of the item now visible. */
   share: number;
   box: Box;
+  /** Remove areas: how much of it lies inside the confirmed item, or null when none is confirmed. Newer servers. */
+  inside_item?: number | null;
 }
 
 export interface Selection {

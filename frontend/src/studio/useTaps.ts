@@ -5,7 +5,7 @@ import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { applyTapResult, HIGHLIGHT_MS, isThin, MOST_OF_PICTURE, SAME_STEP_MS } from "./tap";
+import { applyTapResult, isThin, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
 export interface Mark {
@@ -28,6 +28,9 @@ export type TapNote =
   | { kind: "removed"; more: boolean; less: boolean }
   | { kind: "added"; less: boolean }
   | { kind: "ask-add"; parts: number; more: boolean; less: boolean }
+  | { kind: "ask-remove"; parts: number; more: boolean; less: boolean }
+  /** A remove tap on the confirmed item: never offered. */
+  | { kind: "part-of-item" }
   | { kind: "ask-most" }
   | { kind: "ask-erase"; things: number }
   | { kind: "erasing"; done: number; total: number }
@@ -57,9 +60,10 @@ interface Chosen {
 type Flow =
   | { kind: "idle" }
   | { kind: "working" }
-  | { kind: "showing"; chosen: Chosen } // a remove's highlight, before it goes
   | { kind: "applied"; chosen: Chosen }
   | { kind: "ask-add"; chosen: Chosen }
+  /** Highlighted, waiting for Remove. Earlier taps of this question come first; More and Less change the last. */
+  | { kind: "ask-remove"; chosen: Chosen; earlier: Chosen[] }
   | { kind: "ask-most"; chosen: Chosen }
   | { kind: "ask-erase"; found: Check[]; before: EditState }
   | { kind: "only"; points: TapPoint[]; chosen?: Chosen; before: EditState };
@@ -79,6 +83,7 @@ const CARD_DELAY_MS = 1500;
 let groups = 0;
 const nextGroup = () => `tap-${++groups}`;
 const near = (a: TapPoint, b: TapPoint) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.04;
+const boxDistance = (a: Box, b: Box) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.width - b.width) + Math.abs(a.height - b.height);
 
 const storageKey = (key: string) => `studio.check.${key}`;
 /** "asked" once the line or card was shown, so neither comes back by itself. */
@@ -225,7 +230,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   // Undo, Redo or another tool's change leaves a tap's message behind: it goes, nothing else changes
   useEffect(() => {
     const f = flowRef.current;
-    if ((f.kind === "applied" || f.kind === "showing") && f.chosen.revision !== undefined && f.chosen.revision !== revision) {
+    if (f.kind === "applied" && f.chosen.revision !== undefined && f.chosen.revision !== revision) {
       setFlow({ kind: "idle" });
       setNote(null);
       setCovered(null);
@@ -299,7 +304,18 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
 
   const remove = async (at: TapPoint) => {
     const previous = flowRef.current;
-    const before = latest.current.state;
+    // More remove taps while it asks add to the question; a tap on one already asked about takes it out
+    const asking = previous.kind === "ask-remove" ? [...previous.earlier, previous.chosen] : [];
+    const hit = asking.findIndex((c) => near(c.points[0], at));
+    if (hit >= 0) {
+      const rest = asking.filter((_, i) => i !== hit);
+      if (rest.length === 0) return cancel();
+      const last = rest[rest.length - 1];
+      setFlow({ kind: "ask-remove", chosen: last, earlier: rest.slice(0, -1) });
+      setNote(askRemoveNote(last, rest.length));
+      return;
+    }
+    const before = asking[0]?.before ?? latest.current.state;
     setFlow({ kind: "working" });
     const selection = await ask("remove", [at], before);
     const index = selection.suggested;
@@ -316,23 +332,77 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       return;
     }
     const chosen: Chosen = { action: "remove", points: [at], selection, index, before };
-    if (area.share > MOST_OF_PICTURE) {
+    const restore = () => {
+      if (asking.length === 0) return setFlow({ kind: "idle" });
+      setFlow(previous);
+      setNote(askRemoveNote(asking[asking.length - 1], asking.length));
+    };
+    // The seller's item is never offered for removing (UX tap-to-choose, "the item is protected")
+    if ((area.inside_item ?? 0) > PART_OF_ITEM) {
+      restore();
+      setNote({ kind: "part-of-item" });
+      return;
+    }
+    // A tap on the rest of what was just removed, soon after: already said yes to it, so no question
+    if (asking.length === 0 && previous.kind === "applied" && previous.chosen.action === "remove"
+      && Date.now() - (previous.chosen.at ?? 0) < SAME_STEP_MS && sameThing(previous.chosen, at)) {
+      await removeNow(chosen, previous.chosen.group!);
+      return;
+    }
+    if (asking.length === 0 && area.share > MOST_OF_PICTURE) {
       setFlow({ kind: "ask-most", chosen });
       setNote({ kind: "ask-most" });
       return;
     }
-    // A second remove soon after continues the same undo step
-    const continues = previous.kind === "applied" && previous.chosen.action === "remove" && Date.now() - (previous.chosen.at ?? 0) < SAME_STEP_MS;
-    await showThenRemove(chosen, continues && previous.kind === "applied" ? previous.chosen.group! : nextGroup());
+    // Every other tap is highlighted and asked about; nothing changes until Remove
+    setFlow({ kind: "ask-remove", chosen, earlier: asking });
+    setNote(askRemoveNote(chosen, asking.length + 1));
   };
 
-  const showThenRemove = async (chosen: Chosen, group: string) => {
-    setFlow({ kind: "showing", chosen });
-    setNote(null);
-    const shown = new Promise((resolve) => setTimeout(resolve, HIGHLIGHT_MS));
+  const askRemoveNote = (chosen: Chosen, parts: number): TapNote => ({
+    kind: "ask-remove", parts,
+    more: chosen.index < chosen.selection.areas.length - 1, less: chosen.index > 0,
+  });
+
+  /** The tap lies in or right beside the area just removed. */
+  const sameThing = (chosen: Chosen, at: TapPoint) => {
+    const box = chosen.selection.areas[chosen.index]?.box;
+    if (!box) return false;
+    const pad = 0.03;
+    return at[0] >= box.x - pad && at[0] <= box.x + box.width + pad && at[1] >= box.y - pad && at[1] <= box.y + box.height + pad;
+  };
+
+  /**
+   * Removes what the question showed, one after another, as one undo step. Each later part is found again on
+   * the revision the last one made (a selection is drawn on its own revision), picking its area nearest the one shown.
+   */
+  const removeAsked = async (parts: Chosen[]) => {
+    const group = nextGroup();
+    let last: Chosen | undefined;
+    setFlow({ kind: "working" });
+    for (const [i, part] of parts.entries()) {
+      setNote({ kind: "finding", slow: false });
+      let chosen = part;
+      if (i > 0) {
+        const selection = await ask("remove", part.points, latest.current.state);
+        const shown = part.selection.areas[part.index].box;
+        const index = selection.areas.reduce((best, a, j) => (boxDistance(a.box, shown) < boxDistance(selection.areas[best].box, shown) ? j : best), 0);
+        chosen = { ...part, selection, index, before: latest.current.state };
+      }
+      last = await applyChosen(chosen, chosen.index, group);
+    }
+    if (!last) return setFlow({ kind: "idle" });
+    finishRemove(last);
+  };
+
+  const removeNow = async (chosen: Chosen, group: string) => {
+    setFlow({ kind: "working" });
     const applied = await applyChosen(chosen, chosen.index, group);
-    await shown;
-    if (!applied) return;
+    if (applied) finishRemove(applied);
+  };
+
+  const finishRemove = (applied: Chosen) => {
+    latest.current.onEnd();
     setFlow({ kind: "applied", chosen: applied });
     setNote(removeNotes(applied));
     if (applied.selection.note === "covered" && !coveredShown.current) {
@@ -391,7 +461,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     try {
       const f = flowRef.current;
       if (f.kind === "only") await only(tap.at);
-      else if (tap.visible && f.kind !== "ask-add") await remove(tap.at);
+      else if (tap.visible && f.kind !== "ask-add" && f.kind !== "ask-most") await remove(tap.at);
       else if (tap.visible) {
         // Tapping something visible instead drops the question; nothing had changed yet
         setFlow({ kind: "idle" });
@@ -399,7 +469,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       } else await bringBack(tap.at);
     } catch (err) {
       const f = flowRef.current;
-      if (f.kind === "working" || f.kind === "showing") setFlow({ kind: "idle" });
+      if (f.kind === "working") setFlow({ kind: "idle" });
       setNote(noteFor(err));
     }
   };
@@ -430,6 +500,14 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
 
   const step = async (by: 1 | -1) => {
     const f = flowRef.current;
+    if (f.kind === "ask-remove") {
+      const index = f.chosen.index + by;
+      if (index < 0 || index >= f.chosen.selection.areas.length) return;
+      const next = { ...f.chosen, index };
+      setFlow({ ...f, chosen: next });
+      setNote(askRemoveNote(next, f.earlier.length + 1));
+      return;
+    }
     if (f.kind === "ask-add" || (f.kind === "only" && f.chosen)) {
       const chosen = f.chosen!;
       const index = chosen.index + by;
@@ -460,7 +538,9 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       if (f.kind === "ask-erase") {
         await removeChecks(f.found, f.before);
       } else if (f.kind === "ask-most") {
-        await showThenRemove(f.chosen, nextGroup());
+        await removeNow(f.chosen, nextGroup());
+      } else if (f.kind === "ask-remove") {
+        await removeAsked([...f.earlier, f.chosen]);
       } else if (f.kind === "ask-add" || (f.kind === "only" && f.chosen)) {
         const chosen = f.chosen!;
         setNote({ kind: "finding", slow: false });
@@ -561,11 +641,15 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   }, [usable, photoKey]);
 
   const f = flow;
-  const chosen = f.kind === "showing" || f.kind === "ask-add" || f.kind === "ask-most" ? f.chosen
+  const chosen = f.kind === "ask-remove" || f.kind === "ask-add" || f.kind === "ask-most" ? f.chosen
     : f.kind === "only" ? f.chosen : undefined;
   const marks: Mark[] = [];
   const highlight = chosen && highlightOf(chosen);
   if (highlight) marks.push(highlight);
+  if (f.kind === "ask-remove") for (const c of f.earlier) {
+    const m = highlightOf(c);
+    if (m) marks.push(m);
+  }
   if (f.kind === "ask-erase") for (const c of f.found) marks.push({ mask: c.mask, style: "remove" });
   const waiting = queued.map((t) => t.at);
 
@@ -591,11 +675,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     /** Each Cancel counts, so the stage can go back to the view from before the question. */
     cancels,
     /** A question is waiting for Add, Remove or Cancel. */
-    asking: f.kind === "ask-add" || f.kind === "ask-most" || f.kind === "ask-erase" || f.kind === "only",
+    asking: f.kind === "ask-add" || f.kind === "ask-remove" || f.kind === "ask-most" || f.kind === "ask-erase" || f.kind === "only",
     /** Leaving Tap, or Undo: a waiting question goes, so only one set of controls is ever shown. */
     dropQuestion: () => {
       const k = flowRef.current.kind;
-      if (k === "ask-add" || k === "ask-most" || k === "ask-erase" || k === "only" || k === "showing") cancel();
+      if (k === "ask-add" || k === "ask-remove" || k === "ask-most" || k === "ask-erase" || k === "only") cancel();
     },
     undoLast,
     startOver,

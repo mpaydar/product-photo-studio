@@ -49,9 +49,9 @@ export const MOST_OF_PICTURE = 0.5;
 
 /** A second remove within this time joins the first one's undo step, so one Undo takes back a whole tissue. */
 export const SAME_STEP_MS = 5000;
+/** A remove area more than this much inside the confirmed item is part of it, and never offered. */
+export const PART_OF_ITEM = 0.5;
 
-/** How long a remove's highlight shows before the thing goes. */
-export const HIGHLIGHT_MS = 800;
 
 /** A tap is a short touch that hardly moves. */
 export const TAP_MOVE_PX = 10;

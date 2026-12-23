@@ -27,7 +27,7 @@ export function FixModes({ mode, onMode, taps }: { mode: FixMode; onMode: (mode:
             </p>
           ) : null}
           <p className="text-sm text-muted">
-            Tap a wrong object to remove it. Tap a faint part to bring it back. For cables, use Erase.
+            Tap something to remove or bring it back. We'll ask first.
           </p>
           {!taps.startingOver && (
             <Button className="w-full" onClick={taps.startOver}>Start over: tap my item's parts</Button>
@@ -96,6 +96,24 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
           {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
           {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
           <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
+        </Line>
+      );
+    case "ask-remove":
+      return (
+        <Line legend={<><Red />Red will be removed. Tap more to add to it.</>}>
+          <Text>{note.parts > 1 ? `Remove ${note.parts} parts?` : "Remove this?"}</Text>
+          <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Remove</Button>
+          {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
+          {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
+          <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
+        </Line>
+      );
+    case "part-of-item":
+      return (
+        <Line>
+          <Text>That's part of your item. <span className="font-normal text-muted">To clean a small spot, use Erase.</span></Text>
+          <Button kind="quiet" className={small} onClick={onUseErase}>Use Erase</Button>
+          <Close taps={taps} />
         </Line>
       );
     case "ask-most":
