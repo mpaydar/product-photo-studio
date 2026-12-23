@@ -568,7 +568,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={() => void deleteNow()} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
       {askDelete && <DeleteDialog name={photo.name} imageId={photo.imageId} onDelete={() => void deleteNow()} onClose={() => setAskDelete(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

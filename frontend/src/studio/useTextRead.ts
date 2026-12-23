@@ -107,6 +107,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   };
 
   return {
+    /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
+    checking: reading(text) || asking,
     /** "Serial and device name covered", while any of them is on the photo. */
     covered: onPhoto.length > 0 ? coveredLine(onPhoto.map((c) => c.kind)) : undefined,
     /** Show what was covered again (after the seller confirms). */
