@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { boxFromDrag, clampBox, confirmPayload, MIN_SIDE, mergeBoxes, moveBox, readingOrder, resizeBox, type Box } from "./geometry";
-import { commit, redo, start, toggle, undo } from "./history";
+import { boxFromDrag, clampBox, confirmPayload, dragBox, MIN_SIDE, mergeBoxes, moveBox, nudgeStep, numberFound, readingOrder, resizeBox, type Box } from "./geometry";
+import { addBox, canMerge, commit, mergeLabel, mergeSelected, nudge, pick, redo, start, toggle, undo } from "./history";
+import { fullView, gestureOwner, pinchView } from "./view";
 import { findBoxes, mockApi } from "./api";
 
 const img = { width: 1000, height: 800 };
@@ -105,5 +106,101 @@ describe("confirm", () => {
   it("waits for a pending split", async () => {
     const boxes = await findBoxes(mockApi({ pendingPolls: 2 }), "img", { everyMs: 1 });
     expect(boxes.length).toBeGreaterThan(0);
+  });
+});
+
+const three = () => start(numberFound([box({ id: "a", x: 500, y: 500 }), box({ id: "b", x: 50, y: 50 }), box({ id: "c", x: 600, y: 50 })]).boxes, 4);
+
+describe("stable numbers", () => {
+  it("numbers are given in reading order once, then stay through a move or a delete", () => {
+    let r = three();
+    const nums = () => Object.fromEntries(r.boxes.map((b) => [b.id, b.num]));
+    expect(nums()).toEqual({ b: 1, c: 2, a: 3 });
+    // Move "a" far above the others: reading order would change, the numbers must not
+    r = commit(r, r.boxes.map((b) => (b.id === "a" ? moveBox(b, 0, -450, img) : b)));
+    expect(nums()).toEqual({ b: 1, c: 2, a: 3 });
+    r = commit(r, r.boxes.filter((b) => b.id !== "b"));
+    expect(nums()).toEqual({ c: 2, a: 3 });
+  });
+  it("a new box gets the next number and a deleted number is not reused", () => {
+    let r = commit(three(), three().boxes.filter((b) => b.id !== "a"));
+    r = addBox(r, box({ id: "n1" }));
+    expect(r.boxes.find((b) => b.id === "n1")?.num).toBe(4);
+  });
+  it("the confirm payload still follows reading order", () => {
+    const p = confirmPayload([box({ id: "a", x: 500, y: 500, num: 1 }), box({ id: "b", x: 50, y: 50, num: 2 })], img);
+    expect(p.boxes[0].x).toBe(50);
+  });
+});
+
+describe("selection", () => {
+  it("a chip or box tap replaces the selection", () => {
+    let r = three();
+    r = pick(r, "a", false);
+    r = pick(r, "b", false);
+    expect(r.selected).toEqual(["b"]);
+  });
+  it("Select several adds and removes", () => {
+    let r = pick(pick(three(), "a", true), "b", true);
+    expect(r.selected).toEqual(["a", "b"]);
+    expect(pick(r, "a", true).selected).toEqual(["b"]);
+  });
+  it("Add box clears the selection", () => {
+    const r = addBox(pick(three(), "a", false), box({ id: "n1" }));
+    expect(r.selected).toEqual([]);
+  });
+  it("Merge needs 2 or more and shows the count", () => {
+    let r = pick(three(), "a", false);
+    expect(canMerge(r)).toBe(false);
+    expect(mergeLabel(1)).toBe("Merge");
+    r = pick(pick(r, "b", true), "c", true);
+    expect(canMerge(r)).toBe(true);
+    expect(mergeLabel(r.selected.length)).toBe("Merge 3 boxes");
+    const m = mergeSelected(r, "m", img);
+    expect(m.boxes).toHaveLength(1);
+    expect(m.boxes[0].num).toBe(4);
+    expect(mergeSelected(pick(three(), "a", false), "m", img).boxes).toHaveLength(3);
+  });
+});
+
+describe("pinch", () => {
+  it("two pointers never change a box", () => {
+    const orig = box();
+    expect(dragBox({ kind: "move", from: { x: 0, y: 0 }, orig }, { x: 300, y: 300 }, 2, img)).toBe(orig);
+    expect(dragBox({ kind: "resize", corner: "se", orig }, { x: 900, y: 700 }, 3, img)).toBe(orig);
+    expect(dragBox({ kind: "move", from: { x: 0, y: 0 }, orig }, { x: 10, y: 10 }, 1, img)).toMatchObject({ x: 110, y: 110 });
+  });
+  it("2 or more pointers belong to the view, which zooms and pans", () => {
+    expect(gestureOwner(1)).toBe("box");
+    expect(gestureOwner(2)).toBe("view");
+    const v = pinchView(fullView(img), img, [{ x: 0.4, y: 0.4 }, { x: 0.6, y: 0.6 }], [{ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.7 }]);
+    expect(v.width).toBeCloseTo(500);
+    expect(v.x).toBeGreaterThanOrEqual(0);
+    expect(v.x + v.width).toBeLessThanOrEqual(1000);
+  });
+});
+
+describe("keyboard nudge", () => {
+  it("is 2 screen px, or 10 with Shift, whatever the photo's size", () => {
+    expect(nudgeStep(false, 1) * 1).toBe(2);
+    expect(nudgeStep(true, 1)).toBe(10);
+    // A 4000 px photo shown 400 px wide: 2 screen px is 20 image px
+    expect(nudgeStep(false, 0.1) * 0.1).toBeCloseTo(2);
+    expect(nudgeStep(true, 0.1) * 0.1).toBeCloseTo(10);
+    // A 100 px photo shown 400 px wide
+    expect(nudgeStep(false, 4) * 4).toBeCloseTo(2);
+  });
+  it("a burst of presses is one Undo step; a pause starts a new one", () => {
+    let r = three();
+    const shift = (x: number) => r.boxes.map((b) => (b.id === "a" ? { ...b, x } : b));
+    r = nudge(r, shift(502), 1000);
+    r = nudge(r, shift(504), 1500);
+    r = nudge(r, shift(506), 2100); // 600 ms after the last press: still the burst
+    expect(r.past).toHaveLength(1);
+    r = undo(r);
+    expect(r.boxes.find((b) => b.id === "a")?.x).toBe(500);
+    r = nudge(r, shift(502), 5000);
+    r = nudge(r, shift(504), 5700); // over 600 ms gap
+    expect(r.past).toHaveLength(2);
   });
 });
