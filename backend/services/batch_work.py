@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 WORKING_PIXELS = 25_000_000  # larger photos are scaled down on arrival
 THUMB_SIDE = 320
 PREVIEW_SIDE = 1600
+MEDIUM_SIDE = 640  # a tile on a 3x phone: about a quarter of the preview's bytes
 IDLE_SECONDS = 0.5
 # ZIPs and collage files wait while a photo is in the model, as memory is short then. 0 turns it off.
 FILES_WAIT_FOR_MODEL = os.environ.get("STUDIO_FILES_WAIT_FOR_MODEL", "1") != "0"
@@ -72,15 +73,15 @@ def repair_colours(library: Library) -> int:
     fixed = 0
     for folder in (p for p in library.root.iterdir() if p.is_dir()):
         for small in folder.glob("*.webp"):
-            if not small.name.endswith(("-thumb.webp", "-preview.webp")):  # an upload that is a WebP
+            if not small.name.endswith(("-thumb.webp", "-preview.webp", "-medium.webp")):  # not an upload's WebP
                 continue
-            stem = small.name.removesuffix("-thumb.webp").removesuffix("-preview.webp")
+            stem = small.name.removesuffix("-thumb.webp").removesuffix("-preview.webp").removesuffix("-medium.webp")
             source = next((p for p in (folder / f"{stem}{ext}" for ext in (".png", ".jpg", ".webp")) if p.exists()),
                           None)
             try:
                 if source is None or not _wide_gamut(source):
                     continue
-                if small.name.endswith("-preview.webp"):
+                if small.name.endswith(("-preview.webp", "-medium.webp")):
                     small.unlink(missing_ok=True)
                 else:
                     temp = small.with_name(f"{small.name}.{secrets.token_hex(4)}.tmp")

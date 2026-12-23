@@ -26,7 +26,7 @@ export function AngleDrawing({ angle, className = "" }: { angle?: Angle; classNa
   if (!angle || !PATHS[angle]) return null;
   return (
     <svg aria-hidden="true" viewBox="0 0 56 56" width="56" height="56" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
-      className={`shrink-0 rounded-control bg-panel-2 text-accent ${className}`}>
+      className={`shrink-0 rounded-control bg-raised text-accent ${className}`}>
       {PATHS[angle]}
     </svg>
   );

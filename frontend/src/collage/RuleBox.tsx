@@ -33,7 +33,7 @@ export function RuleBox({ broken, subject }: { broken: Broken[]; subject: string
       <p className={BOX}>
         <span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(b)}</span> {b.what}
         <RuleWhy rule={b.rule} />{" "}
-        <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
+        <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="rounded underline underline-offset-2 whitespace-nowrap relative after:absolute after:-inset-y-3.5 after:inset-x-0 after:content-[''] outline-none focus-visible:ring-2 focus-visible:ring-accent">{ruleLink(b.rule)}</a>
       </p>
     );
   }
@@ -44,7 +44,7 @@ export function RuleBox({ broken, subject }: { broken: Broken[]; subject: string
       <ul className="list-disc pl-5">
         {broken.map((b) => <li key={b.rule.id}>{bullet(b)}</li>)}
       </ul>
-      <a href={first.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{ruleLink(first).replace("the rule", "the rules")}</a>
+      <a href={first.url} target="_blank" rel="noopener noreferrer" className="rounded underline underline-offset-2 relative after:absolute after:-inset-y-3.5 after:inset-x-0 after:content-[''] outline-none focus-visible:ring-2 focus-visible:ring-accent">{ruleLink(first).replace("the rule", "the rules")}</a>
     </div>
   );
 }
