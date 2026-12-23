@@ -119,7 +119,7 @@ const Red = () => <span aria-hidden className={swatch} style={{ background: MARK
 const Text = ({ children }: { children: ReactNode }) => <span className="mr-auto py-1.5 font-semibold">{children}</span>;
 
 /** What a tap did or needs, with its buttons. In the editor's one message place, above the panel. */
-export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () => void }) {
+export function TapMessage({ taps, onUseErase, onPaintEdge }: { taps: Taps; onUseErase: () => void; onPaintEdge?: () => void }) {
   const note: TapNote | null = taps.note;
   if (!note) return null;
   const small = "text-sm! shrink-0";
@@ -225,7 +225,14 @@ export function TapMessage({ taps, onUseErase }: { taps: Taps; onUseErase: () =>
     case "thin":
       return <Line><Text>Thin things like cables are easier to remove with the brush.</Text><Button className={small} onClick={onUseErase}>Use Erase</Button><Close taps={taps} /></Line>;
     case "nothing":
-      return <Line><Text>Couldn't find an edge there. Try Erase or Bring back.</Text><Close taps={taps} /></Line>;
+      return (
+        <Line>
+          <Text>{onPaintEdge ? "Couldn't find an edge there." : "Couldn't find an edge there. Try Erase or Bring back."}</Text>
+          {/* A thin, unclear rim is what Edge is for (UX edge brush §3) */}
+          {onPaintEdge && <Button className={small} onClick={() => { taps.dismissNote(); onPaintEdge(); }}>Paint the edge</Button>}
+          <Close taps={taps} />
+        </Line>
+      );
     case "busy":
       return <Line><Text>Available when the current photo is done.</Text><Close taps={taps} /></Line>;
     case "offline":
