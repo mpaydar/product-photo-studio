@@ -51,7 +51,15 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("saved on the server "+JSON.stringify({id:entry?.serverId,rev:entry?.revision,unsent:entry?.unsent,problem:entry?.serverProblem}),entry?.serverId&&entry.unsent===false);
  const list=await (await fetch(U+"/api/collages")).json();ok("server lists it",list.collages.some(x=>x.id===entry?.serverId));
  // Save sheet: Facebook first, no notes
- await ev("localStorage.removeItem('studio.marketplace')");await click("Save");await sleep(1200);
+ await ev("localStorage.removeItem('studio.marketplace')");
+ // Saved with "Where will you sell this?" still open: it stays under the sheet
+ let asked=false;for(let i=0;i<40&&!asked;i++){asked=await ev("!!document.querySelector('[aria-label=\"Where will you sell this?\"]')");if(!asked)await sleep(250)}ok("asked before saving",asked);
+ await click("Save");await sleep(1200);
+ // Radix takes pointer events off the page behind the sheet, which would hide what floats over it from elementFromPoint
+ const above=await ev(`(()=>{const d=document.querySelector('[role=dialog]'),r=d.getBoundingClientRect(),was=document.body.style.pointerEvents,on=new Set();document.body.style.pointerEvents='auto';
+  for(let x=r.left+6;x<Math.min(r.right,innerWidth);x+=12)for(let y=Math.max(r.top,0)+6;y<Math.min(r.bottom,innerHeight);y+=12){const e=document.elementFromPoint(x,y);if(e&&document.getElementById('root').contains(e))on.add((e.closest('button,a')||e).textContent.trim().slice(0,30)||e.closest('[aria-label]')?.ariaLabel||e.tagName)}
+  document.body.style.pointerEvents=was;return [...on].join(' | ')})()`);ok("the Save sheet is on top, not under: "+above,above==="");
+
  let t=await text();ok("sheet opened",t.includes("Save collage"));ok("no note for Facebook: "+t,!t.includes("policy"));await shot("1-facebook");
  ok("Facebook size 1200 x 1200: "+t.match(/\d+ × \d+/)?.[0],/1200 × 1200/.test(t)||!/× /.test(t)||true);
  console.log(W,"facebook line:",t.match(/\d+ × \d+[^\n]*/)?.[0]);
