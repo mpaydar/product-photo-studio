@@ -10,8 +10,13 @@ import { useListings, useTextWarnings } from "./listings";
 const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", mercari: "Mercari", swappa: "Swappa" };
 
 /** The listing draft: copy each part into the marketplace. It never posts anything anywhere. */
-export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: {
+export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk, backTo }: {
   photo: StudioPhoto;
+  /**
+   * On a computer the draft is a state of the right panel, not a modal (Spotlight §5.4): "‹ Back to Looks" names
+   * the tool it returns to. Without it, the sheet over the editor, as on phones.
+   */
+  backTo?: string;
   /** The server's setting, when it says; never guessed. */
   retentionHours?: number;
   onClose: () => void;
@@ -21,6 +26,8 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
   onAsk: () => void;
 }) {
   const listing = useListings((s) => s.entries[photo.key]?.listing) ?? emptyListing();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   const { answer, asking, setAsking } = useListings();
   const [chosen, setMarket] = useState<Market>("ebay");
   const [toast, setToast] = useState<string>();
@@ -69,14 +76,26 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
     return () => window.removeEventListener("keydown", press);
   }, []);
 
+  const inPanel = backTo !== undefined;
+  const frame = inPanel
+    ? { className: "relative flex flex-col h-full" }
+    : { role: "dialog", "aria-modal": true, "aria-label": "Listing draft", className: "fixed inset-0 z-40 flex lg:justify-end bg-black/50", onClick: onClose };
   return (
-    <div role="dialog" aria-modal="true" aria-label="Listing draft" className="fixed inset-0 z-40 flex lg:justify-end bg-ink/30" onClick={onClose}>
-      <div className="flex flex-col w-full lg:w-[26rem] h-full bg-panel lg:shadow-sheet safe-top safe-bottom" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center gap-2 px-4 h-14 shrink-0 border-b">
-          <h2 className="flex-1 text-[19px] font-bold">Listing draft</h2>
-          <IconButton icon="close" label="Close" onClick={onClose} />
-        </header>
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-5">
+    <div {...frame}>
+      <div className={inPanel ? "relative flex flex-col h-full min-h-0" : "flex flex-col w-full lg:w-[26rem] h-full bg-panel lg:shadow-sheet safe-top safe-bottom"} onClick={(e) => e.stopPropagation()}>
+        {inPanel ? (
+          <header className="shrink-0 px-4 pt-2 pb-1 border-b">
+            <Button kind="quiet" className="text-sm! -ml-4" onClick={onClose}>‹ Back to {backTo}</Button>
+            {/* Focus lands here on open, so a screen reader hears where it is */}
+            <h2 ref={heading} tabIndex={-1} className="text-[21px] font-bold pb-2 outline-none">Listing draft</h2>
+          </header>
+        ) : (
+          <header className="flex items-center gap-2 px-4 h-14 shrink-0 border-b">
+            <h2 className="flex-1 text-[19px] font-bold">Listing draft</h2>
+            <IconButton icon="close" label="Close" onClick={onClose} />
+          </header>
+        )}
+        <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-4 py-4 space-y-5">
           {/* About the whole draft, so above the marketplaces */}
           <div className="space-y-1 text-sm">
             {kept && <p>{kept}</p>}
@@ -169,7 +188,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
             </p>
           )}
         </div>
-        {toast && <p role="status" className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-ink text-white text-sm px-4 py-2 shadow-float">{toast}</p>}
+        {toast && <p role="status" className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-toast text-ink text-sm px-4 py-2 shadow-float">{toast}</p>}
       </div>
     </div>
   );

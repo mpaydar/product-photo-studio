@@ -228,7 +228,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
+              <h1 className="font-display font-extrabold text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance">
                 Make your item look worth buying.
               </h1>
               <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
