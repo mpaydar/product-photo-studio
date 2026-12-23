@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
-import { DeleteDialog } from "./DeleteDialog";
 import { SaveAllBar } from "./SaveAllBar";
+import { DeletedToast } from "./DeletedToast";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
@@ -59,7 +59,7 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 }
 
 export function StartScreen({ missing }: { missing: boolean }) {
-  const { photos, problem, add, remove, clearProblem } = usePhotos();
+  const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
   // Photos taken on another device show up when this page comes back into view
   useEffect(() => {
     const look = () => document.visibilityState === "visible" && void usePhotos.getState().refresh();
@@ -72,8 +72,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
     };
   }, []);
   const [dragging, setDragging] = useState(false);
-  const [askDelete, setAskDelete] = useState<string>();
-  const deleting = photos.find((p) => p.key === askDelete);
   const library = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const collagePicker = useRef<HTMLInputElement>(null);
@@ -87,7 +85,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [barHeight, setBarHeight] = useState(0);
-  const [askDeleteMany, setAskDeleteMany] = useState(false);
   const stopSelecting = () => { setSelecting(false); setSelected([]); setCollageNote(undefined); };
   // Escape leaves select mode, unless a dialog is open over it
   useEffect(() => {
@@ -308,7 +305,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    setAskDelete(photo.key);
+                    void remove(photo.key);
                   }} />
                 </li>
               ))}
@@ -346,23 +343,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>
+      {/* Over the selection bar while selecting, so Undo stays in reach */}
+      <DeletedToast bottom={selecting && barHeight ? barHeight + 24 : undefined} />
       {selecting && (
         <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
           collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
-          onDelete={() => setAskDeleteMany(true)} onHeight={setBarHeight} />
+          onDelete={() => { const keys = selected; stopSelecting(); void removeMany(keys); }} onHeight={setBarHeight} />
       )}
-      {askDeleteMany && selected.length > 0 && (
-        <DeleteDialog name="" imageId={undefined}
-          title={selected.length === 1 ? `Delete ${photos.find((p) => p.key === selected[0])?.name ?? "1 photo"} and its listing draft?` : `Delete ${selected.length} photos and their listing drafts?`}
-          onDelete={() => {
-            const keys = selected;
-            setAskDeleteMany(false);
-            stopSelecting();
-            void (async () => { for (const key of keys) await remove(key); })();
-          }}
-          onClose={() => setAskDeleteMany(false)} />
-      )}
-      {deleting && <DeleteDialog name={deleting.name} imageId={deleting.imageId} onDelete={() => { setAskDelete(undefined); void remove(deleting.key); }} onClose={() => setAskDelete(undefined)} />}
     </div>
   );
 }

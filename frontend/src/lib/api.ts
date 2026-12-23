@@ -66,14 +66,24 @@ export function getImageUrl(img: Pick<ImageEntry, "image_id" | "version_revision
   return `${url}?${params}`;
 }
 
-export async function deleteImage(imageId: string, collagesKeep = true): Promise<void> {
+/** Deletes at once; the server keeps the photo until the returned time (ms) so Undo can bring it back. */
+export async function deleteImage(imageId: string, collagesKeep = true): Promise<number | undefined> {
   try {
     // A collage using the photo keeps its own copy of it; without that the server refuses while one uses it
-    await request(`${BASE}/api/images/${imageId}${collagesKeep ? "?collages=keep" : ""}`, { method: "DELETE" });
+    const res = await request(`${BASE}/api/images/${imageId}${collagesKeep ? "?collages=keep" : ""}`, { method: "DELETE" });
+    const answer = (await res.json().catch(() => ({}))) as { undo_until?: string };
+    const until = answer.undo_until ? Date.parse(answer.undo_until) : NaN;
+    return Number.isFinite(until) ? until : undefined;
   } catch (err) {
     // Already gone from the server, which is what was asked for
     if (!(err instanceof ApiError && err.status === 404)) throw err;
+    return undefined;
   }
+}
+
+/** Brings back a photo deleted moments ago. 410 "undo_expired" when it's too late. */
+export async function restoreImage(imageId: string): Promise<void> {
+  await request(`${BASE}/api/images/${imageId}/restore`, { method: "POST" });
 }
 
 export async function removeBg(imageId: string, model: string | null, bgcolor: number[] | null) {

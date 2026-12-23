@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { change, startHistory, undo } from "../lib/history";
-import { copyLook, DEFAULT_SHADOW, edit, editText, isBrushFull, keepLook, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
+import { copyLook, DEFAULT_SHADOW, dropEmptyText, edit, editText, isBrushFull, keepLook, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
 
 const full: EditState = {
   version: 1,
@@ -175,5 +175,21 @@ describe("keepLook", () => {
     expect(state.subject.mode).toBe("fit");
     expect(state.brush).toEqual([]);
     if (before.covers?.length) expect(state.covers).toEqual([]);
+  });
+});
+
+describe("an empty text", () => {
+  it("leaves no layer and no step when nothing was typed", async () => {
+    const { change, startHistory } = await import("../lib/history");
+    const start = startHistory(newEditState());
+    const text = newText("");
+    const added = change(start, edit(start.present, { texts: [text] }), `text-${text.id}`);
+    const gone = dropEmptyText(added, text.id);
+    expect(gone.present).toBe(start.present);
+    expect(gone.past).toHaveLength(0);
+    // typed: the add and the typing are one step, and the text stays
+    const typed = change(added, editText(added.present, text.id, { text: "Hi" }), `text-${text.id}`);
+    expect(typed.past).toHaveLength(1);
+    expect(dropEmptyText(typed, text.id)).toBe(typed);
   });
 });

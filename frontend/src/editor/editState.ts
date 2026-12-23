@@ -1,3 +1,4 @@
+import type { History } from "../lib/history";
 /**
  * Everything done to one photo, as plain JSON. The photo itself is never changed: the browser and the
  * server both draw the result from this, so any change here needs the same change on the server.
@@ -167,6 +168,18 @@ export function edit(state: EditState, changes: Partial<Omit<EditState, "version
 
 export function editText(state: EditState, id: string, changes: Partial<Omit<TextLayer, "id">>): EditState {
   return edit(state, { texts: state.texts.map((t) => (t.id === id ? { ...t, ...changes } : t)) });
+}
+
+/**
+ * Takes away a text left empty, leaving no trace: when adding it was the last step, that step goes; else
+ * it leaves the current state only. Typing is what makes a text an undo step.
+ */
+export function dropEmptyText(h: History<EditState>, id: string): History<EditState> {
+  const text = h.present.texts.find((t) => t.id === id);
+  if (!text || text.text.trim()) return h;
+  const before = h.past.at(-1);
+  if (before && !before.texts.some((t) => t.id === id)) return { past: h.past.slice(0, -1), present: before, future: [], group: undefined };
+  return { ...h, present: edit(h.present, { texts: h.present.texts.filter((t) => t.id !== id) }), group: undefined };
 }
 
 /** Uses the result of removing the background, erasing or repairing. */
