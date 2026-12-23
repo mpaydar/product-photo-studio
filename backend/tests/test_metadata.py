@@ -238,3 +238,84 @@ def test_only_a_library_from_before_the_fix_is_repaired(tmp_path):
                             " PRAGMA user_version = 6;")
     fresh.close()
     assert Library(tmp_path / "new").made_before_colours
+
+
+# The tester's markers (feedback/mk-gps.py): free text a camera, an editor or a phone app can write anywhere
+MARKED = [b"FBTEST", b"SN-FB7731", b"exif:GPS", b"40.7367"]
+
+
+def _marked_exif() -> Image.Exif:
+    exif = Image.Exif()
+    exif[0x0112] = 1
+    exif[0x010F], exif[0x0110] = "TestCam", "TC-1"  # make and model: kept
+    exif[0x010E] = "Description FBTEST"
+    exif[0x013B] = "Artist FBTEST"
+    exif[0x013C] = "Host FBTEST"
+    exif[0x8298] = "Copyright FBTEST"
+    for tag in range(0x9C9B, 0x9CA0):  # XPTitle … XPSubject, UTF-16
+        exif[tag] = "XP FBTEST".encode("utf-16-le") + b"\0\0"
+    inner = exif.get_ifd(0x8769)
+    inner[0x9003] = "2019:07:04 12:34:56"
+    inner[0xA431] = "SN-FB7731"
+    inner[0x9286] = b"ASCII\0\0\0Comment FBTEST"
+    exif.get_ifd(0x8825).update({1: "N", 2: (40.0, 44.0, 12.34), 3: "W", 4: (73.0, 59.0, 7.4)})
+    return exif
+
+
+def _segment(marker: int, body: bytes) -> bytes:
+    return b"\xff" + bytes([marker]) + (len(body) + 2).to_bytes(2, "big") + body
+
+
+def marked_jpeg() -> bytes:
+    buf = io.BytesIO()
+    product_photo((240, 120)).save(buf, format="JPEG", exif=_marked_exif(), icc_profile=P3_PROFILE, quality=90)
+    data = buf.getvalue()
+    extras = (_segment(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta exif:GPSLatitude='40,44N'/>")
+              + _segment(0xED, b"Photoshop 3.0\x008BIM\x04\x04\0\0\0\0\0\x13\x1c\x02\x5a\0\x0fBrooklyn-FBTEST")
+              + _segment(0xFE, b"Taken at 123 FBTEST Street")
+              + _segment(0xEB, b"JP\0\0maker block 40.7367 -73.9853")  # an APPn nobody asked for
+              + _segment(0xEE, b"Adobe\0d\0\0\0\0\x01"))  # Adobe's colour marker: kept
+    return data[:2] + extras + data[2:]
+
+
+def marked_png() -> bytes:
+    from PIL.PngImagePlugin import PngInfo
+
+    info = PngInfo()
+    info.add_text("Comment", "Taken at 123 FBTEST Street")
+    info.add_text("Location", "40.7367 -73.9853 FBTEST")
+    info.add_text("Author", "FBTEST", zip=True)
+    info.add_itxt("Description", "SN-FB7731")
+    info.add_itxt("XML:com.adobe.xmp", "<x:xmpmeta exif:GPSLatitude='40,44N'/>")
+    buf = io.BytesIO()
+    product_photo((240, 120)).save(buf, format="PNG", exif=_marked_exif(), icc_profile=P3_PROFILE, pnginfo=info)
+    return buf.getvalue()
+
+
+def marked_webp() -> bytes:
+    buf = io.BytesIO()
+    product_photo((240, 120)).save(buf, format="WEBP", exif=_marked_exif(), icc_profile=P3_PROFILE, lossless=True,
+                                   xmp=b"<x:xmpmeta exif:GPSLatitude='40,44N'/>")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("make, name", [(marked_jpeg, "m.jpg"), (marked_png, "m.png"), (marked_webp, "m.webp")])
+def test_the_stored_original_keeps_no_free_text(client, upload, make, name):
+    sent = make()
+    for mark in (b"FBTEST", b"SN-FB7731"):
+        assert mark in sent
+    stored = client.get(f"/api/images/{upload(sent, name)}").content
+    for mark in MARKED:
+        assert mark not in stored, f"{name}: {mark!r} is still in the stored original"
+    with Image.open(io.BytesIO(stored)) as img, Image.open(io.BytesIO(sent)) as was:
+        exif = img.getexif()
+        assert (exif[0x010F], exif[0x0110]) == ("TestCam", "TC-1"), "make and model are kept"
+        assert exif.get_ifd(0x8769).get(0x9003) == "2019:07:04 12:34:56", "and the time taken"
+        assert img.info.get("icc_profile") == P3_PROFILE
+        assert not {k for k in img.info if k not in ("icc_profile", "exif", "dpi", "jfif", "jfif_version",
+                                                    "jfif_unit", "jfif_density", "adobe", "adobe_transform",
+                                                    "loop", "background", "duration", "timestamp")}, img.info
+        assert np.array_equal(np.asarray(img), np.asarray(was)), "the pixels are the same"
+    if name.endswith(".jpg"):
+        assert b"\xff\xee" in stored[:stored.index(b"\xff\xda")], "Adobe's marker is kept"
+        assert stored[stored.index(b"\xff\xda"):] == sent[sent.index(b"\xff\xda"):]
