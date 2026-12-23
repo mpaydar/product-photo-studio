@@ -132,7 +132,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [counting]);
-  const wait = counting && eta ? waitText(eta.seconds - (now - eta.at) / 1000) : undefined;
+  // The clock only ticks while counting: never older than the estimate, or a fresh one would read as more time
+  const wait = counting && eta ? waitText(eta.seconds - (Math.max(now, eta.at) - eta.at) / 1000) : undefined;
 
   /** Cancel a read the seller asked for (Hide serials, Blur the text): nothing is covered, nothing else changes. */
   const cancel = async () => {
