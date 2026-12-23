@@ -13,6 +13,7 @@ import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
+import { tileLabel } from "./tile";
 import { hasStartPicture, StartPicture } from "./StartPicture";
 import { Button, IconButton, Notice } from "./ui";
 
@@ -297,7 +298,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
               )}
             </div>
             <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
-              {photos.map((photo) => (
+              {photos.map((photo) => {
+                const richer = richerTagged(photo.key, loadLocalEdit(photo.key));
+                return (
                 <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
                   {selecting && (
                     <button type="button" aria-pressed={selected.includes(photo.key)} aria-label={`Select ${photo.name}`}
@@ -308,11 +311,11 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       </span>
                     </button>
                   )}
-                  <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
+                  <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} aria-label={tileLabel(photo.name, tileStatus(photo), richer)} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
                     <span className="relative block">
                       <Thumb photo={photo} />
                       {/* Applied by itself, so the card says so */}
-                      {richerTagged(photo.key, loadLocalEdit(photo.key)) && (
+                      {richer && (
                         <span className="absolute left-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">Richer darks</span>
                       )}
                     </span>
@@ -334,7 +337,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </a>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         )}
