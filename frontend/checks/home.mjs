@@ -63,6 +63,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(2500);
  const t=await text();
  ok("returning: no welcome",!t.includes("Make your item look worth buying."));
+ const camera=await ev("[...document.querySelectorAll('main button')].some(b=>b.textContent.trim()==='Take photo'&&b.checkVisibility())");ok(touch?"returning: Take photo on a phone":"returning: no Take photo on a computer",camera===touch);
  ok("returning: no example",(await example()).length===0);
  ok("returning: compact Collage row",t.includes("several photos in one picture"));
  const pos=await ev("JSON.stringify((()=>{const h=[...document.querySelectorAll('h2')];const at=s=>h.find(e=>e.textContent.trim()===s)?.getBoundingClientRect().top??null;return{photos:at('Your photos'),collages:at('Your collages')}})())").then(JSON.parse);

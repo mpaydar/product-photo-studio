@@ -238,7 +238,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           <div>
           {returning ? (
           <div className="grid grid-cols-2 pointer-fine:flex gap-3">
-            <Button kind="primary" icon="camera" className="min-h-13 hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()}>
+            <Button kind="primary" icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>
               Take photo
             </Button>
             <Button icon="photos" className="min-h-13 pointer-coarse:col-auto col-span-2 pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
