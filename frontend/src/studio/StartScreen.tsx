@@ -14,7 +14,7 @@ import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
 import { tileLabel } from "./tile";
-import { StartPicture } from "./StartPicture";
+import { StartSteps } from "./StartSteps";
 import { Button, IconButton, Notice } from "./ui";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
@@ -223,20 +223,20 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet ${returning ? "py-2" : "lg:py-10 grid gap-4 lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-14 lg:gap-y-7"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+        <section className={`rounded-sheet ${returning ? "py-2" : "grid gap-4 lg:gap-9 lg:pt-4 lg:pb-8"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
           {returning ? (
             // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-extrabold text-[40px] lg:text-[clamp(52px,5.3vw,76px)] leading-[0.97] tracking-[-0.02em] text-balance">
+              <h1 className="font-display font-extrabold text-[min(10vw,40px)] lg:text-[64px] leading-[0.97] tracking-[-0.02em] text-balance lg:text-center">
                 Make your item look worth buying.
               </h1>
               {/* What they'll get, before the button that starts it */}
-              <StartPicture className="min-w-0 lg:col-start-2 lg:row-start-1 lg:row-span-2" />
+              <StartSteps />
             </>
           )}
-          <div>
+          <div className={returning ? "" : "flex flex-col items-center text-center"}>
           {returning ? (
           <div className="grid grid-cols-2 pointer-fine:flex gap-3">
             <Button kind="primary" icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>
@@ -248,11 +248,11 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </div>
           ) : (
             <>
-              <div className="flex flex-col gap-3 pointer-fine:items-start">
+              <div className="w-full flex flex-col gap-3 pointer-fine:items-center">
                 <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
                 <Button icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
               </div>
-              <p className="mt-4 text-muted text-pretty lg:text-lg">
+              <p className="mt-4 text-muted text-balance lg:text-lg">
                 <span className="font-semibold text-ink">Made for resellers:</span> many photos at once, marketplace sizes, eBay rule warnings, location removed.
               </p>
             </>
