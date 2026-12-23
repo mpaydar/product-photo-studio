@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { listingText, specificsOf } from "./listingText";
 import type { StudioPhoto } from "../studio/photos";
 import { Button, IconButton } from "../studio/ui";
 import {
-  buildDescription, buildTitle, categoryName, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
+  buildDescription, buildTitle, emptyListing, keptLines, marketCondition, MARKETS, needsReset, readiness, soldSearchUrl, TITLE_LIMIT, type Market,
 } from "./listing";
 import { DeleteDialog } from "../studio/DeleteDialog";
 import { useListings } from "./listings";
@@ -48,13 +49,20 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
   const condition = marketCondition(market, listing.condition);
   const { kept, more } = keptLines(photo.expiresAt, retentionHours);
   const phone = window.matchMedia("(pointer: coarse)").matches;
-  const specifics = market === "ebay" ? ([
-    ["Brand", listing.brand],
-    ["Model", listing.model],
-    ["Type", listing.category === "other" ? listing.category_other : listing.category && categoryName(listing.category)],
-    ["Condition", condition?.value],
-    ["Condition note", condition?.note],
-  ].filter(([, v]) => v) as [string, string][]) : [];
+  const specifics = specificsOf(listing, market);
+  // ⇧⌘C or Ctrl+Shift+C: the whole listing, the same text as the .txt saved beside the photos
+  const copyAll = useRef(() => {});
+  copyAll.current = () => copy(listingText(listing, market), "Listing");
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.key.toLowerCase() !== "c") return;
+      if ((e.target as Element | null)?.closest?.("input, textarea") && window.getSelection()?.toString()) return;
+      e.preventDefault();
+      copyAll.current();
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, []);
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Listing draft" className="fixed inset-0 z-40 flex lg:justify-end bg-ink/30" onClick={onClose}>
