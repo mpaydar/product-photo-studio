@@ -1,3 +1,4 @@
+import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
@@ -190,6 +191,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {/* Only set for trial versions */}
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
+        {flagOn("printCatalog") && <a href="#/print" className="inline-flex items-center min-h-11 font-semibold underline underline-offset-4">Print catalog</a>}
         <BatchProgress photos={photos} />
         {(() => {
           // A collage file the server made or is making: above the fold, like the batch row

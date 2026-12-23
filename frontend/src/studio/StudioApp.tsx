@@ -4,8 +4,11 @@ import { CollageRoute } from "../collage/CollageScreen";
 import { EditorScreen } from "./EditorScreen";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
+import { flagOn } from "../lib/flags";
 
 const ClassicApp = lazy(() => import("../App"));
+/** Behind the printCatalog flag, so its code and styles load only when it is on. */
+const PrintScreen = lazy(() => import("../print/PrintScreen").then((m) => ({ default: m.PrintScreen })));
 
 const subscribe = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange);
@@ -43,6 +46,14 @@ export function StudioApp() {
           <ClassicApp />
         </Suspense>
       </div>
+    );
+  }
+  if (route === "/print" && flagOn("printCatalog")) {
+    if (!loaded) return <p className="p-6 text-muted">Opening your photos…</p>;
+    return (
+      <Suspense fallback={null}>
+        <PrintScreen />
+      </Suspense>
     );
   }
   if (route.startsWith("/collage/")) {

@@ -164,3 +164,15 @@ export function download(file: File) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** One photo as it would be saved for Facebook (square), for pages that show the finished picture. Revoke nothing: the file is the caller's. */
+export async function finishedPhoto(photo: StudioPhoto): Promise<File> {
+  const saved = await editOf(photo);
+  const size = SIZES.find((s) => s.slug === "facebook")!;
+  const state = sizeOf(saved)?.slug === "facebook" ? saved : edit(saved, withSize(saved, size.output));
+  const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
+  const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
+  const finished = await makeFile(state, photo.imageId!, photo.name, format, full);
+  URL.revokeObjectURL(finished.url);
+  return finished.file;
+}
