@@ -5,6 +5,7 @@ A single photo is a private batch of one (kind "single"), which the batch worker
 This is the only module that reads or writes batch data. Every method called for a user takes
 the owner and checks it. Files go through _path/_put only, so they could move to object storage.
 """
+import io
 import json
 import logging
 import os
@@ -38,12 +39,12 @@ EXPORT_RETENTION = DAY
 # 7 days: sellers often list over several days, and a listing draft lives with its photo
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
-UNDO_DELETE_SECONDS = 8  # the app shows Undo for 5 s; the rest is for a slow connection
+UNDO_DELETE_SECONDS = 30  # the app shows Undo for 10 s; the rest is for a slow connection or a late tap
 _SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
 # A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
 _HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
          " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -52,7 +53,7 @@ REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
 MAX_PIXEL_REVISIONS = 20
-EDIT_VERSIONS = {1, 2}  # 2 is 1 plus covers
+EDIT_VERSIONS = {1, 2, 3}  # 2 is 1 plus covers; 3 is 2 plus mosaic covers
 MAX_EDIT_BYTES = 2 * 1024**2
 RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded", "model_unavailable"}  # by the user
 AUTO_RETRY = {"processing_failed"}
@@ -90,8 +91,10 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE TABLE IF NOT EXISTS revisions (
     photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, name TEXT NOT NULL,
-    file TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
+    file TEXT NOT NULL, bytes INTEGER NOT NULL, edge_check TEXT, PRIMARY KEY (photo_id, number)
 );
+-- How often sellers chose "Check the edges" or "Keep as is": plain counts, nothing about photos or people
+CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS edits (
     photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, revision INTEGER NOT NULL, state TEXT NOT NULL
 );
@@ -108,6 +111,12 @@ CREATE TABLE IF NOT EXISTS collage_files (
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
+-- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
+-- source stamps the original it was read from (size and time), so a retake reads again.
+CREATE TABLE IF NOT EXISTS text_reads (
+    photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, source TEXT NOT NULL, state TEXT NOT NULL,
+    requested REAL, screen INTEGER NOT NULL DEFAULT 0, result TEXT, hashes TEXT, error TEXT, updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deleting (
     batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, until REAL NOT NULL, collages TEXT
 );
@@ -143,9 +152,13 @@ ALTER TABLE photos ADD COLUMN guess TEXT DEFAULT 'none';
 """,  # and the listings table
     # No table changes: thumbnails and previews of wide-gamut photos are remade (batch_work.repair_colours)
     6: "SELECT 1;",
+    7: """
+ALTER TABLE revisions ADD COLUMN edge_check TEXT;
+""",  # and the counters table
 }
 
-_PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision"
+_PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision,"
+           " (SELECT edge_check FROM revisions r WHERE r.photo_id = photos.id AND r.number = photos.cutout) AS edge_check"
            " FROM photos")
 
 
@@ -671,9 +684,35 @@ class Library:
         batch, key = self._listing_place(owner, image_id, batch_id, item_id)
         row = self._one("SELECT * FROM listings WHERE batch_id = ? AND key = ?", batch, key)
         if row is None:
-            return {**listing.empty(), "revision": 0, "updated_at": None}
-        return {**listing.empty(), **json.loads(row["state"]), "revision": row["revision"],
-                "updated_at": _iso(row["updated"])}
+            return {**listing.empty(), "revision": 0, "updated_at": None, "warnings": []}
+        state = {**listing.empty(), **json.loads(row["state"])}
+        return {**state, "revision": row["revision"], "updated_at": _iso(row["updated"]),
+                "warnings": self._listing_warnings(state, batch, key, image_id is not None)}
+
+    def _covered_hashes(self, batch: str, key: str, single: bool) -> set[str]:
+        """The keyed hashes of what was covered on the listing's photos (text_read.py)."""
+        photos = [key] if single else [r["id"] for r in self._all(
+            "SELECT id FROM photos WHERE batch_id = ? AND item_id = ?", batch, key)]
+        hashes: set[str] = set()
+        for photo in photos:
+            row = self._one("SELECT hashes FROM text_reads WHERE photo_id = ?", photo)
+            if row and row["hashes"]:
+                hashes.update(json.loads(row["hashes"]))
+        return hashes
+
+    def _listing_warnings(self, state: dict, batch: str, key: str, single: bool) -> list[dict]:
+        from backend.services.listing_guard import check_listing
+
+        return check_listing(state, self._covered_hashes(batch, key, single), self.text_secret)
+
+    def check_listing_text(self, owner: str, text: str, image_id: Optional[str] = None,
+                           batch_id: Optional[str] = None, item_id: Optional[str] = None) -> dict:
+        """For text the app builds or copies (Copy listing): the same warnings, by position. Nothing is stored."""
+        from backend.services.listing_guard import check_text
+
+        batch, key = self._listing_place(owner, image_id, batch_id, item_id)
+        return {"warnings": check_text(text, self._covered_hashes(batch, key, image_id is not None),
+                                       self.text_secret)}
 
     def patch_listing(self, owner: str, patch: dict, image_id: Optional[str] = None, batch_id: Optional[str] = None,
                       item_id: Optional[str] = None) -> dict:
@@ -686,7 +725,9 @@ class Library:
             revision, now = (row["revision"] if row else 0) + 1, time.time()
             db.execute("INSERT OR REPLACE INTO listings VALUES (?, ?, ?, ?, ?)",
                        (batch, key, revision, json.dumps(state), now))
-        return {"revision": revision, "listing": {**state, "revision": revision, "updated_at": _iso(now)}}
+        warnings = self._listing_warnings(state, batch, key, image_id is not None)
+        return {"revision": revision, "listing": {**state, "revision": revision, "updated_at": _iso(now),
+                                                  "warnings": warnings}}
 
     def has_waiting(self) -> bool:
         return self._one("SELECT 1 FROM photos p JOIN batches b ON b.id = p.batch_id"
@@ -695,6 +736,7 @@ class Library:
     def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
         file = _new_file_name(job.photo_id)
         files = {file: cutout, _thumb_name(file): thumb}
+        edges = _edges(job.source, cutout)
         saved = False
         try:
             for name, data in files.items():
@@ -703,7 +745,7 @@ class Library:
                 photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
                 if photo is None:
                     return  # removed while it was being processed
-                number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb))
+                number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb), edges)
                 self._share_cutout(db, job.photo_id, number, self._path(job.batch_id, file))
                 db.execute(
                     "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
@@ -722,11 +764,13 @@ class Library:
         db.execute("UPDATE photos SET needs_review = ?, doubt = ? WHERE id = ?",
                    (json.dumps(review.codes) if review else None, review.doubt if review else None, photo_id))
 
-    def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int) -> int:
+    def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int,
+                      edges: Optional[str] = None) -> int:
         number = db.execute(
             "UPDATE photos SET last_number = last_number + 1, stored_bytes = stored_bytes + ? WHERE id = ?"
             " RETURNING last_number", (size, photo_id)).fetchone()[0]
-        db.execute("INSERT INTO revisions VALUES (?, ?, ?, ?, ?)", (photo_id, number, name, file, size))
+        db.execute("INSERT INTO revisions (photo_id, number, name, file, bytes, edge_check) VALUES (?, ?, ?, ?, ?, ?)",
+                   (photo_id, number, name, file, size, edges))
         return number
 
     def release(self, job: Job) -> None:
@@ -868,8 +912,10 @@ class Library:
                       thumb: Optional[bytes] = None, review: Optional[Review] = None) -> int:
         """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
         assert batch is None or (name == "nobg" and thumb is not None)
-        batch_id, file = self._editable(owner, image_id, batch)["batch_id"], _new_file_name(image_id)
+        photo = self._editable(owner, image_id, batch)
+        batch_id, file = photo["batch_id"], _new_file_name(image_id)
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
+        edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data) if name == "nobg" else None
         size = sum(len(content) for content in files.values())
         try:
             self._check_disk(size)
@@ -881,7 +927,7 @@ class Library:
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 dropped = self._make_room(batch_id, image_id, size)
                 self._drop(db, dropped)
-                number = self._add_revision(db, image_id, name, file, size)
+                number = self._add_revision(db, image_id, name, file, size, edges)
                 if name == "nobg":
                     self._share_cutout(db, image_id, number, self._path(batch_id, file))
                 revision = self._bump(batch_id)
@@ -1170,7 +1216,24 @@ class Library:
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
-                **_review_json(image)}
+                **_review_json(image), "edge_check": self._edges_of(image)}
+
+    def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
+        """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
+        current = photo["cutout"] if photo["kind"] != "single" else -1
+        row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
+                        " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
+        return _edges_json(row["edge_check"], row["number"]) if row else None
+
+    def count_choice(self, name: str) -> dict:
+        """"Check the edges" or "Keep as is" was chosen: one more, and nothing else is kept."""
+        with self._tx() as db:
+            db.execute("INSERT INTO counters VALUES (?, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1", (name,))
+        return self.choices()
+
+    def choices(self) -> dict:
+        counts = {r["name"]: r["n"] for r in self._all("SELECT * FROM counters WHERE name LIKE 'edges.%'")}
+        return {k: counts.get(f"edges.{k}", 0) for k in ("check_edges", "keep_as_is")}
 
     def set_processing(self, owner: str, image_id: str, active: bool, error: Optional[str] = None) -> None:
         """Record background removal, so a client that lost its connection can see how it went."""
@@ -1233,7 +1296,7 @@ class Library:
     def list_images(self, owner: str) -> list[tuple[str, str]]:
         """Pairs of image id and file name, oldest first."""
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} ORDER BY b.created, b.rowid", owner)
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:
@@ -1297,6 +1360,99 @@ class Library:
         elif collages != "keep":
             raise ApiError(409, "used_in_collage", f"This photo is in {len(using)} collage"
                            f"{'s' if len(using) > 1 else ''}.", extra={"collages": using})
+
+    # --- text on labels and screens (text_read.py)
+
+    @property
+    def text_secret(self) -> bytes:
+        if not hasattr(self, "_text_secret"):
+            from backend.services.text_read import install_secret
+
+            self._text_secret = install_secret(self.root)
+        return self._text_secret
+
+    def _text_source(self, photo: sqlite3.Row) -> tuple[Path, str]:
+        path = self._path(photo["batch_id"], self._file_name(photo, "original"))
+        st = path.stat()
+        return path, f"{st.st_size}:{st.st_mtime_ns}"
+
+    def text_info(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        """status: none (not read yet: read when the server is idle), queued, running, done, failed, or
+        unavailable (no OCR on this server)."""
+        from backend.services import text_read
+
+        photo = self._editable(owner, photo_id, batch_id)
+        row = self._one("SELECT * FROM text_reads WHERE photo_id = ?", photo_id)
+        empty = {"brand": None, "model": None, "cover": [], "screen": [], "summary": None, "unread": []}
+        if not text_read.available():
+            return {"status": "unavailable", **empty}
+        if row is None or row["source"] != self._text_source(photo)[1]:
+            return {"status": "none", **empty}
+        state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
+        return {"status": state, **empty, **(json.loads(row["result"]) if row["result"] else {}),
+                "error": row["error"]}
+
+    def request_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None, screen: bool = False) -> dict:
+        """The seller asked ("Hide serials", "Hide screen"): first in line, with the turned reads."""
+        from backend.services import text_read
+
+        if not text_read.available():
+            raise ApiError(503, "text_unavailable", "Reading text isn't set up on this server.")
+        with self._tx() as db:
+            photo = self._editable(owner, photo_id, batch_id)
+            db.execute("INSERT INTO text_reads (photo_id, source, state, requested, screen, updated)"
+                       " VALUES (?, ?, 'queued', ?, ?, ?) ON CONFLICT (photo_id) DO UPDATE SET source = excluded.source,"
+                       " state = 'queued', requested = excluded.requested, screen = excluded.screen, result = NULL,"
+                       " hashes = NULL, error = NULL, updated = excluded.updated",
+                       (photo_id, self._text_source(photo)[1], time.time(), int(screen), time.time()))
+        return self.text_info(owner, photo_id, batch_id)
+
+    def claim_text(self, idle: bool) -> Optional[tuple[str, Path, str, bool, bool]]:
+        """The next photo to read: (photo id, original, source stamp, screen, asked). A seller's request first; with
+        idle, then the newest photo never read (or retaken since)."""
+        with self._tx() as db:
+            row = self._one("SELECT t.photo_id, t.screen FROM text_reads t JOIN photos p ON p.id = t.photo_id"
+                            f" JOIN batches b ON b.id = p.batch_id WHERE t.state = 'queued' AND {_SHOWN}"
+                            " ORDER BY t.requested LIMIT 1")
+            asked = row is not None
+            candidates = [row["photo_id"]] if row else []
+            screen = bool(row["screen"]) if row else False
+            if not asked and idle:
+                candidates = [r["id"] for r in self._all(
+                    "SELECT p.id FROM photos p JOIN batches b ON b.id = p.batch_id"
+                    " LEFT JOIN text_reads t ON t.photo_id = p.id"
+                    f" WHERE b.kind IN ('single', 'batch') AND {_SHOWN} AND (t.state IS NULL OR t.state IN ('done', 'failed'))"
+                    " ORDER BY b.last_activity DESC, p.position LIMIT 50")]
+            for photo_id in candidates:
+                photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+                try:
+                    path, source = self._text_source(photo)
+                except FileNotFoundError:
+                    continue
+                done = self._one("SELECT source, state FROM text_reads WHERE photo_id = ?", photo_id)
+                if not asked and done is not None and done["source"] == source:
+                    continue  # read already, and not retaken since
+                db.execute("INSERT INTO text_reads (photo_id, source, state, screen, updated) VALUES (?, ?, 'working', ?, ?)"
+                           " ON CONFLICT (photo_id) DO UPDATE SET source = excluded.source, state = 'working',"
+                           " updated = excluded.updated", (photo_id, source, int(screen), time.time()))
+                return photo_id, path, source, screen, asked
+        return None
+
+    def finish_text(self, photo_id: str, source: str, result: Optional[dict], hashes: list[str],
+                    error: Optional[str] = None) -> None:
+        with self._tx() as db:
+            db.execute("UPDATE text_reads SET state = ?, result = ?, hashes = ?, error = ?, updated = ?, requested = NULL"
+                       " WHERE photo_id = ? AND source = ? AND state = 'working'",
+                       ("failed" if error else "done", json.dumps(result) if result is not None else None,
+                        json.dumps(hashes), error, time.time(), photo_id, source))
+
+    def release_text(self, photo_id: str, asked: bool) -> None:
+        """Not enough memory just now: back in line as it was."""
+        with self._tx() as db:
+            if asked:
+                db.execute("UPDATE text_reads SET state = 'queued' WHERE photo_id = ?", (photo_id,))
+            else:
+                db.execute("DELETE FROM text_reads WHERE photo_id = ? AND state = 'working'", (photo_id,))
 
     # --- exports
 
@@ -1535,6 +1691,31 @@ def _error_json(code: Optional[str]) -> Optional[dict]:
     return {"code": code, "message": MESSAGES[code], "retryable": code in RETRYABLE} if code else None
 
 
+def _edges(original: Path, cutout: bytes) -> Optional[str]:
+    """The edge check ("Check the edges") of a new cutout against its photo. A hint only: never stops a save."""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        from backend.services.edge_check import edge_check
+        from backend.services.image_io import load_image
+
+        with load_image(original) as photo, load_image(io.BytesIO(cutout)) as cut:
+            rgb = np.asarray(photo.convert("RGB"))
+            alpha = cut.getchannel("A") if "A" in cut.getbands() else Image.new("L", cut.size, 255)
+            if alpha.size != photo.size:
+                alpha = alpha.resize(photo.size, Image.Resampling.BILINEAR)
+            return json.dumps(edge_check(rgb, np.asarray(alpha)), separators=(",", ":"))
+    except Exception:
+        logger.exception("Edge check of %s failed", original.name)
+        return None
+
+
+def _edges_json(text: Optional[str], revision: Optional[int]) -> Optional[dict]:
+    """With the cutout revision it belongs to, the same number as version_revisions["nobg"]."""
+    return {**json.loads(text), "revision": revision} if text else None
+
+
 def _review_json(photo: sqlite3.Row) -> dict:
     """needs_review is null if the cutout was never checked, and empty if nothing looked doubtful."""
     codes = photo["needs_review"]
@@ -1590,6 +1771,7 @@ def _photo_json(p: sqlite3.Row, ahead: Optional[int] = None, active: bool = Fals
         "version_revisions": {"nobg": cutout} if cutout else {},
         "edit_revision": p["edit_revision"],
         **_review_json(p),
+        "edge_check": _edges_json(p["edge_check"], cutout) if "edge_check" in p.keys() else None,
         "progress": _progress_json(p, active and p["state"] == "waiting", ahead or 0, cutout is not None),
         **_guess_json(p),
     }

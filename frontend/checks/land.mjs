@@ -67,6 +67,13 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
    ok(`${tool}: panel on the right, 300 px (${JSON.stringify(g.panel)})`,g.panel&&g.panel.w===300&&g.panel.x+g.panel.w===W);
    ok(`${tool}: stage between them`,g.stage&&g.rail&&g.panel&&g.stage.x>=g.rail.w&&g.stage.x+g.stage.w<=g.panel.x);
    ok(`${tool}: no notes over the photo: ${g.notesOverStage}`,g.notesOverStage.length===0);
+   const rail=await ev("(()=>{const n=document.querySelector('nav[aria-label=Tools]');const last=[...n.querySelectorAll('button')].at(-1).getBoundingClientRect();return{fits:n.scrollHeight<=n.clientHeight+1,lastBottom:Math.round(last.bottom)}})()");
+   ok(`${tool}: every tool in the rail without scrolling (${JSON.stringify(rail)})`,rail.fits&&rail.lastBottom<=H);
+   if(tool!=="Looks")ok(`${tool}: Done shown`,await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent&&b.getBoundingClientRect().bottom<=innerHeight)"));
+  }
+  if(tool==="Fix"&&await has("Start over",1500)){
+   const b=await ev("(()=>{const e=[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Start over'));if(!e)return null;const r=e.getBoundingClientRect(),a=e.closest('aside').getBoundingClientRect();return{bottom:Math.round(r.bottom),panel:Math.round(a.bottom)}})()");
+   ok(`Fix: Start over in view without scrolling (${JSON.stringify(b)})`,b&&b.bottom<=Math.min(H,b.panel));
   }
   await shot((tool).toLowerCase());
   if(tool!=="Looks"&&touch&&!sideways&&await has("Done",300))await click("Done");

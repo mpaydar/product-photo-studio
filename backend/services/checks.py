@@ -26,6 +26,17 @@ SURFACE_SURE = 0.3  # surfaces are never shown, only left out of the pieces, so 
 PATCH = 0.25  # a tap-model area under this share of its detector box is only a patch of the thing
 ITEM_BOX = 0.7  # a piece this much inside the item's own detector box is a part of the item
 HAND = "person"
+# A person's box is named "hand" only when sure and on the item: a chair with clothes on it scored 0.43 beside a
+# laptop. Below this, or only touching, it's left to the cutout's pieces, which show what's there without a name.
+HAND_SURE = 0.5
+HAND_ON_ITEM = 0.05  # of the item's outline (convex hull) under the box: a hand in front cuts into the item's mask
+
+
+def _hull(mask: np.ndarray) -> np.ndarray:
+    points = cv2.findNonZero(mask.astype(np.uint8))
+    hull = np.zeros(mask.shape, np.uint8)
+    cv2.fillPoly(hull, [cv2.convexHull(points)], 1)
+    return hull.astype(bool) | mask
 ITEM_SHARE = 0.5  # a box this much on the item is the item, whatever the detector calls it
 TOUCHING = 0.01  # of the photo's diagonal
 NEAR = 0.05  # of the photo's width
@@ -130,6 +141,7 @@ def find(item: np.ndarray, cutout: np.ndarray, detections: np.ndarray, names: li
     surfaces = np.zeros_like(item)
     item_boxes = np.zeros_like(item)  # the detector's boxes around the item itself, whatever it calls it
     surface_boxes: list[tuple] = []
+    outline = _hull(item)
     for x, y, bw, bh, score, cls in detections:
         name = names[int(cls)] if int(cls) < len(names) else ""
         box = (float(x), float(y), float(bw), float(bh))
@@ -143,7 +155,11 @@ def find(item: np.ndarray, cutout: np.ndarray, detections: np.ndarray, names: li
             continue
         if name != HAND and _iou(box, item_box) >= ITEM_SHARE:
             continue  # the item itself, misnamed (an iMac as "tv", an earbud case as "mouse")
-        mask = _box_mask(box, item.shape) & ~item if name == HAND else _thing_mask(box, item, decode, cutout=cutout)
+        if name == HAND:
+            in_box = _box_mask(box, item.shape)
+            if score < HAND_SURE or (in_box & outline).sum() < HAND_ON_ITEM * outline.sum():
+                continue
+        mask = in_box & ~item if name == HAND else _thing_mask(box, item, decode, cutout=cutout)
         if mask.any():
             found.append({"name": "hand" if name == HAND else SHOWN[name], "mask": mask})
     # A named thing inside the item's area, such as a bowl in front of a stand, is not the item
