@@ -45,7 +45,8 @@ def test_defaults():
 def test_the_real_app_keeps_api_answers_private(client, upload):
     from .conftest import png, product_photo
 
-    assert client.get("/api/health").headers["cache-control"] == "private, no-cache"
+    assert client.get("/api/health").headers["cache-control"] == "no-store", "health says so itself: never kept"
     image = upload(png(product_photo()))
+    assert client.get(f"/api/images/{image}/text").headers["cache-control"] == "private, no-cache", "the default"
     for params in ({}, {"size": "medium"}, {"size": "thumb"}):
         assert client.get(f"/api/images/{image}", params=params).headers["cache-control"].startswith("private")
