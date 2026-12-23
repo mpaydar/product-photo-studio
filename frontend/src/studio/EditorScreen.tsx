@@ -662,7 +662,8 @@ function StatusPill({ photo, problem, quietDone = false, over, slot, toolOpen = 
         {/* Heard as before; seen on the photo */}
         <span role="status" className="sr-only">{line.announce}</span>
         {createPortal(
-          <div aria-hidden className="absolute inset-x-0 top-0 z-20 pointer-events-none">
+          // The bar is progress: it fades with the status once the work is done (Spotlight §17)
+          <div aria-hidden className={`absolute inset-x-0 top-0 z-20 pointer-events-none ${status === "ready" ? "fade-late" : ""}`}>
             <span className="block h-[3px] bg-accent/20 overflow-hidden">
               {fraction === undefined
                 ? <span className="block h-full animate-sweep motion-reduce:animate-none"><span className="block h-full w-1/3 bg-accent" /></span>
