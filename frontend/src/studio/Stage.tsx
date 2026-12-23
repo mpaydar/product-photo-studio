@@ -1,4 +1,4 @@
-import { onZoomRequest } from "./zoom";
+import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
 import {
@@ -288,6 +288,19 @@ export function Stage(props: StageProps) {
   const centre = useRef({ x: 0, y: 0 });
   centre.current = { x: area.width / 2, y: area.height / 2 };
   useEffect(() => onZoomRequest((factor) => latestZoom.current(centre.current, factor)), []);
+  const latestFocus = useRef((points: [number, number][]) => {
+    void points;
+  });
+  latestFocus.current = (points) => {
+    if (points.length === 0 || area.width < 1) return;
+    const place = renderer.place(state, pictures, out);
+    const at = points.map(([x, y]) => photoToOutput({ x, y }, place, state));
+    const xs = at.map((p) => p.x);
+    const ys = at.map((p) => p.y);
+    const box = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+    setView(focusView(box, out, area, fit));
+  };
+  useEffect(() => onFocusRequest((points) => latestFocus.current(points)), []);
 
   const latestWheel = useRef((_: WheelEvent) => {});
   useEffect(() => {

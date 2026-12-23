@@ -6,7 +6,11 @@ import { postJson, request } from "../lib/http";
 export interface TextRead {
   status: "none" | "queued" | "running" | "done" | "failed" | "unavailable";
   cover?: CoverFound[];
-  /** Every line on a screen, only after asking with { screen: true }. */
+  /** Every read, the idle one too: readable lines (conf 0.5 or more), and whether a name, contact or address was covered. */
+  summary?: { lines: number; personal: boolean };
+  /** Text found but not readable (a blurry or angled label), at least 2 lines a region. */
+  unread?: { box: Box4; lines: number }[];
+  /** Every line on a screen, only after asking with { screen: true }. Boxes already padded by half a line. */
   screen?: { box: Box4; conf: number; line_height: number }[];
   error?: string | null;
 }
@@ -59,16 +63,27 @@ export function autoCovers(text: TextRead, photo: { width: number; height: numbe
   return { ids: found.map((c) => c.id), kinds: found.map((c) => c.kind), covers: found.map((c) => mosaic(c.box, c.line_height, photo)) };
 }
 
-/** UX Items §4: blurred, not covered, so the screen stays visibly lit. Each line padded by half its height. */
+/** UX Items §4: blurred, not covered, so the screen stays visibly lit. The server's boxes are already padded. */
 export function screenCovers(text: TextRead, photo: { width: number; height: number }): Cover[] {
-  return (text.screen ?? []).map((l) => mosaic(l.box, l.line_height, photo, l.line_height / 2));
+  return (text.screen ?? []).map((l) => mosaic(l.box, l.line_height, photo));
+}
+
+/** "Label photo: we couldn't check it for serials": the largest region read too poorly, in photo fractions. */
+export function unreadLabel(text: TextRead, photo: { width: number; height: number }): [number, number][] | undefined {
+  const area = (b: Box4) => (b[2] - b[0]) * (b[3] - b[1]);
+  const largest = [...(text.unread ?? [])].filter((u) => u.lines >= 2).sort((a, b) => area(b.box) - area(a.box))[0];
+  if (!largest) return undefined;
+  const [x0, y0, x1, y1] = largest.box;
+  return [[x0 / photo.width, y0 / photo.height], [x1 / photo.width, y1 / photo.height]];
 }
 
 /**
  * "Buyers can read what's on the screen": personal lines (a name, an email or phone, an address) were found,
- * or several lines on a screen. Until photos have shot slots, this is the rule for every photo.
+ * or 3 or more readable lines. Text can't be told apart from a printed label, so until photos have shot slots
+ * this is the rule for every photo. Older reads without the summary go by the covers and screen lines.
  */
 export function screenHasText(text: TextRead): boolean {
+  if (text.summary) return text.summary.personal || text.summary.lines >= 3;
   return (text.cover ?? []).some((c) => c.kind === "name" || c.kind === "contact" || c.kind === "address") || (text.screen?.length ?? 0) >= 3;
 }
 
@@ -106,7 +121,7 @@ export function withoutCovers(state: EditState, covers: Cover[]): EditState {
 /** What was applied or answered on this device, per photo: auto-covered ids, and whether the screen note was seen. */
 export function textMemory(key: string) {
   const name = `studio.text.${key}`;
-  let saved: { applied?: string[]; screenSeen?: boolean } = {};
+  let saved: { applied?: string[]; screenSeen?: boolean; labelSeen?: boolean } = {};
   try {
     saved = JSON.parse(localStorage.getItem(name) ?? "{}") as typeof saved;
   } catch {
@@ -123,6 +138,8 @@ export function textMemory(key: string) {
   return {
     applied: new Set(saved.applied ?? []),
     screenSeen: saved.screenSeen === true,
+    labelSeen: saved.labelSeen === true,
+    markLabelSeen: () => write({ ...saved, labelSeen: true }),
     markApplied: (ids: string[]) => write({ ...saved, applied: [...new Set([...(saved.applied ?? []), ...ids])] }),
     markScreenSeen: () => write({ ...saved, screenSeen: true }),
   };

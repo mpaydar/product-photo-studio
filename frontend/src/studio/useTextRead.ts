@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, withCovers, withoutCovers,
+  askText, autoCovers, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -86,6 +86,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   }) : [];
 
   const screenAsk = text?.status === "done" && screenHasText(text) && !memory.current.screenSeen;
+  const label = text?.status === "done" && size && !memory.current.labelSeen ? unreadLabel(text, size) : undefined;
 
   /** Ask for a read now: for Hide serials (also covers the screen's personal lines) and Blur the text. */
   const askNow = async (withScreen: boolean): Promise<TextRead | undefined> => {
@@ -138,6 +139,14 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
       memory.current.markScreenSeen();
       memory.current = textMemory(photoKey);
       setScreen(undefined);
+      setText((t) => (t ? { ...t } : t));
+    },
+    /** A label read too poorly to check: its corners, in photo fractions, for Look now. */
+    label,
+    /** Look now (it stays answered) or Got it. */
+    endLabel: () => {
+      memory.current.markLabelSeen();
+      memory.current = textMemory(photoKey);
       setText((t) => (t ? { ...t } : t));
     },
     /** ⋯ Hide serials: read now and cover what's found. */

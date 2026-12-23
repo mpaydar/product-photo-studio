@@ -1,5 +1,6 @@
 import { useTextRead } from "./useTextRead";
-import { CoveredChip, ScreenTextNote } from "./PrivacyNotes";
+import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
+import { requestFocus } from "./zoom";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -433,6 +434,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {/* Privacy first (UX smart camera §10), and never folded away */}
       {privacy.screen && <ScreenTextNote note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
+      {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (

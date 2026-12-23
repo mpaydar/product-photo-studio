@@ -53,3 +53,14 @@ export function CoveredChip({ text, onShow }: { text: string; onShow: () => void
     </div>
   );
 }
+
+/** UX Items §4.1: a label was found but couldn't be read, so it wasn't checked. Look now zooms to it. */
+export function LabelNote({ onLook, onDone }: { onLook: () => void; onDone: () => void }) {
+  return (
+    <div data-keep role="status" className={line}>
+      <span className="mr-auto py-1.5"><span className="font-semibold">Label photo: we couldn't check it for serials.</span> Look before you post.</span>
+      <Button className={small} onClick={onLook}>Look now</Button>
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onDone}>Got it</Button>
+    </div>
+  );
+}

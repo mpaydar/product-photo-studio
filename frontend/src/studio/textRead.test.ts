@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newEditState } from "../editor/editState";
-import { autoCovers, coveredLine, screenCovers, screenHasText, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { autoCovers, coveredLine, screenCovers, screenHasText, unreadLabel, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -22,9 +22,19 @@ describe("text found on a photo", () => {
     // Hide serials: what's only offered is covered too
     expect(autoCovers(read, photo, new Set(["c1", "c3"]), true).ids).toEqual(["c2"]);
   });
-  it("pads each screen line by half its height for Blur the text", () => {
+  it("blurs each screen line as the server boxed it (already padded)", () => {
     const lines = screenCovers({ status: "done", screen: [{ box: [100, 100, 300, 120], conf: 0.9, line_height: 20 }] }, photo);
-    expect(lines[0]).toMatchObject({ x: 0.09, y: 0.18, width: 0.22, height: 0.08, style: "mosaic" });
+    expect(lines[0]).toMatchObject({ x: 0.1, y: 0.2, width: 0.2, height: 0.04, style: "mosaic", line: 0.04 });
+  });
+  it("goes by the server's summary when it has one", () => {
+    expect(screenHasText({ status: "done", summary: { lines: 5, personal: false } })).toBe(true);
+    expect(screenHasText({ status: "done", summary: { lines: 1, personal: false }, cover: read.cover })).toBe(false);
+    expect(screenHasText({ status: "done", summary: { lines: 0, personal: true } })).toBe(true);
+  });
+  it("points Look now at the largest label read too poorly", () => {
+    const t: TextRead = { status: "done", unread: [{ box: [0, 0, 100, 50], lines: 2 }, { box: [500, 250, 900, 450], lines: 4 }, { box: [0, 0, 999, 499], lines: 1 }] };
+    expect(unreadLabel(t, photo)).toEqual([[0.5, 0.5], [0.9, 0.9]]);
+    expect(unreadLabel({ status: "done", unread: [] }, photo)).toBeUndefined();
   });
   it("says the screen can be read for personal lines or several lines", () => {
     expect(screenHasText(read)).toBe(true);
