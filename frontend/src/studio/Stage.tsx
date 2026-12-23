@@ -692,8 +692,8 @@ export function Stage(props: StageProps) {
           <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
         </div>
       )}
-      {guides.x && <div className="absolute w-px bg-accent pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
-      {guides.y && <div className="absolute h-px bg-accent pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
+      {guides.x && <div className="absolute w-px bg-accent ring-1 ring-print pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
+      {guides.y && <div className="absolute h-px bg-accent ring-1 ring-print pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
       {props.ruleMarker && !cropping && !painting && fontsReady && state.texts.filter((t) => t.text.trim()).map((t) => {
         const b = textBounds(t, out);
         const at = place({ x: b.x, y: b.y, width: b.width, height: b.height }, out);
@@ -706,7 +706,7 @@ export function Stage(props: StageProps) {
         );
       })}
       {outline && (
-        <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
+        <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent ring-1 ring-print inset-ring-1 inset-ring-print rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
           {/* Only on screen: nothing is drawn into the photo until something is typed */}
           {!selected.text.trim() && <span className="px-1.5 rounded bg-toast text-ink text-sm whitespace-nowrap">{TEXT_PLACEHOLDER}</span>}
         </div>
