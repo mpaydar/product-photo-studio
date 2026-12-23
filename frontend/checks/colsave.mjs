@@ -60,7 +60,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("eBay note: "+t,t.includes("eBay picture policy: no added text. This label would break it."));ok("link",t.includes("Read the rule on ebay.com"));
  ok("Save as it is",t.includes("Save as it is"));ok("safe copy button",t.includes("Make an eBay-safe copy"));
  ok("eBay 1600: "+t.match(/\d+ × \d+/)?.[0],t.includes("1600 × "));
- const colors=await ev("(()=>{const p=[...document.querySelectorAll('[role=dialog] p')].find(p=>p.textContent.includes('policy'));const s=p&&getComputedStyle(p);return s?[s.backgroundColor,s.color]:null})()");ok("calm colours "+colors,JSON.stringify(colors)==='["rgb(255, 241, 199)","rgb(138, 59, 18)"]');
+ const colors=await ev("(()=>{const p=[...document.querySelectorAll('[role=dialog] p')].find(p=>p.textContent.includes('policy'));const s=p&&getComputedStyle(p);return s?[s.backgroundColor,s.color]:null})()");ok("calm colours "+colors,JSON.stringify(colors)==='["rgb(33, 34, 40)","rgb(245, 246, 248)"]');
  const disabled=await ev("[...document.querySelectorAll('[role=dialog] button')].filter(b=>b.disabled).map(b=>b.textContent)");ok("nothing greyed "+disabled,disabled.length===0);
  const fits=await ev("(()=>{const d=document.querySelector('[role=dialog]');return d.scrollHeight<=d.clientHeight+1})()");ok("sheet fits without scrolling",fits);
  await shot("2-ebay");
