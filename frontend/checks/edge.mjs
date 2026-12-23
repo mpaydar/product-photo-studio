@@ -54,6 +54,11 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const rev=async()=>(await api("/api/images/"+iid+"/edit"))?.state?.source?.cutoutRevision??null;
  const stageBox=async()=>ev("(()=>{const r=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0].getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
  await click("Fix");await sleep(600);
+ // The four modes on one line each, whichever is chosen, on the narrower iPhones too
+ await has("Bring back",4000);{const modes=()=>ev("JSON.stringify([...document.querySelectorAll('[aria-label=\"How to fix the cutout\"] button')].map(b=>{const r=document.createRange();r.selectNodeContents(b);const box=b.getBoundingClientRect();return{t:b.textContent,h:Math.round(box.height),w:Math.round(box.width),lines:new Set([...r.getClientRects()].map(x=>Math.round(x.top))).size,over:b.scrollWidth>b.clientWidth}}))").then(JSON.parse);
+  for(const w of touch&&H>W?[W,375,360]:[W]){if(w!==W){await c("Emulation.setDeviceMetricsOverride",{width:w,height:H,deviceScaleFactor:2,mobile:true});await sleep(300)}
+   for(const m of["Bring back","Tap"]){await click(m);await sleep(200);const q=await modes();ok(`modes at ${w} with ${m} chosen: `+JSON.stringify(q),q.length===4&&q.every(b=>b.lines===1&&!b.over&&b.h>=44&&b.h<50&&b.w>=44))}}
+  if(touch&&H>W){await shot("0-modes-360");await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:2,mobile:true});await sleep(300)}}
  for(let i=0;i<60&&(await has("Getting ready",100));i++)await sleep(250);
  ok("Edge mode offered",await has("Edge",3000));
  await click("Edge");
