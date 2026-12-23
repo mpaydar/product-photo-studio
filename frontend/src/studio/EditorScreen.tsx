@@ -1,4 +1,5 @@
-import { EDGE_WIDTH } from "./edge";
+import { postJson } from "../lib/http";
+import { EDGE_WIDTH, edgeCheckLine, stretchBands } from "./edge";
 import { useEdge } from "./useEdge";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
@@ -21,7 +22,7 @@ import { SaveSheet } from "./SaveSheet";
 import { DeleteDialog } from "./DeleteDialog";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
-import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage } from "./TapPanel";
+import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
@@ -341,6 +342,23 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     onBand: edge.addBand,
     backdrop: edge.backdrop,
   } : undefined;
+  // "Check the edges": once per cutout the server flagged, when nothing else asks
+  const flagged = photo.edgeCheck?.check && photo.edgeCheck.revision === state.source.cutoutRevision && state.source.removeBackground ? photo.edgeCheck : undefined;
+  const [edgesAnswered, setEdgesAnswered] = useState(() => answeredEdges(key));
+  const answerEdges = (choice: "check_edges" | "keep_as_is") => {
+    if (!flagged) return;
+    rememberEdges(key, flagged.revision);
+    setEdgesAnswered(flagged.revision);
+    // Counted only, to tune when it's offered: nothing about the photo or the seller
+    void postJson("/api/edge-check/choices", { choice }).catch(() => {});
+  };
+  const checkEdges = () => {
+    if (!flagged || !width || !height) return;
+    answerEdges("check_edges");
+    openFix();
+    setFixMode("edge");
+    edge.prefill(stretchBands(flagged, { width, height }));
+  };
   // Done, or another tool: bands still waiting for the pause run now
   const edgeNow = useRef(edge.refineNow);
   edgeNow.current = edge.refineNow;
@@ -425,6 +443,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         openFix();
         taps.startOver();
       }} />}
+      {tool === "looks" && !saving && flagged && edgesAnswered !== flagged.revision && !taps.confirming && !taps.checking && taps.canTap && (
+        <EdgeCheckLine text={edgeCheckLine(flagged)} onCheck={checkEdges} onKeep={() => answerEdges("keep_as_is")} />
+      )}
       {/* One card at a time: a tap's note (such as "part of your item") first; the check card waits for it, and on a phone for Done */}
       {!taps.note && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
         openFix();
@@ -708,4 +729,20 @@ function RetakeMessage({ photoKey, cutting, onUndo, onAgain }: { photoKey: strin
       {lasting && <IconButton icon="close" label="Hide this message" onClick={clear} />}
     </div>
   );
+}
+
+/** The cutout revision whose "Check the edges" the seller answered, on this device. */
+function answeredEdges(key: string): number | undefined {
+  try {
+    return Number(localStorage.getItem(`studio.edges.${key}`)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+function rememberEdges(key: string, revision: number) {
+  try {
+    localStorage.setItem(`studio.edges.${key}`, String(revision));
+  } catch {
+    // Storage off: it may ask again next visit
+  }
 }

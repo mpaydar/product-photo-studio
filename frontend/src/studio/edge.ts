@@ -126,3 +126,29 @@ export function edgeOutcome(job: EdgeJob, sent: number, where: { open: EditState
   // Changed elsewhere since, or deleted: nothing is overwritten
   return where.saved && where.saved.source.cutoutRevision === sent ? { kind: "save", state: withResult(where.saved) } : { kind: "nothing" };
 }
+
+/** The server's check of a cutout's outline (Accuracy's, no model): where the item and the surface look alike. */
+export interface EdgeCheck {
+  /** The cutout revision it belongs to. */
+  revision: number;
+  share: number;
+  /** Suggest "Check the edges" (12% of the outline or more). */
+  check: boolean;
+  /** Longest first, at most 5. Points in the photo's own pixels. */
+  stretches: { points: [number, number][]; luminance: number }[];
+}
+
+/** Below this the item is dark on a dark surface, and the line says so. */
+const DARK = 0.25;
+
+/** "Check the edges" names what's wrong in the seller's words. */
+export function edgeCheckLine(check: EdgeCheck): string {
+  return (check.stretches[0]?.luminance ?? 1) < DARK ? "Your item is dark on a dark surface here." : "This edge blends into the background.";
+}
+
+/** The flagged stretches as M bands, already painted (UX edge brush §4). */
+export function stretchBands(check: EdgeCheck, photo: { width: number; height: number }): EdgeStroke[] {
+  return check.stretches
+    .filter((s) => s.points.length > 0)
+    .map((s) => ({ size: "M" as const, points: s.points.map(([x, y]): TapPoint => [x / photo.width, y / photo.height]) }));
+}

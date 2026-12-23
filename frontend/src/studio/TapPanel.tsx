@@ -73,6 +73,14 @@ export function EdgeMessage({ edge, onUndo, onMode }: { edge: Edge; onUndo: () =
   switch (p.kind) {
     case "idle":
       return null;
+    case "prefilled":
+      return (
+        <Line>
+          <Text>{p.count > 1 ? `${p.count} stretches are painted where the edge is unclear.` : "The unclear stretch is painted."}</Text>
+          <Button kind="primary" className={small} onClick={edge.refineNow}>{p.count > 1 ? "Refine these edges" : "Refine this edge"}</Button>
+          <Button kind="quiet" className={small} onClick={edge.clear}>Clear</Button>
+        </Line>
+      );
     case "waiting":
       return <Line><Text>Refining in a moment…</Text><Button kind="quiet" className={small} onClick={edge.refineNow}>Refine now</Button></Line>;
     case "running":
@@ -274,6 +282,17 @@ export function CheckCard({ taps, item, onRetake, onErase }: { taps: Taps; item?
         <Button kind="primary" className="text-sm!" onClick={onErase}>Tap to erase</Button>
         <Button kind="quiet" className="text-sm! text-accent!" onClick={taps.closeCard}>Keep as is</Button>
       </div>
+    </div>
+  );
+}
+
+/** After a cutout whose outline the server flagged: Check the edges, or Keep as is. Once per cutout. */
+export function EdgeCheckLine({ text, onCheck, onKeep }: { text: string; onCheck: () => void; onKeep: () => void }) {
+  return (
+    <div className={`${line} min-h-11`}>
+      <span className="mr-auto py-1.5 font-semibold">{text}</span>
+      <Button className="text-sm! shrink-0 px-3!" onClick={onCheck}>Check the edges</Button>
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onKeep}>Keep as is</Button>
     </div>
   );
 }

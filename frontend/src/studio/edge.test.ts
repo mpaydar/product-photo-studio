@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { edgeBody, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, type EdgeJob } from "./edge";
+import { edgeBody, edgeCheckLine, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -70,5 +70,16 @@ describe("a finished refine", () => {
   it("changes nothing when undecided or unchanged", () => {
     expect(edgeOutcome({ job_id: "j", state: "undecided" }, 5, { open: at(5) }).kind).toBe("nothing");
     expect(edgeOutcome({ ...done, changed: 0 }, 5, { open: at(5) }).kind).toBe("nothing");
+  });
+});
+
+describe("Check the edges", () => {
+  const check = (luminance: number): EdgeCheck => ({ revision: 3, share: 0.3, check: true, stretches: [{ points: [[100, 50], [200, 50]], luminance }] });
+  it("says dark on dark below 0.25, otherwise that the edge blends in", () => {
+    expect(edgeCheckLine(check(0.1))).toBe("Your item is dark on a dark surface here.");
+    expect(edgeCheckLine(check(0.6))).toBe("This edge blends into the background.");
+  });
+  it("paints each stretch as an M band, in fractions of the photo", () => {
+    expect(stretchBands(check(0.1), { width: 400, height: 200 })).toEqual([{ size: "M", points: [[0.25, 0.25], [0.5, 0.25]] }]);
   });
 });

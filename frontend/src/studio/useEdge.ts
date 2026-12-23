@@ -20,6 +20,8 @@ const BACKDROP_KEY = "studio.edgeBackdrop";
 
 export type EdgePhase =
   | { kind: "idle" }
+  /** "Check the edges": the stretches are painted, waiting for Refine these edges. */
+  | { kind: "prefilled"; count: number }
   /** Painted; runs after a short pause, or on Refine now or Done. */
   | { kind: "waiting" }
   | { kind: "running"; ahead: number; since: number }
@@ -169,6 +171,12 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
       putBands([...pending.current, { points, size }]);
       if (!running.current) setPhase({ kind: "waiting" });
       schedule();
+    },
+    /** "Check the edges": the flagged stretches, painted, run on the seller's word. */
+    prefill: (strokes: EdgeStroke[]) => {
+      clearTimeout(timer.current);
+      putBands(strokes);
+      setPhase({ kind: "prefilled", count: strokes.length });
     },
     /** Refine now, and Done: no waiting for the pause. */
     refineNow: () => void run(),
