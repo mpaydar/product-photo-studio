@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
+import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -121,5 +121,29 @@ describe("the backdrop for judging an edge", () => {
     for (let y = 3; y < 7; y++) for (let x = 3; x < 7; x++) { alpha[y * 10 + x] = 255; light[y * 10 + x] = 0.9; }
     light[44] = light[45] = light[54] = light[55] = 0;
     expect(outlineLuminance({ width: 10, height: 10, alpha, light })).toBeCloseTo(0.9);
+  });
+});
+
+describe("the edge card (UX smart camera §9.3)", () => {
+  const flagged = (...stretches: [number, boolean?][]): EdgeCheck => ({
+    revision: 1, share: 0.3, check: true, stretches: stretches.map(([luminance, bright_inside]) => ({ points: [[0, 0]], luminance, bright_inside })),
+  });
+  const phone = { camera: true };
+  it("offers a retake on paper for a dark stretch, and on a dark cloth for a very light one, on phones", () => {
+    expect(edgeOffer(flagged([0.1]), phone)).toMatchObject({ retake: "Retake on paper", text: expect.stringContaining("sheet of paper") });
+    expect(edgeOffer(flagged([0.9]), phone)).toMatchObject({ retake: "Retake on a dark cloth", text: expect.stringContaining("dark cloth") });
+  });
+  it("keeps the plain wording for a mid stretch, or both kinds at once", () => {
+    expect(edgeOffer(flagged([0.5]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5])) });
+    expect(edgeOffer(flagged([0.1], [0.9]), phone).retake).toBeUndefined();
+  });
+  it("gives the computer a tip instead of a retake", () => {
+    expect(edgeOffer(flagged([0.1]), { camera: false })).toEqual({ text: edgeCheckLine(flagged([0.1])), tip: "Tip: a retake on a contrasting surface fixes this best." });
+  });
+  it("never offers a retake on a screen, and shows the rim card only when the shot is known to be screen-on", () => {
+    expect(edgeOffer(flagged([0.1, true]), phone)).toEqual({ text: edgeCheckLine(flagged([0.1])) });
+    expect(edgeOffer(flagged([0.1, true]), { camera: true, screenOn: true })).toEqual({ text: "The dark rim blends into the bright screen.", rim: true });
+    expect(edgeOffer(flagged([0.1]), { camera: true, screenOn: true }).retake).toBeUndefined();
+    expect(edgeOffer(flagged([0.1, true]), { camera: true, screenOn: false }).retake).toBe("Retake on paper");
   });
 });

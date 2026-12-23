@@ -4,6 +4,7 @@ import { MARK_COLOURS } from "./tapMarks";
 import { Button, Chip, IconButton } from "./ui";
 import type { Edge } from "./useEdge";
 import type { TapNote, Taps } from "./useTaps";
+import type { EdgeOffer } from "./edge";
 
 export type FixMode = "tap" | "edge" | "erase" | "restore";
 
@@ -294,13 +295,18 @@ export function CheckCard({ taps, item, onRetake, onErase }: { taps: Taps; item?
   );
 }
 
-/** After a cutout whose outline the server flagged: Check the edges, or Keep as is. Once per cutout. */
-export function EdgeCheckLine({ text, onCheck, onKeep }: { text: string; onCheck: () => void; onKeep: () => void }) {
+/**
+ * After a cutout whose outline the server flagged (UX smart camera §9.3): Check the edges (or Fix the rim), a
+ * low-key retake on phones, Keep as is. Once per cutout.
+ */
+export function EdgeCheckLine({ offer, onCheck, onRetake, onKeep }: { offer: EdgeOffer; onCheck: () => void; onRetake: () => void; onKeep: () => void }) {
   return (
     <div className={`${line} min-h-11`}>
-      <span className="mr-auto py-1.5 font-semibold">{text}</span>
-      <Button className="text-sm! shrink-0 px-3!" onClick={onCheck}>Check the edges</Button>
+      <span className="mr-auto py-1.5 font-semibold">{offer.text}</span>
+      <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={onCheck}>{offer.rim ? "Fix the rim" : "Check the edges"}</Button>
+      {offer.retake && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onRetake}>{offer.retake}</Button>}
       <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onKeep}>Keep as is</Button>
+      {offer.tip && <span className="basis-full pb-1 text-muted">{offer.tip}</span>}
     </div>
   );
 }

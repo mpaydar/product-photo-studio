@@ -1,5 +1,6 @@
 import { postJson } from "../lib/http";
-import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeCheckLine, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
+import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
+import { requestFocus } from "./zoom";
 import { useEdge } from "./useEdge";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
@@ -382,6 +383,26 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     // Counted only, to tune when it's offered: nothing about the photo or the seller
     void postJson("/api/edge-check/choices", { choice }).catch(() => {});
   };
+  // The card's offer (§9.3). screen_on comes from the photo's shot once Items gives photos one; unknown until then
+  const camera = window.matchMedia("(pointer: coarse)").matches;
+  const edgeCard = flagged ? edgeOffer(flagged, { camera }) : { text: "" };
+  // A rim round a lit screen: Bring back, zoomed to the rim (the model tends to drop it)
+  const fixRim = () => {
+    const rim = flagged?.stretches.find((s) => s.bright_inside);
+    if (!flagged || !rim || !width || !height) return;
+    answerEdges("check_edges");
+    openFix();
+    setFixMode("restore");
+    const points = rim.points.map(([x, y]): [number, number] => [x / width, y / height]);
+    requestAnimationFrame(() => requestAnimationFrame(() => requestFocus(points)));
+  };
+  // A low-key retake on a contrasting surface: the photo is replaced in place and keeps its look (retake.ts)
+  const retakeForEdges = () => {
+    if (!flagged) return;
+    rememberEdges(key, flagged.revision);
+    setEdgesAnswered(flagged.revision);
+    askRetake();
+  };
   const checkEdges = () => {
     if (!flagged || !width || !height) return;
     answerEdges("check_edges");
@@ -477,7 +498,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         taps.startOver();
       }} />}
       {tool === "looks" && !saving && flagged && edgesAnswered !== flagged.revision && !taps.confirming && !taps.checking && taps.canTap && (
-        <EdgeCheckLine text={edgeCheckLine(flagged)} onCheck={checkEdges} onKeep={() => answerEdges("keep_as_is")} />
+        <EdgeCheckLine offer={edgeCard} onCheck={edgeCard.rim ? fixRim : checkEdges} onRetake={retakeForEdges} onKeep={() => answerEdges("keep_as_is")} />
       )}
       {/* One card at a time: a tap's note (such as "part of your item") first; the check card waits for it, and on a phone for Done */}
       {!taps.note && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
