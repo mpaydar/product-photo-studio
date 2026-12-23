@@ -3,7 +3,8 @@ import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { requestFocus } from "./zoom";
-import { useEdge } from "./useEdge";
+import { edgeResultHolds, type EdgeStep } from "./edgeResult";
+import { useEdge, type EdgePhase } from "./useEdge";
 import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
@@ -434,6 +435,15 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return map && outlineLuminance(map);
   }, [stretchLight, picture, state.source.removeBackground]);
   const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd, autoBackdrop: autoBackdrop(rimLight) });
+  // An Edge result goes at the next edit or tool: its Undo is for the refine only
+  const edgeShown = useRef<{ phase: EdgePhase; step: EdgeStep }>(undefined);
+  const lastStep = history.past.at(-1);
+  useEffect(() => {
+    if (edge.phase.kind !== "result") return;
+    const step = { before: lastStep, now: state, tool };
+    if (edgeShown.current?.phase !== edge.phase) edgeShown.current = { phase: edge.phase, step };
+    if (!edgeResultHolds(edgeShown.current.step, step, edge.phase.undo)) edge.dismiss();
+  }, [edge, lastStep, state, tool]);
   const edging = tool === "touchup" && fixMode === "edge" && usesCutout && Boolean(cutout);
   const stageEdge: StageEdge | undefined = edging ? {
     bands: edge.bands.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),

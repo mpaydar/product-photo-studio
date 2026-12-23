@@ -16,6 +16,7 @@ import { useCollages } from "./collages";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, type CollagePictures } from "./render";
+import { asPhoto, asScreenshot, looksLikeScreenshot, pictureWord, pngFromCamera, type BeforeScreenshot } from "./screenshot";
 import { readRules, SaveCollageSheet } from "./SaveCollageSheet";
 import { brokenRules, lastMarket, rememberMarket, ruleLine, type Broken, type Market, type RulesList } from "./rules";
 
@@ -38,12 +39,15 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   const pending = saved?.pending;
   const chosen = pending?.flatMap((key) => photos.filter((p) => p.key === key)) ?? [];
   const ready = chosen.filter((p) => p.imageId && p.width && p.height);
+  /** The collage being made: reading its files takes a moment. */
+  const making = useRef<string>(undefined);
   useEffect(() => {
-    if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2) return;
-    update(collageKey, newCollage(ready.map((p) => ({
+    if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2 || making.current === collageKey) return;
+    making.current = collageKey;
+    void Promise.all(ready.map(async (p) => ({
       key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, cutoutRevision: p.cutoutRevision ?? null, editRevision: 0,
-      screenshot: looksLikeScreenshot(p),
-    }))));
+      screenshot: looksLikeScreenshot({ name: p.name, type: p.file?.type, width: p.width, height: p.height, camera: p.file && await pngFromCamera(p.file) }),
+    }))).then((made) => update(collageKey, newCollage(made)));
   });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
@@ -60,9 +64,6 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   }
   return <CollageScreen collageKey={collageKey} start={saved.picture} />;
 }
-
-/** A PNG is most likely a screenshot; the seller can change that with one tap. */
-const looksLikeScreenshot = (p: StudioPhoto) => /\.png$/i.test(p.name) || p.file?.type === "image/png";
 
 function CollageScreen({ collageKey, start }: { collageKey: string; start: PictureState }) {
   const { update, setThumb } = useCollages();
@@ -824,6 +825,22 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     if (on && !l.edit.source.cutoutRevision) pendingCut.current.add(l.id);
   };
   const pendingCut = useRef(new Set<string>());
+  const beforeScreenshot = useRef(new Map<string, BeforeScreenshot>());
+  const switchScreenshot = (l: Layer) => {
+    if (l.kind !== "screenshot") {
+      beforeScreenshot.current.set(l.id, { cut: l.edit.source.removeBackground || pendingCut.current.has(l.id), adjust: l.edit.adjust });
+      // A cutout still on its way is no longer wanted
+      pendingCut.current.delete(l.id);
+      return setLayer(l.id, asScreenshot);
+    }
+    const before = beforeScreenshot.current.get(l.id);
+    const photo = photoOf(l);
+    if (photo && asPhoto(l, before).needsCutout) {
+      retry(photo.key);
+      pendingCut.current.add(l.id);
+    }
+    setLayer(l.id, (x) => asPhoto(x, before).layer);
+  };
   // A photo set to Cut out uses its cutout as soon as it arrives
   useEffect(() => {
     for (const id of pendingCut.current) {
@@ -987,10 +1004,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   );
 
   const photoBar = layer && (
-    <section aria-label={`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} settings`} data-photo-bar className="lg:space-y-2">
+    <section aria-label={`${pictureWord(layer.kind, photoOf(layer)?.name)} ${picture.layers.indexOf(layer) + 1} settings`} data-photo-bar className="lg:space-y-2">
       {/* Phones show which photo by its outline on the collage; the title would cost a row */}
       <div className="flex items-center justify-between max-lg:hidden">
-        <h2 className="font-semibold">{layer.kind === "screenshot" ? "Screenshot" : "Photo"} {picture.layers.indexOf(layer) + 1}</h2>
+        <h2 className="font-semibold">{pictureWord(layer.kind, photoOf(layer)?.name)} {picture.layers.indexOf(layer) + 1}</h2>
         <Button kind="quiet" onClick={() => { setSelected(undefined); setMode(undefined); }}>Done</Button>
       </div>
       <div className="flex gap-2">
@@ -1046,11 +1063,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                       <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
                     </>
                   )}
-                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
+                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => switchScreenshot(layer)}>Screenshot</Chip>
                   {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => {
                     commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
                     setSelected(undefined); setMore(false);
-                    setRemoved(`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} removed.`);
+                    setRemoved(`${pictureWord(layer.kind, photoOf(layer)?.name)} ${picture.layers.indexOf(layer) + 1} removed.`);
                   }}>Remove</Chip>}
                 </>)}
               </>
@@ -1072,7 +1089,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     <ul aria-label="Photos in this collage" className={`flex gap-2 justify-center px-3 pb-2 ${picture.kind === "group" ? "" : "max-lg:hidden"}`}>
       {picture.layers.map((l, i) => (
         <li key={l.id}>
-          <button type="button" aria-pressed={selected === l.id} aria-label={`Select ${l.kind === "screenshot" ? "screenshot" : "photo"} ${i + 1}`}
+          <button type="button" aria-pressed={selected === l.id} aria-label={`Select ${pictureWord(l.kind, photoOf(l)?.name).toLowerCase()} ${i + 1}`}
             onClick={() => { setSelected(l.id); setMode(undefined); }}
             className={`block size-11 lg:size-14 rounded-control overflow-hidden border bg-panel outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper ${selected === l.id ? "ring-[3px] ring-accent" : ""}`}>
             <img src={urls.find((u) => u.id === l.id)?.url} alt="" className="size-full object-contain" />

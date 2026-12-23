@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from backend.errors import install_error_handlers
+from backend.caching import CacheDefaults
 from backend.limits import RequestSizeLimit
 from backend.routers import (edge, items, text, images, background, batches, inpaint, export, compose, rules, collages,
                              replace, taps, listings)
@@ -72,6 +73,7 @@ install_error_handlers(app)
 
 
 app.add_middleware(RequestSizeLimit)
+app.add_middleware(CacheDefaults)
 app.add_middleware(activity.NoteActivity)  # idle work waits while a seller is active
 # The app's code and JSON go compressed (the JS: 501 KB raw, 157 KB gzipped: seconds on a slow phone line).
 # Starlette leaves images, ZIPs and fonts alone, as they are compressed already. Level 6: nearly as small as
