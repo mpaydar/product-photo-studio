@@ -1,23 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./print.css";
-import { buildDescription, buildTitle, categoryName, type Listing } from "../listing/listing";
+import { buildDescription, categoryName, type Listing } from "../listing/listing";
 import { useListings } from "../listing/listings";
 import { itemStem } from "../studio/saveAll";
 import { finishedPhoto, stillProcessing } from "../studio/saveAllRun";
 import { usePhotos, type StudioPhoto } from "../studio/photos";
 import { Button, Chip } from "../studio/ui";
 import {
-  categoriesLine, dateText, hoursText, PAYMENTS, paginate, pickFeatured, priceText, shorten, whereLines, zipLooksOff,
+  catalogPageCount, categoriesLine, dateText, hasDraft, hoursText, itemTitle, pageLabel, PAYMENTS, paginate, pickFeatured, priceText, shorten, whereLines, zipLooksOff,
   type CatalogItem, type SaleDetails,
 } from "./plan";
-import { useSetup, type PrintSetup } from "./store";
+import { admit, useSetup, type PrintSetup } from "./store";
 
 interface Entry extends CatalogItem {
   /** The item's first photo. */
   photo: StudioPhoto;
 }
-
-const hasDraft = (l?: Listing) => Boolean(l?.category || l?.brand || l?.model);
 
 /** The seller's photos as items: photos of one draft are one item, led by the first. In the seller's order. */
 function itemsOf(photos: StudioPhoto[], setup: PrintSetup, drafts: Record<string, { listing: Listing }>): Entry[] {
@@ -32,7 +30,7 @@ function itemsOf(photos: StudioPhoto[], setup: PrintSetup, drafts: Record<string
     seen.set(id, {
       key: photo.key,
       photo,
-      title: draft ? (draft.title.ebay ?? buildTitle(draft, "ebay")) : photo.name.replace(/\.[^.]+$/, ""),
+      title: itemTitle(draft, photo.name),
       description: draft ? shorten(draft.description.facebook ?? draft.description.ebay ?? buildDescription(draft)) : "",
       price: setup.prices[photo.key] ?? "",
       category: draft?.category ? (draft.category === "other" ? draft.category_other?.trim() || undefined : categoryName(draft.category)) : undefined,
@@ -77,6 +75,8 @@ function usePictures(entries: Entry[]) {
 
 const field = "w-full min-h-11 rounded-control border border-control bg-panel px-3 text-base outline-none focus-visible:ring-2 ring-accent";
 const label = "block text-sm font-semibold mb-1";
+/** Every control here is at least 44 x 44 px to tap. */
+export const TAP = "min-h-11 min-w-11";
 
 export function PrintScreen() {
   const { photos, loaded } = usePhotos();
@@ -84,20 +84,36 @@ export function PrintScreen() {
   const [setup, change] = useSetup();
   const [mode, setMode] = useState<"catalog" | "flyer">("catalog");
   const all = useMemo(() => itemsOf(photos, setup, drafts), [photos, setup, drafts]);
+  // Drafts kept on the server (made on another device, or before this browser's storage was cleared) are
+  // read once per photo, the way the editor reads them
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const p of photos) {
+      if (stillProcessing(p) || p.status !== "ready" || !p.imageId || asked.current.has(p.key)) continue;
+      asked.current.add(p.key);
+      void useListings.getState().load(p.key, p.imageId);
+    }
+  }, [photos]);
+  // Photos that finish while this screen is open join the list
+  const keys = all.map((e) => e.key).join("|");
+  useEffect(() => {
+    change((s) => admit(s, keys ? keys.split("|") : []));
+    // eslint-disable-next-line
+  }, [keys]);
   const items = all.filter((e) => !setup.off.includes(e.key));
   const featured = pickFeatured(items, setup.featured);
   const { urlOf, waiting } = usePictures(mode === "catalog" ? items : featured);
   const d = setup.details;
   const setDetails = (patch: Partial<SaleDetails>) => change((s) => ({ ...s, details: { ...s.details, ...patch } }));
   const toggle = (list: "off" | "featured", key: string) =>
-    change((s) => ({ ...s, [list]: s[list].includes(key) ? s[list].filter((k) => k !== key) : [...s[list], key] }));
+    change((s) => ({ ...s, edited: s.edited || list === "off", [list]: s[list].includes(key) ? s[list].filter((k) => k !== key) : [...s[list], key] }));
   const move = (key: string, by: -1 | 1) => change((s) => {
     const keys = all.map((e) => e.key);
     const i = keys.indexOf(key);
     const j = i + by;
     if (j < 0 || j >= keys.length) return s;
     [keys[i], keys[j]] = [keys[j], keys[i]];
-    return { ...s, order: keys };
+    return { ...s, order: keys, edited: true };
   });
 
   const pages = paginate(items, setup.perPage);
@@ -110,9 +126,9 @@ export function PrintScreen() {
     <div className="print-root min-h-dvh safe-top safe-bottom bg-paper">
       <div className="no-print bg-panel border-b">
         <div className="max-w-5xl mx-auto px-4 sm:px-8 py-4 flex flex-wrap items-center gap-3">
-          <a href="#/" className="min-h-11 inline-flex items-center font-semibold underline underline-offset-4">‹ Back</a>
+          <a href="#/" className={`${TAP} inline-flex items-center font-semibold underline underline-offset-4`}>‹ Back</a>
           <h1 className="font-bold text-lg flex-1">Print catalog</h1>
-          <Button kind="primary" className="min-h-14 px-8 text-lg font-bold" disabled={items.length === 0 || waiting > 0} onClick={() => window.print()}>
+          <Button kind="primary" className={`${TAP} min-h-14 px-8 text-lg font-bold`} disabled={items.length === 0 || waiting > 0} onClick={() => window.print()}>
             {waiting > 0 ? `Getting photos… ${waiting} left` : mode === "catalog" ? "Print catalog" : "Print flyer"}
           </Button>
         </div>
@@ -124,8 +140,8 @@ export function PrintScreen() {
       <div className="no-print max-w-5xl mx-auto px-4 sm:px-8 py-6 grid gap-8 lg:grid-cols-[22rem_1fr] lg:items-start">
         <div className="space-y-6">
           <div role="group" aria-label="What to print" className="flex gap-2">
-            <Chip active={mode === "catalog"} onClick={() => setMode("catalog")}>Catalog</Chip>
-            <Chip active={mode === "flyer"} onClick={() => setMode("flyer")}>Flyer</Chip>
+            <Chip className={TAP} active={mode === "catalog"} onClick={() => setMode("catalog")}>Catalog</Chip>
+            <Chip className={TAP} active={mode === "flyer"} onClick={() => setMode("flyer")}>Flyer</Chip>
           </div>
 
           <section className="space-y-3" aria-label="Sale details">
@@ -152,7 +168,7 @@ export function PrintScreen() {
               <legend className={label}>Payments accepted</legend>
               <div className="flex flex-wrap gap-2">
                 {PAYMENTS.map((p) => (
-                  <Chip key={p} active={d.payments.includes(p)} onClick={() => setDetails({ payments: d.payments.includes(p) ? d.payments.filter((x) => x !== p) : [...d.payments, p] })}>{p}</Chip>
+                  <Chip key={p} className={TAP} active={d.payments.includes(p)} onClick={() => setDetails({ payments: d.payments.includes(p) ? d.payments.filter((x) => x !== p) : [...d.payments, p] })}>{p}</Chip>
                 ))}
               </div>
             </fieldset>
@@ -163,7 +179,7 @@ export function PrintScreen() {
             <div>
               <span className={label}>Items on a page</span>
               <div role="group" aria-label="Items on a page" className="flex gap-2">
-                {[2, 3, 4].map((n) => <Chip key={n} active={setup.perPage === n} onClick={() => change((s) => ({ ...s, perPage: n }))}>{n}</Chip>)}
+                {[2, 3, 4].map((n) => <Chip key={n} className={TAP} active={setup.perPage === n} onClick={() => change((s) => ({ ...s, perPage: n }))}>{n}</Chip>)}
               </div>
             </div>
           )}
@@ -181,7 +197,7 @@ export function PrintScreen() {
                 const on = !setup.off.includes(e.key);
                 return (
                   <li key={e.key} className="flex flex-wrap items-center gap-2 rounded-control border bg-panel p-2">
-                    <label className="flex items-center gap-2 min-h-11 flex-1 min-w-40">
+                    <label className={`${TAP} flex items-center gap-2 flex-1 min-w-40`}>
                       <input type="checkbox" className="size-5 accent-accent" checked={on} onChange={() => toggle("off", e.key)} />
                       <span className={`truncate font-semibold ${on ? "" : "text-muted line-through"}`}>{e.title}</span>
                     </label>
@@ -191,9 +207,9 @@ export function PrintScreen() {
                       <input className={`${field} w-24`} inputMode="decimal" placeholder="Price" value={setup.prices[e.key] ?? ""}
                         onChange={(ev) => change((s) => ({ ...s, prices: { ...s.prices, [e.key]: ev.target.value } }))} />
                     </label>
-                    <Chip active={setup.featured.includes(e.key)} aria-label={`Feature ${e.title} on the flyer`} onClick={() => toggle("featured", e.key)}>★</Chip>
-                    <button type="button" className="size-11 rounded-control border border-control disabled:opacity-30" aria-label={`Move ${e.title} up`} disabled={i === 0} onClick={() => move(e.key, -1)}>↑</button>
-                    <button type="button" className="size-11 rounded-control border border-control disabled:opacity-30" aria-label={`Move ${e.title} down`} disabled={i === all.length - 1} onClick={() => move(e.key, 1)}>↓</button>
+                    <Chip className={TAP} active={setup.featured.includes(e.key)} aria-label={`Feature ${e.title} on the flyer`} onClick={() => toggle("featured", e.key)}>★</Chip>
+                    <button type="button" className={`${TAP} size-11 rounded-control border border-control disabled:opacity-30`} aria-label={`Move ${e.title} up`} disabled={i === 0} onClick={() => move(e.key, -1)}>↑</button>
+                    <button type="button" className={`${TAP} size-11 rounded-control border border-control disabled:opacity-30`} aria-label={`Move ${e.title} down`} disabled={i === all.length - 1} onClick={() => move(e.key, 1)}>↓</button>
                   </li>
                 );
               })}
@@ -206,18 +222,18 @@ export function PrintScreen() {
         <h2 className="no-print font-bold">Preview</h2>
         {mode === "catalog" ? (
           <>
-            <section className="sheet cover" aria-label="Cover page">
+            <section className="sheet cover" aria-label={`Cover page, page 1 of ${catalogPageCount(pages.length)}`}>
               <h1>{saleTitle}</h1>
               {(dateText(d.date) || hours) && <p className="when">{[dateText(d.date), hours].filter(Boolean).join(" · ")}</p>}
               {d.area.trim() && <p className="where">{d.area.trim()}</p>}
               <p className="count">{items.length} {items.length === 1 ? "item" : "items"}</p>
             </section>
             {pages.map((page, p) => (
-              <section key={p} className="sheet" aria-label={`Page ${p + 1}`}>
+              <section key={p} className="sheet" aria-label={pageLabel(p, pages.length)}>
                 <div className={`items cols-${setup.perPage}`} style={{ gridTemplateRows: `repeat(${setup.perPage}, 1fr)` }}>
                   {page.map((e) => <ItemRow key={e.key} item={e} src={urlOf(e)} />)}
                 </div>
-                <p className="pageno">{saleTitle} · Page {p + 1} of {pages.length}</p>
+                <p className="pageno">{saleTitle} · {pageLabel(p, pages.length)}</p>
               </section>
             ))}
           </>
