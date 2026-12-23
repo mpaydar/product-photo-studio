@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS collage_files (
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
+-- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
+-- source stamps the original it was read from (size and time), so a retake reads again.
+CREATE TABLE IF NOT EXISTS text_reads (
+    photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, source TEXT NOT NULL, state TEXT NOT NULL,
+    requested REAL, screen INTEGER NOT NULL DEFAULT 0, result TEXT, hashes TEXT, error TEXT, updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deleting (
     batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, until REAL NOT NULL, collages TEXT
 );
@@ -1297,6 +1303,99 @@ class Library:
         elif collages != "keep":
             raise ApiError(409, "used_in_collage", f"This photo is in {len(using)} collage"
                            f"{'s' if len(using) > 1 else ''}.", extra={"collages": using})
+
+    # --- text on labels and screens (text_read.py)
+
+    @property
+    def text_secret(self) -> bytes:
+        if not hasattr(self, "_text_secret"):
+            from backend.services.text_read import install_secret
+
+            self._text_secret = install_secret(self.root)
+        return self._text_secret
+
+    def _text_source(self, photo: sqlite3.Row) -> tuple[Path, str]:
+        path = self._path(photo["batch_id"], self._file_name(photo, "original"))
+        st = path.stat()
+        return path, f"{st.st_size}:{st.st_mtime_ns}"
+
+    def text_info(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
+        """status: none (not read yet: read when the server is idle), queued, running, done, failed, or
+        unavailable (no OCR on this server)."""
+        from backend.services import text_read
+
+        photo = self._editable(owner, photo_id, batch_id)
+        row = self._one("SELECT * FROM text_reads WHERE photo_id = ?", photo_id)
+        empty = {"brand": None, "model": None, "cover": [], "screen": []}
+        if not text_read.available():
+            return {"status": "unavailable", **empty}
+        if row is None or row["source"] != self._text_source(photo)[1]:
+            return {"status": "none", **empty}
+        state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
+        return {"status": state, **(json.loads(row["result"]) if row["result"] else empty),
+                "error": row["error"]}
+
+    def request_text(self, owner: str, photo_id: str, batch_id: Optional[str] = None, screen: bool = False) -> dict:
+        """The seller asked ("Hide serials", "Hide screen"): first in line, with the turned reads."""
+        from backend.services import text_read
+
+        if not text_read.available():
+            raise ApiError(503, "text_unavailable", "Reading text isn't set up on this server.")
+        with self._tx() as db:
+            photo = self._editable(owner, photo_id, batch_id)
+            db.execute("INSERT INTO text_reads (photo_id, source, state, requested, screen, updated)"
+                       " VALUES (?, ?, 'queued', ?, ?, ?) ON CONFLICT (photo_id) DO UPDATE SET source = excluded.source,"
+                       " state = 'queued', requested = excluded.requested, screen = excluded.screen, result = NULL,"
+                       " hashes = NULL, error = NULL, updated = excluded.updated",
+                       (photo_id, self._text_source(photo)[1], time.time(), int(screen), time.time()))
+        return self.text_info(owner, photo_id, batch_id)
+
+    def claim_text(self, idle: bool) -> Optional[tuple[str, Path, str, bool, bool]]:
+        """The next photo to read: (photo id, original, source stamp, screen, asked). A seller's request first; with
+        idle, then the newest photo never read (or retaken since)."""
+        with self._tx() as db:
+            row = self._one("SELECT t.photo_id, t.screen FROM text_reads t JOIN photos p ON p.id = t.photo_id"
+                            f" JOIN batches b ON b.id = p.batch_id WHERE t.state = 'queued' AND {_SHOWN}"
+                            " ORDER BY t.requested LIMIT 1")
+            asked = row is not None
+            candidates = [row["photo_id"]] if row else []
+            screen = bool(row["screen"]) if row else False
+            if not asked and idle:
+                candidates = [r["id"] for r in self._all(
+                    "SELECT p.id FROM photos p JOIN batches b ON b.id = p.batch_id"
+                    " LEFT JOIN text_reads t ON t.photo_id = p.id"
+                    f" WHERE b.kind IN ('single', 'batch') AND {_SHOWN} AND (t.state IS NULL OR t.state IN ('done', 'failed'))"
+                    " ORDER BY b.last_activity DESC, p.position LIMIT 50")]
+            for photo_id in candidates:
+                photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+                try:
+                    path, source = self._text_source(photo)
+                except FileNotFoundError:
+                    continue
+                done = self._one("SELECT source, state FROM text_reads WHERE photo_id = ?", photo_id)
+                if not asked and done is not None and done["source"] == source:
+                    continue  # read already, and not retaken since
+                db.execute("INSERT INTO text_reads (photo_id, source, state, screen, updated) VALUES (?, ?, 'working', ?, ?)"
+                           " ON CONFLICT (photo_id) DO UPDATE SET source = excluded.source, state = 'working',"
+                           " updated = excluded.updated", (photo_id, source, int(screen), time.time()))
+                return photo_id, path, source, screen, asked
+        return None
+
+    def finish_text(self, photo_id: str, source: str, result: Optional[dict], hashes: list[str],
+                    error: Optional[str] = None) -> None:
+        with self._tx() as db:
+            db.execute("UPDATE text_reads SET state = ?, result = ?, hashes = ?, error = ?, updated = ?, requested = NULL"
+                       " WHERE photo_id = ? AND source = ? AND state = 'working'",
+                       ("failed" if error else "done", json.dumps(result) if result is not None else None,
+                        json.dumps(hashes), error, time.time(), photo_id, source))
+
+    def release_text(self, photo_id: str, asked: bool) -> None:
+        """Not enough memory just now: back in line as it was."""
+        with self._tx() as db:
+            if asked:
+                db.execute("UPDATE text_reads SET state = 'queued' WHERE photo_id = ?", (photo_id,))
+            else:
+                db.execute("DELETE FROM text_reads WHERE photo_id = ? AND state = 'working'", (photo_id,))
 
     # --- exports
 

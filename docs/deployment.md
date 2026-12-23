@@ -31,13 +31,18 @@ Not in git. Put them in a folder the service user can read, and point the settin
 `STUDIO_MODEL_FILE` (required), `STUDIO_TAP_MODEL_DIR`, `STUDIO_DETECTOR_FILE`, and `STUDIO_LAMA_FILE` if
 IOPaint is installed. Each file is checked by its sha256; a wrong file answers 503 `model_unavailable`.
 
+- `STUDIO_OCR_DIR`: reading text on labels and screens (docs/text-api.md). A folder with rapidocr 3.10.1's
+  `PP-OCRv6_det_small.onnx`, `PP-OCRv6_rec_small.onnx` and `ch_ppocr_mobile_v2.0_cls_mobile.onnx` (31 MB,
+  Apache-2.0, from RapidOCR's own model release; hashes in text_read.py). Without it, text answers "unavailable".
+
 - The LaMa weights' release states no licence: settle that before serving them commercially.
 
 ## Memory
 
 Models load when first used and unload when idle. All three loaded together need about 4.9 GB free
 (`STUDIO_MODEL_MEMORY_MB` 2800, `STUDIO_TAP_MEMORY_MB` 1500, `STUDIO_DETECTOR_MEMORY_MB` 600). With less, photos
-wait for memory instead of failing.
+wait for memory instead of failing. Reading text asks for `STUDIO_OCR_MEMORY_MB` (1200, a margin until measured) and runs only
+when no photo waits for its cutout.
 
 ## Disk
 

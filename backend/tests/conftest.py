@@ -46,13 +46,14 @@ def fake_models(request, monkeypatch):
     ort.SessionOptions = types.SimpleNamespace
     monkeypatch.setitem(sys.modules, "onnxruntime", ort)
 
-    from backend.services import bg_removal, detector, model_process, model_worker, tap_model
+    from backend.services import bg_removal, detector, model_process, model_worker, tap_model, text_read
 
     # On a machine with real models set up (STUDIO_MODEL_FILE and the others), tests still use the fakes
     monkeypatch.setattr(bg_removal, "LITE_FILE", None)
     if not request.node.get_closest_marker("detector"):  # those use the real detector, with fake cutouts
         monkeypatch.setattr(detector, "DETECTOR_FILE", "")
     monkeypatch.setattr(tap_model, "TAP_DIR", "")
+    monkeypatch.setattr(text_read, "OCR_DIR", None)
     monkeypatch.setattr(bg_removal, "_sessions", {})
     monkeypatch.setattr(model_process.models, "run", lambda op, params, *arrays: model_worker.execute(op, params, arrays))
     monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout": True)
