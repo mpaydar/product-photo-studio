@@ -42,7 +42,8 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const here=()=>ev("location.hash.replace('#/photo/','').split('?')[0]");
  const label=s=>ev(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent&&(b.ariaLabel||'').match(${s})).map(b=>b.ariaLabel+(b.disabled?' (off)':'')).join('|')`);
  // y: high on the stage, above the item (the empty stage); mid: the middle, on the item
- const stage=()=>ev("(()=>{const r=document.querySelector('main').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*0.12,mid:r.y+r.height/2,w:r.width}})()");
+ // Swipes start below the phone's stage row (Compare, Undo, Redo: 8+44 px), where a finger would hit Undo
+ const stage=()=>ev("(()=>{const r=document.querySelector('main').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+Math.max(r.height*0.12,96),mid:r.y+r.height/2,w:r.width}})()");
  await c("Page.navigate",{url:U+"/"});await sleep(600);
  // Photos now come back from the server (#34), so each size starts with none there either
  await ev("fetch('/api/images').then(r=>r.json()).then(d=>Promise.all(d.images.map(i=>fetch('/api/images/'+i.image_id+'?collages=keep',{method:'DELETE'}))))");
