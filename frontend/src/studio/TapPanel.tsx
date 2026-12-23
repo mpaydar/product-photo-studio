@@ -77,6 +77,7 @@ export function EdgeMessage({ edge, onUndo, onMode }: { edge: Edge; onUndo: () =
       return (
         <Line>
           <Text>{p.count > 1 ? `${p.count} stretches are painted where the edge is unclear.` : "The unclear stretch is painted."}</Text>
+          {p.count > 1 && <Button className={small} onClick={edge.nextStretch}>Next stretch</Button>}
           <Button kind="primary" className={small} onClick={edge.refineNow}>{p.count > 1 ? "Refine these edges" : "Refine this edge"}</Button>
           <Button kind="quiet" className={small} onClick={edge.clear}>Clear</Button>
         </Line>

@@ -83,3 +83,14 @@ describe("Check the edges", () => {
     expect(stretchBands(check(0.1), { width: 400, height: 200 })).toEqual([{ size: "M", points: [[0.25, 0.25], [0.5, 0.25]] }]);
   });
 });
+
+describe("zooming to a stretch", () => {
+  it("centres the box and fills about 60% of the stage, at most 4x", async () => {
+    const { focusView } = await import("./zoom");
+    // A 1000x1000 output at fit 0.5 on a 600x600 stage; a 100x100 box at the top left
+    const v = focusView({ x: 0, y: 0, width: 100, height: 100 }, { width: 1000, height: 1000 }, { width: 600, height: 600 }, 0.5);
+    expect(v.zoom).toBe(4);
+    expect(v.x).toBeCloseTo(0.5 * 4 * (500 - 50));
+    expect(focusView({ x: 0, y: 0, width: 1000, height: 1000 }, { width: 1000, height: 1000 }, { width: 600, height: 600 }, 0.5).zoom).toBe(1);
+  });
+});

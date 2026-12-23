@@ -1,3 +1,4 @@
+import { requestFocus } from "./zoom";
 import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
@@ -21,7 +22,7 @@ const BACKDROP_KEY = "studio.edgeBackdrop";
 export type EdgePhase =
   | { kind: "idle" }
   /** "Check the edges": the stretches are painted, waiting for Refine these edges. */
-  | { kind: "prefilled"; count: number }
+  | { kind: "prefilled"; count: number; at: number }
   /** Painted; runs after a short pause, or on Refine now or Done. */
   | { kind: "waiting" }
   | { kind: "running"; ahead: number; since: number }
@@ -176,7 +177,17 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
     prefill: (strokes: EdgeStroke[]) => {
       clearTimeout(timer.current);
       putBands(strokes);
-      setPhase({ kind: "prefilled", count: strokes.length });
+      setPhase({ kind: "prefilled", count: strokes.length, at: 0 });
+      // After the tool opens (opening resets the zoom): the first stretch, close up
+      if (strokes[0]) requestAnimationFrame(() => requestAnimationFrame(() => requestFocus(strokes[0].points)));
+    },
+    /** Check the edges: the next flagged stretch, close up. */
+    nextStretch: () => {
+      if (phase.kind !== "prefilled") return;
+      const at = (phase.at + 1) % phase.count;
+      const stroke = pending.current[at];
+      if (stroke) requestFocus(stroke.points);
+      setPhase({ ...phase, at });
     },
     /** Refine now, and Done: no waiting for the pause. */
     refineNow: () => void run(),
