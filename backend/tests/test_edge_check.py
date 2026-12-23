@@ -104,3 +104,33 @@ def test_stretches_come_longest_first():
 def test_result_is_plain_json():
     out = edge_check(*_photo(left_bg=70, right_bg=240))
     assert json.loads(json.dumps(out)) == out
+
+
+def _laptop_lid(screen_on: bool):
+    """A dark lid with a 10 px rim round a screen, on a dark surface: the rim blends into the surface."""
+    rgb = np.full((800, 1000, 3), 45, np.uint8)
+    rgb[150:650, 200:800] = 40  # the lid and its rim
+    rgb[160:640, 210:790] = 235 if screen_on else 30  # the screen, 10 px in
+    alpha = np.zeros((800, 1000), np.uint8)
+    alpha[150:650, 200:800] = 255
+    return rgb, alpha
+
+
+def test_a_dark_rim_round_a_lit_screen_is_bright_inside():
+    out = edge_check(*_laptop_lid(screen_on=True))
+    assert out["stretches"]
+    assert all(s["bright_inside"] for s in out["stretches"])
+
+
+def test_a_dark_item_with_a_dark_screen_is_not_bright_inside():
+    out = edge_check(*_laptop_lid(screen_on=False))
+    assert out["stretches"]
+    assert not any(s["bright_inside"] for s in out["stretches"])
+
+
+def test_a_light_stretch_is_never_bright_inside():
+    rgb, alpha = _laptop_lid(screen_on=True)
+    rgb[rgb == 45] = 225  # a light surface
+    rgb[150:650, 200:800][rgb[150:650, 200:800] == 40] = 220  # a light rim
+    out = edge_check(rgb, alpha)
+    assert not any(s["bright_inside"] for s in out["stretches"])
