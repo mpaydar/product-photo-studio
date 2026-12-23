@@ -12,7 +12,7 @@ process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});proces
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9344/json/version")).json()}catch{}}
 const open=async()=>{const t=await(await fetch("http://127.0.0.1:9344/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
- ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Fetch.requestPaused")globalThis.onPaused?.(m.params);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
  return{c,ev,bad,close:()=>ws.close()}};
@@ -38,7 +38,34 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
  await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg",P+"headphones.jpg",P+"watch.jpg"]});
  let keys=[];for(let i=0;i<160;i++){keys=await stored();if(keys.length===3&&keys.every(k=>!k.endsWith("|")))break;await sleep(250)}
- const [k1,k2]=keys.map(k=>k.split("|"));
+ const [k1,k2,k3]=keys.map(k=>k.split("|"));
+ // A simulated serial on the photo never opened (the third): its text read finds one, as docs/text-api.md has
+ // it. Save all must cover it as the editor would, though the editor never saw this photo. Each render it asks
+ // for is noted with its covers.
+ const k3s=await (await fetch(U+"/api/images/"+k3[1]+"/status")).json();const [w3,h3]=[k3s.width,k3s.height];
+ // Save all draws in the browser, so the check compares: the never-opened photo saved with the simulated serial
+ // must differ from the same photo saved again with no serial found (covered here only by Save all)
+ let serialOn=true;
+ globalThis.onPaused=async(p)=>{const body=serialOn?{status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.35*w3),Math.round(.47*h3),Math.round(.65*w3),Math.round(.53*h3)],line_height:.04*h3}]}:{status:"done",brand:null,model:null,error:null,summary:{lines:0,personal:false},cover:[]};
+  return c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from(JSON.stringify(body)).toString("base64")})};
+ await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+k3[1]+"/text*",requestStage:"Request"}]});
+ const here=new URL(".",import.meta.url).pathname;
+ const coveredCheck=async(where,again)=>{
+  const first=fs.readdirSync(dl).find(f=>f.endsWith(".zip"));const keep=D+"/cover-with-"+W+".zip";if(first)fs.copyFileSync(dl+"/"+first,keep);
+  ok(where+": the saved line says covered on 1",await has("Serial numbers covered on 1",3000));
+  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});serialOn=false;await again();
+  const second=await zipWait();serialOn=true;
+  // The pixels: only a small strip, wider than tall like the serial's line, changed; inside it the serial save
+  // is a mosaic (far less detail than the same place unsaved-covered); outside it the two match but for JPEG noise
+  let d={};try{d=JSON.parse(execFileSync(process.env.PYTHON||"python",[here+"coverdiff.py",keep,dl+"/"+second,"watch-ebay.jpg"]).toString())}catch(e){d={error:String(e).slice(0,200)}}
+  console.log(W,where,"never-opened photo, with vs without the serial:",JSON.stringify(d));
+  const [x0,y0,x1,y1]=d.box||[0,0,0,0];
+  ok(where+": the serial's place changed, and only there ("+(d.changed??"?")+")",d.changed>0&&d.changed<0.08);
+  ok(where+": the changed place is a line, wider than tall",(x1-x0)>(y1-y0)*1.5);
+  ok(where+": inside it, a mosaic ("+d.detail_with+" vs "+d.detail_without+")",d.detail_with<d.detail_without*0.6);
+  ok(where+": outside it, the same picture ("+d.outside_p999+")",d.outside_p999<=20);
+  ok(where+": no covered line when nothing was found",!(await body()).includes("Serial numbers covered"));
+  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await again();await zipWait()};
  // the fake model cuts one photo at a time: wait for the first two
  for(let i=0;i<240;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').every(p=>p.cutoutRevision)"))break;await sleep(250)}
  // an item name for the first; the second stays untitled; the third is never opened, so it has no look yet
@@ -54,7 +81,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const ebayNames=["01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg","02-headphones/01-headphones-ebay.jpg","03-watch/01-watch-ebay.jpg"];
  if(touch){
   // the phone: a ZIP (headless has no file sharing), one folder per item
-  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);
+  await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);await coveredCheck("phone ZIP",()=>click("Save all for eBay"));
   if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
    const got=zipList(dl+"/"+zip).filter(Array.isArray);const names=got.map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("eBay size 1600",got.filter(e=>e[0].endsWith(".jpg")).every(e=>e[2]===1600));
@@ -88,7 +115,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await click("eBay");await click("Save to eBay photos");await sleep(4000);got=await saved();
   ok("never overwrites or mixes: a -2 folder",got.some(e=>e[0]==="01-dell-latitude-7490-3/01-dell-latitude-7490-ebay.jpg"));
   // the ZIP instead: one folder per item, with listing.txt
-  await click("Download a ZIP instead");const zip=await zipWait();
+  await click("Download a ZIP instead");const zip=await zipWait();await coveredCheck("computer ZIP",()=>click("Download a ZIP instead"));
   if(zip){const all=zipList(dl+"/"+zip);const names=all.filter(Array.isArray).map(e=>e[0]);console.log(W,"zip:",names.join(", "));
    ok("ZIP: one folder per item",ebayNames.every(n=>names.includes(n))&&names.includes("01-dell-latitude-7490/listing.txt"));
    const txt=all.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),txt.includes("Brand: Dell"))}else ok("a ZIP is saved",false);
