@@ -1,0 +1,102 @@
+"""The first-photo question ("Is this the item?"): its answer per photo and the app's event log."""
+from backend.services import library as library_module
+
+from .conftest import png, product_photo
+from .test_safety import assert_error
+
+
+def status(client, image):
+    return client.get(f"/api/images/{image}/status").json()["item_check"]
+
+
+def answer(client, image, value):
+    return client.put(f"/api/images/{image}/item-check", json={"answer": value})
+
+
+def test_a_new_photo_asks_until_answered(client, upload):
+    image = upload(png(product_photo()))
+    assert status(client, image) == "pending"
+    assert client.get("/api/images").json()["images"][0]["item_check"] == "pending"
+    for value in ("yes", "no_tapped", "skipped"):
+        res = answer(client, image, value)
+        assert res.status_code == 200 and res.json() == {"item_check": value}
+        assert status(client, image) == value
+    assert answer(client, image, "pending").status_code == 422, "only the app's answers"
+
+
+def test_an_implied_yes_never_replaces_an_explicit_answer(client, upload):
+    image = upload(png(product_photo()))
+    assert answer(client, image, "implied").json() == {"item_check": "implied"}
+    assert answer(client, image, "yes").json() == {"item_check": "yes"}, "the button after Save: explicit"
+    assert answer(client, image, "implied").json() == {"item_check": "yes"}
+    answer(client, image, "no_tapped")
+    assert answer(client, image, "implied").json() == {"item_check": "no_tapped"}
+    assert status(client, image) == "no_tapped"
+    assert answer(client, image, "legacy").status_code == 422
+
+
+def test_a_retake_asks_again_and_its_undo_brings_the_answer_back(client, upload):
+    image = upload(png(product_photo()))
+    answer(client, image, "yes")
+    res = client.post(f"/api/images/{image}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    assert status(client, image) == "pending"
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": res.json()["edit"]["revision"]})
+    assert undo.status_code == 200, undo.text
+    assert status(client, image) == "yes"
+
+
+def test_only_the_owners_own(client, upload):
+    from backend.app import app
+    from backend.routers import common
+
+    image = upload(png(product_photo()))
+    app.dependency_overrides[common.current_owner] = lambda: "someone-else"
+    try:
+        assert_error(answer(client, image, "yes"), 404, "not_found")
+        assert_error(client.post(f"/api/images/{image}/item-check/events", json={"event": "yes"}), 404, "not_found")
+    finally:
+        app.dependency_overrides.clear()
+    assert status(client, image) == "pending"
+
+
+def test_events_are_kept_without_photo_data(client, upload, library):
+    image = upload(png(product_photo()))
+    for body in ({"event": "yes", "seconds": 2.5}, {"event": "no"}, {"event": "save_unanswered"},
+                 {"event": "fix_after_yes", "seconds": 40}, {"event": "variant_fired", "reason": "low_confidence"}):
+        res = client.post(f"/api/images/{image}/item-check/events", json=body)
+        assert res.status_code == 204, res.text
+    rows = library._all("SELECT * FROM item_check_events ORDER BY rowid")
+    assert [(r["image_id"], r["event"], r["reason"], r["seconds"]) for r in rows] == [
+        (image, "yes", None, 2.5), (image, "no", None, None), (image, "save_unanswered", None, None),
+        (image, "fix_after_yes", None, 40), (image, "variant_fired", "low_confidence", None)]
+    assert set(rows[0].keys()) == {"owner", "image_id", "event", "reason", "seconds", "at"}
+
+
+def test_events_are_checked_and_kept_small(client, upload, library, monkeypatch):
+    image = upload(png(product_photo()))
+    url = f"/api/images/{image}/item-check/events"
+    for body in ({"event": "other"}, {"event": "yes", "seconds": -1}, {"event": "yes", "seconds": 10**6},
+                 {"event": "variant_fired", "reason": "x" * 41}, {"event": "variant_fired", "reason": "Not A Code"}):
+        assert client.post(url, json=body).status_code == 422, body
+    assert_error(client.post(url, json={"event": "variant_fired"}), 422, "invalid_event")
+    assert_error(client.post(url, json={"event": "yes", "reason": "why"}), 422, "invalid_event")
+    monkeypatch.setattr(library_module, "EVENTS_KEPT", 3)
+    for _ in range(5):
+        client.post(url, json={"event": "no"})
+    assert library._one("SELECT COUNT(*) n FROM item_check_events")["n"] == 3, "only the newest are kept"
+
+
+def test_photos_from_before_the_question_never_ask(client, upload, library):
+    image = upload(png(product_photo()))
+    library._db.executescript("DROP TABLE item_check_events; ALTER TABLE photos DROP COLUMN item_check;"
+                              " PRAGMA user_version = 9;")
+    library.close()
+    lib = library_module.Library(library.root)
+    try:
+        assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 10
+        assert lib._one("SELECT item_check FROM photos WHERE id = ?", image)["item_check"] == "legacy"
+        assert lib._one("SELECT COUNT(*) n FROM item_check_events")["n"] == 0
+    finally:
+        lib.close()

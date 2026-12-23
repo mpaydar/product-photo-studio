@@ -47,7 +47,7 @@ SHOT_ID = re.compile(r"[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9-]{0,47}")  # shot-l
 # A photo a saved collage uses is kept as long as the collage is: until this after the collage's last use
 _HELD = ("SELECT MAX(cb.last_activity) FROM collage_files cf JOIN photos hp ON hp.id = cf.image_id"
          " JOIN batches cb ON cb.id = cf.collage_id WHERE hp.batch_id = {batch} AND cf.unused_since IS NULL")
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS photos (
     revision INTEGER NOT NULL, item_id TEXT, needs_review TEXT, doubt REAL, started REAL,
     stored_bytes INTEGER NOT NULL, seconds REAL, finished REAL, stage TEXT, stage_started REAL,
     guess TEXT DEFAULT 'none', shot_id TEXT, shot_index INTEGER, real_background INTEGER NOT NULL DEFAULT 0,
+    item_check TEXT NOT NULL DEFAULT 'pending',
     UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
@@ -97,6 +98,11 @@ CREATE TABLE IF NOT EXISTS upload_ids (
     PRIMARY KEY (owner, client_id)
 );
 CREATE INDEX IF NOT EXISTS upload_ids_photo ON upload_ids (photo_id);
+-- The first-photo question ("Is this the item?"): what the app did, for tuning it. No photo data, only ids
+CREATE TABLE IF NOT EXISTS item_check_events (
+    owner TEXT NOT NULL, image_id TEXT NOT NULL, event TEXT NOT NULL, reason TEXT, seconds REAL, at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS item_check_events_owner ON item_check_events (owner, at);
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, position INTEGER NOT NULL, sku TEXT
 );
@@ -186,7 +192,16 @@ CREATE TABLE IF NOT EXISTS listings (
 );
 UPDATE OR IGNORE listings SET key = 'item' WHERE key != 'item' AND batch_id IN (SELECT id FROM batches WHERE kind = 'single');
 """,  # and the deleting_photos table
+    # The first-photo question: photos from before it never ask
+    9: """
+ALTER TABLE photos ADD COLUMN item_check TEXT NOT NULL DEFAULT 'pending';
+UPDATE photos SET item_check = 'legacy';
+""",  # and the item_check_events table
 }
+ITEM_CHECK_ANSWERS = ("yes", "implied", "no_tapped", "skipped")  # yes: the button; implied: Save, a look, …
+ITEM_CHECK_EVENTS = ("yes", "no", "save_unanswered", "fix_after_yes", "variant_fired")
+EVENTS_KEPT = 5000  # per owner, the newest: enough to tune the question, never a growing pile
+EVENTS_DAYS = 90
 
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision,"
            " (SELECT edge_check FROM revisions r WHERE r.photo_id = photos.id AND r.number = photos.cutout) AS edge_check"
@@ -1096,7 +1111,7 @@ class Library:
                 collages = self._retake_collages(db, photo_id, prepared, stamp, moved)
                 until = time.time() + REPLACED_KEPT
                 fields = ("ext", "width", "height", "taken_at", "upload_bytes", "state", "error", "cutout", "review",
-                          "needs_review", "doubt", "guess")
+                          "needs_review", "doubt", "guess", "item_check")
                 snapshot = {"until": until, "files": kept, "edit": old_text, "collages": collages,
                             **{k: photo[k] for k in fields}}
                 note = json.dumps(snapshot).encode()
@@ -1112,7 +1127,7 @@ class Library:
                 db.execute(
                     "UPDATE photos SET ext = ?, width = ?, height = ?, taken_at = ?, upload_bytes = ?, cutout = NULL,"
                     " review = 'unreviewed', needs_review = NULL, doubt = NULL, error = NULL, attempts = 0,"
-                    " started = NULL, stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
+                    " started = NULL, item_check = 'pending', stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
                     (prepared.ext, prepared.width, prepared.height, prepared.taken_at, upload_bytes, size - old_files
                      + (len(text) - len(old_text) if revision else 0), self._bump(folder), photo_id))
                 if queued:
@@ -1163,11 +1178,11 @@ class Library:
                 db.execute("UPDATE batches SET mode = 'manual' WHERE id = ?", (folder,))
             db.execute(
                 "UPDATE photos SET ext = ?, width = ?, height = ?, taken_at = ?, upload_bytes = ?, state = ?, error = ?,"
-                " cutout = ?, review = ?, needs_review = ?, doubt = ?, stored_bytes = stored_bytes - ?, revision = ?"
-                " WHERE id = ?",
+                " cutout = ?, review = ?, needs_review = ?, doubt = ?, item_check = ?, stored_bytes = stored_bytes - ?,"
+                " revision = ? WHERE id = ?",
                 (snapshot["ext"], snapshot["width"], snapshot["height"], snapshot["taken_at"], snapshot["upload_bytes"],
                  state, snapshot["error"] if state == "failed" else None, snapshot["cutout"], snapshot["review"],
-                 snapshot["needs_review"], snapshot["doubt"],
+                 snapshot["needs_review"], snapshot["doubt"], snapshot.get("item_check", "legacy"),
                  freed + (len(text) - len(snapshot["edit"]) if revision else 0), self._bump(folder), photo_id))
             db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (photo_id, row["number"]))
             collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
@@ -1329,7 +1344,32 @@ class Library:
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image), "edge_check": self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
-                "shot_id": image["shot_id"], "shot_index": image["shot_index"]}
+                "shot_id": image["shot_id"], "shot_index": image["shot_index"], "item_check": image["item_check"]}
+
+    def set_item_check(self, owner: str, image_id: str, answer: str) -> str:
+        """The seller answered the first-photo question (or skipped it). implied (Save, a look, another tool) only
+        answers a pending question: it never turns an explicit answer into an implicit one. Returns the answer kept."""
+        if answer not in ITEM_CHECK_ANSWERS:
+            raise ApiError(422, "invalid_answer", f"answer: one of {', '.join(ITEM_CHECK_ANSWERS)}.")
+        image = self._image(owner, image_id)
+        with self._tx() as db:
+            if answer == "implied" and image["item_check"] != "pending":
+                return image["item_check"]
+            db.execute("UPDATE photos SET item_check = ? WHERE id = ?", (answer, image_id))
+            self._bump(image["batch_id"], seller=True)
+        return answer
+
+    def note_item_check_event(self, owner: str, image_id: str, event: str, reason: Optional[str],
+                              seconds: Optional[float]) -> None:
+        """One event of the first-photo question. The oldest go past EVENTS_KEPT or EVENTS_DAYS."""
+        self._image(owner, image_id, used=False)
+        with self._tx() as db:
+            now = time.time()
+            db.execute("INSERT INTO item_check_events VALUES (?, ?, ?, ?, ?, ?)",
+                       (owner, image_id, event, reason, seconds, now))
+            db.execute("DELETE FROM item_check_events WHERE owner = ? AND (at < ? OR rowid NOT IN (SELECT rowid FROM"
+                       " item_check_events WHERE owner = ? ORDER BY at DESC LIMIT ?))",
+                       (owner, now - EVENTS_DAYS * 86400, owner, EVENTS_KEPT))
 
     def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""

@@ -126,7 +126,7 @@ def test_older_database_is_upgraded_with_its_photos(client, library, batch, add)
                      "ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
                      "ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
                      "ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index;"
-                     "ALTER TABLE photos DROP COLUMN real_background; PRAGMA user_version = 1;")
+                     "ALTER TABLE photos DROP COLUMN real_background; ALTER TABLE photos DROP COLUMN item_check; PRAGMA user_version = 1;")
     db.close()
     for _ in range(2):  # the second time there is nothing left to do
         upgraded = Library(library.root)

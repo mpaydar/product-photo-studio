@@ -203,11 +203,11 @@ def test_an_older_library_is_upgraded(tmp_path):
                           " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; ALTER TABLE revisions DROP COLUMN edge_check;"
                           " ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
                           " ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
-                          " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
+                          " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background; ALTER TABLE photos DROP COLUMN item_check;"
                           " PRAGMA user_version = 5;")
     lib.close()
     lib = library_module.Library(tmp_path)
-    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 9
+    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 10
     assert lib.made_before_colours
     assert lib._one("SELECT COUNT(*) n FROM listings")["n"] == 0
     lib.close()

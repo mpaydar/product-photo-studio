@@ -102,6 +102,21 @@ until `processing` is false. Sending it again meanwhile gives 409 `already_proce
 nothing; keep polling. If the server restarted meanwhile, `error.code` is `interrupted`;
 send the request again.
 
+## Is this the item?
+
+Every image's status and list entry has `item_check`: `pending` for a new upload (and after a retake; an undo of
+the retake brings the old answer back), `yes` (the button), `implied` (Save, a look, another tool, Enter),
+`no_tapped` or `skipped` once answered, and `legacy` for photos
+that existed before the question (they never ask).
+
+- `PUT /api/images/{id}/item-check` `{"answer": "yes" | "implied" | "no_tapped" | "skipped"}` → `{"item_check": …}`,
+  the value kept: `implied` only answers a `pending` question and never replaces an explicit answer.
+- `POST /api/images/{id}/item-check/events` `{"event", "reason"?, "seconds"?}` → 204. `event`: `yes`, `no`,
+  `save_unanswered`, `fix_after_yes` or `variant_fired`; `reason` (`a-z 0-9 _`, up to 40) only and always with
+  `variant_fired`; `seconds` (0 to 86400) from the cutout to the answer. Kept on this server only, for tuning
+  the question: the image id, event, reason, seconds and time, never photo data; the newest 5000 per owner, at
+  most 90 days. A bad event is 422 (`invalid_event` for a missing or extra reason).
+
 ## Using the waiting time
 
 For the listing cards shown while a cutout runs (design: ux-wait-time-2026-12-22.md). Image and batch photos

@@ -3,7 +3,7 @@ import json
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
@@ -157,6 +157,31 @@ async def get_edit(image_id: str, owner: Owner, library: Lib):
 @router.put("/images/{image_id}/edit")
 async def save_edit(image_id: str, req: SaveEdit, owner: Owner, library: Lib):
     return {"revision": library.save_edit(owner, image_id, req.state, req.base_revision)}
+
+
+class ItemCheck(BaseModel):
+    answer: Literal["yes", "implied", "no_tapped", "skipped"]
+
+
+@router.put("/images/{image_id}/item-check")
+async def set_item_check(image_id: str, req: ItemCheck, owner: Owner, library: Lib):
+    """The seller's answer to the first-photo question ("Is this the item?"). A retake asks again."""
+    return {"item_check": library.set_item_check(owner, image_id, req.answer)}
+
+
+class ItemCheckEvent(BaseModel):
+    event: Literal["yes", "no", "save_unanswered", "fix_after_yes", "variant_fired"]
+    reason: Optional[str] = Field(None, pattern=r"^[a-z0-9_]{1,40}$")  # variant_fired only: why it fired
+    seconds: Optional[float] = Field(None, ge=0, le=86400)  # from the cutout to the answer
+
+
+@router.post("/images/{image_id}/item-check/events", status_code=204)
+async def note_item_check_event(image_id: str, req: ItemCheckEvent, owner: Owner, library: Lib):
+    """What the app did with the question, kept on this server only for tuning it: no photo data."""
+    if (req.event == "variant_fired") != (req.reason is not None):
+        raise ApiError(422, "invalid_event", "reason: needed for variant_fired, and only for it.")
+    library.note_item_check_event(owner, image_id, req.event, req.reason, req.seconds)
+    return Response(status_code=204)
 
 
 @router.post("/images/{image_id}/render")
