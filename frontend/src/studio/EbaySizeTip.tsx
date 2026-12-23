@@ -62,9 +62,9 @@ export function EbaySizeTip() {
     <div role="note" className="flex items-start gap-2 rounded-control note-card px-3 py-2 text-sm">
       <p className="flex-1 py-1.5">
         {wide || whole ? EBAY_SIZE_TIP : first}
-        {!wide && !whole && <> <button type="button" className="inline-flex items-center justify-center min-h-11 min-w-11 -my-3 font-semibold underline underline-offset-2 text-accent" onClick={() => setWhole(true)}>More</button></>}
+        {!wide && !whole && <> <button type="button" className="inline-flex items-center justify-center min-h-11 min-w-11 -my-3 font-semibold underline underline-offset-2 text-accent rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setWhole(true)}>More</button></>}
       </p>
-      <button type="button" className="min-h-11 px-1 font-semibold shrink-0 text-accent" onClick={close}>Got it</button>
+      <button type="button" className="min-h-11 px-1 font-semibold shrink-0 text-accent rounded outline-none focus-visible:ring-2 ring-accent" onClick={close}>Got it</button>
     </div>
   );
 }

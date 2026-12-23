@@ -242,3 +242,16 @@ def test_previews_asked_for_at_once_are_all_answered(client, upload, monkeypatch
     for thread in threads:
         thread.join(10)
     assert answers == [200, 200]
+
+
+def test_a_retake_remakes_the_tile_size_too(client, upload):
+    red, blue = Image.new("RGB", (900, 700), (200, 30, 30)), Image.new("RGB", (900, 700), (20, 40, 220))
+    image = upload(png(red))
+    url = f"/api/images/{image}"
+    first = client.get(url, params={"size": "medium"})
+    with Image.open(io.BytesIO(first.content)) as img:
+        assert img.format == "WEBP" and max(img.size) == 640
+    assert _colour(first)[0] > 150 and first.headers["cache-control"] == "private, no-cache"
+    res = client.post(f"{url}/replace", files={"file": ("b.png", png(blue))}, data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    assert _colour(client.get(url, params={"size": "medium"}))[2] > 150, "made again from the new photo"

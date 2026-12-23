@@ -389,8 +389,17 @@ def test_fake_models_switch(client, upload, fetch, monkeypatch):
     assert client.post("/api/inpaint", json=body).status_code == 200
 
 
-def test_health(client):
-    assert client.get("/api/health").json() == {"status": "ok"}
+def test_health(client, tmp_path, monkeypatch):
+    from backend import app as app_module
+
+    monkeypatch.setattr(app_module, "BUILD_COMMIT", tmp_path / ".build-commit")
+    res = client.get("/api/health")
+    assert res.json() == {"status": "ok", "commit": "unknown"}, "no build: unknown"
+    assert res.headers["cache-control"] == "no-store"
+    (tmp_path / ".build-commit").write_text("e781cf4757b9416f4c1f38e93f16fc1e6827442c\n")
+    assert client.get("/api/health").json() == {"status": "ok", "commit": "e781cf4757b9416f4c1f38e93f16fc1e6827442c"}
+    (tmp_path / ".build-commit").write_text("<script>not a commit</script>")
+    assert client.get("/api/health").json()["commit"] == "unknown", "only a commit id is ever sent"
 
 
 def test_importing_the_app_does_not_load_ml_libraries():

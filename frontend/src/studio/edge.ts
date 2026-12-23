@@ -53,6 +53,34 @@ export function edgeBody(revision: number, strokes: EdgeStroke[], size: { width:
   };
 }
 
+/**
+ * The parts of a painted band that are on the photo, as strokes. In a frame with room around the photo a band can be
+ * beside it: a part farther out than half its width doesn't touch the photo and is left out, a nearer one keeps to
+ * the photo's edge. Empty when none of it touches the photo.
+ */
+export function bandInPhoto(stroke: EdgeStroke, photo: { width: number; height: number }): EdgeStroke[] {
+  const { points, size } = stroke;
+  if (points.every(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1)) return [stroke];
+  const half = ((EDGE_WIDTH[size] / 1600) * Math.max(photo.width, photo.height)) / 2;
+  const parts: TapPoint[][] = [];
+  let part: TapPoint[] | undefined;
+  const add = (x: number, y: number) => {
+    const at: TapPoint = [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))];
+    if (Math.hypot((x - at[0]) * photo.width, (y - at[1]) * photo.height) > half) return void (part = undefined);
+    if (!part) parts.push((part = []));
+    part.push(at);
+  };
+  points.forEach(([x, y], i) => {
+    if (i === 0) return add(x, y);
+    // In steps, so a long line between two points outside still finds the photo between them
+    const [px, py] = points[i - 1];
+    const steps = Math.max(1, Math.ceil(Math.hypot((x - px) * photo.width, (y - py) * photo.height) / half));
+    for (let n = 1; n < steps; n++) add(px + ((x - px) * n) / steps, py + ((y - py) * n) / steps);
+    add(x, y);
+  });
+  return parts.map((p) => ({ size, points: p }));
+}
+
 export async function startEdge(imageId: string, body: ReturnType<typeof edgeBody>): Promise<EdgeJob> {
   return (await postJson(base(imageId), body)).json();
 }
@@ -87,14 +115,24 @@ export async function refineEdge(
   }
 }
 
-/** The message after a refine (UX §6 and §1.1). */
-export function edgeMessage(job: EdgeJob): { text: string; undo: boolean; grey: boolean } {
+/** Less than this share of the band changing sides is a small change (docs/edge-brush-api.md): about 1 px of an M band. */
+export const SMALL_CHANGE = 0.02;
+
+/** The message after a refine (UX §6 and §1.1). `far`: no band was near the item's outline. `what`: which pixels changed. */
+export function edgeMessage(job: EdgeJob, far = false, what?: CutoutChange): { text: string; undo: boolean; grey: boolean } {
   if (job.state === "failed") return { text: job.error?.message ?? "The edge couldn't be refined. Please try again.", undo: false, grey: true };
+  if (far) {
+    const applied = job.state === "done" && (job.changed ?? 0) > 0;
+    // A real change is named: it may be a part the first cutout missed, or a mistake to undo
+    const what = applied && job.changed! >= SMALL_CHANGE ? "That changed a spot away from the outline." : "That's away from the outline.";
+    return { text: `${what} Paint along the item's edge.`, undo: applied, grey: !applied };
+  }
   if (job.state === "undecided") return { text: "This edge is hard to tell apart. Use Bring back or Erase here.", undo: false, grey: true };
   const changed = job.changed ?? 0;
   if (changed <= 0) return { text: "No clearer edge found here. Try a smaller size, or use Bring back or Erase.", undo: false, grey: true };
   if (job.method === "quick") return { text: "Quick refine used. Try again later for a finer edge.", undo: true, grey: false };
-  if (changed < 0.02) return { text: "Edge refined: a small change.", undo: true, grey: false };
+  if (changed >= SMALL_CHANGE && what === "cleaned") return { text: "Cleaned up a faint edge.", undo: true, grey: false };
+  if (changed < SMALL_CHANGE || what === "faint") return { text: "A small change.", undo: true, grey: false };
   return { text: "Edge refined.", undo: true, grey: false };
 }
 
@@ -277,6 +315,96 @@ export function alongOutline(points: number[], map: AlphaMap, reach = 0.02): boo
   }
   // Mostly along it: a stroke that only crosses the outline once is cleaning, not edging
   return count > 0 && near / count >= 0.6;
+}
+
+/**
+ * From this alpha a pixel is the item itself. Cutouts can keep a faint sheet of the background, up to about half
+ * strength; an item's own pixels are nearly always opaque.
+ */
+const SOLID = 204;
+
+/** A picture's alpha, at the size it was loaded. Undefined if it can't be read. */
+export function alphaOf(picture: { image: CanvasImageSource; width: number; height: number }): AlphaMap | undefined {
+  try {
+    const { image } = picture;
+    const [width, height] = image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : [(image as HTMLCanvasElement).width, (image as HTMLCanvasElement).height];
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(image, 0, 0);
+    const rgba = ctx.getImageData(0, 0, width, height).data;
+    const alpha = new Uint8ClampedArray(width * height);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
+    return { width, height, alpha };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a refine did, from the cutout before and after: "solid" when item pixels came or went, "cleaned" when only a
+ * faint ghost went, "faint" when only a ghost came. Undefined when no pixel changed sides, or it can't be told.
+ */
+export type CutoutChange = "solid" | "cleaned" | "faint";
+export function cutoutChange(before: AlphaMap, after: AlphaMap): CutoutChange | undefined {
+  if (before.width !== after.width || before.height !== after.height) return undefined;
+  let solid = 0;
+  let went = 0;
+  let came = 0;
+  for (let i = 0; i < before.alpha.length; i++) {
+    const a = before.alpha[i];
+    const b = after.alpha[i];
+    if (a >= 128 === b >= 128) continue;
+    if (Math.max(a, b) >= SOLID) solid++;
+    else if (a > b) went++;
+    else came++;
+  }
+  const all = solid + went + came;
+  if (all === 0) return undefined;
+  // A few pixels of the item's own soft rim don't make it an edge
+  if (solid / all >= 0.1) return "solid";
+  return came / all < 0.1 ? "cleaned" : "faint";
+}
+
+/**
+ * Every band is far from the item's solid outline: none comes within its own width of it (the band reaches half its
+ * width, and as much again is allowed for a hand that's a little off). False when the cutout has no outline.
+ */
+export function farFromOutline(strokes: EdgeStroke[], map: AlphaMap): boolean {
+  const { width: w, height: h, alpha } = map;
+  // One point for each small cell is enough, and keeps a large picture quick
+  const cell = Math.ceil(Math.max(w, h) / 256);
+  const cells = new Set<number>();
+  const outline: [number, number][] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const item = alpha[i] >= SOLID;
+      if (!((x + 1 < w && alpha[i + 1] >= SOLID !== item) || (y + 1 < h && alpha[i + w] >= SOLID !== item))) continue;
+      const at = Math.floor(y / cell) * w + Math.floor(x / cell);
+      if (cells.has(at)) continue;
+      cells.add(at);
+      outline.push([x + 0.5, y + 0.5]);
+    }
+  }
+  if (outline.length === 0 || strokes.length === 0) return false;
+  return strokes.every(({ points, size }) => {
+    // A cell more for the rounding
+    const reach = (EDGE_WIDTH[size] / 1600) * Math.max(w, h) + cell;
+    return points.every(([px, py], n) => {
+      const [qx, qy] = points[n + 1] ?? [px, py];
+      const ax = px * w;
+      const ay = py * h;
+      const dx = qx * w - ax;
+      const dy = qy * h - ay;
+      const length = dx * dx + dy * dy;
+      return outline.every(([x, y]) => {
+        const t = length > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
+        return Math.hypot(x - ax - t * dx, y - ay - t * dy) > reach;
+      });
+    });
+  });
 }
 
 /** UX edge brush §5: 3 Erase or Bring back strokes along the outline in one visit suggest Edge, once a device. */
