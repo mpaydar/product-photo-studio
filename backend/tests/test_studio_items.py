@@ -188,7 +188,7 @@ def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_pat
     batch = lib.single_batch("me", photo)
     lib.close()
     db = sqlite3.connect(tmp_path / "library.db")
-    db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
+    db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category; ALTER TABLE batches DROP COLUMN no_wear;"
                      " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
                      " DROP TABLE deleting_photos; PRAGMA user_version = 8;")
     db.execute("INSERT INTO listings VALUES (?, ?, 1, ?, 0)", (batch, photo, '{"brand": "Mug Co"}'))
@@ -334,3 +334,19 @@ def test_real_background_patches_are_idempotent(client, library):
         assert body["real_background"] == [] and body["cutouts"] == {"done": 0, "queued": 2, "none": 0}
     run(library)
     assert cutouts(client, ids) == [True, True]
+
+
+def test_no_wear_and_real_background_on_upload(client, library):
+    item_id, ids = new_item(client, 1, remove_bg="true")
+    assert item(client, item_id)["no_wear"] is False
+    revision = item(client, item_id)["revision"]
+    assert client.patch(f"/api/items/{item_id}", json={"base_revision": revision, "no_wear": True}).json()["no_wear"]
+    # A size shot (a coin beside the item) and a screenshot: one call, never cut out, even with remove_bg
+    for field in ("real_background", "screenshot"):
+        res = client.post("/api/upload", files=files(1), data={"item_id": item_id, "remove_bg": "true", field: "true"})
+        assert res.status_code == 200
+    body = item(client, item_id)
+    kept = body["photo_ids"][1:]
+    assert sorted(body["real_background"]) == sorted(kept) and body["cutouts"]["queued"] == 1
+    run(library)
+    assert cutouts(client, body["photo_ids"]) == [True, False, False]

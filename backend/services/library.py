@@ -74,7 +74,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS batches (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'batch', mode TEXT NOT NULL DEFAULT 'active', model TEXT NOT NULL,
     marketplaces TEXT NOT NULL, look TEXT, revision INTEGER NOT NULL DEFAULT 0,
-    grouping_revision INTEGER NOT NULL DEFAULT 0, title TEXT, category TEXT,
+    grouping_revision INTEGER NOT NULL DEFAULT 0, title TEXT, category TEXT, no_wear INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL, last_activity REAL NOT NULL, last_claim REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS batches_owner ON batches (owner, created);
@@ -162,6 +162,7 @@ ALTER TABLE revisions ADD COLUMN edge_check TEXT;
     8: """
 ALTER TABLE batches ADD COLUMN title TEXT;
 ALTER TABLE batches ADD COLUMN category TEXT;
+ALTER TABLE batches ADD COLUMN no_wear INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE photos ADD COLUMN shot_id TEXT;
 ALTER TABLE photos ADD COLUMN shot_index INTEGER;
 ALTER TABLE photos ADD COLUMN real_background INTEGER NOT NULL DEFAULT 0;
@@ -1446,7 +1447,7 @@ class Library:
         item = self._item(owner, item_id, used)
         photos = self._item_photos(item_id)
         guess = photos[0]["guess"] if photos else None
-        return {"id": item_id, "title": item["title"] or "", "category": item["category"],
+        return {"id": item_id, "title": item["title"] or "", "category": item["category"], "no_wear": bool(item["no_wear"]),
                 "guess": json.loads(guess) if guess and guess != "none" else None,
                 "photo_ids": [p["id"] for p in photos],
                 "shots": {p["id"]: {"shot_id": p["shot_id"], "shot_index": p["shot_index"]} for p in photos if p["shot_id"]},
@@ -1483,7 +1484,8 @@ class Library:
         return [self.item_info(owner, r["id"], used=False) for r in rows]
 
     def patch_item(self, owner: str, item_id: str, base_revision: int, title: Optional[str] = None,
-                   category: Optional[str] = None, photo_ids: Optional[list[str]] = None) -> dict:
+                   category: Optional[str] = None, photo_ids: Optional[list[str]] = None,
+                   no_wear: Optional[bool] = None) -> dict:
         """photo_ids is the whole new order (reorder, make main). A new main photo gets its cutout."""
         with self._tx() as db:
             item = self._item(owner, item_id)
@@ -1502,6 +1504,8 @@ class Library:
                 db.execute("UPDATE batches SET title = ? WHERE id = ?", (title.strip()[:200], item_id))
             if category is not None:
                 db.execute("UPDATE batches SET category = ? WHERE id = ?", (category.strip()[:64] or None, item_id))
+            if no_wear is not None:  # "No visible wear": the seller says there's no flaw to photograph
+                db.execute("UPDATE batches SET no_wear = ? WHERE id = ?", (int(no_wear), item_id))
             self._bump(item_id)
         if photo_ids and photo_ids[0] != main:
             self._cut_main(owner, item_id)
@@ -1512,6 +1516,11 @@ class Library:
         photos = self._item_photos(item_id)
         if photos and not photos[0]["real_background"]:
             self.queue_cutout(owner, photos[0]["id"], CUTOUT_MODEL)  # nothing if it has one or is queued
+
+    def keep_real_background(self, photo_id: str) -> None:
+        """Set on upload (a size shot with a coin, a screenshot): never queued for a cutout."""
+        with self._tx() as db:
+            db.execute("UPDATE photos SET real_background = 1 WHERE id = ?", (photo_id,))
 
     def patch_photo(self, owner: str, item_id: str, photo_id: str, fields: dict) -> dict:
         """shot_id and shot_index: which shot of the shot list a photo is (shot-lists-2026-12-22.json ids); repeated

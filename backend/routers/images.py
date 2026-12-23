@@ -54,12 +54,16 @@ def _entry(library: Library, owner: str, image_id: str, filename: Optional[str],
 async def upload_images(owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()],
                         remove_bg: Annotated[bool, Form()] = False, item_id: Annotated[Optional[str], Form()] = None,
                         one_item: Annotated[bool, Form()] = False, shot_id: Annotated[Optional[str], Form()] = None,
-                        shot_index: Annotated[Optional[int], Form()] = None):
+                        shot_index: Annotated[Optional[int], Form()] = None,
+                        real_background: Annotated[bool, Form()] = False, screenshot: Annotated[bool, Form()] = False):
     """Unusable files are listed in "errors". The request fails only if no file is usable.
 
     remove_bg also queues each photo for background removal, as POST .../cutout does. With Items on
     (STUDIO_ITEMS=1): item_id adds the photos to that item; one_item makes one new item of them all; shot_id
     (and shot_index) say which shot of the shot list they are.
+
+    real_background (a size shot with a coin) or screenshot (the app saw a screen grab): the photo keeps its real
+    background and is never cut out, even with remove_bg. The text check still reads a screenshot.
     """
     if item_id is not None or one_item or shot_id is not None:
         items_on()
@@ -78,7 +82,9 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
             continue
         if one_item and item_id is None:
             item_id = library.single_batch(owner, image_id)
-        if remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
+        if real_background or screenshot:
+            library.keep_real_background(image_id)
+        elif remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
             library.queue_cutout(owner, image_id, DEFAULT_MODEL)
         results.append(_entry(library, owner, image_id, f.filename))
     if failure and not results:
