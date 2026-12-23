@@ -291,6 +291,14 @@ function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: Pane
   const change = (changes: Parameters<typeof editText>[2], group?: string) => onEdit(editText(state, text.id, changes), group);
   return (
     <div className="space-y-3">
+      {/* Which text this is, and how to take it away, before anything else */}
+      <div className="flex items-center gap-2 -mb-1">
+        <span className="mr-auto text-sm text-muted">{state.texts.length > 1 ? `Text ${state.texts.indexOf(text) + 1} of ${state.texts.length}` : "Your text"}</span>
+        <Button icon="trash" className="text-sm! text-warn!" onClick={() => {
+          onEdit(edit(state, { texts: state.texts.filter((t) => t.id !== text.id) }));
+          onSelectText(undefined);
+        }}>Remove</Button>
+      </div>
       <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} placeholder={TEXT_PLACEHOLDER} autoFocus={!text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
       <div className="flex flex-wrap gap-1.5 py-1">
         {TEXT_COLORS.map((color) => (
@@ -304,10 +312,6 @@ function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: Pane
           <Chip key={align} active={text.align === align} className="capitalize" onClick={() => change({ align })}>{align}</Chip>
         ))}
         <Chip active={text.bold} onClick={() => change({ bold: !text.bold })}>Bold</Chip>
-        <Button icon="trash" className="text-sm!" onClick={() => {
-          onEdit(edit(state, { texts: state.texts.filter((t) => t.id !== text.id) }));
-          onSelectText(undefined);
-        }}>Delete</Button>
       </div>
     </div>
   );

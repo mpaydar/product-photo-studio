@@ -5,11 +5,11 @@ import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE
 import { requestFocus } from "./zoom";
 import { edgeResultHolds, type EdgeStep } from "./edgeResult";
 import { useEdge, type EdgePhase } from "./useEdge";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, edit, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -376,8 +376,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         else setDraftOpen(true);
         break;
       case "delete":
-        // With a text chosen, Delete is about the text, never the whole photo
-        if (tool === "text" && selectedText) return;
+        // With a text chosen, Delete takes the text away, never the whole photo
+        if (selectedText) return removeText();
         deleteNow();
         break;
       case "brush":
@@ -610,6 +610,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setCardsHidden(true);
     setTool(name);
   };
+  /** The chosen text, from the bar under it: Remove is one step to undo; Edit opens its words to type. */
+  const removeText = () => {
+    if (!selectedText) return;
+    onEnd();
+    onEdit(edit(state, { texts: state.texts.filter((t) => t.id !== selectedText) }));
+    onEnd();
+    setSelectedText(undefined);
+  };
+  const editChosenText = () => {
+    // At once, inside the tap, so a phone brings its keyboard up
+    flushSync(() => showTool("text"));
+    const box = document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Text]");
+    box?.focus({ preventScroll: true });
+    box?.scrollIntoView({ block: "nearest" });
+  };
   const openFix = () => {
     onEnd();
     showTool("touchup");
@@ -785,6 +800,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
+              textActions={selectedText && !comparing ? (
+                <>
+                  <button type="button" onClick={editChosenText} className="flex-1 min-h-11 rounded-full font-semibold text-ink outline-none focus-visible:ring-2 ring-inset ring-accent">Edit</button>
+                  <button type="button" onClick={removeText} className="flex-1 min-h-11 rounded-full font-semibold text-warn outline-none focus-visible:ring-2 ring-inset ring-accent">Remove</button>
+                </>
+              ) : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
               // Beside the questions on a phone, a label is too easy to touch by accident: only the rail opens a tool there

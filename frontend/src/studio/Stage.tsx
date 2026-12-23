@@ -29,6 +29,8 @@ interface StageProps {
   /** Width divided by height that the crop keeps, in fractions of the turned photo. */
   cropRatio?: number;
   selectedText?: string;
+  /** Shown right under the chosen text on the photo, where the seller is looking: Edit and Remove. */
+  textActions?: ReactNode;
   fontsReady: boolean;
   /** Changes with the same group are undone together. */
   onEdit: (state: EditState, group?: string) => void;
@@ -705,6 +707,20 @@ export function Stage(props: StageProps) {
           </button>
         );
       })}
+      {outline && props.textActions && (() => {
+        // Under the text, or over it when there's no room below; never off the stage
+        const box = place(outline, out);
+        const width = 196;
+        const left = Math.max(8, Math.min(area.width - width - 8, box.left + box.width / 2 - width / 2));
+        const below = box.top + box.height + 10;
+        const top = below + 48 <= area.height - 8 ? below : Math.max(8, box.top - 58);
+        return (
+          <div role="toolbar" aria-label="Chosen text" data-text-actions className="absolute z-10 flex gap-1 p-1 rounded-full bg-toast shadow-float"
+            style={{ left, top, width }} onPointerDown={(e) => e.stopPropagation()}>
+            {props.textActions}
+          </div>
+        );
+      })()}
       {outline && (
         <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent ring-1 ring-print inset-ring-1 inset-ring-print rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
           {/* Only on screen: nothing is drawn into the photo until something is typed */}
