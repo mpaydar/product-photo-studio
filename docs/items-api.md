@@ -45,4 +45,12 @@ item = {
 `DELETE /api/images/{id}` on a photo of an item with more photos deletes only that photo (with the same undo);
 on an item's last photo it deletes the item, as before.
 
-Not in step 1 yet: "Move to my items" for batches; move, combine and split (step 2).
+## Move to my items
+
+`POST /api/batches/{b}/move-to-items` `{"item_ids"?: [...]}` → `{"items": [item]}`. Each batch item becomes an
+item: its photos in order, its listing, and its SKU as the title. Without `item_ids` the whole batch moves, and
+each ungrouped photo becomes an item of its own. Photo ids, files, cutouts and edits stay as they are; the batch
+lists the photos in `removed_ids` at the next poll. A running batch's photos go on being cut out; a paused one's
+wait until queued. 409 `photo_working` while one of them is being cut out (try again); 422 `invalid_items`.
+
+Not in step 1: move, combine and split between items (step 2).

@@ -212,3 +212,77 @@ def test_main_photos_first_in_turns_so_a_big_item_never_holds_up_the_next(client
     assert order[:2] == [big_ids[0], small_ids[0]], "both main photos first"
     assert sorted(order[2:]) == sorted(big_ids[1:] + small_ids[1:])
     assert order.index(small_ids[1]) < order.index(big_ids[3]), "then the rest in turns"
+
+
+@pytest.fixture
+def batch(client):
+    return f"/api/batches/{client.post('/api/batches', json={}).json()['id']}"
+
+
+def add(client, batch, key):
+    res = client.post(f"{batch}/photos", files={"file": (f"{key}.png", png(product_photo()))}, data={"client_key": key})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def group(client, batch, *items):
+    res = client.put(f"{batch}/items", json={"grouping_revision": client.get(batch).json()["grouping_revision"],
+                                             "items": [{"sku": sku, "photo_ids": ids} for sku, ids in items]})
+    assert res.status_code == 200, res.text
+    return [i["id"] for i in res.json()["items"]]
+
+
+def test_move_a_whole_batch_to_my_items_keeping_its_groups(client, library, batch):
+    a, b, c, d = (add(client, batch, k) for k in "abcd")
+    run(library)
+    mug, lamp = group(client, batch, ("MUG-1", [b, a]), ("LAMP", [c]))
+    client.patch(f"{batch}/items/{mug}/listing", json={"brand": "Fiesta"})
+    before = client.get(batch).json()["revision"]
+    res = client.post(f"{batch}/move-to-items")
+    assert res.status_code == 200, res.text
+    moved = res.json()["items"]
+    assert [(i["title"], i["photo_ids"]) for i in moved] == [("MUG-1", [b, a]), ("LAMP", [c]), ("", [d])]
+    assert client.get(f"/api/items/{moved[0]['id']}/listing").json()["brand"] == "Fiesta"
+    assert cutouts(client, [b, a, c, d]) == [True] * 4, "cutouts and files came along"
+    for photo in (a, b, c, d):
+        assert client.get(f"/api/images/{photo}").status_code == 200, "its file moved with it"
+    tray = client.get(f"{batch}?since={before}").json()
+    assert tray["photos"] == [] and tray["items"] == [] and set(tray["removed_ids"]) == {a, b, c, d}
+    assert [i["id"] for i in client.get("/api/items").json()["items"]] == [i["id"] for i in moved]
+
+
+def test_move_one_batch_item(client, library, batch):
+    a, b, c = (add(client, batch, k) for k in "abc")
+    mug, lamp = group(client, batch, ("MUG", [a, b]), ("LAMP", [c]))
+    for wrong in ([], ["nope"], [mug, mug]):
+        assert_error(client.post(f"{batch}/move-to-items", json={"item_ids": wrong}), 422, "invalid_items")
+    moved = client.post(f"{batch}/move-to-items", json={"item_ids": [lamp]}).json()["items"]
+    assert [i["photo_ids"] for i in moved] == [[c]]
+    left = client.get(batch).json()
+    assert [i["id"] for i in left["items"]] == [mug] and {p["id"] for p in left["photos"]} == {a, b}
+    run(library)
+    assert cutouts(client, [c]) == [True], "the running batch's photos still get cut out"
+    assert {p["state"] for p in client.get(batch).json()["photos"]} == {"done"}
+
+
+def test_a_paused_batchs_photos_wait_and_nothing_moves_while_one_is_cut_out(client, library, batch):
+    a, b = add(client, batch, "a"), add(client, batch, "b")
+    job = library.claim()
+    assert job is not None and job.photo_id == a
+    assert_error(client.post(f"{batch}/move-to-items"), 409, "photo_working")
+    assert list((library.root / batch.rsplit("/", 1)[1]).glob(f"{a}*")), "no file moved"
+    library._db.execute("UPDATE photos SET state = 'waiting' WHERE id = ?", (a,))
+    client.post(f"{batch}/pause")
+    moved = client.post(f"{batch}/move-to-items").json()["items"]
+    assert len(moved) == 2
+    run(library)
+    assert cutouts(client, [a, b]) == [False, False]
+    assert client.post(f"/api/images/{a}/cutout", json={}).status_code in (200, 202)
+    run(library)
+    assert cutouts(client, [a, b]) == [True, False]
+
+
+def test_move_is_off_unless_items_are_on(client, batch, monkeypatch):
+    add(client, batch, "a")
+    monkeypatch.setenv("STUDIO_ITEMS", "0")
+    assert_error(client.post(f"{batch}/move-to-items"), 404, "not_found")

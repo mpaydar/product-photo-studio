@@ -1516,6 +1516,71 @@ class Library:
             self._check_collages(photo["id"], collages, act=False)
         return self.delete_later(item_id, collages)
 
+    def move_to_items(self, owner: str, batch_id: str, item_ids: Optional[list[str]] = None) -> list[str]:
+        """"Move to my items" (UX Items §7.1): each batch item becomes an item with its photos in order and its
+        listing; its SKU becomes the title. Without item_ids the whole batch moves, each ungrouped photo becoming an
+        item of its own. Never automatic. Ids and files stay the photos'; the batch reports them removed."""
+        batch = self._batch(owner, batch_id)
+        if self._one("SELECT 1 FROM deleting WHERE batch_id = ?", batch_id):
+            raise not_found("Batch")
+        groups = self.items(batch_id)
+        if item_ids is not None:
+            known = {g["id"] for g in groups}
+            if not item_ids or len(set(item_ids)) != len(item_ids) or not set(item_ids) <= known:
+                raise ApiError(422, "invalid_items", "Choose items of this batch, each once.")
+            groups = [g for g in groups if g["id"] in item_ids]
+        else:
+            ungrouped = self._all("SELECT id FROM photos WHERE batch_id = ? AND item_id IS NULL ORDER BY position",
+                                  batch_id)
+            groups += [{"id": None, "sku": None, "photo_ids": [r["id"]]} for r in ungrouped]
+        groups = [g for g in groups if g["photo_ids"]]
+        moving = [photo_id for g in groups for photo_id in g["photo_ids"]]
+        if self._one(f"SELECT 1 FROM photos WHERE batch_id = ? AND state = 'working' AND id IN"
+                     f" ({','.join('?' * len(moving))})", batch_id, *moving):
+            raise ApiError(409, "photo_working", "A photo is being cut out. Try again in a moment.")
+        self._check_disk()
+        new_ids = [secrets.token_urlsafe(16) for _ in groups]
+        # A running batch's photos go on being cut out; a paused one's wait, idle, until queued
+        mode = "active" if batch["mode"] == "active" else "manual"
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for new_id, group in zip(new_ids, groups):  # files first: on any failure they go back
+                (self.root / new_id).mkdir(parents=True)
+                for photo_id in group["photo_ids"]:
+                    for path in (self.root / batch_id).glob(f"{photo_id}*"):
+                        os.rename(path, self.root / new_id / path.name)
+                        moved.append((path, self.root / new_id / path.name))
+            now = time.time()
+            with self._tx() as db:
+                exports = self._all("SELECT id FROM exports WHERE batch_id = ? AND status != 'waiting'", batch_id)
+                for new_id, group in zip(new_ids, groups):
+                    db.execute("INSERT INTO batches (id, owner, kind, model, look, marketplaces, mode, created,"
+                               " last_activity, last_claim, title) VALUES (?, ?, 'single', ?, ?, ?, ?, ?, ?, 0, ?)",
+                               (new_id, owner, batch["model"], batch["look"], batch["marketplaces"], mode,
+                                now, now, group["sku"]))
+                    for position, photo_id in enumerate(group["photo_ids"]):
+                        db.execute("UPDATE photos SET batch_id = ?, item_id = NULL, position = ?,"
+                                   " state = CASE WHEN state = 'waiting' AND ? THEN 'idle' ELSE state END WHERE id = ?",
+                                   (new_id, position, mode != "active", photo_id))
+                        db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)",
+                                   (photo_id, batch_id, self._bump(batch_id)))
+                    if group["id"] is not None:
+                        db.execute("UPDATE listings SET batch_id = ?, key = 'item' WHERE batch_id = ? AND key = ?",
+                                   (new_id, batch_id, group["id"]))
+                        db.execute("DELETE FROM items WHERE id = ?", (group["id"],))
+                db.execute("UPDATE batches SET grouping_revision = grouping_revision + 1 WHERE id = ?", (batch_id,))
+                # Finished and half-built ZIPs contain them. Waiting ones will skip them.
+                db.execute("DELETE FROM exports WHERE batch_id = ? AND status != 'waiting'", (batch_id,))
+        except BaseException:
+            for old, new in reversed(moved):
+                os.rename(new, old)
+            for new_id in new_ids:
+                self._delete_folder(self.root / new_id)
+            raise
+        for export in exports:
+            self._path(batch_id, f"export-{export['id']}.zip").unlink(missing_ok=True)
+        return new_ids
+
     def restore_item(self, owner: str, item_id: str) -> dict:
         self.restore(owner, item_id)
         return self.item_info(owner, item_id)
