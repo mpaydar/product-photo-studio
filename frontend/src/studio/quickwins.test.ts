@@ -59,11 +59,21 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("ü", { code: "BracketRight", repeat: true }))).toEqual({ kind: "brush", step: 1 });
   });
   it("leaves other keys and held letters alone", () => {
-    for (const k of ["q", "t", "5", "x", "ArrowLeft", "PageDown", "Escape"]) expect(shortcutFor(press(k))).toBeUndefined();
+    for (const k of ["q", "t", "5", "x", "ArrowLeft", "PageDown"]) expect(shortcutFor(press(k))).toBeUndefined();
     expect(shortcutFor(press("b", { repeat: true }))).toBeUndefined();
     expect(shortcutFor(press("l", { altKey: true }))).toBeUndefined();
     expect(shortcutFor(press("L", { shiftKey: true }))).toBeUndefined();
     expect(shortcutFor(press("c", { ctrlKey: true }))).toBeUndefined();
+  });
+  it("closes the open tool with Escape, also from its text box, but never what a sheet or menu closes itself", () => {
+    const inside = (role?: string) => ({ closest: (selector: string) => (role && selector.includes(role) ? {} : null) }) as unknown as EventTarget;
+    expect(shortcutFor(press("Escape"))).toEqual({ kind: "close" });
+    expect(shortcutFor(press("Escape", { target: inside() }))).toEqual({ kind: "close" });
+    for (const role of ["menu", "dialog", "alertdialog"]) expect(shortcutFor(press("Escape", { target: inside(`[role=${role}]`) }))).toBeUndefined();
+    // A sheet that just closed took the key; Escape also ends a word being composed (Japanese, Chinese…)
+    expect(shortcutFor(press("Escape", { defaultPrevented: true }))).toBeUndefined();
+    expect(shortcutFor(press("Escape", { isComposing: true }))).toBeUndefined();
+    expect(shortcutFor(press("Escape", { repeat: true }))).toBeUndefined();
   });
   it("never fires while typing in a field", () => {
     // Stand-ins for page elements: the tests run without a page

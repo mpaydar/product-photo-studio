@@ -38,7 +38,7 @@ export function LooksPanel({ state, pictures, pending, onEdit }: {
           const active = look === current;
           return (
             <li key={look.id} className="shrink-0 w-21 lg:w-auto">
-              <button type="button" aria-pressed={active} onClick={() => onEdit(applyLook(state, look))} className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2">
+              <button type="button" aria-pressed={active} onClick={() => onEdit(applyLook(state, look))} className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-panel">
                 <span className={`grid place-items-center aspect-square rounded-control overflow-hidden bg-paper border ${active ? "ring-[3px] ring-accent" : ""}`}>
                   <canvas ref={(element) => {
                     if (element) canvases.current.set(look.id, element);

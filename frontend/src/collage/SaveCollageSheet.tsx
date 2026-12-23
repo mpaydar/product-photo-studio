@@ -5,6 +5,7 @@ import { Button, Chip, Icon, IconButton } from "../studio/ui";
 import { PREVIEW_SIDE } from "../studio/pictures";
 import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
+import { JOB, type FileJob, type ServerFile } from "./fileJob";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
 import { RuleBox, RuleWhy } from "./RuleBox";
@@ -53,21 +54,6 @@ interface Made {
   file: File;
   safe: boolean;
 }
-
-export interface FileJob {
-  serverId: string;
-  file: ServerFile;
-}
-
-interface ServerFile {
-  id: string;
-  status: "waiting" | "working" | "done" | "failed";
-  download_url: string;
-  safe: boolean;
-}
-
-/** A file the computer is making, kept so it carries on after the seller leaves the page. */
-export const JOB = (key: string) => `studio.collageFile.${key}`;
 
 export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, onResize, onWait, onSaved, onClose }: {
   collageKey: string;
