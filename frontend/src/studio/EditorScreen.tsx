@@ -52,6 +52,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const tipShowing = useEbayTipShowing();
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
+  const listingInPanel = desk && draftOpen;
+  // Back to the tool, and focus back on the Listing pill
+  const closeListing = () => {
+    setDraftOpen(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('header button[aria-label="Listing draft"]')?.focus());
+  };
   const retentionHours = useListings((s) => s.retentionHours);
   useEffect(() => useListings.getState().readRules(), []);
   const [history, setHistory] = useState(() =>
@@ -291,7 +297,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, []);
 
   // Keyboard shortcuts (quick wins A2); next and previous photo are PhotoSwitch's. Never in a field or under a sheet.
-  const sheetOpen = saving || draftOpen || helpOpen;
+  const sheetOpen = saving || (draftOpen && !listingInPanel) || helpOpen;
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     const shortcut = sheetOpen ? undefined : shortcutFor(e);
@@ -317,7 +323,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         onEnd();
         break;
       case "listing":
-        setDraftOpen(true);
+        // L toggles the listing in the computer's panel
+        if (listingInPanel) closeListing();
+        else setDraftOpen(true);
         break;
       case "delete":
         // With a text chosen, Delete is about the text, never the whole photo
@@ -444,6 +452,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   };
 
   const openTool = (name: ToolName) => {
+    // Picking a tool leaves the listing (the computer's panel)
+    if (listingInPanel) setDraftOpen(false);
     onEnd();
     setTool(name);
     if (name !== "text") setSelectedText(undefined);
@@ -525,7 +535,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           : compareButton("size-11 rounded-control"))}
         <span className="relative shrink-0">
           {/* Labelled (Spotlight §4); just the tag on the narrowest phones */}
-          <Button className="px-3! max-[379px]:px-0! max-[379px]:size-11" aria-label="Listing draft" title={`Listing draft, ${ready}% ready`} onClick={() => setDraftOpen(true)}>
+          <Button aria-pressed={listingInPanel || undefined} className={`px-3! max-[379px]:px-0! max-[379px]:size-11 ${listingInPanel ? "bg-accent-soft! border-accent!" : ""}`} aria-label="Listing draft" title={`Listing draft, ${ready}% ready`} onClick={() => (listingInPanel ? closeListing() : setDraftOpen(true))}>
             <Ring percent={ready} label={false} /><span className="max-[379px]:hidden">Listing</span>
           </Button>
           {/* Questions still unanswered: the quiet way back after Not now */}
@@ -547,13 +557,19 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
-        {cardsShown && wide && (
+        {cardsShown && wide && !listingInPanel && (
           <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto thin-scroll bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
             {notesInPanel && <div className="-mx-4 -mt-3 mb-3">{messages}</div>}
             <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
           </aside>
         )}
-        {original && !(cardsShown && wide) && (
+        {/* A computer: the listing is a state of the right panel (Spotlight §5.4); the stage stays in use */}
+        {listingInPanel && (
+          <aside aria-label="Listing draft" className="shrink-0 overflow-hidden bg-panel border-l my-4 mr-4 w-114 rounded-[2rem] border border-line shadow-float rise-in">
+            <DraftSheet backTo={heading} photo={photo} retentionHours={retentionHours} onClose={closeListing} onDelete={deleteNow} onAsk={askAgain} />
+          </aside>
+        )}
+        {original && !(cardsShown && wide) && !listingInPanel && (
           <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
@@ -629,7 +645,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </nav>
       </div>
       )}
-      {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
+      {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
