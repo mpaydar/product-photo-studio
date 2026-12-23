@@ -1,5 +1,5 @@
 import { useTextRead } from "./useTextRead";
-import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
+import { CoveredChip, LabelNote, MissingCoverNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { requestFocus } from "./zoom";
@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, keepCovers, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -234,6 +234,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const onEdit = useCallback(
     (next: EditState, group?: string) =>
       setHistory((h) => change(h, fontsReady && original ? layOutTexts(next, original) : next, group)),
+    [fontsReady, original],
+  );
+  /** The stage's edits: worked out from the state at pointer-down, so they keep the newest covers (keepCovers). */
+  const onStageEdit = useCallback(
+    (next: EditState, group?: string) =>
+      setHistory((h) => change(h, keepCovers(fontsReady && original ? layOutTexts(next, original) : next, h.present), group)),
     [fontsReady, original],
   );
   const onEnd = useCallback(() => setHistory(endGroup), []);
@@ -644,6 +650,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
       {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
+      {privacy.missing && <MissingCoverNote onCover={privacy.coverAgain} />}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       {/* Phones: the stage's top row (Spotlight §2, §4). Compare, then the status, on the left; Undo on the right after the
@@ -783,7 +790,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
-            }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
+            }} onEdit={(next, group) => onStageEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}</SwitchingStage>
@@ -826,7 +833,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} missingCover={privacy.missing} onCoverAgain={privacy.coverAgain} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

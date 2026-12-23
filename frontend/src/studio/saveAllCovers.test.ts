@@ -23,7 +23,7 @@ const OFFERED = { ...SERIAL, id: "c2", conf: "medium" as const, apply: false };
 const PHOTO = { key: "k1", name: "laptop.jpg", imageId: "img1", status: "ready" as const, width: 1000, height: 800 };
 
 /** A stand-in text check: the reads it gives in turn, a clock that moves with each wait. */
-function deps(reads: (TextRead | Error)[], { applied = [] as string[], asked = [] as string[] } = {}) {
+function deps(reads: (TextRead | Error)[], { applied = [] as string[], asked = [] as string[], shown = [] as string[], expected = [] as string[] } = {}) {
   let t = 0;
   const next = async () => {
     const r = reads.length > 1 ? reads.shift()! : reads[0];
@@ -34,6 +34,8 @@ function deps(reads: (TextRead | Error)[], { applied = [] as string[], asked = [
     read: next,
     ask: async (id: string) => (asked.push(id), next()),
     applied: () => new Set(applied),
+    expected: () => new Set(expected),
+    shown: () => new Set(shown),
     wait: async (ms: number) => void (t += ms),
     now: () => t,
   };
@@ -51,7 +53,7 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(check.state.covers![0].x).toBeCloseTo(0.1, 1);
   });
   it("one the seller showed again in the editor stays shown", async () => {
-    const check = await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "done", cover: [SERIAL] }], { applied: ["c1"] }));
+    const check = await withSerialCovers(PHOTO, state, 60_000, deps([{ status: "done", cover: [SERIAL] }], { applied: ["c1"], expected: ["c1"], shown: ["c1"] }));
     expect(check.kind).toBe("clear");
   });
   it("never read yet: asks for a read now, then waits for it", async () => {
@@ -76,7 +78,7 @@ describe("Save all covers serial numbers as the editor would", () => {
     made.length = 0;
     const reads: Record<string, TextRead> = { img1: { status: "done", cover: [SERIAL] }, img2: { status: "running" } };
     let t = 0;
-    const covers = { read: async (id: string) => reads[id], ask: async (id: string) => reads[id], applied: () => new Set<string>(), wait: async (ms: number) => void (t += ms), now: () => t };
+    const covers = { read: async (id: string) => reads[id], ask: async (id: string) => reads[id], applied: () => new Set<string>(), expected: () => new Set<string>(), shown: () => new Set<string>(), wait: async (ms: number) => void (t += ms), now: () => t };
     const result = await prepareSaveAll([PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers });
     expect(made).toHaveLength(1);
     expect(made[0].state.covers).toHaveLength(1);
@@ -106,7 +108,7 @@ describe("Save all covers serial numbers as the editor would", () => {
     made.length = 0;
     let t = 0;
     const reads: Record<string, TextRead> = { img1: { status: "done", cover: [] }, img2: { status: "running" } };
-    const covers = { read: async (id: string) => reads[id], ask: async (id: string) => reads[id], applied: () => new Set<string>(), wait: async (ms: number) => void (t += ms), now: () => t };
+    const covers = { read: async (id: string) => reads[id], ask: async (id: string) => reads[id], applied: () => new Set<string>(), expected: () => new Set<string>(), shown: () => new Set<string>(), wait: async (ms: number) => void (t += ms), now: () => t };
     const two = [PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }];
     const run = { target: "ebay" as const, withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers };
     const first = await prepareSaveAll(two, run);
@@ -127,5 +129,42 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(uncheckedLine(3)).toBe("3 photos couldn't be checked for serial numbers. Look for any before you post.");
     expect(coveredPart(2)).toBe("Serial numbers covered on 2");
     expect(coveredPart(0)).toBeUndefined();
+  });
+});
+
+describe("a serial cover that was undone (missing) is never saved away unasked", () => {
+  const read: TextRead = { status: "done", cover: [SERIAL] };
+  it("missing: put on before, not on the photo, not shown on purpose", async () => {
+    const check = await withSerialCovers(PHOTO, newEditState(), 60_000, deps([read], { applied: ["c1"], expected: ["c1"] }));
+    expect(check.kind).toBe("missing");
+    if (check.kind !== "missing") return;
+    expect(check.state.covers ?? []).toHaveLength(0);
+    expect(check.covered.covers).toHaveLength(1);
+  });
+  it("shown on purpose (Show it anyway): not missing", async () => {
+    expect((await withSerialCovers(PHOTO, newEditState(), 60_000, deps([read], { applied: ["c1"], expected: ["c1"], shown: ["c1"] }))).kind).toBe("clear");
+  });
+  it("applied by an older app (not tracked as expected): not called missing", async () => {
+    expect((await withSerialCovers(PHOTO, newEditState(), 60_000, deps([read], { applied: ["c1"] }))).kind).toBe("clear");
+  });
+  it("still on the photo: not missing", async () => {
+    const on = (await withSerialCovers(PHOTO, newEditState(), 60_000, deps([read]))) as { state: ReturnType<typeof newEditState> };
+    expect((await withSerialCovers(PHOTO, on.state, 60_000, deps([read], { applied: ["c1"], expected: ["c1"] }))).kind).toBe("clear");
+  });
+  it("Save all asks once for that photo, and saves what the seller chose", async () => {
+    const run = async (answer: boolean) => {
+      made.length = 0;
+      const asked: string[] = [];
+      await prepareSaveAll([PHOTO as never], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal,
+        covers: deps([read], { applied: ["c1"], expected: ["c1"] }), coverAgain: async (p) => (asked.push(p.key), answer) });
+      return { asked, covers: made[0]?.state.covers?.length ?? 0 };
+    };
+    expect(await run(true)).toEqual({ asked: ["k1"], covers: 1 });
+    expect(await run(false)).toEqual({ asked: ["k1"], covers: 0 });
+  });
+  it("with no way to ask, it's covered again", async () => {
+    made.length = 0;
+    await prepareSaveAll([PHOTO as never], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers: deps([read], { applied: ["c1"], expected: ["c1"] }) });
+    expect(made[0]?.state.covers).toHaveLength(1);
   });
 });

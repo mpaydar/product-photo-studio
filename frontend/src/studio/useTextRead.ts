@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coveredLine, missingCovers, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -85,6 +85,10 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     return (state.covers ?? []).some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
   }) : [];
 
+  // Put on, not shown again by the seller, and gone (an Undo, or anything else): said, and Save asks first
+  const missing = missingCovers(text, size, state, memory.current);
+  const coversOf = (found: typeof missing) => (size ? autoCovers({ status: "done", cover: found }, size, new Set()).covers : []);
+
   const screenAsk = text?.status === "done" && screenHasText(text) && !memory.current.screenSeen;
   const label = text?.status === "done" && size && !memory.current.labelSeen ? unreadLabel(text, size) : undefined;
 
@@ -115,8 +119,15 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     /** Show what was covered again (after the seller confirms). */
     showCovered: () => {
       if (!size) return;
+      // Chosen: no longer expected, so it's never called missing
+      memory.current.markShown(onPhoto.map((c) => c.id));
+      memory.current = textMemory(photoKey);
       apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set()).covers));
     },
+    /** Serial covers that were undone or lost, not shown on purpose: the photo mustn't save without them unasked. */
+    missing: missing.length > 0,
+    /** Cover it again: the missing ones back on, one undo step. */
+    coverAgain: () => apply(withCovers(latest.current.state, coversOf(missingCovers(text, size, latest.current.state, memory.current)))),
     coveredKinds: onPhoto.map((c) => c.kind) as CoverFound["kind"][],
     /** The screen note, until answered. */
     screen: screen ?? (screenAsk ? { kind: "ask" as const } : undefined),

@@ -167,6 +167,15 @@ export function edit(state: EditState, changes: Partial<Omit<EditState, "version
   return JSON.stringify(next) === JSON.stringify({ ...state, brush: [] }) ? state : { ...next, brush: state.brush };
 }
 
+/**
+ * An edit made from an older state (a drag works from the state at pointer-down) keeps the newest covers: the
+ * stage never changes covers, so a serial cover that lands mid-drag is never dropped by the drag's next move.
+ */
+export function keepCovers(next: EditState, latest: EditState): EditState {
+  if (next.covers === latest.covers) return next;
+  return { ...next, covers: latest.covers, version: Math.max(next.version, latest.version) as EditState["version"] };
+}
+
 export function editText(state: EditState, id: string, changes: Partial<Omit<TextLayer, "id">>): EditState {
   return edit(state, { texts: state.texts.map((t) => (t.id === id ? { ...t, ...changes } : t)) });
 }

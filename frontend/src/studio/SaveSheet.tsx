@@ -50,12 +50,15 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, missingCover = false, onCoverAgain, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
   /** The server is still reading the photo for serials (UX Items §4.1): saving waits for it, never blocked. */
   checking?: boolean;
+  /** A serial number cover was undone: Save pauses to ask (warn, never block), and nothing saves without it unasked. */
+  missingCover?: boolean;
+  onCoverAgain?: () => void;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -66,6 +69,7 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
   const [finished, setFinished] = useState<Finished>();
   const [problem, setProblem] = useState<string>();
   const [downloaded, setDownloaded] = useState(false);
+  const [withoutCover, setWithoutCover] = useState(false);
   const { key, imageId, name, size } = photo;
   const { width: photoWidth, height: photoHeight } = size ?? {};
   const { photos, markSaved } = usePhotos();
@@ -181,6 +185,13 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
             <RuleBox broken={broken} subject={state.texts.filter((t) => t.text.trim()).length > 1 ? "this photo's text" : "this text"} />
             {/* The save buttons stay in view at the sheet's bottom, however long the notes above are */}
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
+            {missingCover && !withoutCover ? (
+              <div role="alertdialog" aria-label="A serial number cover was undone" data-missing-cover className="space-y-2">
+                <p className="text-sm font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />A serial number cover was undone.</p>
+                <Button kind="primary" className="min-h-13 w-full" onClick={onCoverAgain}>Cover it again</Button>
+                <Button className="min-h-13 w-full" onClick={() => setWithoutCover(true)}>Save without it</Button>
+              </div>
+            ) : (<>
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
               {holding ? (
@@ -207,6 +218,7 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
               </p>
             )}
             {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
+            </>)}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
