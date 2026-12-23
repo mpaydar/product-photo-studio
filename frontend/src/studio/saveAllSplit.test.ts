@@ -39,14 +39,14 @@ describe("Save all: photos past the listing's limit go to extra", () => {
 
   it("the ZIP puts each item's rest in its own extra/ folder (and at the root's extra/ for one item)", async () => {
     zipped.length = 0;
-    await zipOf({ ...groupItems([...photos(8), ...photos(2, "watch")], "facebook", false), leftOut: 0 });
+    await zipOf({ ...groupItems([...photos(8), ...photos(2, "watch")], "facebook", false) });
     const names = zipped[0].map((e) => e.name);
     expect(names.filter((n) => n.startsWith("01-dell-latitude-7490/") && !n.includes("/extra/"))).toHaveLength(7);
     expect(names).toContain("01-dell-latitude-7490/extra/08-dell-latitude-7490-facebook.jpg");
     expect(names.filter((n) => n.startsWith("02-watch/"))).toEqual(["02-watch/01-watch-facebook.jpg", "02-watch/02-watch-facebook.jpg"]);
 
     zipped.length = 0;
-    await zipOf({ ...groupItems(photos(9), "facebook", false), leftOut: 0 });
+    await zipOf({ ...groupItems(photos(9), "facebook", false) });
     expect(zipped[0].map((e) => e.name).filter((n) => n.startsWith("extra/"))).toEqual(["extra/08-dell-latitude-7490-facebook.jpg", "extra/09-dell-latitude-7490-facebook.jpg"]);
   });
 });
