@@ -5,7 +5,7 @@ import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_
 import {
   asManual, croppedSize, moveCrop, outputSize, outputToPhoto, resizeCrop, snapToMiddle, type Handle, type Point,
 } from "../editor/geometry";
-import { Renderer, textBounds, type Pictures } from "../editor/render";
+import { Renderer, TEXT_PLACEHOLDER, textBounds, type Pictures } from "../editor/render";
 import { PREVIEW_SIDE } from "./pictures";
 import type { Box, TapPoint } from "./select";
 import { boxToOutput, fingerprint, photoToOutput, TAP_MOVE_PX, TAP_MS } from "./tap";
@@ -688,7 +688,12 @@ export function Stage(props: StageProps) {
           </button>
         );
       })}
-      {outline && <div className="absolute border-2 border-dashed border-accent rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)} />}
+      {outline && (
+        <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
+          {/* Only on screen: nothing is drawn into the photo until something is typed */}
+          {!selected.text.trim() && <span className="px-1 text-sm text-muted whitespace-nowrap">{TEXT_PLACEHOLDER}</span>}
+        </div>
+      )}
       {cropping && (
         <div className="absolute border-2 border-white pointer-events-none" style={{ ...place(state.crop, { width: 1, height: 1 }), boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.55)" }}>
           {HANDLES.filter((h) => !cropRatio || (h.x && h.y)).map((h) => (

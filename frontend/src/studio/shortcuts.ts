@@ -22,9 +22,9 @@ export function shortcutGroups(mac: boolean): { name: string; rows: ShortcutRow[
   const cmd = mac ? "⌘" : "Ctrl";
   return [
     { name: "Photos", rows: [
-      { keys: [["←"], ["→"]], what: "Previous or next photo, with no tool open" },
+      { keys: [["←"], ["→"]], what: "Previous or next photo" },
       { keys: [["PageUp"], ["PageDown"]], what: "Previous or next photo" },
-      { keys: [["Delete"], ["Backspace"]], what: "Delete this photo (asks first)" },
+      { keys: [["Delete"], ["Backspace"]], what: "Delete this photo (you can undo)" },
     ] },
     { name: "Editing", rows: [
       { keys: [[cmd, "Z"]], what: "Undo" },

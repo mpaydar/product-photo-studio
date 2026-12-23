@@ -69,10 +69,18 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await click("Select…");await sleep(300);
  await ev("[...document.querySelectorAll('button[aria-pressed][aria-label^=Select]')].slice(0,2).forEach(b=>b.click())");await sleep(300);
  ok("2 selected",(await body()).includes("2 selected"));
- await click("Delete");await sleep(400);
- ok("asks: "+await dialog(),(await dialog()).includes("Delete 2 photos and their listing drafts?")&&(await body()).includes("This can't be undone."));await shot("3-delete");
  await click("Delete");let left;for(let i=0;i<40;i++){left=(await stored()).length;if(left===1)break;await sleep(250)}
- ok("two deleted, one left: "+left,left===1);ok("select mode closed",!(await body()).includes("selected"));
+ ok("two deleted at once, one left: "+left,left===1);ok("select mode closed",!(await body()).includes("selected"));
+ ok("2 photos deleted. Undo",await has("2 photos deleted",1500));await shot("3-deleted");
+ const order=await stored();await click("Undo");let back;for(let i=0;i<40;i++){back=await stored();if(back.length===3)break;await sleep(250)}
+ ok("Undo brings both back, in place: "+back.length,back.length===3&&back[2]===order[0]);
+ ok("the toast is gone",!(await body()).includes("photos deleted"));
+ // two deletes in a row: one toast for both; Ctrl/⌘+Z undoes them all
+ const trash=()=>ev("document.querySelector('#your-photos li button[aria-label^=Delete]').click()");
+ await trash();await sleep(600);await trash();await sleep(600);
+ ok("one toast: 2 photos deleted",await has("2 photos deleted",1500)&&(await ev("document.querySelectorAll('[role=status]').length"))>=1);await shot("4-merged");
+ await key("z",2);let again;for(let i=0;i<40;i++){again=await stored();if(again.length===3)break;await sleep(250)}
+ ok("Ctrl+Z brings both back: "+again.length,again.length===3);
  if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}

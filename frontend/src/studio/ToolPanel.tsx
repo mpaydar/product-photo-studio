@@ -1,5 +1,6 @@
 import { requestZoom } from "./zoom";
 import { useRef, useState, type ReactNode } from "react";
+import { TEXT_PLACEHOLDER } from "../editor/render";
 import { DEFAULT_SHADOW, edit, editText, isBrushFull, MAX_TEXT_LENGTH, MAX_TEXTS, newText, type EditState } from "../editor/editState";
 import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor/geometry";
 import { chooseSize, SIZES, sizeOf } from "./saving";
@@ -241,8 +242,9 @@ function TextPanel(props: PanelProps) {
 function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: PanelProps) {
   const text = state.texts.find((t) => t.id === selectedText);
   const add = () => {
-    const added = newText("Your text");
-    onEdit(edit(state, { texts: [...state.texts, added] }));
+    const added = newText("");
+    // In the typing's group, so the add and what is typed are one step to undo
+    onEdit(edit(state, { texts: [...state.texts, added] }), `text-${added.id}`);
     onSelectText(added.id);
   };
   if (!text) {
@@ -264,7 +266,7 @@ function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: Pane
   const change = (changes: Parameters<typeof editText>[2], group?: string) => onEdit(editText(state, text.id, changes), group);
   return (
     <div className="space-y-3">
-      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
+      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} placeholder={TEXT_PLACEHOLDER} autoFocus={!text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
       <div className="flex flex-wrap gap-1.5 py-1">
         {TEXT_COLORS.map((color) => (
           <Swatch key={color} label={`Text color ${color}`} background={color} active={text.color === color} onClick={() => change({ color })} />
