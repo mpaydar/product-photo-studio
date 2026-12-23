@@ -24,7 +24,13 @@ function finish(message, exitCode) {
   chrome.kill();
 }
 chrome.on("exit", () => {
-  rmSync(profile, { recursive: true, force: true });
+  // Chrome's helper processes can still be writing into the profile for a moment after it exits.
+  // A temporary folder left behind must never turn a passing check red.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    console.log(`note: could not remove ${profile}: ${error.code}`);
+  }
   process.exit(code);
 });
 

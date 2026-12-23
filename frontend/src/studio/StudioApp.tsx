@@ -1,10 +1,10 @@
 import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { itemRoute } from "../items/walkLink";
-import { CollageRoute, EditorScreen, ItemScreen, preloadAll, preloadFor } from "./screens";
+import { CollageRoute, EditorScreen, ItemScreen, SplitRoute, preloadAll, preloadFor } from "./screens";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
-import { flagOn } from "../lib/flags";
+import { flagOn, splitReviewOn } from "../lib/flags";
 
 const ClassicApp = lazy(() => import("../App"));
 /** Behind the printCatalog flag, so its code and styles load only when it is on. */
@@ -68,6 +68,8 @@ export function StudioApp() {
   // Items (server STUDIO_ITEMS=1): "#/item/<id>", or "#/item/<id>/walk?shot=<id>" straight into the walk
   const item = itemRoute(route);
   if (item) return <ItemScreen key={item.itemId} itemId={item.itemId} walkFrom={item.walkFrom} />;
+  // Split into items (frontend flag, see docs/split-api.md): "#/split/demo" or "#/split/<photo key>"
+  if (route.startsWith("/split/") && splitReviewOn()) return <SplitRoute key={route} target={route.slice("/split/".length)} />;
   if (route.startsWith("/collage/")) {
     if (!loaded) return <p className="p-6 text-muted">Opening your collage…</p>;
     return <CollageRoute key={route} collageKey={route.slice("/collage/".length)} />;

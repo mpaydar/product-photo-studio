@@ -1,10 +1,12 @@
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
@@ -103,9 +105,21 @@ app.include_router(rules.router)
 app.include_router(collages.router)
 
 
+BUILD_COMMIT = Path(__file__).parent.parent / "frontend" / "dist" / ".build-commit"  # written by the build
+
+
+def build_commit() -> str:
+    """The commit this app was built from (for deploy checks), or "unknown"."""
+    try:
+        text = BUILD_COMMIT.read_text(encoding="ascii", errors="replace").strip()[:64]
+    except OSError:
+        return "unknown"
+    return text if re.fullmatch(r"[0-9a-f]{7,40}", text) else "unknown"
+
+
 @app.get("/api/health", tags=["health"])
 async def health():
-    return {"status": "ok"}
+    return JSONResponse({"status": "ok", "commit": build_commit()}, headers={"Cache-Control": "no-store"})
 
 
 # Serve built frontend if it exists. Keep this mount last: "/" catches every path.

@@ -125,7 +125,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await files(["headphones"]);
   ok("cards for photo "+(n+2),await card1(2500));
   if(n===1&&!process.env.REAL){await click("Skip ›");ok("skip goes on",await has("What brand?"));await click("‹ Back");ok("back",await has("What are you selling?"))}
-  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
+  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");if(!(await has("Finish the listing",1500)))await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim()))?.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
   await click("Not now ×");
   if(await has("Stop asking about the item",800)){asked=n===2;await shot("9-stop-asking");await click("Keep asking")}
   else console.log("NOTNOWDBG",n,JSON.stringify(await ev("localStorage['studio.notNowInARow']")));
