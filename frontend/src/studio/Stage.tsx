@@ -1,3 +1,4 @@
+import { alongOutline, cutoutMap, type AlphaMap } from "./edge";
 import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
@@ -54,6 +55,22 @@ interface StageProps {
   callout?: { box: Box; content?: ReactNode };
   /** Next/previous photo: a one-finger touch that isn't on a text swipes instead of moving the item. */
   swipe?: StageSwipe;
+  /** Fix cutout's Edge mode: a stroke paints a band instead of changing pixels. */
+  edge?: StageEdge;
+  /** After each Erase or Bring back stroke: whether it ran along the cutout's outline (for Edge's nudge). */
+  onStroke?: (alongOutline: boolean) => void;
+}
+
+/** Edge's bands on the stage. Widths are in pixels of the 1600 px output, scaled to the photo's long side. */
+export interface StageEdge {
+  bands: { points: TapPoint[]; width: number }[];
+  /** Sent and being refined: they shimmer. */
+  sent: { points: TapPoint[]; width: number }[];
+  /** The band's width for the next stroke. */
+  width: number;
+  onBand: (points: TapPoint[]) => void;
+  /** Shown behind the cutout instead of the chosen background, while in Edge. Never saved. */
+  backdrop: "light" | "dark" | "photo";
 }
 
 export interface StageSwipe {
@@ -79,7 +96,8 @@ type Gesture =
   | { kind: "scale"; distance: number; from: EditState; textId?: string; group: string }
   | { kind: "view"; distance: number; middle: Point; from: View }
   | { kind: "tap"; start: Point; time: number }
-  | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean; blocked: boolean };
+  | { kind: "swipe"; start: Point; time: number; dx: number; dy: number; decided: boolean; vertical: boolean; blocked: boolean }
+  | { kind: "band"; points: TapPoint[]; last: Point; touch: boolean; ring: number; straight: boolean };
 
 interface View {
   zoom: number;
@@ -114,7 +132,8 @@ let gestureCount = 0;
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
   const { state: given, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
-  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe } = props;
+  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe, edge, onStroke } = props;
+  const [liveBand, setLiveBand] = useState<TapPoint[]>([]);
   // Fix cutout shows the item on white, with what was removed faintly behind it
   const state: EditState = tapping
     ? { ...given, background: { kind: "color", color: "#ffffff" }, shadow: null, ...(wholePhoto && { source: { ...given.source, removeBackground: false } }) }
@@ -148,7 +167,8 @@ export function Stage(props: StageProps) {
   const frame = useRef(0);
 
   const cropping = tool === "crop";
-  const painting = tool === "touchup" && state.source.removeBackground && !tapping;
+  const edging = tool === "touchup" && state.source.removeBackground && !tapping && Boolean(edge);
+  const painting = tool === "touchup" && state.source.removeBackground && !tapping && !edge;
   const shown = cropping ? uncropped(state) : state;
   const out = outputSize(shown, pictures.photo);
   const fit = Math.max(0, Math.min((area.width - 2 * MARGIN) / out.width, (area.height - 2 * MARGIN) / out.height));
@@ -189,14 +209,18 @@ export function Stage(props: StageProps) {
     if (!canvas.current || rect.width < 1) return;
     const active = gesture.current;
     const paint = active?.kind === "paint" ? active : undefined;
+    const band = active?.kind === "band" ? active : undefined;
     const current = paint ? { ...paint.from, brush: [...paint.from.brush, paint.stroke] } : shown;
     const maxSide = Math.min(PREVIEW_SIDE, Math.max(rect.width, rect.height) * Math.min(window.devicePixelRatio, 3));
-    renderer.render(canvas.current, fontsReady ? current : { ...current, texts: [] }, pictures, {
+    // In Edge the chosen background would hide the very rim being fixed: a backdrop for judging it instead
+    const judged = edging ? { ...current, background: { kind: "transparent" as const }, shadow: null } : current;
+    renderer.render(canvas.current, fontsReady ? judged : { ...judged, texts: [] }, pictures, {
       maxSide,
       // Tapping keeps the cutout in front, the original only just visible behind it
-      ghost: painting && brush.mode === "restore" ? true : tapping && !wholePhoto ? 0.15 : false,
+      // Edge too: what was removed shows faintly, which is how a missing rim is seen at all
+      ghost: painting && brush.mode === "restore" ? true : edging && edge?.backdrop === "photo" ? 0.4 : (tapping && !wholePhoto) || edging ? 0.15 : false,
     });
-    drawLoupe(paint);
+    drawLoupe(paint ? { touch: paint.touch, last: paint.last, ring: brush.size } : band);
   };
   const latestDraw = useRef(draw);
   /** However many changes arrive, the photo is drawn once per screen refresh. */
@@ -232,12 +256,12 @@ export function Stage(props: StageProps) {
   useEffect(() => setView(WHOLE), [tool]);
 
   /** A finger hides what it paints, so the spot is shown larger in a corner. */
-  const drawLoupe = (paint: Extract<Gesture, { kind: "paint" }> | undefined) => {
+  const drawLoupe = (at: { touch: boolean; last: Point; ring: number } | undefined) => {
     const target = loupe.current;
     if (!target || !canvas.current) return;
-    target.hidden = !paint?.touch;
-    if (!paint?.touch) return;
-    const { last } = paint;
+    target.hidden = !at?.touch;
+    if (!at?.touch) return;
+    const { last } = at;
     target.style.left = last.x < LOUPE * 1.5 && last.y < LOUPE * 1.5 ? `${area.width - LOUPE - 8}px` : "8px";
     const ratio = canvas.current.width / rect.width;
     const seen = LOUPE / 2; // Twice the size on screen
@@ -249,7 +273,7 @@ export function Stage(props: StageProps) {
       0, 0, target.width, target.height,
     );
     ctx.beginPath();
-    ctx.arc(target.width / 2, target.height / 2, brush.size * (target.width / LOUPE), 0, Math.PI * 2);
+    ctx.arc(target.width / 2, target.height / 2, at.ring * (target.width / LOUPE), 0, Math.PI * 2);
     ctx.lineWidth = 3;
     ctx.strokeStyle = "#000000";
     ctx.stroke();
@@ -325,8 +349,25 @@ export function Stage(props: StageProps) {
     paint.stroke.points.push(at.x, at.y);
     paint.last = p;
   };
-  const commitPaint = (paint: Extract<Gesture, { kind: "paint" }>) =>
+  /** A band's points are fractions of the unturned photo, as for brush strokes and taps. */
+  const addBandPoint = (band: Extract<Gesture, { kind: "band" }>, p: Point) => {
+    const place = renderer.place(state, pictures, out);
+    const at = outputToPhoto(toOutput(p), place, state);
+    const point: TapPoint = [Math.min(1, Math.max(0, at.x)), Math.min(1, Math.max(0, at.y))];
+    // Shift-drag: a straight band from where it started, for the straight edges of laptops, consoles and monitors
+    if (band.straight && band.points.length > 0) band.points.splice(1, band.points.length - 1, point);
+    else band.points.push(point);
+    band.last = p;
+    setLiveBand([...band.points]);
+  };
+  const commitPaint = (paint: Extract<Gesture, { kind: "paint" }>) => {
     onEdit(edit(paint.from, { brush: [...paint.from.brush, paint.stroke] }));
+    if (onStroke) {
+      const map = alphaMap();
+      if (map) onStroke(alongOutline(paint.stroke.points, map));
+    }
+  };
+  const alphaMap = (): AlphaMap | undefined => (state.source.removeBackground ? cutoutMap(pictures.photo) : undefined);
 
   const startPinch = () => {
     const [a, b] = [...pointers.current.values()];
@@ -370,6 +411,15 @@ export function Stage(props: StageProps) {
     }
     if (tapping) {
       gesture.current = { kind: "tap", start: p, time: performance.now() };
+      return;
+    }
+    if (edging) {
+      const place = renderer.place(state, pictures, out);
+      const ring = edge!.width * ((Math.max(place.width, place.height) / out.width) * rect.width / 1600);
+      const band = { kind: "band" as const, points: [] as TapPoint[], last: p, touch: e.pointerType !== "mouse", ring: Math.max(4, ring), straight: e.shiftKey };
+      addBandPoint(band, p);
+      gesture.current = band;
+      schedule();
       return;
     }
     if (painting) {
@@ -450,6 +500,12 @@ export function Stage(props: StageProps) {
       if (!active.vertical) swipe?.onMove(active.dx, active.blocked);
       return;
     }
+    if (active.kind === "band") {
+      if (distance(p, active.last) < 3) return;
+      addBandPoint(active, p);
+      schedule();
+      return;
+    }
     if (active.kind === "paint") {
       if (distance(p, active.last) < 2) return;
       addPoint(active, p);
@@ -499,6 +555,10 @@ export function Stage(props: StageProps) {
     if (active?.kind === "swipe") {
       swipe?.onEnd(active.vertical || e.type === "pointercancel" ? undefined : { dx: active.dx, dy: active.dy, time: performance.now() - active.time }, active.blocked);
     }
+    if (active?.kind === "band") {
+      setLiveBand([]);
+      if (e.type !== "pointercancel") edge?.onBand(active.points);
+    }
     if (active?.kind === "tap" && e.type !== "pointercancel") {
       const p = local(e);
       if (distance(p, active.start) < TAP_MOVE_PX && performance.now() - active.time < TAP_MS) tapAt(active.start);
@@ -538,7 +598,7 @@ export function Stage(props: StageProps) {
     height: (r.height / whole.height) * rect.height,
   });
 
-  const placeNow = (tapping || rings.length > 0 || callout) && rect.width >= 1 ? renderer.place(state, pictures, out) : undefined;
+  const placeNow = (tapping || edging || rings.length > 0 || callout) && rect.width >= 1 ? renderer.place(state, pictures, out) : undefined;
   const toScreen = (o: Point) => ({ x: rect.x + (o.x / out.width) * rect.width, y: rect.y + (o.y / out.height) * rect.height });
   const boxOnScreen = (b: Box) => {
     const o = boxToOutput(b, placeNow!, state);
@@ -583,9 +643,11 @@ export function Stage(props: StageProps) {
       onPointerCancel={onPointerEnd}
       onPointerLeave={() => ring.current && (ring.current.hidden = true)}
     >
-      <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className="absolute max-w-none checkerboard shadow-photo" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      <canvas ref={canvas} role="img" aria-label="Your photo with the edits so far" className={`absolute max-w-none ${edging && edge?.backdrop === "dark" ? "checkerboard-dark" : "checkerboard"} shadow-photo`} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       <canvas ref={fading} aria-hidden className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, opacity: 0 }} />
       {wholePhoto && tapping && <div aria-hidden className="absolute bg-black/15 pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />}
+      {placeNow && edging && edge && <EdgeBands place={placeNow} toScreen={(pt) => toScreen(photoToOutput({ x: pt[0], y: pt[1] }, placeNow, state))}
+        bands={[...edge.bands, ...(liveBand.length ? [{ points: liveBand, width: edge.width }] : [])]} sent={edge.sent} scale={(Math.max(placeNow.width, placeNow.height) / out.width) * rect.width / 1600} area={area} />}
       <canvas ref={marksCanvas} aria-hidden hidden={marks.length === 0} className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       {placeNow && waiting.map(([x, y], i) => {
         const s = toScreen(photoToOutput({ x, y }, placeNow, state));
@@ -643,5 +705,32 @@ export function Stage(props: StageProps) {
       <canvas ref={loupe} hidden width={LOUPE * 2} height={LOUPE * 2} className="absolute top-2 rounded-full border-2 border-white shadow-lg pointer-events-none" style={{ width: LOUPE, height: LOUPE }} />
       {children}
     </div>
+  );
+}
+
+/** Edge's bands: a light lime fill with a dashed lime line along it; bands being refined shimmer (UX edge brush §5, §6). */
+function EdgeBands({ bands, sent, toScreen, scale, area }: {
+  bands: { points: TapPoint[]; width: number }[]; sent: { points: TapPoint[]; width: number }[];
+  toScreen: (p: TapPoint) => Point; scale: number; place: Rect; area: { width: number; height: number };
+}) {
+  const path = (points: TapPoint[]) => points.map((p, i) => {
+    const s = toScreen(p);
+    return `${i ? "L" : "M"}${s.x.toFixed(1)} ${s.y.toFixed(1)}`;
+  }).join(" ") + (points.length === 1 ? " l0.01 0" : "");
+  const draw = (band: { points: TapPoint[]; width: number }, i: number, shimmer: boolean) => {
+    const w = Math.max(4, band.width * scale);
+    const d = path(band.points);
+    return (
+      <g key={`${shimmer ? "s" : "b"}${i}`} className={shimmer ? "animate-pulse motion-reduce:animate-none" : ""}>
+        <path d={d} fill="none" stroke="currentColor" strokeOpacity={0.3} strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" />
+        <path d={d} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" strokeDasharray="6 5" />
+      </g>
+    );
+  };
+  return (
+    <svg aria-hidden data-edge-bands className="absolute inset-0 text-band pointer-events-none" width={area.width} height={area.height}>
+      {sent.map((b, i) => draw(b, i, true))}
+      {bands.map((b, i) => draw(b, i, false))}
+    </svg>
   );
 }
