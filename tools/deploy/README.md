@@ -131,4 +131,4 @@ python -m pytest tools/deploy
 ```
 
 They run real processes, SQLite, rsync and git against a small stand-in for the app. CI runs
-them when `tools/deploy/` changes (`.github/workflows/deploy-tests.yml`).
+them when `tools/deploy/` changes (`deploy-tests` in `.github/workflows/ci.yml`).
