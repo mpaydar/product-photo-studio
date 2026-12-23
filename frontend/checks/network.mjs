@@ -206,6 +206,35 @@ for (const size of sizes) {
     ok(`${which} ${how}: opens once the connection is back`, (await until(canSave, 12000)) && (await quiet("Waiting for connection…", 3000)));
     await c("Fetch.disable");
   }
+
+  // 10. The browser can't keep anything: its storage is full, or switched off. An edit still reaches the server
+  const firstTile = "[...document.querySelectorAll('a[href^=\"#/photo/\"]')][0]";
+  const pressed = (name) => `[...document.querySelectorAll('button')].some(b=>b.textContent.trim()===${JSON.stringify(name)}&&b.ariaPressed==='true')`;
+  const openFirst = async () => { await until(`!!${firstTile}`); await ev(`${firstTile}.click()`); return until(canSave); };
+  for (const [how, source, name] of [
+    ["full", "Storage.prototype.setItem=()=>{throw new DOMException('full','QuotaExceededError')}", "Soft shadow"],
+    ["off", "Object.defineProperty(window,'localStorage',{get(){throw new DOMException('denied','SecurityError')}})", "Light gray"],
+  ]) {
+    await home();
+    const { identifier } = await c("Page.addScriptToEvaluateOnNewDocument", { source });
+    await c("Page.reload");
+    await sleep(1500);
+    ok(`storage ${how}: a photo opens`, await openFirst());
+    await sleep(1500);
+    ok(`storage ${how}: another look to choose`, !(await ev(pressed(name))));
+    await net(true);
+    await look(name);
+    ok(`storage ${how}: says it isn't saved while offline`, await says("Not saved yet", 6000));
+    await net(false);
+    ok(`storage ${how}: the note goes once it's saved`, await quiet("Not saved yet", 15000));
+    await home();
+    await c("Page.reload");
+    await sleep(1500);
+    ok(`storage ${how}: the photo opens again`, await openFirst());
+    ok(`storage ${how}: with its edit`, await until(pressed(name), 5000));
+    await shot("storage-" + how);
+    await c("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
   ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
   ws.close();
 }

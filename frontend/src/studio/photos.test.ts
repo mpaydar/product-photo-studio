@@ -964,6 +964,61 @@ describe("photos with the same name, as iPhones make them", () => {
     expect(store.getState().photos.map((p) => p.imageId)).toEqual(["id1"]);
   });
 
+  it("looks at the server's list once for all photos tried again within 10 seconds", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    const { store } = await openApp();
+    await store.getState().load();
+    const tried = new Set<string>();
+    let looks = 0;
+    const list = api.listImages.getMockImplementation()!;
+    api.listImages.mockImplementation(() => (looks++, list()));
+    api.uploadFiles.mockImplementation(async (_: File[], options: { clientId: string }) => {
+      if (!tried.has(options.clientId)) {
+        tried.add(options.clientId);
+        throw offline();
+      }
+      return arrive(options.clientId);
+    });
+    store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg")], { cutout: false }); // the removal reads the list too
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(known).toHaveLength(3);
+    expect(looks).toBe(1);
+  });
+
+  it("looks afresh after the last try, so a photo that did arrive isn't called failed", async () => {
+    const known: { image_id: string; client_id?: string }[] = [];
+    const arrive = serverWith(known);
+    const { store, photo } = await openApp();
+    await store.getState().load();
+    let tries = 0;
+    api.uploadFiles.mockImplementation(async (_: File[], options: { clientId?: string }) => {
+      if (++tries === 3) arrive(options.clientId); // the last one gets there, only its answer is lost
+      throw offline();
+    });
+    store.getState().add([file("a.jpg")]);
+    // The look before the third try is less than 10 seconds old by then
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tries).toBe(3);
+    expect(photo()).toMatchObject({ imageId: "id1", status: "ready" });
+  });
+
+  it("shares that fresh look between photos that fail together", async () => {
+    serverWith([]);
+    const { store } = await openApp();
+    await store.getState().load();
+    let looks = 0;
+    api.listImages.mockImplementation(async () => (looks++, []));
+    api.uploadFiles.mockRejectedValue(new ApiError("down", 503));
+    // Added one by one, they upload side by side
+    for (const name of ["a.jpg", "b.jpg", "c.jpg"]) store.getState().add([file(name)]);
+    await vi.advanceTimersByTimeAsync(10_250);
+    const before = looks;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(looks - before).toBe(1);
+    expect(store.getState().photos.map((p) => p.status)).toEqual(["failed", "failed", "failed"]);
+  });
+
   it("after a reload, takes only its own photo from the server's list", async () => {
     const known: { image_id: string; client_id?: string }[] = [];
     serverWith(known);

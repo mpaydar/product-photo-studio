@@ -58,23 +58,46 @@ async function openTabs(): Promise<Set<string | undefined>> {
   return new Set(locks?.held?.map((l) => l.name));
 }
 
+/** Bytes of picked files kept at once: iPhones refuse or clear a browser's larger stores. */
+export const KEEP_LIMIT = 300_000_000;
+/** Kept now, by key: their sizes. */
+const keptSizes = new Map<string, number>();
+/** Not kept yet, in the order they upload. */
+let toKeep: { key: string; file: File }[] = [];
+let filling: Promise<void> | undefined;
+/** Keeps the files that upload next, as many as the limit allows; goes on as uploads finish and make room. */
+const fill = (): Promise<void> => (filling ??= keepNext().finally(() => (filling = undefined)));
+async function keepNext() {
+  const waiting = (key: string) => pendingList().some((p) => p.key === key);
+  // One at a time: a phone has little memory for many large photos
+  while (toKeep.length > 0) {
+    const { key, file } = toKeep[0];
+    const others = [...keptSizes].reduce((sum, [k, size]) => (k === key ? sum : sum + size), 0);
+    if (waiting(key) && file.size <= KEEP_LIMIT && others + file.size > KEEP_LIMIT) return;
+    toKeep.shift();
+    if (!waiting(key) || file.size > KEEP_LIMIT) continue;
+    keptSizes.set(key, file.size);
+    try {
+      await putFile(key, file);
+      // Uploaded while it was being written
+      if (!waiting(key)) {
+        keptSizes.delete(key);
+        await dropFile(key);
+      }
+    } catch {
+      // No room for it: its name is still known
+      keptSizes.delete(key);
+    }
+  }
+}
+
 export async function keepPending(entries: (Omit<PendingUpload, "tab"> & { file: File })[]): Promise<void> {
   lock();
   const keys = new Set(entries.map((e) => e.key));
   const ids = new Map(pendingList().map((p) => [p.key, p.id]));
   write([...pendingList().filter((p) => !keys.has(p.key)), ...entries.map(({ file: _, ...entry }) => ({ ...entry, id: ids.get(entry.key), tab: TAB }))]);
-  const waiting = (key: string) => pendingList().some((p) => p.key === key);
-  // One at a time: a phone has little memory for many large photos
-  for (const { key, file } of entries) {
-    if (!waiting(key)) continue;
-    try {
-      await putFile(key, file);
-      // Uploaded while it was being written
-      if (!waiting(key)) await dropFile(key);
-    } catch {
-      // No room for it: its name is still known
-    }
-  }
+  toKeep = [...toKeep.filter((e) => !keys.has(e.key)), ...entries.map(({ key, file }) => ({ key, file }))];
+  await fill();
 }
 
 export const beganPending = (key: string) => write(pendingList().map((p) => (p.key === key ? { ...p, began: p.began ?? Date.now() } : p)));
@@ -97,7 +120,10 @@ export function donePending(...keys: string[]) {
   const gone = list.filter((p) => keys.includes(p.key));
   if (gone.length === 0) return;
   write(list.filter((p) => !keys.includes(p.key)));
-  for (const { key } of gone) void dropFile(key).catch(() => undefined);
+  for (const { key } of gone) {
+    keptSizes.delete(key);
+    void dropFile(key).catch(() => undefined).then(fill);
+  }
 }
 
 /** What earlier pages left unfinished, each with its file if the browser kept it. */
@@ -109,9 +135,12 @@ export async function unfinished(): Promise<Unfinished[]> {
     await new Promise((r) => setTimeout(r, LOCK_WAIT_MS));
     open = await openTabs();
   }
-  return Promise.all(
+  const left = await Promise.all(
     theirs().filter((p) => !open.has(p.tab)).map(async (p) => ({ ...p, file: await getFile(p.key).catch(() => undefined) })),
   );
+  // Still in this browser, so they count
+  for (const { key, file } of left) if (file) keptSizes.set(key, file.size);
+  return left;
 }
 
 /**

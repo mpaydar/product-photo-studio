@@ -251,7 +251,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const settled = quietFor === textKey || !selectedText;
   const ruleBreaks = settled ? brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official") : [];
   const seenKey = `studio.ruleNotes.${key}`;
-  const [seenRules] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
+  const [seenRules] = useState(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]); } catch { return new Set<string>(); }
+  });
   const [openRule, setOpenRule] = useState<string>();
   // One note at a time: the next rule's note waits until this one is closed
   const firstNewRule = openRule && ruleBreaks.some((b) => b.rule.id === openRule) ? undefined : ruleBreaks.find((b) => !seenRules.has(b.rule.id))?.rule.id;

@@ -19,9 +19,12 @@ interface LocalEdit {
 
 const storageKey = (key: string) => `studio.edit.${key}`;
 
+/** Edits this browser couldn't keep, as text like the stored ones: they live as long as the page, and are sent from here. */
+const unkept = new Map<string, string>();
+
 function readLocal(key: string): LocalEdit | undefined {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey(key)) ?? "null");
+    const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
     return saved && { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true };
   } catch {
     return undefined;
@@ -29,10 +32,14 @@ function readLocal(key: string): LocalEdit | undefined {
 }
 
 function writeLocal(key: string, edit: LocalEdit) {
+  const text = JSON.stringify(edit);
   try {
-    localStorage.setItem(storageKey(key), JSON.stringify(edit));
+    localStorage.setItem(storageKey(key), text);
+    // Kept again: from now on the stored copy counts, which another tab may change
+    unkept.delete(key);
   } catch {
-    // Storage is full or switched off: the server still has a copy
+    // Storage is full or switched off
+    unkept.set(key, text);
   }
 }
 
@@ -45,6 +52,7 @@ export function startState(): EditState {
 export const loadLocalEdit = (key: string): EditState | undefined => readLocal(key)?.state;
 
 export function forgetEdit(key: string) {
+  unkept.delete(key);
   try {
     localStorage.removeItem(storageKey(key));
   } catch {

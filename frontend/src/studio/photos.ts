@@ -153,6 +153,9 @@ const MAX_ATTEMPTS = 3;
 const UPLOAD_WAITS_MS = [2000, 8000];
 /** A look at the server's list on a connection too weak to answer. */
 const LOOK_LIMIT_MS = 10_000;
+/** One look at the server's list serves every photo tried again within this time. */
+const LOOK_SHARED_MS = 10_000;
+const LOOK_GATHER_MS = 300;
 
 /** The connection or a busy server, rather than something wrong with the photo. */
 const worthAnotherTry = (err: unknown): err is ApiError =>
@@ -612,9 +615,29 @@ export const usePhotos = create<PhotosState>((set, get) => {
     });
   };
 
-  /** The photo an earlier try did bring to the server, although its answer never came. */
-  const lookForArrived = async (key: string): Promise<ServerPhoto | undefined> => {
-    const images = await Promise.race([listImages().catch(() => []), new Promise<ServerPhoto[]>((r) => setTimeout(r, LOOK_LIMIT_MS, []))]);
+  let look: { at: number; images: Promise<ServerPhoto[]> } | undefined;
+  const newLook = (): Promise<ServerPhoto[]> => {
+    const mine = { at: Date.now(), images: listImages() };
+    look = mine;
+    // A failed look isn't shared
+    mine.images.catch(() => look === mine && (look = undefined));
+    return mine.images;
+  };
+  const sharedLook = () => (look && Date.now() - look.at < LOOK_SHARED_MS ? look.images : newLook());
+  /** Starts a moment later, so it's after every try it answers for: photos that get there together share it. */
+  let coming: Promise<ServerPhoto[]> | undefined;
+  const freshLook = () =>
+    (coming ??= new Promise((r) => setTimeout(r, LOOK_GATHER_MS)).then(() => {
+      coming = undefined;
+      return newLook();
+    }));
+  /**
+   * The photo an earlier try did bring to the server, although its answer never came. One that came since the shared
+   * look is missed, and sent again: the server knows its id, so that makes no second copy. After the last try nothing
+   * is sent again, so then the look is a fresh one.
+   */
+  const lookForArrived = async (key: string, last = false): Promise<ServerPhoto | undefined> => {
+    const images = await Promise.race([(last ? freshLook() : sharedLook()).catch(() => []), new Promise<ServerPhoto[]>((r) => setTimeout(r, LOOK_LIMIT_MS, []))]);
     return findArrived(images, idFor(key));
   };
 
@@ -646,7 +669,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
         }
         if (!worthAnotherTry(err)) throw err;
         if (attempt >= UPLOAD_WAITS_MS.length) {
-          const image = await lookForArrived(key);
+          const image = await lookForArrived(key, true);
           if (image) return { images: [image] };
           throw err;
         }
@@ -811,7 +834,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
       return added.map((p) => p.key);
     },
 
-    retryUploads: () => void uploadAll(notUploaded(get().photos).map((p) => p.key)),
+    retryUploads: () => {
+      look = undefined; // A new round: what arrived since the last one is found
+      void uploadAll(notUploaded(get().photos).map((p) => p.key));
+    },
 
     addUnfinished: () => {
       const again = get().unfinished.filter((p): p is Unfinished & { file: File } => p.file !== undefined);
@@ -831,7 +857,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
     retry: (key) => {
       const photo = find(key);
       if (!photo) return;
-      if (!photo.imageId) return void upload(key);
+      if (!photo.imageId) {
+        look = undefined;
+        return void upload(key);
+      }
       if (photo.heldCutout) {
         patch(key, { status: "ready", cutoutRevision: photo.heldCutout, heldCutout: undefined, stopped: false });
       } else if (working.has(key)) {

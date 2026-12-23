@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { EditSaver, loadLocalEdit, restartEdit, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
+import { EditSaver, forgetEdit, loadLocalEdit, restartEdit, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
 import { useSaves, worstSave } from "./saves";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
@@ -193,4 +193,119 @@ it("never sends one photo's edits twice at the same time, also from two savers",
   await settle();
   expect(server.putEdit.mock.calls.map(([, state, base]) => [state.adjust.brightness, base])).toEqual([[0.1, 0], [0.2, 1]]);
   expect(problems).toEqual([]);
+});
+
+describe("when this browser can't keep an edit", () => {
+  let kept: Map<string, string>;
+  let room: boolean;
+  /** Storage that is full: what's there can be read, nothing more fits. */
+  const full = () => {
+    kept = new Map();
+    room = false;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (!room) throw new DOMException("full", "QuotaExceededError");
+        kept.set(k, v);
+      },
+      removeItem: (k: string) => kept.delete(k),
+    });
+  };
+  /** Storage that is switched off: any use of it throws. */
+  const off = () => {
+    const no = () => {
+      throw new DOMException("denied", "SecurityError");
+    };
+    vi.stubGlobal("localStorage", { getItem: no, setItem: no, removeItem: no });
+  };
+  const sent = () => server.putEdit.mock.calls.map(([, state, base]) => [state.adjust.brightness, base]);
+  const seen = () => worstSave(useSaves.getState().saves);
+  afterEach(() => forgetEdit("k"));
+
+  for (const [name, storage] of [["full", full], ["off", off]] as const) {
+    it(`sends it all the same, storage ${name}, and the next one from the new revision`, async () => {
+      storage();
+      server.putEdit.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+      const s = saver();
+      s.save(bright(0.1));
+      await settle();
+      s.save(bright(0.2));
+      await settle();
+      expect(sent()).toEqual([[0.1, 0], [0.2, 1]]);
+      expect(loadLocalEdit("k")).toEqual(bright(0.2));
+      expect(seen()).toBeUndefined();
+      expect(problems).toEqual([]);
+    });
+    it(`sends the latest of quick edits while the first is on its way, storage ${name}`, async () => {
+      storage();
+      let finish = (_: number) => {};
+      server.putEdit.mockImplementationOnce(() => new Promise((r) => (finish = r))).mockResolvedValue(2);
+      const s = saver();
+      s.save(bright(0.1));
+      s.save(bright(0.2));
+      s.save(bright(0.3));
+      finish(1);
+      await settle();
+      expect(sent()).toEqual([[0.1, 0], [0.3, 1]]);
+    });
+    it(`says "not saved yet" offline until it is saved, storage ${name}`, async () => {
+      vi.useFakeTimers();
+      try {
+        storage();
+        server.putEdit.mockRejectedValueOnce(new ApiError("offline", 0)).mockResolvedValue(1);
+        saver().save(bright(0.4));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(seen()).toBe("unsaved");
+        await vi.advanceTimersByTimeAsync(RETRY_MS);
+        expect(sent()).toEqual([[0.4, 0], [0.4, 0]]);
+        expect(seen()).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it(`a retake straight after an edit starts from that edit, storage ${name}`, async () => {
+      storage();
+      server.putEdit.mockResolvedValueOnce(7);
+      const s = saver();
+      s.save(bright(0.5));
+      await expect(s.flush()).resolves.toBe(7);
+      expect(sent()).toEqual([[0.5, 0]]);
+      // What the retake answers is known too, for the next edit
+      setSavedEdit("k", bright(0.5), 8);
+      server.putEdit.mockResolvedValueOnce(9);
+      s.save(bright(0.6));
+      await settle();
+      expect(sent().at(-1)).toEqual([0.6, 8]);
+    });
+  }
+
+  it("a full storage's older copy doesn't stand in for the newer edit", async () => {
+    full();
+    kept.set("studio.edit.k", JSON.stringify({ state: bright(0.1), base: 3, unsent: false }));
+    server.putEdit.mockResolvedValue(4);
+    saver().save(bright(0.2));
+    await settle();
+    expect(sent()).toEqual([[0.2, 3]]);
+    expect(loadLocalEdit("k")).toEqual(bright(0.2));
+  });
+  it("goes back to the browser's copy once there's room, so another tab's edit isn't hidden", async () => {
+    full();
+    server.putEdit.mockResolvedValue(1);
+    const s = saver();
+    s.save(bright(0.1));
+    await settle();
+    room = true;
+    s.save(bright(0.2));
+    await settle();
+    kept.set("studio.edit.k", JSON.stringify({ state: bright(0.9), base: 5, unsent: false }));
+    expect(loadLocalEdit("k")).toEqual(bright(0.9));
+  });
+  it("forgets it with the photo", async () => {
+    full();
+    server.putEdit.mockResolvedValue(1);
+    saver().save(bright(0.1));
+    await settle();
+    forgetEdit("k");
+    expect(loadLocalEdit("k")).toBeUndefined();
+  });
 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const files = vi.hoisted(() => ({ putFile: vi.fn(), getFile: vi.fn(), dropFile: vi.fn() }));
 vi.mock("./keptFiles", () => files);
@@ -54,6 +54,52 @@ it("still names a photo whose file the browser didn't keep", async () => {
   await (await page()).keepPending([entry("a", "a.jpg")]);
   held = [];
   expect(await (await page()).unfinished()).toMatchObject([{ key: "a", name: "a.jpg", file: undefined }]);
+});
+
+describe("a batch larger than the browser should hold", () => {
+  const MB = 1_000_000;
+  const big = (key: string, size: number) => {
+    const e = entry(key, `${key}.jpg`);
+    Object.defineProperty(e.file, "size", { value: size * MB });
+    return e;
+  };
+  const settle = () => new Promise((r) => setTimeout(r));
+  it("keeps the files that upload next, up to the limit, and names the rest", async () => {
+    await (await page()).keepPending([big("a", 120), big("b", 120), big("c", 120), big("d", 10)]);
+    expect([...kept.keys()]).toEqual(["a", "b"]);
+    held = [];
+    const left = await (await page()).unfinished();
+    expect(left.map((p) => [p.name, !!p.file])).toEqual([["a.jpg", true], ["b.jpg", true], ["c.jpg", false], ["d.jpg", false]]);
+  });
+  it("goes on keeping as uploads finish, so a reload midway still has the next ones", async () => {
+    const p = await page();
+    await p.keepPending([big("a", 120), big("b", 120), big("c", 120), big("d", 120)]);
+    p.donePending("a");
+    await settle();
+    expect([...kept.keys()]).toEqual(["b", "c"]);
+    p.donePending("b", "c");
+    await settle();
+    expect([...kept.keys()]).toEqual(["d"]);
+  });
+  it("counts what an earlier page left here", async () => {
+    await (await page()).keepPending([big("a", 200)]);
+    held = [];
+    const next = await page();
+    await next.unfinished();
+    await next.keepPending([big("b", 200)]);
+    expect([...kept.keys()]).toEqual(["a"]);
+    next.donePending("a");
+    await settle();
+    expect([...kept.keys()]).toEqual(["b"]);
+  });
+  it("passes over a file that is too large by itself, or that the browser refuses", async () => {
+    files.putFile.mockImplementation(async (k: string, f: File) => {
+      if (k === "b") throw new DOMException("full", "QuotaExceededError");
+      kept.set(k, f);
+    });
+    await (await page()).keepPending([big("a", 400), big("b", 250), big("c", 250)]);
+    expect([...kept.keys()]).toEqual(["c"]);
+  });
 });
 
 it("doesn't keep the file of a photo uploaded before it was written", async () => {
