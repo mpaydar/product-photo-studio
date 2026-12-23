@@ -34,6 +34,12 @@ serve(run)
 """
 
 
+def known_memory(monkeypatch, process, available=500):
+    """What /proc/meminfo would say, for the low-memory tests on a computer without it (a Mac): there an unknown
+    amount counts as enough, so they would never see memory run short."""
+    monkeypatch.setattr(process, "_memory", lambda: (available, 0))
+
+
 @pytest.fixture
 def process(monkeypatch):
     monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 0)
@@ -126,6 +132,7 @@ def test_stops_when_idle(process, monkeypatch):
 
 
 def test_does_not_start_without_enough_memory(process, monkeypatch):
+    known_memory(monkeypatch, process)
     monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
     with pytest.raises(LowMemory):
         process.run("ok", {}, IMAGE)
@@ -159,6 +166,7 @@ def test_photo_is_retried_after_the_model_is_killed(client, library, process, mo
 
 
 def test_batch_waits_for_memory_and_says_why(client, library, process, monkeypatch):
+    known_memory(monkeypatch, process)
     monkeypatch.setattr(model_process, "models", process)
     monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
     batch = client.post("/api/batches", json={}).json()["id"]
@@ -179,6 +187,7 @@ def test_batch_waits_for_memory_and_says_why(client, library, process, monkeypat
 
 
 def test_single_photo_reports_low_memory(client, upload, process, monkeypatch):
+    known_memory(monkeypatch, process)
     monkeypatch.setattr(model_process, "models", process)
     monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
     monkeypatch.setattr(model_process, "MEMORY_WAIT_SECONDS", 0)
@@ -188,6 +197,7 @@ def test_single_photo_reports_low_memory(client, upload, process, monkeypatch):
 
 
 def test_single_photo_waits_for_memory(client, upload, process, monkeypatch):
+    known_memory(monkeypatch, process)
     monkeypatch.setattr(model_process, "models", process)
     monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 10**9)
     i = upload(png(product_photo()))
