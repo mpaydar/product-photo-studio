@@ -104,6 +104,9 @@ describe("shortcuts", () => {
     expect(takesArrows(element("INPUT", ["input"], "checkbox"))).toBe(false);
     expect(takesArrows(element("DIV", []))).toBe(false);
     expect(takesArrows(null)).toBe(false);
+    // Delete and Backspace from a focused slider or radio don't delete the photo; from a button (a photo tile) they do
+    for (const target of [range, element("DIV", ["[role=radio]"])]) for (const k of ["Delete", "Backspace"]) expect(shortcutFor(press(k, { target }))).toBeUndefined();
+    expect(shortcutFor(press("Delete", { target: element("BUTTON", []) }))).toEqual({ kind: "delete" });
   });
   it("steps the brush along the slider's sizes, from any size", () => {
     expect(nextBrushSize(36, 1)).toBe(48);

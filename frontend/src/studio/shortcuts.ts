@@ -124,7 +124,8 @@ export function shortcutFor(e: KeyPress): Shortcut | undefined {
   if (key === "b") return { kind: "compare" };
   if (key === "l") return { kind: "listing" };
   if (key === "e") return { kind: "edge" };
-  if (key === "Delete" || key === "Backspace") return { kind: "delete" };
+  // Not from a focused slider, radio, select or tab: just dragged Brightness, Backspace doesn't take the photo
+  if (key === "Delete" || key === "Backspace") return takesArrows(e.target) ? undefined : { kind: "delete" };
   if (/^[1-4]$/.test(key)) return { kind: "look", index: Number(key) - 1 };
   return undefined;
 }
