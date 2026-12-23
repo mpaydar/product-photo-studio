@@ -201,6 +201,16 @@ export function outputToPhoto(point: Point, place: Rect, { crop, orient }: Pick<
   }
 }
 
+/**
+ * Where the item goes once the photo turns or mirrors: placed afresh. A position kept by hand (or by a brush
+ * stroke, which holds the item still) is for the photo's old shape: the item sits off-centre in its photo,
+ * so turned it would land elsewhere, even outside the picture.
+ */
+const refit = (state: EditState): Pick<EditState, "subject"> => ({
+  subject: state.subject.mode === "fit" ? state.subject
+    : state.source.removeBackground && state.output ? { mode: "fit", padding: 0.05 } : { mode: "manual", x: 0.5, y: 0.5, scale: 1 },
+});
+
 /** Turns the photo as seen on screen a quarter clockwise, and its crop with it. */
 export function turnRight(state: EditState): EditState {
   const { orient, crop } = state;
@@ -209,13 +219,14 @@ export function turnRight(state: EditState): EditState {
   return edit(state, {
     orient: { ...orient, rotate },
     crop: { x: 1 - crop.y - crop.height, y: crop.x, width: crop.height, height: crop.width },
+    ...refit(state),
   });
 }
 
 /** Mirrors the photo as seen on screen, and its crop with it. */
 export function mirror(state: EditState): EditState {
   const { orient, crop } = state;
-  return edit(state, { orient: { ...orient, flip: !orient.flip }, crop: { ...crop, x: 1 - crop.x - crop.width } });
+  return edit(state, { orient: { ...orient, flip: !orient.flip }, crop: { ...crop, x: 1 - crop.x - crop.width }, ...refit(state) });
 }
 
 /** Which sides of the crop a handle moves: -1 left or top, 1 right or bottom, 0 neither. */

@@ -7,15 +7,17 @@ import re
 import secrets
 import time
 import zipfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+import numpy as np
 from PIL import Image, ImageOps
 
 from backend.errors import ApiError
 from backend.services import fake_models, model_process, worker
-from backend.services.bg_removal import remove_background
+from backend.services import bg_removal
 from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.private_metadata import strip_location
 from backend.services.image_io import check_upload, flatten, load_image, save_plain
@@ -142,8 +144,36 @@ def _taken_at(data: bytes) -> Optional[str]:
         return None
 
 
+# A photo's edges and PNG (0.5-6.5 s on the i3-550) are finished on their own thread while the next photo is in
+# the model (cutout-speed-2026-12-22.md). One at a time, so at most two photos' buffers exist at once.
+OVERLAP = True
+_finisher = ThreadPoolExecutor(max_workers=1, thread_name_prefix="finish")
+_finishing: Optional[Future] = None
+
+
+def wait_finished() -> None:
+    """The photo being finished is saved (or failed)."""
+    global _finishing
+    if _finishing is not None:
+        _finishing.result()
+        _finishing = None
+
+
+def _finish(library: Library, job, predicted, started: float) -> None:
+    try:
+        cutout = bg_removal.finish(predicted)
+        del predicted
+        thumb = _thumb(load_image(io.BytesIO(cutout)))
+        library.submit(job, cutout, thumb, time.monotonic() - started)
+    except Exception:
+        logger.exception("Processing photo %s failed", job.photo_id)
+        library.fail(job, "processing_failed")
+
+
 def process_next_photo(library: Library) -> bool:
     """Process one waiting photo. Returns False if there was nothing to do, or not enough memory."""
+    if not fake_models.enabled() and not model_process.models.has_memory():
+        wait_finished()  # short of memory: the photo being finished frees its buffers first
     if not fake_models.enabled() and not model_process.models.has_memory():
         waiting = library.has_waiting()
         if waiting and library.waiting_reason is None:  # once, not at every check
@@ -155,10 +185,14 @@ def process_next_photo(library: Library) -> bool:
         return False
     job = library.claim()
     if job is None:
+        wait_finished()
         from backend.services.taps import get_taps
 
-        get_taps().prepare_ahead()  # the photo open in the editor, now that nothing waits
-        return False
+        if process_next_text(library, idle=False):  # a seller asked for it
+            return True
+        if get_taps().prepare_ahead():  # the photo open in the editor, now that nothing waits
+            return False
+        return process_next_text(library, idle=True)
     started = time.monotonic()
     try:
         load_image(job.source).close()
@@ -167,10 +201,14 @@ def process_next_photo(library: Library) -> bool:
         library.fail(job, "source_unreadable")
         return True
     try:
-        cutout = remove_background(job.source, model=job.model,
-                                   on_stage=lambda stage: library.set_stage(job.photo_id, stage))
-        thumb = _thumb(load_image(io.BytesIO(cutout)))
-        library.submit(job, cutout, thumb, time.monotonic() - started)
+        predicted = bg_removal.predict(job.source, model=job.model)
+        library.set_stage(job.photo_id, "edges")
+        wait_finished()  # the photo before: never more than one being finished
+        if OVERLAP:
+            global _finishing
+            _finishing = _finisher.submit(_finish, library, job, predicted, started)
+        else:
+            _finish(library, job, predicted, started)
     except model_process.LowMemory:  # another program took the memory just now
         library.release(job)
         return False
@@ -182,6 +220,33 @@ def process_next_photo(library: Library) -> bool:
     except Exception:
         logger.exception("Processing photo %s failed", job.photo_id)
         library.fail(job, "processing_failed")
+    return True
+
+
+def process_next_text(library: Library, idle: bool) -> bool:
+    """Read the text on one photo (text_read.py): a seller's request, or with idle one never read. Only when no
+    photo waits for its cutout; the idle reads also wait while a seller is active (any request in the last 60 s)."""
+    from backend.services import activity, text_read
+
+    if not text_read.available():
+        return False
+    claimed = library.claim_text(idle and not activity.seller_active())  # a seller's own request still goes
+    if claimed is None:
+        return False
+    photo_id, path, source, screen, asked = claimed
+    try:
+        rgb = np.asarray(flatten(load_image(path)))
+        lines = text_read.read_lines(rgb, turns=asked)  # the turned reads (sideways labels) when asked: 3x the time
+        result, hashes = text_read.analyse(lines, rgb, library.text_secret, screen)
+        library.finish_text(photo_id, source, result, hashes)
+    except model_process.LowMemory:
+        library.release_text(photo_id, asked)
+        return False
+    except ApiError as exc:
+        library.finish_text(photo_id, source, None, [], exc.code)
+    except Exception:
+        logger.exception("Reading the text on photo %s failed", photo_id)
+        library.finish_text(photo_id, source, None, [], "processing_failed")
     return True
 
 
