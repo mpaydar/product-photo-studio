@@ -308,8 +308,8 @@ function SizePanel({ state, onEdit, onEnd }: PanelProps) {
       <div className="grid grid-cols-3 gap-2">
         {SIZES.map((size) => (
           <Chip key={size.name} className="text-left py-1.5 px-2.5! leading-tight" active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>
-            <span className="block">{size.name}</span>
-            <span className="block text-[13px] text-muted font-normal whitespace-nowrap">{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
+            <span className="whitespace-nowrap">{size.name}</span>
+            <span className={`block text-[13px] font-normal whitespace-nowrap ${sizeOf(state) === size ? "" : "text-muted"}`}>{size.output ? size.detail.replace(" × ", "×") : "As taken"}</span>
           </Chip>
         ))}
       </div>

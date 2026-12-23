@@ -285,7 +285,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       <div className="flex items-center gap-x-3 whitespace-nowrap">
         <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
         <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
-        <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
+        <button type="button" className="min-h-11 min-w-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
       </div>
     </div>
   );
@@ -636,7 +636,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {!wide && stageEl && createPortal(
         <div className="absolute inset-x-2 top-2 z-20 flex items-start gap-2 pointer-events-none">
           {canCompare && <span className="pointer-events-auto shrink-0">{compareButton("min-h-11 gap-1.5 pl-3 pr-4 rounded-full bg-panel/85 shadow-float text-[13px] font-semibold flex!", <span>Compare</span>)}</span>}
-          <span ref={setStatusSlot} className="min-w-0 self-center empty:hidden" />
+          <span ref={setStatusSlot} className={`min-w-0 self-center empty:hidden ${folded ? "hidden" : ""}`} />
           <span className="flex-1" />
           {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
           {history.past.length > 0 && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />}
@@ -773,7 +773,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}</SwitchingStage>
           {autoRicher && state.adjust.richerDarks && !comparing && (
-            <div role="status" className="absolute z-10 bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-ink text-white text-sm pl-3 pr-1 shadow-float">
+            <div role="status" className="absolute z-10 bottom-3 lg:bottom-auto lg:top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-toast text-ink text-sm pl-3 pr-1 shadow-float">
               <span>Richer darks applied</span>
               <span aria-hidden="true">·</span>
               <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2" onClick={undoRicher}>Undo</button>
@@ -955,7 +955,7 @@ function PhotoMenu({ photo, name, switcher, onShortcuts, onRetake, onBringBack, 
         <span aria-hidden className="text-xl leading-none min-[380px]:hidden">⋯</span>
       </button>
       {open && (
-        <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
+        <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-40 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
           {/* The whole name, which the header may cut short */}
           <p className="px-4 pt-2 font-semibold">{name}</p>
           {switcher.place && <p className="px-4 pt-1 pb-1 text-sm text-muted">{switcher.place}</p>}
