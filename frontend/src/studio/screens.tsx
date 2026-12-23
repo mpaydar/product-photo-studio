@@ -8,6 +8,7 @@ export const EditorScreen = onDemand(() => import("./EditorScreen").then((m) => 
 export const CollageRoute = onDemand(() => import("../collage/CollageScreen").then((m) => m.CollageRoute), opening("collage"));
 export const ItemScreen = onDemand(() => import("../items/ItemScreen").then((m) => m.ItemScreen), opening("item"));
 export const SplitRoute = onDemand(() => import("../split/SplitScreen").then((m) => m.SplitRoute), opening("photo"));
+export const GarageScreen = onDemand(() => import("../garage/GarageScreen").then((m) => m.GarageScreen), opening("photos"));
 export const ItemCards = onDemand(() => import("../items/ItemCards").then((m) => m.ItemCards));
 export const SaveAllBar = onDemand(() => import("./SaveAllBar").then((m) => m.SaveAllBar), null, { floating: true });
 export const DeleteAllDialog = onDemand(() => import("./DeleteAllDialog").then((m) => m.DeleteAllDialog), null, { floating: true });

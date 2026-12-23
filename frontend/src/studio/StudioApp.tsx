@@ -1,6 +1,7 @@
 import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
-import { CollageRoute, EditorScreen, ItemScreen, SplitRoute, preloadAll, preloadFor } from "./screens";
+import { garagePageOn, setGarageFlagFrom } from "../garage/flag";
+import { CollageRoute, EditorScreen, GarageScreen, ItemScreen, SplitRoute, preloadAll, preloadFor } from "./screens";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
 import { flagOn, splitReviewOn } from "../lib/flags";
@@ -69,6 +70,14 @@ export function StudioApp() {
     const [itemPath, itemQuery = ""] = route.slice("/item/".length).split("?");
     const [itemId, mode] = itemPath.split("/");
     return <ItemScreen key={itemId} itemId={itemId} walkFrom={mode === "walk" ? (new URLSearchParams(itemQuery).get("shot") ?? "") : undefined} />;
+  }
+  // Garage sale page, a preview behind a flag (garage/flag.ts): "#/garage", "#/garage?preview=on" turns it on here
+  if (route === "/garage" || route.startsWith("/garage?")) {
+    setGarageFlagFrom(route.slice("/garage".length));
+    if (garagePageOn()) {
+      if (!loaded) return <p className="p-6 text-muted">Opening your photos…</p>;
+      return <GarageScreen />;
+    }
   }
   // Split into items (frontend flag, see docs/split-api.md): "#/split/demo" or "#/split/<photo key>"
   if (route.startsWith("/split/") && splitReviewOn()) return <SplitRoute key={route} target={route.slice("/split/".length)} />;
