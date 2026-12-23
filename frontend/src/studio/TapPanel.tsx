@@ -59,7 +59,7 @@ export function EdgeControls({ edge }: { edge: Edge }) {
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold mr-1">Size</span>
         <div role="group" aria-label="Band size" className="flex gap-2">
-          {(["S", "M", "L"] as const).map((s) => <Chip key={s} active={edge.size === s} onClick={() => edge.setSize(s)}>{s}</Chip>)}
+          {(["S", "M", "L"] as const).map((s) => <Chip key={s} className="min-w-11" active={edge.size === s} onClick={() => edge.setSize(s)}>{s}</Chip>)}
         </div>
         {waiting && <Button kind="primary" className="ml-auto text-sm!" onClick={edge.refineNow}>Refine now</Button>}
       </div>
