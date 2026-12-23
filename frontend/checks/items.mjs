@@ -201,8 +201,19 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("5. an upload fails: marked",await lostOk());down.on=undefined;
  await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);await sleep(800);ok("5. after a link to another shot it's still marked: "+await chipOf("Specs"),await lostOk());
  await ev("history.back()");ok("5. Back asks first",await has("didn't upload. Leave without",4000));
- await click("Stay and try again");await sleep(800);ok("5. Stay keeps the walk and the mark",(await walking())&&await lostOk());
- await ev("history.back()");await has("didn't upload. Leave without",4000);await click("Leave");await sleep(800);ok("5. Leave closes it: "+await hash(),!(await walking())&&!(await hash()).includes("/walk"));
+ await key("Escape");await sleep(800);ok("5. Escape stays: the walk, its address and the mark",(await walking())&&(await hash()).includes("/walk")&&await lostOk());
+ // Every other way out asks too; Escape stays (still marked); Stay and try again sends it once; Leave closes
+ const asks=()=>has("didn't upload. Leave without",3000);
+ await click("Close");ok("6. × asks",await asks());
+ await key("Escape");await sleep(500);ok("6. Escape stays, still marked",!(await has("Leave without",300))&&(await walking())&&await lostOk());
+ await clickStart("Done for now").catch(()=>{});ok("6. Done for now asks",await asks());
+ await click("Stay and try again");let sentOnce=false;for(let i=0;i<40&&!sentOnce;i++){await sleep(250);sentOnce=(await on("laptop.system-info"))===1}
+ ok("6. Stay and try again sends it once: "+await on("laptop.system-info"),sentOnce);await sleep(1500);ok("6. still once",(await on("laptop.system-info"))===1);
+ await click("Close");await sleep(600);ok("6. nothing unsent: × closes with no question",!(await has("Leave without",500))&&!(await walking()));
+ // And Leave: fail one more, then Leave
+ await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.system-info")}`);await has("Take photo:",8000);
+ down.on=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");await lostOk();down.on=undefined;
+ await ev("history.back()");await asks();await click("Leave");await sleep(800);ok("5. Leave closes it: "+await hash(),!(await walking())&&!(await hash()).includes("/walk"));
  ok("no page errors",bad.length===0);
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
