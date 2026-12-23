@@ -246,13 +246,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
             </Button>
           </div>
           {returning ? (
-            <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
+            <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
               <CollageIcon />
               <span className="flex-1"><span className="font-semibold">Collage</span><span className="text-muted"> · several photos in one picture</span></span>
               <span aria-hidden className="text-muted">›</span>
             </button>
           ) : (
-          <button type="button" className="mt-4 flex items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
+          <button type="button" className="mt-4 flex items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
             <CollageIcon />
             <span>
               <span className="block font-semibold underline underline-offset-4 decoration-1">Collage</span>
@@ -316,7 +316,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       <Thumb photo={photo} />
                       {/* Applied by itself, so the card says so */}
                       {richer && (
-                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">Richer darks</span>
+                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-toast text-ink text-xs font-medium px-2 py-0.5">Richer darks</span>
                       )}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
@@ -332,7 +332,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                   {/* The other angles buyers look for, from this photo's item */}
                   {!selecting && itemOf(items, photo.imageId) && (
                     <a href={`#/item/${itemOf(items, photo.imageId)!.id}`} aria-label={`More angles of ${photo.name}`}
-                      className="absolute top-0 right-0 min-h-11 min-w-11 grid place-items-center p-1.5">
+                      className="absolute top-0 right-0 min-h-11 min-w-11 grid place-items-center p-1.5 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset">
                       <span className="rounded-full bg-panel/90 border shadow-float px-2.5 py-1 text-xs font-semibold">+ Angles</span>
                     </a>
                   )}
@@ -350,7 +350,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
               {collages.map((c, i) => (
                 <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
                   <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <span className="block aspect-square bg-canvas">
+                    <span className="block aspect-square bg-paper">
                       {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
@@ -369,7 +369,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </section>
         )}
         <p className="text-sm text-muted">
-          <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3">Licences</a>
+          <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent">Licences</a>
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>

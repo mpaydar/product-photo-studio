@@ -21,7 +21,7 @@ export function HowToSheet({ itemId, shot, onPhoto, onScreenshot, onClose }: {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content aria-describedby={undefined}
-          className="fixed z-50 inset-x-3 bottom-3 max-h-[88dvh] overflow-y-auto sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md rounded-sheet bg-panel p-5 space-y-3 outline-none">
+          className="fixed z-50 inset-x-3 bottom-3 max-h-[88dvh] overflow-y-auto thin-scroll sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-1/2 sm:w-md rounded-sheet bg-panel p-5 space-y-3 outline-none">
           <Dialog.Title className="text-[19px] font-bold">{shot.title}</Dialog.Title>
           {cards.length > 1 && (
             <div role="radiogroup" aria-label="Your device" className="flex flex-wrap gap-1.5">
@@ -34,7 +34,7 @@ export function HowToSheet({ itemId, shot, onPhoto, onScreenshot, onClose }: {
           {card.steps && <ol className="list-decimal pl-5 space-y-1 text-[15px]">{card.steps.map((s) => <li key={s}>{s}</li>)}</ol>}
           {card.command ? (
             <div>
-              <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="min-h-11 text-left text-[15px] font-medium underline underline-offset-2">
+              <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="min-h-11 rounded-control text-left text-[15px] font-medium underline underline-offset-2 outline-none focus-visible:ring-2 ring-accent">
                 {card.show} · {open ? "Hide the steps" : "Show the steps"}
               </button>
               {open && (
@@ -47,7 +47,7 @@ export function HowToSheet({ itemId, shot, onPhoto, onScreenshot, onClose }: {
               )}
             </div>
           ) : !card.steps && <p className="text-[15px]">{card.show ?? shot.hint}</p>}
-          {card.source && <a className="inline-block py-2 text-sm underline underline-offset-2" href={card.source.url} target="_blank" rel="noopener">{card.source.label}</a>}
+          {card.source && <a className="inline-flex items-center min-h-11 rounded-control text-sm underline underline-offset-2 outline-none focus-visible:ring-2 ring-accent" href={card.source.url} target="_blank" rel="noopener">{card.source.label}</a>}
           <p className="text-sm text-muted">{PHOTO_LINE}</p>
           <p className="text-sm text-muted">{COVER_LINE}</p>
           <Button kind="primary" icon="camera" className="w-full min-h-11" onClick={onPhoto}>Take a photo of the screen</Button>

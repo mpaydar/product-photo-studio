@@ -308,3 +308,14 @@ def test_the_process_stops_when_the_last_model_is_idle(monkeypatch):
         assert p.pid is None and p._loaded == {}
     finally:
         p.stop()
+
+
+def test_a_run_can_be_stopped_by_its_caller(process):
+    stop = threading.Event()
+    result = start(lambda: process.run("slow", {}, IMAGE, stop_when=stop.is_set))
+    wait_for(lambda: process.current is not None)
+    begun = time.monotonic()
+    stop.set()
+    assert isinstance(result(), model_process.Stopped)
+    assert time.monotonic() - begun < 5, "within a moment, not when the 30 s run ends"
+    assert (process.run("ok", {}, IMAGE) == IMAGE[..., 0]).all(), "and the next run starts a fresh process"

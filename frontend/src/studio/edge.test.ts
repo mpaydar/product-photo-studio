@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
+import { alongOutline, autoBackdrop, bandInPhoto, cutoutChange, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, farFromOutline, refineEdge, SMALL_CHANGE, stretchBands, type EdgeCheck, type EdgeJob, type EdgeStroke } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -40,10 +40,34 @@ it("sends again once when the server restarted and lost the job", async () => {
 
 it("says what happened, honestly", () => {
   expect(edgeMessage({ job_id: "", state: "done", changed: 0.12, method: "refine" })).toEqual({ text: "Edge refined.", undo: true, grey: false });
-  expect(edgeMessage({ job_id: "", state: "done", changed: 0.01, method: "refine" }).text).toBe("Edge refined: a small change.");
+  expect(edgeMessage({ job_id: "", state: "done", changed: 0.01, method: "refine" })).toEqual({ text: "A small change.", undo: true, grey: false });
   expect(edgeMessage({ job_id: "", state: "done", changed: 0.12, method: "quick" }).text).toBe("Quick refine used. Try again later for a finer edge.");
   expect(edgeMessage({ job_id: "", state: "done", changed: 0 })).toMatchObject({ undo: false, grey: true });
   expect(edgeMessage({ job_id: "", state: "undecided" }).text).toBe("This edge is hard to tell apart. Use Bring back or Erase here.");
+});
+
+it("calls it refined only from 2% of the band", () => {
+  const text = (changed: number) => edgeMessage({ job_id: "", state: "done", changed, method: "refine" }).text;
+  expect(SMALL_CHANGE).toBe(0.02);
+  expect(text(0.0199)).toBe("A small change.");
+  expect(text(0.02)).toBe("Edge refined.");
+});
+
+describe("a band far from the outline", () => {
+  const far = (job: Partial<EdgeJob>) => edgeMessage({ job_id: "", state: "done", method: "refine", ...job }, true);
+  it("points to the item's edge, never says refined, and keeps Undo for what was applied", () => {
+    expect(far({ changed: 0.01 })).toEqual({ text: "That's away from the outline. Paint along the item's edge.", undo: true, grey: false });
+    expect(far({ changed: 0.12 })).toEqual({ text: "That changed a spot away from the outline. Paint along the item's edge.", undo: true, grey: false });
+    expect(far({ changed: 0.12, method: "quick" }).text).toBe("That changed a spot away from the outline. Paint along the item's edge.");
+  });
+  it("offers no Undo when nothing was applied", () => {
+    const nothing = { text: "That's away from the outline. Paint along the item's edge.", undo: false, grey: true };
+    expect(far({ changed: 0 })).toEqual(nothing);
+    expect(far({ state: "undecided", changed: 0.6 })).toEqual(nothing);
+  });
+  it("still says when the refine failed", () => {
+    expect(far({ state: "failed" }).text).toBe("The edge couldn't be refined. Please try again.");
+  });
 });
 
 it("estimates from recent refines, starting at about 7 s", () => {
@@ -104,6 +128,101 @@ describe("a stroke along the outline", () => {
   it("cleans away from it, or crosses it once", () => {
     expect(alongOutline([0.9, 0.1, 0.9, 0.5, 0.9, 0.9], map)).toBe(false);
     expect(alongOutline([0.1, 0.5, 0.3, 0.5, 0.5, 0.5, 0.7, 0.5, 0.9, 0.5], map)).toBe(false);
+  });
+});
+
+describe("how far a band is from the outline", () => {
+  // A 200x200 cutout: the item is the square from 50 to 150
+  const square = (inside: number, outside: number) => ({
+    width: 200, height: 200,
+    alpha: new Uint8ClampedArray(200 * 200).map((_, i) => (i % 200 >= 50 && i % 200 < 150 && i >= 50 * 200 && i < 150 * 200 ? inside : outside)),
+  });
+  const map = square(255, 0);
+  const band = (size: EdgeStroke["size"], ...points: EdgeStroke["points"]): EdgeStroke => ({ size, points });
+  it("is far in the empty margin and deep inside the item", () => {
+    expect(farFromOutline([band("M", [0.2, 0.05], [0.8, 0.05])], map)).toBe(true);
+    expect(farFromOutline([band("M", [0.5, 0.45], [0.5, 0.55])], map)).toBe(true);
+    expect(farFromOutline([band("M", [0.05, 0.05])], map)).toBe(true);
+  });
+  it("is near along the edge, a little off it, or where a fast stroke crosses it between two points", () => {
+    expect(farFromOutline([band("M", [0.25, 0.3], [0.25, 0.7])], map)).toBe(false);
+    expect(farFromOutline([band("M", [0.23, 0.3], [0.23, 0.7])], map)).toBe(false);
+    expect(farFromOutline([band("S", [0.05, 0.5], [0.5, 0.5])], map)).toBe(false);
+  });
+  it("reaches further with a wider band", () => {
+    expect(farFromOutline([band("S", [0.215, 0.3], [0.215, 0.7])], map)).toBe(true);
+    expect(farFromOutline([band("L", [0.215, 0.3], [0.215, 0.7])], map)).toBe(false);
+  });
+  it("is not far when any band sent with it is near", () => {
+    expect(farFromOutline([band("M", [0.2, 0.05], [0.8, 0.05]), band("M", [0.25, 0.3], [0.25, 0.7])], map)).toBe(false);
+  });
+  it("measures from the solid item, not from a faint ghost of the background", () => {
+    // The square, with a sheet at half strength kept across the top fifth
+    const ghost = (alpha: number) => ({ ...map, alpha: map.alpha.map((a, i) => (i < 40 * 200 ? alpha : a)) });
+    for (const alpha of [40, 128, 170]) expect(farFromOutline([band("M", [0.2, 0.18], [0.8, 0.18])], ghost(alpha))).toBe(true);
+    expect(farFromOutline([band("M", [0.25, 0.3], [0.25, 0.7])], ghost(170))).toBe(false);
+  });
+  it("sees a cable 2 px thin in a 1600 px picture", () => {
+    const cable = { width: 1600, height: 100, alpha: new Uint8ClampedArray(1600 * 100).map((_, i) => (i >= 50 * 1600 && i < 52 * 1600 ? 255 : 0)) };
+    expect(farFromOutline([band("S", [0.2, 0.5], [0.8, 0.5])], cable)).toBe(false);
+  });
+  it("can't tell without an outline, or without a band", () => {
+    expect(farFromOutline([band("M", [0.5, 0.05])], square(255, 255))).toBe(false);
+    expect(farFromOutline([band("M", [0.5, 0.05])], square(0, 0))).toBe(false);
+    expect(farFromOutline([], map)).toBe(false);
+  });
+});
+
+describe("a band painted beside the photo", () => {
+  // Half an M band is 24 px here: 0.015 of the width, 0.03 of the height
+  const photo = { width: 1600, height: 800 };
+  const inPhoto = (...points: [number, number][]) => bandInPhoto({ size: "M", points }, photo);
+  it("is not sent at all when it's entirely in the frame's empty part", () => {
+    expect(inPhoto([0.2, -0.1], [0.8, -0.1])).toEqual([]);
+    expect(inPhoto([1.2, 0.5])).toEqual([]);
+  });
+  it("is sent as it is inside the photo", () => {
+    expect(inPhoto([0.2, 0.1], [0.8, 0.1])).toEqual([{ size: "M", points: [[0.2, 0.1], [0.8, 0.1]] }]);
+  });
+  it("keeps to the photo's edge where it still touches it", () => {
+    expect(inPhoto([0.2, -0.02], [0.21, -0.02])).toEqual([{ size: "M", points: [[0.2, 0], [0.21, 0]] }]);
+  });
+  it("leaves out only the part outside, without joining what's left along the photo's edge", () => {
+    const parts = inPhoto([0.2, 0.2], [0.2, -0.5], [0.8, -0.5], [0.8, 0.2]);
+    expect(parts).toHaveLength(2);
+    expect(parts[0].points.every(([x, y]) => x === 0.2 && y >= 0)).toBe(true);
+    expect(parts[1].points.every(([x, y]) => x === 0.8 && y >= 0)).toBe(true);
+  });
+  it("finds the photo between two points outside it (a straight Shift band)", () => {
+    const [part] = inPhoto([-0.5, 0.5], [1.5, 0.5]);
+    expect(part.points[0][0]).toBeCloseTo(0, 1);
+    expect(part.points.at(-1)![0]).toBeCloseTo(1, 1);
+  });
+});
+
+describe("what a refine changed", () => {
+  const row = (...alpha: number[]) => ({ width: alpha.length, height: 1, alpha: new Uint8ClampedArray(alpha) });
+  it("is the item's edge when solid pixels came or went", () => {
+    expect(cutoutChange(row(255, 255, 255, 0), row(255, 255, 0, 0))).toBe("solid");
+    expect(cutoutChange(row(255, 0, 0), row(255, 255, 0))).toBe("solid");
+  });
+  it("is a clean-up when only a ghost went", () => {
+    expect(cutoutChange(row(255, 150, 140, 60), row(255, 0, 10, 0))).toBe("cleaned");
+  });
+  it("is faint when a ghost came", () => {
+    expect(cutoutChange(row(255, 20, 0), row(255, 150, 0))).toBe("faint");
+  });
+  it("isn't known when the pictures don't match or nothing changed sides", () => {
+    expect(cutoutChange(row(255, 0), row(255, 0, 0))).toBeUndefined();
+    expect(cutoutChange(row(255, 60), row(255, 20))).toBeUndefined();
+  });
+  it("is said in the message, where it would have been called refined", () => {
+    const say = (what: "solid" | "cleaned" | "faint" | undefined, changed = 0.1) => edgeMessage({ job_id: "", state: "done", changed, method: "refine" }, false, what);
+    expect(say("cleaned")).toEqual({ text: "Cleaned up a faint edge.", undo: true, grey: false });
+    expect(say("faint").text).toBe("A small change.");
+    expect(say("solid").text).toBe("Edge refined.");
+    expect(say(undefined).text).toBe("Edge refined.");
+    expect(say("cleaned", 0.01).text).toBe("A small change.");
   });
 });
 

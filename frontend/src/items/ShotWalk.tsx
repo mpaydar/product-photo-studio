@@ -248,17 +248,17 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           </div>
         </div>
         {/* Any shot, in any order */}
-        <ol ref={strip} aria-label="Shots" className="flex gap-1.5 overflow-x-auto pb-2 -mx-2 px-2 [scrollbar-width:none]">
+        <ol ref={strip} aria-label="Shots" className="flex gap-1.5 overflow-x-auto pt-1 pb-2 -mx-2 px-2 [scrollbar-width:none]">
           {walk.map((s) => {
             const photo = photoFor(item, s.id);
             const wait = pending.find((p) => p.shotId === s.id);
             const isSkipped = skipped.has(s.id) && !photo && !wait;
             const here = current?.id === s.id;
             return (
-              <li key={s.id}>
+              <li key={s.id} className="shrink-0">
                 <button type="button" aria-current={here ? "step" : undefined} aria-label={`${s.title}${photo || wait ? ", done" : isSkipped ? ", skipped" : ""}`}
                   onClick={() => setCard({ kind: "shot", shot: s })}
-                  className={`relative h-11 min-w-11 rounded-full flex items-center gap-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${photo || wait ? "p-0.5 pr-2" : "px-3"} ${here ? "ring-2 ring-accent" : ""} ${isSkipped ? "border border-dashed border-control text-muted opacity-70" : photo || wait ? "bg-accent-soft" : "bg-panel border"}`}>
+                  className={`relative h-11 min-w-11 rounded-full flex items-center gap-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${photo || wait ? "p-0.5 pr-2" : "px-3"} ${here ? "ring-2 ring-accent" : ""} ${isSkipped ? "border border-dashed border-control text-muted" : photo || wait ? "bg-accent-soft" : "bg-panel border"}`}>
                   {photo || wait ? (
                     <>
                       <img src={wait?.url ?? photoUrl(photo!, { preview: true })} alt="" className={`size-10 rounded-full object-cover ${wait ? "opacity-60" : ""}`} />
@@ -273,11 +273,11 @@ export function ShotWalk({ item, start, onItem, onClose }: {
       </header>
       <p className="sr-only" role="status" aria-live="polite">{announce}</p>
 
-      <main className="flex-1 overflow-y-auto p-4 land:grid land:grid-cols-2 land:gap-6 land:items-start">
+      <main className="flex-1 overflow-y-auto p-4 desk:w-full desk:max-w-xl desk:mx-auto desk:pt-10 land:grid land:grid-cols-2 land:gap-6 land:items-start">
         {card.kind === "shot" && (
           <section className="space-y-2" aria-label="Shot">
             {first.current && (
-              <button type="button" onClick={() => setPicking(true)} className="min-h-11 rounded-full bg-panel border px-3 text-sm">
+              <button type="button" onClick={() => setPicking(true)} className="min-h-11 rounded-full bg-panel border border-control px-3 text-sm outline-none focus-visible:ring-2 ring-accent">
                 {categoryLabel(item.category)} · <span className="text-accent font-semibold">Change</span>
               </button>
             )}
@@ -293,7 +293,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
             {card.shot.sensitive && <p className="text-sm">We'll cover the serial number for you.</p>}
             {card.shot.screen_on && <p className="text-sm text-warn">{PRIVACY}</p>}
             {card.shot.shows_it_works && (
-              <button type="button" className="min-h-11 text-[15px] text-accent font-medium underline underline-offset-2" onClick={() => setHowTo(true)}>How do I open this screen?</button>
+              <button type="button" className="min-h-11 rounded-control text-[15px] text-accent font-medium underline underline-offset-2 outline-none focus-visible:ring-2 ring-accent" onClick={() => setHowTo(true)}>How do I open this screen?</button>
             )}
             {first.current && <p className="text-sm text-muted">{LIGHT}</p>}
             {tip && <RetakeLine tip={tip} onRetake={() => { setTip(undefined); setCard({ kind: "shot", shot: tip.shot }); }} />}
@@ -315,10 +315,10 @@ export function ShotWalk({ item, start, onItem, onClose }: {
         <div className="mt-6 land:mt-0 space-y-2">
           {problem && <p role="alert" className="text-sm text-warn">{problem}</p>}
           {replaced && (
-            <p role="status" className="flex items-center gap-2 text-sm">Replaced · <button type="button" className="min-h-11 font-semibold underline" onClick={() => void undoReplace()}>Undo</button></p>
+            <p role="status" className="flex items-center gap-2 text-sm">Replaced · <button type="button" className="min-h-11 min-w-11 rounded-control font-semibold underline outline-none focus-visible:ring-2 ring-accent" onClick={() => void undoReplace()}>Undo</button></p>
           )}
           {moved && (
-            <p role="status" className="flex items-center gap-2 text-sm">Photos moved to Other photos · <button type="button" className="min-h-11 font-semibold underline" onClick={() => void undoMove()}>Undo</button></p>
+            <p role="status" className="flex items-center gap-2 text-sm">Photos moved to Other photos · <button type="button" className="min-h-11 min-w-11 rounded-control font-semibold underline outline-none focus-visible:ring-2 ring-accent" onClick={() => void undoMove()}>Undo</button></p>
           )}
           {card.kind === "shot" && (
             <>
@@ -384,7 +384,7 @@ function RetakeLine({ tip, onRetake }: { tip: { shot: Shot; photo: string; blend
       <img src={photoUrl(tip.photo, { preview: true })} alt="" className="size-10 shrink-0 rounded-control object-cover" />
       <span>
         {text.lead}{" "}
-        <button type="button" className="min-h-11 font-semibold text-accent underline underline-offset-2" onClick={onRetake}>{text.link}</button>
+        <button type="button" className="min-h-11 rounded-control font-semibold text-accent underline underline-offset-2 outline-none focus-visible:ring-2 ring-accent" onClick={onRetake}>{text.link}</button>
         {text.tail}
       </span>
     </p>
