@@ -134,8 +134,102 @@
   font-weight: 700;
   flex: none;
 }
+.flyer .qr.filled { border: 0; }
+.flyer .qr .qr-code { width: 100%; height: 100%; display: block; }
 .flyer .url { font-size: 4cqw; font-weight: 800; word-break: break-all; }
 .flyer .url small { display: block; font-size: 2.4cqw; font-weight: 600; color: #333; }
+
+/* Price tags: a Letter sheet of 2 x 1 in tags (3 x 10) or 2 x 2 in tags (4 x 5), with dashed cut lines. */
+@page tags {
+  size: letter;
+  margin: 0.45in 0.25in;
+}
+.sheet.tag-sheet {
+  page: tags;
+  display: grid;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-top: 1px dashed #777;
+  border-left: 1px dashed #777;
+  border-radius: 0;
+}
+.tags-2x1 { max-width: 6in; aspect-ratio: 6 / 10; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(10, 1fr); }
+.tags-2x2 { max-width: 8in; aspect-ratio: 8 / 10; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(5, 1fr); }
+.tag {
+  container-type: size;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-right: 1px dashed #777;
+  border-bottom: 1px dashed #777;
+  padding: 4cqw 5cqw;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #000;
+}
+.tag p { margin: 0; }
+.tag-title {
+  font-weight: 700;
+  font-size: 6.5cqw;
+  line-height: 1.15;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.tag-price {
+  font-family: var(--font-display);
+  font-weight: 850;
+  font-size: 36cqh;
+  line-height: 1.05;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: clip;
+}
+.tag-price.blank { font-weight: 700; letter-spacing: 0.04em; }
+.tag-offer { font-weight: 700; font-size: 6cqw; font-style: italic; }
+.tags-2x2 .tag-title { font-size: 8cqw; -webkit-line-clamp: 3; line-clamp: 3; }
+.tags-2x2 .tag-price { font-size: 24cqh; margin-block: 4cqh; }
+.tags-2x2 .tag-offer { font-size: 8cqw; }
+
+/* Yard signs: one landscape Letter page each. Black on white, huge type, a big arrow. */
+@page sign {
+  size: letter landscape;
+  margin: 0.5in;
+}
+.sheet.sign {
+  page: sign;
+  max-width: 10in;
+  aspect-ratio: 10 / 7.4;
+  padding: 3cqw;
+  gap: 2cqw;
+  font-size: 4cqw;
+  text-transform: uppercase;
+}
+.sign h1 {
+  font-size: 15cqw;
+  font-weight: 900;
+  text-align: center;
+  line-height: 0.9;
+  overflow-wrap: anywhere;
+}
+.sign h1.long { font-size: 10.5cqw; }
+.sign-body { flex: 1; min-height: 0; display: flex; align-items: center; gap: 4cqw; }
+.sign.arrow-right .sign-body { flex-direction: row-reverse; }
+.sign-arrow { flex: none; width: 36cqw; height: auto; max-height: 100%; }
+.sign-facts { flex: 1; min-width: 0; display: grid; gap: 1.5cqw; text-align: center; }
+.sign-facts p { margin: 0; line-height: 1; overflow-wrap: anywhere; }
+.sign-date { font-family: var(--font-display); font-size: 10cqw; font-weight: 900; }
+.sign-hours { font-size: 7cqw; font-weight: 850; }
+.sign-where { font-size: 4.8cqw; font-weight: 800; }
 
 @media print {
   html, body { background: #fff !important; }
@@ -154,4 +248,8 @@
     -webkit-print-color-adjust: exact;
   }
   .sheet:last-of-type { break-after: auto; }
+  .sheet.tag-sheet { border-top: 1px dashed #777; border-left: 1px dashed #777; height: 10in; aspect-ratio: auto; margin-inline: auto; }
+  .sheet.tags-2x1 { width: 6in; grid-template-columns: repeat(3, 2in); grid-template-rows: repeat(10, 1in); }
+  .sheet.tags-2x2 { width: 8in; grid-template-columns: repeat(4, 2in); grid-template-rows: repeat(5, 2in); }
+  .sheet.sign { width: 10in; height: 7.4in; aspect-ratio: auto; }
 }

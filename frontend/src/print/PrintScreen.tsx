@@ -11,6 +11,16 @@ import {
   type CatalogItem, type SaleDetails,
 } from "./plan";
 import { useSetup, type PrintSetup } from "./store";
+import { FlyerLink, TagSheets, YardSign } from "./SaleSigns";
+import { ARROWS, perSheet, TAG_SIZES, type TagSize } from "./signs";
+
+type Mode = "catalog" | "flyer" | "tags" | "sign";
+const MODES: { id: Mode; label: string; print: string }[] = [
+  { id: "catalog", label: "Catalog", print: "Print catalog" },
+  { id: "flyer", label: "Flyer", print: "Print flyer" },
+  { id: "tags", label: "Price tags", print: "Print tags" },
+  { id: "sign", label: "Yard sign", print: "Print sign" },
+];
 
 interface Entry extends CatalogItem {
   /** The item's first photo. */
@@ -82,11 +92,11 @@ export function PrintScreen() {
   const { photos, loaded } = usePhotos();
   const drafts = useListings((s) => s.entries);
   const [setup, change] = useSetup();
-  const [mode, setMode] = useState<"catalog" | "flyer">("catalog");
+  const [mode, setMode] = useState<Mode>("catalog");
   const all = useMemo(() => itemsOf(photos, setup, drafts), [photos, setup, drafts]);
   const items = all.filter((e) => !setup.off.includes(e.key));
   const featured = pickFeatured(items, setup.featured);
-  const { urlOf, waiting } = usePictures(mode === "catalog" ? items : featured);
+  const { urlOf, waiting } = usePictures(mode === "catalog" ? items : mode === "flyer" ? featured : []);
   const d = setup.details;
   const setDetails = (patch: Partial<SaleDetails>) => change((s) => ({ ...s, details: { ...s.details, ...patch } }));
   const toggle = (list: "off" | "featured", key: string) =>
@@ -112,21 +122,54 @@ export function PrintScreen() {
         <div className="max-w-5xl mx-auto px-4 sm:px-8 py-4 flex flex-wrap items-center gap-3">
           <a href="#/" className="min-h-11 inline-flex items-center font-semibold underline underline-offset-4">‹ Back</a>
           <h1 className="font-bold text-lg flex-1">Print catalog</h1>
-          <Button kind="primary" className="min-h-14 px-8 text-lg font-bold" disabled={items.length === 0 || waiting > 0} onClick={() => window.print()}>
-            {waiting > 0 ? `Getting photos… ${waiting} left` : mode === "catalog" ? "Print catalog" : "Print flyer"}
+          <Button kind="primary" className="min-h-14 px-8 text-lg font-bold" disabled={((mode === "catalog" || mode === "flyer") && items.length === 0) || waiting > 0} onClick={() => window.print()}>
+            {waiting > 0 ? `Getting photos… ${waiting} left` : MODES.find((m) => m.id === mode)?.print}
           </Button>
         </div>
         <p className="max-w-5xl mx-auto px-4 sm:px-8 pb-3 text-sm text-muted">
-          In the print window, choose Save as PDF to keep a file. Letter paper, any printer.
+          In the print window, choose Save as PDF to keep a file. Letter paper, any printer.{mode === "tags" && " Print at 100% (not \"fit to page\") so tags come out the right size."}
         </p>
       </div>
 
       <div className="no-print max-w-5xl mx-auto px-4 sm:px-8 py-6 grid gap-8 lg:grid-cols-[22rem_1fr] lg:items-start">
         <div className="space-y-6">
-          <div role="group" aria-label="What to print" className="flex gap-2">
-            <Chip active={mode === "catalog"} onClick={() => setMode("catalog")}>Catalog</Chip>
-            <Chip active={mode === "flyer"} onClick={() => setMode("flyer")}>Flyer</Chip>
+          <div role="group" aria-label="What to print" className="flex flex-wrap gap-2">
+            {MODES.map((m) => <Chip key={m.id} active={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</Chip>)}
           </div>
+
+          {mode === "tags" && (
+            <section className="space-y-3" aria-label="Price tags">
+              <div>
+                <span className={label}>Tag size</span>
+                <div role="group" aria-label="Tag size" className="flex flex-wrap gap-2">
+                  {(Object.keys(TAG_SIZES) as TagSize[]).map((size) => (
+                    <Chip key={size} active={setup.tags.size === size} onClick={() => change((s) => ({ ...s, tags: { ...s.tags, size } }))}>
+                      {TAG_SIZES[size].label} · {perSheet(size)} a sheet
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+              <label className="flex items-center gap-2 min-h-11">
+                <input type="checkbox" className="size-5 accent-accent" checked={setup.tags.offer} onChange={(e) => change((s) => ({ ...s, tags: { ...s.tags, offer: e.target.checked } }))} />
+                <span className="font-semibold">Add "or make an offer" to every tag</span>
+              </label>
+              <p className="text-sm text-muted">Spare spots on the last sheet are blank tags to write on.</p>
+            </section>
+          )}
+
+          {mode === "sign" && (
+            <section className="space-y-3" aria-label="Yard sign">
+              <label className="block"><span className={label}>Headline</span><input className={field} value={setup.sign.headline} maxLength={30} placeholder="GARAGE SALE"
+                onChange={(e) => change((s) => ({ ...s, sign: { ...s.sign, headline: e.target.value } }))} /></label>
+              <div>
+                <span className={label}>Arrow</span>
+                <div role="group" aria-label="Arrow" className="flex flex-wrap gap-2">
+                  {ARROWS.map((a) => <Chip key={a.id} active={setup.sign.arrow === a.id} onClick={() => change((s) => ({ ...s, sign: { ...s.sign, arrow: a.id } }))}>{a.label}</Chip>)}
+                </div>
+              </div>
+              <p className="text-sm text-muted">One sign a page. For signs pointing different ways, print one, change the arrow, print again.</p>
+            </section>
+          )}
 
           <section className="space-y-3" aria-label="Sale details">
             <h2 className="font-bold">Sale details</h2>
@@ -148,6 +191,10 @@ export function PrintScreen() {
               <input className={field} autoComplete="off" value={d.address} onChange={(e) => setDetails({ address: e.target.value })} />
               <span className="block mt-1 text-sm text-muted">Left empty, the flyer shows only cross streets and ZIP.</span>
             </label>
+            <label className="flex items-start gap-2 min-h-11">
+              <input type="checkbox" className="size-5 mt-0.5 accent-accent" checked={d.showAddress} onChange={(e) => setDetails({ showAddress: e.target.checked })} />
+              <span><span className="font-semibold">Show exact address</span><span className="block text-sm text-muted">On yard signs. Off, signs show only cross streets.</span></span>
+            </label>
             <fieldset>
               <legend className={label}>Payments accepted</legend>
               <div className="flex flex-wrap gap-2">
@@ -156,7 +203,11 @@ export function PrintScreen() {
                 ))}
               </div>
             </fieldset>
-            <label className="block"><span className={label}>Short web address for the QR spot</span><input className={field} inputMode="url" autoCapitalize="none" value={d.shortUrl} placeholder="example.com/mysale" onChange={(e) => setDetails({ shortUrl: e.target.value })} /></label>
+            <label className="block">
+              <span className={label}>Link for a QR code (optional)</span>
+              <input className={field} inputMode="url" autoCapitalize="none" autoComplete="off" maxLength={300} value={d.shortUrl} placeholder="example.com/mysale" onChange={(e) => setDetails({ shortUrl: e.target.value })} />
+              <span className="block mt-1 text-sm text-muted">The flyer gets a QR code and the link beside it. Left empty, the flyer has no QR code.</span>
+            </label>
           </section>
 
           {mode === "catalog" && (
@@ -170,10 +221,10 @@ export function PrintScreen() {
         </div>
 
         <div className="space-y-6 min-w-0">
-          <section aria-label="Items">
+          {mode !== "sign" && <section aria-label="Items">
             <h2 className="font-bold mb-1">Items</h2>
             <p className="text-sm text-muted mb-3">
-              Type a price only if you want one printed. {mode === "flyer" ? "Star 3 to 6 items for the flyer." : "Items without a price get a line to write on."}
+              Type a price only if you want one printed. {mode === "flyer" ? "Star 3 to 6 items for the flyer." : mode === "tags" ? "Each item gets a tag; untick to leave one out. No price, a $____ line to write on." : "Items without a price get a line to write on."}
             </p>
             {loaded && all.length === 0 && <p className="text-muted">No finished photos yet. Add photos on the start screen first.</p>}
             <ul className="space-y-2">
@@ -198,13 +249,20 @@ export function PrintScreen() {
                 );
               })}
             </ul>
-          </section>
+          </section>}
         </div>
       </div>
 
       <main className="print-root max-w-5xl mx-auto px-4 sm:px-8 pb-12 space-y-6" aria-label="Preview">
         <h2 className="no-print font-bold">Preview</h2>
-        {mode === "catalog" ? (
+        {mode === "tags" ? (
+          <TagSheets items={items} size={setup.tags.size} offer={setup.tags.offer} saleTitle={saleTitle} />
+        ) : mode === "sign" ? (
+          <>
+            <p className="no-print rounded-control border border-warn bg-panel p-3 text-sm font-semibold">Check your town's sign rules before you put signs up.</p>
+            <YardSign details={d} headline={setup.sign.headline} arrow={setup.sign.arrow} />
+          </>
+        ) : mode === "catalog" ? (
           <>
             <section className="sheet cover" aria-label="Cover page">
               <h1>{saleTitle}</h1>
@@ -244,10 +302,7 @@ export function PrintScreen() {
                 );
               })}
             </div>
-            <div className="foot">
-              <div className="qr" role="img" aria-label="Space for a QR code">QR code goes here</div>
-              <p className="url"><small>More photos and details</small>{d.shortUrl.trim() || "your short web address"}</p>
-            </div>
+            <FlyerLink link={d.shortUrl} />
           </section>
         )}
       </main>
