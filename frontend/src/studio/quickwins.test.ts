@@ -3,7 +3,7 @@ import { listingText } from "../listing/listingText";
 import { describe, expect, it } from "vitest";
 import { neighbour, placeLine } from "./photoOrder";
 import { swipeStep } from "./swipe";
-import { busyTarget, nextBrushSize, shortcutFor, type KeyPress } from "./shortcuts";
+import { busyTarget, nextBrushSize, shortcutFor, takesArrows, type KeyPress } from "./shortcuts";
 import { itemStem, leftOutNote, saveAllNames, slug, zipName } from "./saveAll";
 
 const photos = [{ key: "a" }, { key: "b" }, { key: "c" }];
@@ -84,6 +84,26 @@ describe("shortcuts", () => {
     expect(busyTarget(box)).toBe(false);
     expect(shortcutFor(press("1", { target: slider }))).toBeUndefined();
     expect(shortcutFor(press("b", { target: element("DIV", ["[role=dialog]"]) }))).toBeUndefined();
+  });
+  it("leaves ← → (and PageUp, PageDown) to a focused slider, radio, select or tab, so Brightness never switches photo", () => {
+    const element = (tagName: string, matches: string[], type = "") => {
+      const el = { tagName, type, closest: (selector: string) => (selector.split(", ").some((s) => matches.includes(s)) ? el : null) };
+      return el as unknown as EventTarget;
+    };
+    // The editor's Brightness and Contrast: a native range, which busyTarget rightly lets letters through
+    const range = element("INPUT", ["input"], "range");
+    expect(busyTarget(range)).toBe(false);
+    expect(takesArrows(range)).toBe(true);
+    expect(takesArrows(element("INPUT", ["input"], "radio"))).toBe(true);
+    expect(takesArrows(element("SELECT", ["select"]))).toBe(true);
+    for (const role of ["[role=slider]", "[role=radio]", "[role=tab]", "[role=listbox]", "[role=menu]"]) expect(takesArrows(element("DIV", [role]))).toBe(true);
+    expect(takesArrows(element("INPUT", ["input"], "text"))).toBe(true);
+    expect(takesArrows(element("SPAN", ["[contenteditable=true]"]))).toBe(true);
+    // A button, a checkbox or the stage still let ← → switch photo
+    expect(takesArrows(element("BUTTON", []))).toBe(false);
+    expect(takesArrows(element("INPUT", ["input"], "checkbox"))).toBe(false);
+    expect(takesArrows(element("DIV", []))).toBe(false);
+    expect(takesArrows(null)).toBe(false);
   });
   it("steps the brush along the slider's sizes, from any size", () => {
     expect(nextBrushSize(36, 1)).toBe(48);
