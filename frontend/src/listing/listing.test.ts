@@ -34,18 +34,30 @@ describe("title", () => {
 });
 
 describe("description", () => {
+  it("opens with the item on eBay and Facebook alike (UX): then Tested, then the condition", async () => {
+    const { listingText } = await import("./listingText");
+    const l = t480({ condition: "used_good", tested: "yes", included: ["Charger"] });
+    for (const market of ["ebay", "facebook"] as const) {
+      const text = listingText(l, market);
+      const start = text.indexOf("Lenovo ThinkPad T480 laptop. Tested: turns on and works. Condition: used, good.");
+      expect(start, market).toBeGreaterThanOrEqual(0);
+      expect(text.indexOf("Tested:"), market).toBeGreaterThan(text.indexOf("Lenovo ThinkPad T480 laptop."));
+    }
+    // With no brand or model, it still opens with what it is
+    expect(buildDescription({ ...emptyListing(), category: "laptop", tested: "yes" }).startsWith("Laptop. Tested: turns on and works.")).toBe(true);
+  });
   it("says only what was answered", () => {
     expect(buildDescription(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }))).toBe(
-      "Tested: turns on and works. Lenovo ThinkPad T480 laptop. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
+      "Lenovo ThinkPad T480 laptop. Tested: turns on and works. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
     );
   });
   it("words an issue and untested honestly", () => {
     expect(buildDescription(t480({ tested: "issue", issue_note: "the battery holds 1 hour." }))).toContain("Works, with one issue: the battery holds 1 hour.");
     expect(buildDescription(t480({ tested: "untested" }))).toContain("Not tested; sold as is.");
   });
-  it("leads with for parts, and never says used good with it", () => {
+  it("opens with the item, then for parts, and never says used good with it", () => {
     const d = buildDescription(t480({ condition: "for_parts", tested: "no" }));
-    expect(d.startsWith("For parts / not working.")).toBe(true);
+    expect(d.startsWith("Lenovo ThinkPad T480 laptop. For parts / not working.")).toBe(true);
     expect(d).not.toContain("Condition:");
   });
 });
