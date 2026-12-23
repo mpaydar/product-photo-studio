@@ -386,9 +386,14 @@ export function layOutTexts(state: EditState, photo: Size): EditState {
   return edit(state, { texts: state.texts.map((text) => ({ ...text, lines: breakLines(text, out) })) });
 }
 
+/** What an empty text box asks for, in the text field and on the stage. */
+export const TEXT_PLACEHOLDER = "Type your text";
+
 /** The space a text takes up, for touching and dragging it. */
 export function textBounds(text: TextLayer, out: Size): Rect {
   const measure = measurer(text);
+  // A new text is empty until typed: its box is one line, as wide as the words asking for it
+  if (!text.lines.some((line) => line.trim())) return textRect({ ...text, lines: [""] }, measure(TEXT_PLACEHOLDER) * text.size * out.height, out);
   return textRect(text, Math.max(...text.lines.map(measure)) * text.size * out.height, out);
 }
 

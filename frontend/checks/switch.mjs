@@ -68,9 +68,10 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   await key("ArrowRight");await sleep(1500);ok("→ opens photo 2",await here()===order[1]);
   await key("PageDown");await sleep(1500);ok("PageDown opens photo 3",await here()===order[2]);
   await key("ArrowRight");await sleep(600);ok("→ at the last photo stays",await here()===order[2]);ok("last chevron off",(await label("/Last photo/")).includes("(off)"));
-  // ← does nothing with a tool open; PageUp still works
-  await click("Crop");await sleep(400);await key("ArrowLeft");await sleep(800);ok("← with Crop open stays",await here()===order[2]);
-  await key("PageUp");await sleep(1500);ok("PageUp works with a tool open",await here()===order[1]);
+  // ← → and PageUp/PageDown work with any tool open (the photo opens in Looks)
+  await click("Crop");await sleep(400);await key("ArrowLeft");await sleep(1500);ok("← with Crop open opens photo 2",await here()===order[1]);
+  await click("Size");await sleep(400);await key("ArrowRight");await sleep(1500);ok("→ with Size open opens photo 3",await here()===order[2]);
+  await click("Crop");await sleep(400);await key("PageUp");await sleep(1500);ok("PageUp works with a tool open",await here()===order[1]);
   // never inside a text field
   await click("Text");await sleep(300);await click("Add text");await sleep(300);await ev("document.querySelector('textarea[aria-label=Text]').focus()");await key("PageUp");await sleep(800);ok("PageUp in a text field stays",await here()===order[1]);
   await ev("document.activeElement.blur()");await key("PageUp");await sleep(1500);ok("back on photo 1",await here()===order[0]);

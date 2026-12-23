@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -16,14 +16,13 @@ import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
-import { DeleteDialog } from "./DeleteDialog";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
-import { TOOLS, type ToolName } from "./tools";
+import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName } from "./tools";
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, ruleLine, type RulesList } from "../collage/rules";
 import { photoMarket } from "./saving";
@@ -54,15 +53,19 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [backdrop, setBackdrop] = useState<{ id: string; picture: Picture }>();
   const [problem, setProblem] = useState<string>();
   const [fontsReady, setFontsReady] = useState(false);
-  const [tool, setTool] = useState<ToolName>("looks");
+  // Next/previous photo keeps the open tool, so ten photos in Light need Light opened once
+  const [tool, setTool] = useState<ToolName>(() =>
+    startTool(photo.status === "uploading" || photo.status === "waiting" || photo.status === "removing" || (Boolean(photo.cutoutRevision) && !photo.stopped)));
+  useEffect(() => noteTool(tool), [tool]);
   const [comparing, setComparing] = useState(false);
-  const [brush, setBrush] = useState<BrushSettings>({ mode: "erase", size: 36 });
+  const [brush, setBrush] = useState<BrushSettings>(() => carriedSetting("brush", { mode: "erase", size: 36 }));
+  useEffect(() => noteSetting("brush", brush), [brush]);
   const [cropShape, setCropShape] = useState<number>();
   const [selectedText, setSelectedText] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const [askDelete, setAskDelete] = useState(false);
   const [touching, setTouching] = useState(false);
-  const [fixMode, setFixMode] = useState<FixMode>("tap");
+  const [fixMode, setFixMode] = useState<FixMode>(() => carriedSetting<FixMode>("fixMode", "tap"));
+  useEffect(() => noteSetting("fixMode", fixMode), [fixMode]);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpFrom = useRef<HTMLElement | null>(null);
   const { key, imageId, file, cutoutRevision, width, height } = photo;
@@ -93,12 +96,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setCardsHidden(false);
     setDraftOpen(false);
   };
-  const deleteNow = async () => {
-    // A save still waiting would answer "not found" once the photo is gone
-    saver.current?.stop();
-    useListings.getState().forget(key);
-    await remove(key);
+  // At once: Home then offers Undo for a few seconds, and the listing draft goes only after that
+  const deleteNow = () => {
+    // The last change is sent first, so Undo brings it back on every device; nothing is sent after the delete
+    // (it would answer "not found"). Home shows at once
+    const s = saver.current;
+    saveNow.current();
+    const sent = (async () => {
+      try {
+        await Promise.race([s?.flush(), new Promise((r) => setTimeout(r, 4000))]);
+      } finally {
+        s?.stop();
+      }
+    })();
     window.location.hash = "/";
+    void remove(key, sent);
   };
   // The picked file shows at once; after a reload the photo comes from the server
   const source = file ?? (imageId ? photoUrl(imageId, { preview: true }) : undefined);
@@ -166,6 +178,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     [fontsReady, original],
   );
   const onEnd = useCallback(() => setHistory(endGroup), []);
+  // A text left empty goes when it is no longer chosen (Done, another tool, another text): no layer, no step
+  const chosenText = useRef<string>(undefined);
+  useEffect(() => {
+    const was = chosenText.current;
+    chosenText.current = tool === "text" ? selectedText : undefined;
+    if (was && was !== chosenText.current) setHistory((h) => dropEmptyText(h, was));
+  }, [tool, selectedText]);
 
   const usesCutout = state.source.removeBackground;
   const picture = usesCutout ? cutout : original;
@@ -257,7 +276,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, []);
 
   // Keyboard shortcuts (quick wins A2); next and previous photo are PhotoSwitch's. Never in a field or under a sheet.
-  const sheetOpen = saving || draftOpen || askDelete || helpOpen;
+  const sheetOpen = saving || draftOpen || helpOpen;
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     const shortcut = sheetOpen ? undefined : shortcutFor(e);
@@ -288,7 +307,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       case "delete":
         // With a text chosen, Delete is about the text, never the whole photo
         if (tool === "text" && selectedText) return;
-        setAskDelete(true);
+        deleteNow();
         break;
       case "brush":
         if (tool !== "touchup" || fixMode === "tap") return;
@@ -414,7 +433,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           helpFrom.current = from;
           setHelpOpen(true);
         }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
-          setAskDelete(true);
+          deleteNow();
         }} />
         {original && usesCutout && tool !== "crop" && (
           <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
@@ -452,7 +471,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-1" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
-                <Button kind="quiet" className="lg:hidden -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>
+                {tool !== "looks" && <Button kind="quiet" className="-mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
               </div>
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
@@ -464,7 +483,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
-          <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
+          <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
             <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
@@ -501,9 +520,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </nav>
       </div>
       )}
-      {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={() => void deleteNow()} onAsk={askAgain} />}
+      {draftOpen && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {askDelete && <DeleteDialog name={photo.name} imageId={photo.imageId} onDelete={() => void deleteNow()} onClose={() => setAskDelete(false)} />}
       {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
