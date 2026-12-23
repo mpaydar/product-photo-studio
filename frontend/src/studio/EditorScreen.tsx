@@ -392,6 +392,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         if (tool !== "touchup" || !taps.canTap) return;
         onFixMode("edge");
         break;
+      case "close":
+        // The listing in the panel closes first, by itself; its questions hide the tool
+        if (tool === "looks" || listingInPanel || cardsShown) return;
+        openTool("looks");
+        break;
       case "help":
         helpFrom.current = null;
         setHelpOpen(true);

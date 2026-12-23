@@ -54,15 +54,15 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const first=keys[0].split("|")[0];await ev(`location.hash='#/photo/${first}'`);await sleep(4000);if(await has("Not now",500))await click("Not now ×");
  await ev("document.querySelectorAll('[aria-label=\"Hide this message\"], [aria-label=Close]').forEach(()=>{})");
  // the tip, once per device
- ok("tip shown",await has("Tip: press ? for keyboard shortcuts",2000));await shot("1-tip");
+ if(!touch){ok("tip shown",await has("Tip: press ? for keyboard shortcuts",2000));await shot("1-tip");
  await ev("document.querySelector('[aria-label=\"Hide this tip\"]').click()");await sleep(300);ok("tip gone",!(await body()).includes("Tip: press ?"));
- await c("Page.reload");await sleep(3500);ok("tip stays gone after a reload",!(await body()).includes("Tip: press ?"));if(await has("Not now",300))await click("Not now ×");
+ await c("Page.reload");await sleep(3500);ok("tip stays gone after a reload",!(await body()).includes("Tip: press ?"));if(await has("Not now",300))await click("Not now ×")}
  // ? opens the sheet; Escape closes it
  await down("?",SHIFT);await up("?");ok("? opens the sheet",(await has("Keyboard shortcuts",1500))&&(await body()).includes("In a collage"));await shot("2-sheet");
  await key("Escape");await sleep(300);ok("Escape closes it",!(await dialog()));
- // from the menu; Close gives focus back to the menu button
- await ev("document.querySelector('[aria-haspopup=menu]').focus()");await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Keyboard shortcuts");await sleep(400);
- ok("menu opens the sheet",(await dialog()).length>0);await click("Close");await sleep(400);ok("focus back on the menu button: "+await ev("document.activeElement?.ariaLabel||document.activeElement?.tagName"),await ev("document.activeElement?.getAttribute('aria-haspopup')==='menu'"));
+ // from the menu, on a computer; Close gives focus back to the menu button
+ if(!touch){await ev("document.querySelector('[aria-haspopup=menu]').focus()");await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Keyboard shortcuts");await sleep(400);
+ ok("menu opens the sheet",(await dialog()).length>0);await click("Close");await sleep(400);ok("focus back on the menu button: "+await ev("document.activeElement?.ariaLabel||document.activeElement?.tagName"),await ev("document.activeElement?.getAttribute('aria-haspopup')==='menu'"))}
  await ev("document.activeElement.blur()");
  // 1-4 pick a look; Ctrl+Z undoes it
  await key("3");await sleep(600);ok("3 picks Soft shadow: "+await pressed(),(await pressed()).includes("Soft shadow"));
@@ -105,6 +105,18 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   ok("Enter on Done leaves Fix",!(await body()).includes("Brush size"));ok("the brush's circle is gone",!(await circle()))}
  await key("Escape");await sleep(300);
  if(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)"))await click("Done");
+ // Escape closes the open tool, also from its text box, and only what is on top: a sheet or the listing first
+ const doneShown=()=>ev("[...document.querySelectorAll('aside button')].some(b=>b.textContent.trim()==='Done'&&b.offsetParent)");
+ await click("Light");await sleep(300);ok("Light is open",await doneShown());await key("Escape");await sleep(300);ok("Escape closes the tool",!(await doneShown()));
+ await key("Escape");await sleep(300);ok("Escape with no tool open stays on the photo",(await ev("location.hash")).includes("/photo/"));
+ await click("Light");await sleep(300);await key("s",CTRL);await sleep(1200);ok("Save over Light",(await body()).includes("Save photo"));
+ await key("Escape");await sleep(400);ok("Escape closes only the sheet",!(await dialog())&&await doneShown());
+ await key("l");await sleep(500);const listing=()=>ev("!!document.querySelector('[aria-label=\"Listing draft\"]:is(aside,[role=dialog])')||[...document.querySelectorAll('h2')].some(h=>h.textContent.trim()==='Listing draft')");
+ ok("the listing over Light",await listing());await key("Escape");await sleep(400);ok("Escape closes only the listing",!(await listing())&&await doneShown());
+ await ev("document.querySelector('aside input[type=range]').focus()");await key("Escape");await sleep(300);ok("Escape from a slider closes the tool",!(await doneShown()));
+ await click("Text");await sleep(300);await click("Add text");await sleep(400);await ev("document.querySelector('textarea[aria-label=Text]').focus()");await c("Input.insertText",{text:"Works"});await sleep(400);
+ await key("Escape");await sleep(400);ok("Escape from the text box closes the tool",!(await doneShown()));
+ await click("Text");await sleep(300);ok("and keeps the text",await has("Works",500)||await ev("document.querySelector('textarea[aria-label=Text]')?.value==='Works'"));await click("Done");await sleep(300);await key("z",CTRL);await sleep(500);
  // never while typing
  // a new text is an empty box asking "Type your text"; nothing is drawn until something is typed
  const pixels=()=>ev("(()=>{const c=document.querySelector('canvas');return c.toDataURL().length+':'+c.toDataURL().slice(-200)})()");
@@ -124,6 +136,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  // Delete with a text chosen (not typing) is about the text, not the photo
  await ev("document.activeElement.blur()");await key("Delete");await sleep(400);ok("Delete with a text chosen doesn't ask to delete the photo: "+await dialog(),!(await dialog()));
  // with a tool open, the chevrons show and → still switches photos
+ if(touch)await click("Done");
  await click("Size");await sleep(400);ok("chevron with Size open",await ev("!!document.querySelector('[aria-label^=\"Next photo\"],[aria-label^=\"Previous photo\"]')"));
  const was=await ev("location.hash");await key("ArrowRight");await sleep(900);const now=await ev("location.hash");
  if(now===was){await key("ArrowLeft");await sleep(900)}ok("← or → switches with Size open",await ev("location.hash")!==was);
