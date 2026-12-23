@@ -18,6 +18,11 @@ def touch(method: str, path: str, conditional: bool) -> None:
     _last = time.monotonic()
 
 
+def since(moment: float) -> bool:
+    """Whether a seller did something after this time.monotonic() moment."""
+    return _last > moment
+
+
 def seller_active() -> bool:
     return time.monotonic() - _last < ACTIVE_SECONDS
 

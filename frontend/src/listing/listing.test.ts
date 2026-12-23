@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foundIn, marketsFor, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { firstCard, foundIn, marketsFor, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -65,10 +65,10 @@ describe("conditions per marketplace", () => {
 });
 
 describe("readiness", () => {
-  it("counts six equal parts, extras never", () => {
+  it("counts five equal parts, extras never", () => {
     expect(readiness(emptyListing(), false)).toBe(0);
-    expect(readiness(t480({}), false)).toBe(33);
-    expect(readiness(t480({ model: "x", issue_note: "y" }), true)).toBe(50);
+    expect(readiness(t480({}), false)).toBe(20);
+    expect(readiness(t480({ model: "x", issue_note: "y" }), true)).toBe(40);
     expect(readiness(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }), true)).toBe(100);
   });
 });
@@ -80,12 +80,36 @@ it("maps only categories we sell", () => {
   expect(categoryOfGuess(null)).toBeNull();
 });
 
+it("needs no brand: many items have none", () => {
+  const cable = t480({ category: "other", category_other: "HDMI cable", brand: null, model: null, condition: "used_good", tested: "yes", included: ["Only the item"] });
+  expect(readiness(cable, true)).toBe(100);
+  expect(nextStep(cable, true)).toBeUndefined();
+});
+
+describe("where the questions go on", () => {
+  const all = ["what", "brand", "condition", "tested", "included"];
+  it("starts at the first card not seen yet", () => {
+    expect(firstCard(undefined)).toBe(0);
+    expect(firstCard(t480({ cards_done: ["what", "brand"] }))).toBe(2);
+  });
+  it("then at the first answer still missing, never at an optional brand", () => {
+    expect(firstCard(t480({ brand: null, condition: "used_good", included: ["Charger"], cards_done: all }))).toBe(3);
+    expect(firstCard(t480({ condition: "used_good", tested: "yes", included: ["Charger"], cards_done: all }))).toBe(0);
+  });
+});
+
 describe("kept lines", () => {
+  it("has a short line for under the heading", () => {
+    expect(keptLines(new Date(2026, 11, 30, 10).getTime(), 168, new Date(2026, 11, 23)).short).toBe("Kept until Wed, Dec 30");
+    expect(keptLines(undefined, 168).short).toBe("Kept for 7 days");
+    expect(keptLines(undefined, undefined).short).toBeUndefined();
+  });
   const now = new Date(2026, 11, 22, 10);
   it("shows the server's date, and the setting's length", () => {
     expect(keptLines(new Date(2026, 11, 29, 9).getTime(), 168, now)).toEqual({
       kept: "Kept with this photo until Tue, Dec 29. Copy it into your listing before then.",
       more: "Opening the photo again keeps it 7 more days.",
+      short: "Kept until Tue, Dec 29",
     });
   });
   it("adds the year only when it isn't this year", () => {

@@ -13,8 +13,11 @@ export function howToSeen(): boolean {
   }
 }
 
+/** Step 2 names the seller's own first folder ("01-dell-latitude-e6430"), never someone else's item. */
+export const howToFolderStep = (folder?: string) => (folder ? `Open the item's folder, for example ${folder}.` : "Open the item's folder.");
+
 /** "Add your photos on eBay": the four steps from a saved folder to a listing. */
-export function EbayHowTo({ onClose }: { onClose: () => void }) {
+export function EbayHowTo({ onClose, folder }: { onClose: () => void; folder?: string }) {
   useEffect(() => {
     try {
       localStorage.setItem(SEEN, "seen");
@@ -31,13 +34,13 @@ export function EbayHowTo({ onClose }: { onClose: () => void }) {
           <Dialog.Title className="text-[19px] font-bold">Add your photos on eBay</Dialog.Title>
           <ol className="list-decimal pl-5 space-y-2 text-[15px]">
             <li>On eBay's listing page, choose Upload from computer.</li>
-            <li>Open the item's folder, for example Dell Latitude 7490.</li>
+            <li>{howToFolderStep(folder)}</li>
             <li>Select all the photos (Ctrl+A, or ⌘A on a Mac), then Open.</li>
             <li>Check that the main photo (number 01) is first. You can drag photos into order on eBay.</li>
           </ol>
           <p className="text-sm text-muted">
             eBay takes up to 24 photos per listing.{" "}
-            <a className="underline underline-offset-2 inline-block py-2" target="_blank" rel="noopener" href="https://www.ebay.com/help/selling/listings/adding-pictures-listings?id=4148">From eBay Help</a>
+            <a className="underline underline-offset-2 inline-block py-2 rounded outline-none focus-visible:ring-2 ring-accent" target="_blank" rel="noopener" href="https://www.ebay.com/help/selling/listings/adding-pictures-listings?id=4148">From eBay Help</a>
           </p>
           <Dialog.Close asChild>
             <Button kind="primary" className="w-full min-h-11">Got it</Button>
