@@ -377,7 +377,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
       {/* Over the selection bar while selecting, so Undo stays in reach */}
       <DeletedToast bottom={selecting && barHeight ? barHeight + 24 : undefined} />
       {selecting && (
-        <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
+        <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))} items={items}
           collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
           onDelete={() => {
             const keys = selected;

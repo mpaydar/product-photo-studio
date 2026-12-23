@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { allShots, isWear, kicker, listFor, listingOrder, nextShot, progress, readiness, walkFor, type Item } from "./shots";
 import { orderedChoices, sureCategory } from "./CategoryPicker";
-import { facebookExtra, facebookPhotos } from "./FacebookPick";
+import { facebookExtra, facebookPhotos } from "./facebookChoice";
 import general from "./generalShots.json";
 import lists from "./shotLists.json";
 
