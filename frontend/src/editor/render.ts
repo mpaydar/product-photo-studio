@@ -115,7 +115,7 @@ function drawCropped(state: EditState, { photo, original }: Pictures, size: Size
   return { canvas, ctx };
 }
 
-/** A solid box, widened to whole pixels so that no part of what it hides shows at its edges. */
+/** A box widened to whole pixels so that no part of what it hides shows at its edges: solid, or a mosaic. */
 function paintCover(ctx: CanvasRenderingContext2D, cover: Cover, { width, height }: Size) {
   const m = ctx.getTransform();
   // Quarter turns and mirroring keep the box straight, so its corners give its place on the canvas
@@ -129,8 +129,75 @@ function paintCover(ctx: CanvasRenderingContext2D, cover: Cover, { width, height
   const bottom = Math.ceil(Math.max(corners[0].y, corners[1].y));
   ctx.save();
   ctx.resetTransform();
-  ctx.fillStyle = cover.color;
-  ctx.fillRect(left, top, right - left, bottom - top);
+  if (cover.style === "mosaic") {
+    // The text's height on this canvas: the photo's height (before turning) at the canvas's scale
+    const scale = Math.hypot(m.a, m.b);
+    paintMosaic(ctx, left, top, right, bottom, Math.max(MOSAIC_MIN_BLOCK, Math.round((cover.line ?? MOSAIC_DEFAULT_LINE) * height * scale)));
+  } else {
+    ctx.fillStyle = cover.color;
+    ctx.fillRect(left, top, right - left, bottom - top);
+  }
+  ctx.restore();
+}
+
+/** As the server draws it (render.py _mosaic), so the editor shows what every saved file has. */
+const MOSAIC_MIN_BLOCK = 8;
+const MOSAIC_DEFAULT_LINE = 0.02;
+
+/**
+ * Averages square blocks at least a text line tall, which mixes whole letters (many-to-one: nothing to undo), then
+ * blurs by half a block to hide the block edges. Opaque, on white where the photo is see-through.
+ */
+function paintMosaic(ctx: CanvasRenderingContext2D, left: number, top: number, right: number, bottom: number, block: number) {
+  const x = Math.max(0, left);
+  const y = Math.max(0, top);
+  const w = Math.min(ctx.canvas.width, right) - x;
+  const h = Math.min(ctx.canvas.height, bottom) - y;
+  if (w <= 0 || h <= 0) return;
+  const region = new OffscreenCanvas(w, h);
+  const r = region.getContext("2d")!;
+  r.fillStyle = "#ffffff";
+  r.fillRect(0, 0, w, h);
+  r.drawImage(ctx.canvas, x, y, w, h, 0, 0, w, h);
+  // Averaging: each block's mean colour, read off the region's pixels (drawImage's own downscale isn't a true mean)
+  const cols = Math.max(1, Math.round(w / block));
+  const rows = Math.max(1, Math.round(h / block));
+  const data = r.getImageData(0, 0, w, h).data;
+  const small = new OffscreenCanvas(cols, rows);
+  const s = small.getContext("2d")!;
+  const means = s.createImageData(cols, rows);
+  for (let by = 0; by < rows; by++) {
+    for (let bx = 0; bx < cols; bx++) {
+      const x0 = Math.floor((bx * w) / cols), x1 = Math.max(x0 + 1, Math.floor(((bx + 1) * w) / cols));
+      const y0 = Math.floor((by * h) / rows), y1 = Math.max(y0 + 1, Math.floor(((by + 1) * h) / rows));
+      let red = 0, green = 0, blue = 0;
+      for (let py = y0; py < y1; py++) {
+        for (let px = x0; px < x1; px++) {
+          const i = (py * w + px) * 4;
+          red += data[i];
+          green += data[i + 1];
+          blue += data[i + 2];
+        }
+      }
+      const n = (x1 - x0) * (y1 - y0);
+      const o = (by * cols + bx) * 4;
+      means.data[o] = red / n;
+      means.data[o + 1] = green / n;
+      means.data[o + 2] = blue / n;
+      means.data[o + 3] = 255;
+    }
+  }
+  s.putImageData(means, 0, 0);
+  r.imageSmoothingEnabled = false;
+  r.drawImage(small, 0, 0, w, h);
+  // Blurred onto the canvas, clipped to the box; the blur's edge reads the blocks themselves, not what's around
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.drawImage(region, x, y);
+  ctx.filter = `blur(${block / 2}px)`;
+  ctx.drawImage(region, x, y);
   ctx.restore();
 }
 

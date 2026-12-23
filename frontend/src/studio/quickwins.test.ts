@@ -55,10 +55,11 @@ describe("shortcuts", () => {
     expect(shortcutFor(press("Backspace"))).toEqual({ kind: "delete" });
     expect(shortcutFor(press("?", { shiftKey: true }))).toEqual({ kind: "help" });
     expect(shortcutFor(press("[", { code: "BracketLeft" }))).toEqual({ kind: "brush", step: -1 });
+    expect(shortcutFor(press("e"))).toEqual({ kind: "edge" });
     expect(shortcutFor(press("ü", { code: "BracketRight", repeat: true }))).toEqual({ kind: "brush", step: 1 });
   });
   it("leaves other keys and held letters alone", () => {
-    for (const k of ["e", "t", "5", "x", "ArrowLeft", "PageDown", "Escape"]) expect(shortcutFor(press(k))).toBeUndefined();
+    for (const k of ["q", "t", "5", "x", "ArrowLeft", "PageDown", "Escape"]) expect(shortcutFor(press(k))).toBeUndefined();
     expect(shortcutFor(press("b", { repeat: true }))).toBeUndefined();
     expect(shortcutFor(press("l", { altKey: true }))).toBeUndefined();
     expect(shortcutFor(press("L", { shiftKey: true }))).toBeUndefined();

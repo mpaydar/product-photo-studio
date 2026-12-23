@@ -42,6 +42,7 @@
   --color-guide: #e5177e; /* collage snap guides */
   --color-sky: #8fb4dc; /* the start screen's picture */
   --color-sky-soft: #dcebfa;
+  --color-band: #84cc16; /* Edge: the band the seller paints, readable on light and dark backdrops */
 
   --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
   --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", system-ui, sans-serif; /* headlines, 800 */
@@ -107,6 +108,11 @@ body {
 @utility thin-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line) transparent;
+}
+
+/* Edge's dark backdrop: a light rim shows against it */
+@utility checkerboard-dark {
+  background: repeating-conic-gradient(#2a2c31 0% 25%, #3a3d44 0% 50%) 0 0 / 20px 20px;
 }
 
 @utility rise-in {
