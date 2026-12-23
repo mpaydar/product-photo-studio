@@ -515,6 +515,42 @@ def _adjusted(img: Image.Image, adjust: Adjust) -> Image.Image:
 # --- brush
 
 
+# The item's core, which a protected Erase stroke stops at. The editor computes the same in its worker, so what
+# it shows is what is saved: change both together (UX's protected core, Accuracy's thresholds).
+CORE_SIDE = 1024  # worked out with the long side at most this
+CORE_ALPHA = 250  # this opaque or more
+CORE_DEPTH = 8  # and at least this far (Euclidean, at CORE_SIDE) from any pixel with alpha 127 or less
+CORE_SMALLEST = 0.05  # a core under this share of the item (alpha over 127) is no core: a small item
+
+
+def protect_core(alpha: np.ndarray, restored: Optional[np.ndarray] = None) -> np.ndarray:
+    """The core of a cutout's alpha (uint8, h × w) as a bool mask of the same size. `restored` (bool, h × w): what
+    Restore strokes brought back, which is never core.
+
+    With the long side L over CORE_SIDE, alpha and restored are first scaled to round(w · CORE_SIDE / L) ×
+    round(h · CORE_SIDE / L) by area (OpenCV INTER_AREA; restored counts where the result is over 0). The core
+    is then scaled back nearest: pixel (x, y) takes small (floor(x · sw / w), floor(y · sh / h)). Outside the
+    picture counts as item, not background: an item cut off by the frame stays core up to the frame."""
+    h, w = alpha.shape
+    long_side = max(h, w)
+    size = (w, h) if long_side <= CORE_SIDE else (max(1, round(w * CORE_SIDE / long_side)),
+                                                  max(1, round(h * CORE_SIDE / long_side)))
+    small = alpha if size == (w, h) else cv2.resize(alpha, size, interpolation=cv2.INTER_AREA)
+    inside = small > 127
+    depth = cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    core = (small >= CORE_ALPHA) & (depth >= CORE_DEPTH)
+    if restored is not None and restored.any():
+        back = restored.astype(np.uint8) * 255
+        core &= ~((back if size == (w, h) else cv2.resize(back, size, interpolation=cv2.INTER_AREA)) > 0)
+    if core.sum() < CORE_SMALLEST * inside.sum():
+        return np.zeros((h, w), bool)
+    if size == (w, h):
+        return core
+    rows = np.minimum(np.arange(h) * size[1] // h, size[1] - 1)
+    cols = np.minimum(np.arange(w) * size[0] // w, size[0] - 1)
+    return core[rows[:, None], cols[None, :]]
+
+
 def _brush(photo: Image.Image, strokes: list[Stroke], original_path: Optional[Path]) -> Image.Image:
     original = None
     if any(stroke.mode == "restore" for stroke in strokes):
@@ -523,6 +559,7 @@ def _brush(photo: Image.Image, strokes: list[Stroke], original_path: Optional[Pa
         original = load_image(original_path).convert("RGBA")
         if original.size != photo.size:
             original = original.resize(photo.size, Image.Resampling.LANCZOS)
+    restored = None  # what Restore strokes so far painted, for the core of a later protected erase
     for stroke in strokes:
         mask, corner = _stroke_mask(stroke, photo.size)
         if mask is None:
@@ -530,9 +567,17 @@ def _brush(photo: Image.Image, strokes: list[Stroke], original_path: Optional[Pa
         area = (*corner, corner[0] + mask.width, corner[1] + mask.height)
         part = photo.crop(area)
         if stroke.mode == "erase":
+            if stroke.protect:  # the core of the photo as the strokes before this one left it
+                core = protect_core(np.asarray(photo.getchannel("A")), restored)
+                window = core[area[1]:area[3], area[0]:area[2]]
+                mask = Image.fromarray(np.where(window, 0, np.asarray(mask)).astype(np.uint8))
             part.putalpha(ImageChops.multiply(part.getchannel("A"), ImageChops.invert(mask)))
         else:
             assert original is not None
+            if any(s.mode == "erase" and s.protect for s in strokes):
+                if restored is None:
+                    restored = np.zeros((photo.height, photo.width), bool)
+                restored[area[1]:area[3], area[0]:area[2]] |= np.asarray(mask) > 0
             patch = original.crop(area)
             patch.putalpha(ImageChops.multiply(patch.getchannel("A"), mask))
             part.alpha_composite(patch)
