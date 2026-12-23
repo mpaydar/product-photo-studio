@@ -14,6 +14,7 @@ import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
+import { itemName } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -473,8 +474,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <div className="h-dvh flex flex-col safe-top overflow-hidden">
       {/* Below 380 px every button keeps its 44 px: no gaps, and the photo menu is "⋯" */}
       <header className="flex items-center gap-0 min-[380px]:gap-1 px-1 min-[380px]:px-2 sm:px-4 h-14 land:h-12 shrink-0 bg-panel border-b">
-        <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
-        <PhotoMenu photo={photo} switcher={switcher} onShortcuts={(from) => {
+        <a href={from ? `#/collage/${from}` : "#/"} aria-label={from ? "Back to the collage" : "All photos"} title={from ? "Back to the collage" : "All photos"} className="grid place-items-center size-11 shrink-0 rounded-full bg-raised border border-line outline-none focus-visible:ring-2 ring-accent"><Icon name="back" /></a>
+        <PhotoMenu photo={photo} name={itemName(listingEntry?.listing)} switcher={switcher} onShortcuts={(from) => {
           helpFrom.current = from;
           setHelpOpen(true);
         }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
@@ -491,12 +492,20 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </button>
         )}
         <span className="relative shrink-0">
-          <IconButton icon="listing" label="Listing draft" onClick={() => setDraftOpen(true)} />
+          {/* Labelled (Spotlight §4); just the tag on the narrowest phones */}
+          <Button className="px-3! max-[379px]:px-0! max-[379px]:size-11" aria-label="Listing draft" title="Listing draft" onClick={() => setDraftOpen(true)}>
+            <Icon name="listing" className="size-5" /><span className="max-[379px]:hidden">Listing</span>
+          </Button>
           {/* Questions still unanswered: the quiet way back after Not now */}
           {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
         </span>
-        <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />
-        <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />
+        {/* With their words on the computer (Spotlight §4, decision 10) */}
+        <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }}>
+          <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
+        </Button>
+        <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>
+          <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
+        </Button>
         <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
@@ -673,7 +682,7 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+function PhotoMenu({ photo, name, switcher, onShortcuts, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; name: string; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -697,15 +706,17 @@ function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDele
   );
   return (
     <div ref={menu} className="relative flex-1 min-w-11">
-      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${photo.name}`} onClick={() => setOpen(!open)}
+      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`Photo menu, ${name}`} title={name} onClick={() => setOpen(!open)}
         className="flex items-center justify-center min-[380px]:justify-start gap-1 max-w-full min-h-11 min-w-11 px-2 rounded-control text-sm text-muted outline-none focus-visible:ring-2 ring-accent">
-        <span className="truncate max-[379px]:hidden">{photo.name}</span>
+        <span className="truncate max-[379px]:hidden font-semibold text-ink">{name}</span>
         <span aria-hidden className="shrink-0 text-xs max-[379px]:hidden">▾</span>
         <span aria-hidden className="text-xl leading-none min-[380px]:hidden">⋯</span>
       </button>
       {open && (
         <div role="menu" aria-label="This photo" className="absolute left-0 top-full z-30 mt-1 min-w-60 py-1 rounded-control border bg-panel shadow-float">
-          {switcher.place && <p className="px-4 pt-2 pb-1 text-sm text-muted">{switcher.place}</p>}
+          {/* The whole name, which the header may cut short */}
+          <p className="px-4 pt-2 font-semibold">{name}</p>
+          {switcher.place && <p className="px-4 pt-1 pb-1 text-sm text-muted">{switcher.place}</p>}
           {switcher.next && item("Next photo", () => switcher.go(1))}
           {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}

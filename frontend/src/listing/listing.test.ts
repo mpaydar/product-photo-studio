@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -83,5 +83,14 @@ describe("kept lines", () => {
     expect(keptLines(undefined, 168, now).kept).toBe("Kept with this photo for 7 days. Copy it into your listing before then.");
     expect(keptLines(undefined, 24, now).kept).toBe("Kept with this photo for 24 hours. Copy it into your listing before then.");
     expect(keptLines(undefined, undefined, now)).toEqual({});
+  });
+});
+
+describe("the item's name in the header", () => {
+  it("is brand and model, else what it is, else Untitled item; never the file name", () => {
+    expect(itemName(t480({}))).toBe("Lenovo ThinkPad T480");
+    expect(itemName({ ...emptyListing(), category: "laptop" })).toBe("Laptop");
+    expect(itemName(emptyListing())).toBe("Untitled item");
+    expect(itemName(undefined)).toBe("Untitled item");
   });
 });

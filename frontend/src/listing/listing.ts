@@ -100,6 +100,16 @@ export function categoryOfGuess(category: string | null | undefined): Category |
 
 const itemWord = (l: Listing) => (l.category === "other" ? l.category_other?.trim() || "" : l.category ? NAMES[l.category] : "");
 
+/**
+ * What the header calls the item (Spotlight §4): brand and model ("Nintendo Switch"), else what it is
+ * ("Laptop"), else "Untitled item". Never the file's name.
+ */
+export function itemName(l: Listing | undefined): string {
+  if (!l) return "Untitled item";
+  const name = [l.brand, l.model].map((s) => s?.trim()).filter(Boolean).join(" ");
+  return name || itemWord(l) || "Untitled item";
+}
+
 export const TITLE_LIMIT = 80;
 
 /** `{Brand} {Model} {Category} – {Tested} – {Included}`, shortened from the end to fit. */
