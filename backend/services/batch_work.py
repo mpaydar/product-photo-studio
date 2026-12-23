@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 WORKING_PIXELS = 25_000_000  # larger photos are scaled down on arrival
 THUMB_SIDE = 320
 PREVIEW_SIDE = 1600
+MEDIUM_SIDE = 640  # a tile on a 3x phone: about a quarter of the preview's bytes
 IDLE_SECONDS = 0.5
 # ZIPs and collage files wait while a photo is in the model, as memory is short then. 0 turns it off.
 FILES_WAIT_FOR_MODEL = os.environ.get("STUDIO_FILES_WAIT_FOR_MODEL", "1") != "0"
@@ -72,15 +73,15 @@ def repair_colours(library: Library) -> int:
     fixed = 0
     for folder in (p for p in library.root.iterdir() if p.is_dir()):
         for small in folder.glob("*.webp"):
-            if not small.name.endswith(("-thumb.webp", "-preview.webp")):  # an upload that is a WebP
+            if not small.name.endswith(("-thumb.webp", "-preview.webp", "-medium.webp")):  # not an upload's WebP
                 continue
-            stem = small.name.removesuffix("-thumb.webp").removesuffix("-preview.webp")
+            stem = small.name.removesuffix("-thumb.webp").removesuffix("-preview.webp").removesuffix("-medium.webp")
             source = next((p for p in (folder / f"{stem}{ext}" for ext in (".png", ".jpg", ".webp")) if p.exists()),
                           None)
             try:
                 if source is None or not _wide_gamut(source):
                     continue
-                if small.name.endswith("-preview.webp"):
+                if small.name.endswith(("-preview.webp", "-medium.webp")):
                     small.unlink(missing_ok=True)
                 else:
                     temp = small.with_name(f"{small.name}.{secrets.token_hex(4)}.tmp")
@@ -237,24 +238,30 @@ def process_next_text(library: Library, idle: bool) -> bool:
         return False
     photo_id, path, source, screen, asked = claimed
     started = time.monotonic()
-    give_way = None if asked else (lambda: activity.since(started) or model_process.models.taps_waiting > 0)
+
+    def stop_when() -> bool:  # the seller cancelled it, or (a read nobody asked for) is back and comes first
+        return photo_id in library.text_cancelled or (
+            not asked and (activity.since(started) or model_process.models.taps_waiting > 0))
     try:
         rgb = np.asarray(flatten(load_image(path)))
         # the turned reads (sideways labels) when asked: 3x the time
-        lines = text_read.read_lines(rgb, turns=asked, stop_when=give_way)
+        lines = text_read.read_lines(rgb, turns=asked, stop_when=stop_when)
+        text_read.note_seconds(asked, time.monotonic() - started)
         result, hashes = text_read.analyse(lines, rgb, library.text_secret, screen)
         library.finish_text(photo_id, source, result, hashes)
     except model_process.LowMemory:
         library.release_text(photo_id, asked)
         return False
-    except model_process.Stopped:  # a seller came back: their work first
-        library.release_text(photo_id, asked)
+    except model_process.Stopped:  # a seller came back, their work first, or they cancelled it
+        library.release_text(photo_id, asked)  # a cancelled one is gone already: nothing to put back
         return True
     except ApiError as exc:
         library.finish_text(photo_id, source, None, [], exc.code)
     except Exception:
         logger.exception("Reading the text on photo %s failed", photo_id)
         library.finish_text(photo_id, source, None, [], "processing_failed")
+    finally:
+        library.text_cancelled.discard(photo_id)
     return True
 
 

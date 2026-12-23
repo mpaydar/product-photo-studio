@@ -78,6 +78,12 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   ok(`a new cutout (${rev0} → ${r1})`,r1!==rev0);
   await click("Undo");let r2=r1;for(let i=0;i<20&&r2!==rev0;i++){await sleep(250);r2=await rev()}
   ok(`Undo goes back (${r2})`,r2===rev0);
+  // Its Undo is for the refine only, so the line goes at the next edit
+  await drag(line(mid(.86,.35),mid(.86,.65)));
+  const again=await has("Edge refined",40000)||await has("Quick refine",100);ok("refined again",again);
+  await click("Erase");ok("the result stays in another mode",/Edge refined|Quick refine/.test(await text()));
+  await drag(line(mid(.45,.5),mid(.55,.5)));await sleep(500);
+  ok("the result goes at the next edit",!/Edge refined|Quick refine/.test(await text()));
  } else ok("nothing changed when undecided",(await rev())===rev0);
  ok("no page overflow",!(await overflow()));
  console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));

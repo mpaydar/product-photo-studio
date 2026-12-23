@@ -1,0 +1,157 @@
+/* Printed pages: US Letter, 0.5 in margins. Sizes inside a sheet are in cqw, so the screen preview and the paper match. */
+@page {
+  size: letter;
+  margin: 0.5in;
+}
+
+.sheet {
+  container-type: inline-size;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 7.5in;
+  aspect-ratio: 7.5 / 9.9;
+  margin-inline: auto;
+  padding: 3cqw;
+  background: #fff;
+  color: #000;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+  font-size: 2.6cqw;
+  line-height: 1.3;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  box-shadow: var(--shadow-float);
+}
+
+.sheet h1,
+.sheet h2 {
+  font-family: var(--font-display);
+  font-stretch: 85%;
+  font-weight: 850;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.cover {
+  justify-content: center;
+  text-align: center;
+  gap: 3cqw;
+}
+.cover h1 { font-size: 11cqw; }
+.cover .when { font-size: 4.4cqw; font-weight: 700; }
+.cover .where { font-size: 3.6cqw; }
+.cover .count { font-size: 3cqw; color: #333; }
+
+.items {
+  flex: 1;
+  display: grid;
+  grid-auto-rows: 1fr;
+  gap: 2cqw;
+  min-height: 0;
+}
+.item {
+  display: grid;
+  grid-template-columns: 30cqw 1fr;
+  gap: 3cqw;
+  align-items: center;
+  border-bottom: 0.3cqw solid #999;
+  padding-bottom: 2cqw;
+  min-height: 0;
+  break-inside: avoid;
+}
+.items.cols-4 .item { grid-template-columns: 24cqw 1fr; }
+.item:last-child { border-bottom: 0; }
+.item .pic {
+  aspect-ratio: 1;
+  width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #fff;
+  border: 0.3cqw solid #ccc;
+  border-radius: 1cqw;
+}
+.item .pic.empty { display: grid; place-items: center; color: #555; font-size: 2.4cqw; }
+.item h2 { font-size: 4.2cqw; margin-bottom: 1cqw; }
+.item p { margin: 0; font-size: 2.8cqw; }
+.item .price {
+  margin-top: 1.5cqw;
+  font-weight: 800;
+  font-size: 4.4cqw;
+  min-height: 5cqw;
+}
+.item .price.blank {
+  border-bottom: 0.4cqw solid #000;
+  width: 22cqw;
+  display: flex;
+  align-items: flex-end;
+  font-weight: 700;
+  font-size: 3cqw;
+}
+.pageno { text-align: center; font-size: 2.2cqw; color: #444; padding-top: 1cqw; }
+
+.flyer { gap: 2cqw; }
+.flyer .cats { font-size: 3.6cqw; font-weight: 700; text-align: center; }
+.flyer h1 { font-size: 12cqw; text-align: center; }
+.flyer .facts { text-align: center; display: grid; gap: 0.6cqw; }
+.flyer .facts .big { font-size: 4.6cqw; font-weight: 800; }
+.flyer .facts .mid { font-size: 3.4cqw; }
+.flyer .rules { display: flex; justify-content: center; gap: 3cqw; font-weight: 800; font-size: 3cqw; }
+.flyer .rules span { border: 0.4cqw solid #000; border-radius: 99px; padding: 0.6cqw 2.4cqw; }
+.flyer .feat {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 2cqw;
+}
+.flyer .feat figure { margin: 0; display: grid; grid-template-rows: 1fr auto; min-height: 0; text-align: center; }
+.flyer .feat img, .flyer .feat .empty {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border: 0.3cqw solid #ccc;
+  border-radius: 1cqw;
+}
+.flyer .feat .empty { display: grid; place-items: center; color: #555; }
+.flyer .feat figcaption { font-weight: 800; font-size: 3.4cqw; min-height: 4cqw; }
+.flyer .feat.n-4 { grid-template-columns: repeat(2, 1fr); }
+.flyer .foot { display: flex; align-items: center; justify-content: center; gap: 3cqw; padding-top: 1cqw; border-top: 0.3cqw solid #999; }
+.flyer .qr {
+  width: 20cqw;
+  height: 20cqw;
+  border: 0.5cqw dashed #000;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 2.2cqw;
+  font-weight: 700;
+  flex: none;
+}
+.flyer .url { font-size: 4cqw; font-weight: 800; word-break: break-all; }
+.flyer .url small { display: block; font-size: 2.4cqw; font-weight: 600; color: #333; }
+
+@media print {
+  html, body { background: #fff !important; }
+  .no-print { display: none !important; }
+  .print-root { padding: 0 !important; margin: 0 !important; display: block !important; }
+  .sheet {
+    width: 7.5in;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+    break-after: page;
+    break-inside: avoid;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .sheet:last-of-type { break-after: auto; }
+}
