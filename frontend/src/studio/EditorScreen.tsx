@@ -283,9 +283,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <div role="status" className="rounded-control note-card px-3 py-2 text-sm space-y-1">
       <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(ruleNote)}</span> {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
-        <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
-        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
-        <button type="button" className="min-h-11 min-w-11 ml-auto font-semibold" onClick={() => setOpenRule(undefined)}>Got it</button>
+        <button type="button" className="min-h-11 font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
+        <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent">Read the rule</a>
+        <button type="button" className="min-h-11 min-w-11 ml-auto font-semibold rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setOpenRule(undefined)}>Got it</button>
       </div>
     </div>
   );
@@ -647,7 +647,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
-          <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
+          <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
@@ -755,7 +755,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {folded && (
             <button ref={chip} type="button" aria-expanded={notesOpen} onClick={() => (notesOpen ? hideNotes() : setNotesOpen(true))}
-              className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
+              className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ring-accent ring-offset-paper ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
               {notesOpen ? "Hide notes" : notes.folding < notes.count ? `${notes.folding} more ${notes.folding === 1 ? "note" : "notes"}` : `${notes.count} notes`}
             </button>
           )}
@@ -776,7 +776,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <div role="status" className="absolute z-10 bottom-3 lg:bottom-auto lg:top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-toast text-ink text-sm pl-3 pr-1 shadow-float">
               <span>Richer darks applied</span>
               <span aria-hidden="true">·</span>
-              <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2" onClick={undoRicher}>Undo</button>
+              <button type="button" className="min-h-11 px-2 font-semibold underline underline-offset-2 rounded-full outline-none focus-visible:ring-2 ring-inset ring-accent" onClick={undoRicher}>Undo</button>
             </div>
           )}
         </main>
@@ -943,7 +943,7 @@ function PhotoMenu({ photo, name, switcher, onShortcuts, onRetake, onBringBack, 
   // Hidden once the time is over, with no countdown
   const canBringBack = photo.undoUntil !== undefined && photo.undoUntil > Date.now();
   const item = (label: string, run: () => void, warn = false) => (
-    <button type="button" role="menuitem" className={`block w-full text-left min-h-11 px-4 font-semibold outline-none focus-visible:bg-accent-soft hover:bg-ink/5 ${warn ? "text-warn" : ""}`}
+    <button type="button" role="menuitem" className={`block w-full text-left min-h-11 px-4 font-semibold outline-none focus-visible:bg-accent-soft focus-visible:ring-2 ring-inset ring-accent hover:bg-ink/5 ${warn ? "text-warn" : ""}`}
       onClick={() => { setOpen(false); run(); }}>{label}</button>
   );
   return (

@@ -694,7 +694,7 @@ export function Stage(props: StageProps) {
         const at = place({ x: b.x, y: b.y, width: b.width, height: b.height }, out);
         return (
           <button key={`rule-${t.id}`} type="button" data-rule-marker aria-label="eBay: no added text. Show the note"
-            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+            className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ring-accent ring-offset-paper after:absolute after:-inset-3 after:content-['']"
             style={{ left: Math.max(4, at.left), top: Math.max(18, at.top - 2) }} onClick={props.ruleMarker}>
             <span aria-hidden className="size-1.5 rounded-full bg-warn" />eBay
           </button>

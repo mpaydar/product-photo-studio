@@ -121,7 +121,7 @@ function BackgroundPanel(props: PanelProps) {
             {/* Last in the row, so the panel stays short */}
             <button type="button" aria-label="Use your own picture" title="Use your own picture" aria-pressed={background.kind === "image"} disabled={upload.busy}
               onClick={() => input.current?.click()}
-              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2" : ""}`}>
+              className={`size-11 shrink-0 grid place-items-center rounded-control border border-control bg-panel disabled:opacity-50 outline-none focus-visible:ring-2 ring-accent ${background.kind === "image" ? "ring-2 ring-accent ring-offset-2 ring-offset-panel" : ""}`}>
               <Icon name="photos" />
             </button>
           </div>
