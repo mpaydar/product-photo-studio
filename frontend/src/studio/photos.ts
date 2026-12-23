@@ -565,10 +565,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
         // Offline: this browser's own list, until the server answers
         const photos = images ? mergeServer(known, images) : known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
         for (const p of photos) if (p.imageId) setOriginalStamp(p.imageId, p.stamp);
-        // Photos may have been added while the list was loading
-        set({ photos: [...get().photos, ...photos], loaded: true });
+        // Photos may have been added while the list was loading: those are here already, not twice
+        const added = get().photos;
+        const listed = photos.filter((p) => !added.some((a) => a.imageId && a.imageId === p.imageId));
+        set({ photos: [...added, ...listed], loaded: true });
         remember();
-        for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
+        for (const photo of listed) if (photo.status === "waiting") startRemoval(photo.key);
       })()),
 
     refresh: async () => {
@@ -582,7 +584,11 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const now = get().photos;
       // Photos still being added here aren't on the server's list yet; nor is anything this page works on
       const busy = now.filter((p) => !p.imageId || p.status === "uploading" || p.status === "removing" || followed.has(p.key));
-      const merged = mergeServer(now.filter((p) => !busy.includes(p)), images, true);
+      // An upload can be on the server before its id is here: wait for the next look rather than add it twice
+      if (busy.some((p) => !p.imageId)) return;
+      // The server's own copies of busy photos aren't new photos
+      const mine = images.filter((image) => !busy.some((p) => p.imageId === image.image_id));
+      const merged = mergeServer(now.filter((p) => !busy.includes(p)), mine, true);
       const fresh = merged.filter((p) => !now.some((x) => x.key === p.key));
       const next = [...busy, ...merged.filter((p) => !busy.some((b) => b.key === p.key))];
       if (next.length === now.length && fresh.length === 0) return;

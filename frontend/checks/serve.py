@@ -12,7 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 os.environ.setdefault("STUDIO_UPLOAD_DIR", os.environ.get("CHECK_DATA") or str(Path(os.environ.get("TMPDIR", "/tmp")) / "check-data"))
-os.environ["STUDIO_FAKE_MODELS"] = "1"
+# The real models when they are set (remote --real-models) and CHECK_REAL_MODELS=1; otherwise the fakes
+REAL = os.environ.get("CHECK_REAL_MODELS") == "1" and bool(os.environ.get("STUDIO_MODEL_FILE"))
+if not REAL:
+    os.environ["STUDIO_FAKE_MODELS"] = "1"
 sys.path.insert(0, str(ROOT))
 import uvicorn  # noqa: E402
 from backend.app import app  # noqa: E402
@@ -29,7 +32,8 @@ def _slow(img):
     return _mask(img)
 
 
-fake_models.background_mask = _slow
+if not REAL:
+    fake_models.background_mask = _slow
 
 if os.environ.get("FAKE_GUESS"):
     import numpy as np
