@@ -220,7 +220,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, [firstNewRule]);
   const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
   const notice = ruleNote && (
-    <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] px-3 py-2 text-sm space-y-1">
+    <div role="status" className="rounded-control bg-warn-soft text-warn-ink px-3 py-2 text-sm space-y-1">
       <p>{ruleLine(ruleNote)} {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
         <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>

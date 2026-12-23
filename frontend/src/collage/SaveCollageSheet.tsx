@@ -333,7 +333,7 @@ function RuleNotes({ broken }: { broken: Broken[] }) {
     <div className="space-y-2">
       <RuleBox broken={broken.filter((b) => b.rule.source === "official")} subject="this collage" />
       {reported.map((b) => (
-        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm" : "text-sm text-muted"}>
+        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control bg-warn-soft text-warn-ink p-3 text-sm" : "text-sm text-muted"}>
           {b.rule.source === "official" ? `${ruleLine(b)} ${b.what}` : reportLine(b)}
           <RuleWhy rule={b.rule} />{" "}
           <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>

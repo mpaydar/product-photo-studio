@@ -34,7 +34,7 @@ export function EbaySizeTip() {
     );
   }
   return (
-    <div role="note" className="flex items-start gap-2 rounded-control bg-warn-soft text-warn px-3 py-2 text-sm">
+    <div role="note" className="flex items-start gap-2 rounded-control bg-warn-soft text-warn-ink px-3 py-2 text-sm">
       <p className="flex-1 py-1.5">{EBAY_SIZE_TIP}</p>
       <button type="button" className="min-h-11 px-1 font-semibold shrink-0" onClick={close}>Got it</button>
     </div>

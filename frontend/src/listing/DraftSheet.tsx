@@ -63,7 +63,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
   }, []);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Listing draft" className="fixed inset-0 z-40 flex lg:justify-end bg-ink/30" onClick={onClose}>
+    <div role="dialog" aria-modal="true" aria-label="Listing draft" className="fixed inset-0 z-40 flex lg:justify-end bg-black/50" onClick={onClose}>
       <div className="flex flex-col w-full lg:w-[26rem] h-full bg-panel lg:shadow-sheet safe-top safe-bottom" onClick={(e) => e.stopPropagation()}>
         <header className="flex items-center gap-2 px-4 h-14 shrink-0 border-b">
           <h2 className="flex-1 text-[19px] font-bold">Listing draft</h2>
@@ -152,7 +152,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk }: 
             </p>
           )}
         </div>
-        {toast && <p role="status" className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-ink text-white text-sm px-4 py-2 shadow-float">{toast}</p>}
+        {toast && <p role="status" className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-toast text-ink text-sm px-4 py-2 shadow-float">{toast}</p>}
       </div>
     </div>
   );

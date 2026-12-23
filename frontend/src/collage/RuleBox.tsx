@@ -1,6 +1,6 @@
 import { ruleLine, ruleLink, whyLine, type Broken, type Rule } from "./rules";
 
-const BOX = "rounded-control bg-warn-soft text-warn p-3 text-sm";
+const BOX = "rounded-control bg-warn-soft text-warn-ink p-3 text-sm";
 
 /** The rule's "why this matters" line, on its own line under the rule sentence. Nothing when it has none. */
 export function RuleWhy({ rule }: { rule: Rule }) {

@@ -117,7 +117,7 @@ export const Switch = ({ label, checked, disabled, onChange }: { label: string; 
 );
 
 export const Notice = ({ children, onClose }: { children: ReactNode; onClose?: () => void }) => (
-  <div role="alert" className="flex items-center gap-2 pl-4 rounded-control bg-warn-soft text-warn">
+  <div role="alert" className="flex items-center gap-2 pl-4 rounded-control bg-warn-soft text-warn-ink">
     <div className="flex-1 min-w-0 py-2.5 break-words">{children}</div>
     {onClose && <IconButton icon="close" label="Close message" onClick={onClose} />}
   </div>

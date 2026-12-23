@@ -1,7 +1,7 @@
 @import "tailwindcss";
 /* Served with the app, so no other company sees who visits */
-@import "@fontsource-variable/figtree";
-@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/bricolage-grotesque";
 
 /*
  * A phone held sideways (under 500 px tall, 640 px or wider) gets the computer arrangement, compacted with
@@ -21,21 +21,29 @@
  * The whole look of the new app is set here. Components only use these names, never colors of their own.
  */
 @theme {
-  --color-paper: #eef0f3; /* behind the photo in the editor */
-  --color-panel: #ffffff; /* bars, sheets, cards, start screen */
-  --color-ink: #14161a;
-  --color-muted: #565c66;
-  --color-line: #d9dde3; /* dividers and card edges */
-  --color-control: #878e99; /* edges of buttons and inputs, 3.3:1 on white */
-  --color-accent: #1f4fe0;
-  --color-accent-ink: #ffffff;
-  --color-accent-soft: #e6edff;
-  --color-warn: #8a3b12;
-  --color-warn-soft: #fff1c7;
-  --color-toast: #14161a; /* messages, with accent-ink text */
+  /* Spotlight (UX 2026-12-22 §1): dark, one lime accent. Ratios are on panel unless noted */
+  --color-paper: #0d0e11; /* the page, and behind the photo */
+  --color-panel: #17181c; /* bars, sheets, cards, pills (surface-1) */
+  --color-raised: #212228; /* chips, inner cards, secondary buttons (surface-2) */
+  --color-ink: #f5f6f8; /* text, 17.9:1 on paper */
+  --color-muted: #a6a9b2; /* secondary text and placeholders, 7.5:1; 6.8:1 on raised */
+  --color-line: #2e3037; /* dividers and card edges: decoration only */
+  --color-control: #6c707b; /* edges of buttons and inputs, 3.6:1 */
+  --color-accent: #c8f35a; /* the one accent: primary buttons, selected chips, rings; as text 13.9:1 */
+  --color-accent-ink: #0d0e11; /* text on accent, 15.1:1 */
+  --color-accent-soft: #283216; /* selected chips; accent text on it 10.5:1 */
+  --color-warn: #ffb38a; /* warning text on dark, 10:1 */
+  --color-warn-soft: #fff1c7; /* a light warning box, so it reads on dark… */
+  --color-warn-ink: #8a3b12; /* …with this text, 6.9:1 on warn-soft */
+  --color-toast: #212228; /* messages and labels over the photo, with ink text */
+  --color-print: #14161a; /* dark text drawn on white, as a sticker or tag in a picture */
+  --color-tag-red: #c62828; /* the red sale tag's preview */
+  --color-guide: #e5177e; /* collage snap guides */
+  --color-sky: #8fb4dc; /* the start screen's picture */
+  --color-sky-soft: #dcebfa;
 
-  --font-sans: "Figtree Variable", Figtree, system-ui, sans-serif;
-  --font-display: "Archivo Variable", Archivo, system-ui, sans-serif; /* start headline only */
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", system-ui, sans-serif; /* headlines, 800 */
 
   --radius-control: 0.75rem;
   --radius-sheet: 1.375rem;
@@ -58,7 +66,7 @@
 }
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 body {
