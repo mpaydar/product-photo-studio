@@ -5,15 +5,22 @@ const [U]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 fs.mkdirSync(D,{recursive:true});
-const chromes=[];const end=code=>{for(const ch of chromes)try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
+const CDP=process.env.CDP||"9351",prof=D+"/prof-devices";fs.rmSync(prof,{recursive:true,force:true});
+// One Chrome for both devices: each has a browser context of its own, so its own storage
+const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+CDP,"--user-data-dir="+prof,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const end=code=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
+process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
+for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||180000));
 const problems=[];const ok=(name,x)=>{if(!x)problems.push(name)};
-async function browser(name,port,W,H){
- const prof=D+"/prof-"+name;fs.rmSync(prof,{recursive:true,force:true});
- const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+port,"--user-data-dir="+prof,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});chromes.push(ch);
- let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${port}/json/version`)).json()}catch{}}
- const t=await(await fetch(`http://127.0.0.1:${port}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
+const main=new WebSocket(v.webSocketDebuggerUrl);await new Promise(r=>main.onopen=r);let asked=0;const answers={};
+main.onmessage=e=>{const m=JSON.parse(e.data);answers[m.id]?.(m.result??m)};
+const ask=(method,params={})=>new Promise(r=>{answers[++asked]=r;main.send(JSON.stringify({id:asked,method,params}))});
+async function browser(name,W,H){
+ const{browserContextId}=await ask("Target.createBrowserContext"),{targetId}=await ask("Target.createTarget",{url:"about:blank",browserContextId});
+ const ws=new WebSocket(`ws://127.0.0.1:${CDP}/devtools/page/${targetId}`);await new Promise(r=>ws.onopen=r);
  let k=0;const Q={},bad=[],posts=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push(m.params.exceptionDetails.exception?.description);else if(m.method=="Network.requestWillBeSent"&&m.params.request.method==="POST")posts.push(m.params.request.url)};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
@@ -28,7 +35,7 @@ async function browser(name,port,W,H){
 }
 // Nothing from an earlier run on the server
 for(const i of (await(await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+i.image_id+"?collages=keep",{method:"DELETE"});
-const CDP=+(process.env.CDP||9351);const phone=await browser("phone",CDP,390,844),computer=await browser("computer",CDP+1,1440,900);
+const phone=await browser("phone",390,844),computer=await browser("computer",1440,900);
 await phone.go();await computer.go();
 ok("computer starts empty",!(await computer.ev("!!document.querySelector('a[href^=\"#/photo/\"]')")));
 // The phone takes a photo, and answers the draft
