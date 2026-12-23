@@ -12,10 +12,14 @@ export interface PrintSetup {
   off: string[];
   featured: string[];
   perPage: number;
+  /** Every item key the list has shown, so a photo that finishes later is known to be new. */
+  seen: string[];
+  /** The seller left an item out or moved one: items added after that come in unchecked. */
+  edited: boolean;
 }
 
 export const KEY = "studio.printSetup";
-export const emptySetup = (): PrintSetup => ({ details: emptyDetails(), prices: {}, order: [], off: [], featured: [], perPage: 3 });
+export const emptySetup = (): PrintSetup => ({ details: emptyDetails(), prices: {}, order: [], off: [], featured: [], perPage: 3, seen: [], edited: false });
 
 export function readSetup(storage: Pick<Storage, "getItem"> = localStorage): PrintSetup {
   try {
@@ -25,6 +29,22 @@ export function readSetup(storage: Pick<Storage, "getItem"> = localStorage): Pri
   } catch {
     return emptySetup();
   }
+}
+
+/**
+ * Takes in items that appeared since the list was last shown (photos that finished while the screen was
+ * open): checked, unless the seller already edited the list, then unchecked. Nothing typed changes, and the
+ * same setup comes back when nothing is new.
+ */
+export function admit(setup: PrintSetup, keys: string[]): PrintSetup {
+  const seen = new Set(setup.seen);
+  const fresh = keys.filter((k) => !seen.has(k));
+  if (fresh.length === 0) return setup;
+  return {
+    ...setup,
+    seen: [...setup.seen, ...fresh],
+    off: setup.edited ? [...setup.off, ...fresh.filter((k) => !setup.off.includes(k))] : setup.off,
+  };
 }
 
 export function useSetup(): [PrintSetup, (change: (s: PrintSetup) => PrintSetup) => void] {
