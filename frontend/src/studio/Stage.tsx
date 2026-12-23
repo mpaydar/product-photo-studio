@@ -714,7 +714,7 @@ export function Stage(props: StageProps) {
       {cropping && (
         <div className="absolute border-2 border-white pointer-events-none" style={{ ...place(state.crop, { width: 1, height: 1 }), boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.55)" }}>
           {HANDLES.filter((h) => !cropRatio || (h.x && h.y)).map((h) => (
-            <span key={`${h.x}${h.y}`} className="absolute size-5 -translate-1/2 rounded-full bg-white border-2 border-accent" style={{ left: `${(h.x + 1) * 50}%`, top: `${(h.y + 1) * 50}%` }} />
+            <span key={`${h.x}${h.y}`} className="absolute size-5 -translate-1/2 rounded-full bg-white border-2 border-accent ring-1 ring-print" style={{ left: `${(h.x + 1) * 50}%`, top: `${(h.y + 1) * 50}%` }} />
           ))}
         </div>
       )}
