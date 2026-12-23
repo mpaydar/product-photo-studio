@@ -27,7 +27,8 @@ export interface EditState {
   background: Background;
   subject: Placement;
   /** From -1 to 1. 0 leaves the photo as it is. Affects the subject only. */
-  adjust: { brightness: number; contrast: number };
+  /** richerDarks: the item only (with a cutout), before brightness and contrast. Written only when on. */
+  adjust: { brightness: number; contrast: number; richerDarks?: true };
   /** Lengths are fractions of the output's shorter side. null means no shadow. Ignored while the original is shown. */
   shadow: Shadow | null;
   /** Drawn in order, the last one on top. */
@@ -232,6 +233,7 @@ export function readEditState(value: unknown): EditState {
     adjust: {
       brightness: number(adjust.brightness, 0, -1, 1),
       contrast: number(adjust.contrast, 0, -1, 1),
+      ...(adjust.richerDarks === true && { richerDarks: true as const }),
     },
     shadow: readShadow(v.shadow),
     texts: Array.isArray(v.texts) ? v.texts.flatMap(readText).slice(0, MAX_TEXTS) : [],

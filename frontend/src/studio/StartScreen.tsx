@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { loadLocalEdit } from "./edits";
+import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
@@ -60,6 +62,9 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
+  // Each ready photo's cutout is checked once for lifted blacks; the cards then show the tag
+  const [, recheck] = useState(0);
+  useRicherCheck(photos, () => recheck((n) => n + 1));
   // Photos taken on another device show up when this page comes back into view
   useEffect(() => {
     const look = () => document.visibilityState === "visible" && void usePhotos.getState().refresh();
@@ -296,7 +301,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </button>
                   )}
                   <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <Thumb photo={photo} />
+                    <span className="relative block">
+                      <Thumb photo={photo} />
+                      {/* Applied by itself, so the card says so */}
+                      {richerTagged(photo.key, loadLocalEdit(photo.key)) && (
+                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">Richer darks</span>
+                      )}
+                    </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">{photo.name}</span>
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>

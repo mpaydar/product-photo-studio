@@ -1,4 +1,5 @@
 import { readEditState, type EditState } from "../editor/editState";
+import { withAutoRicher } from "./richerAuto";
 import type { FileFormat } from "../editor/render";
 import { makeZip, type ZipEntry } from "../lib/zip";
 import type { Listing } from "../listing/listing";
@@ -49,7 +50,12 @@ export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploa
  * The photo as it would be saved: this browser's edit, else the server's, else what the editor would show on
  * first opening it (the start look, with its cutout when there is one).
  */
+/** The photo's edit, with Richer darks when its check fired and it was never opened since. */
 async function editOf(photo: StudioPhoto): Promise<EditState> {
+  return withAutoRicher(photo.key, await storedEdit(photo));
+}
+
+async function storedEdit(photo: StudioPhoto): Promise<EditState> {
   const local = loadLocalEdit(photo.key);
   if (local) return local;
   const saved = photo.imageId ? await getEdit(photo.imageId).catch(() => undefined) : undefined;
