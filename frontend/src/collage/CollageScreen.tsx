@@ -1,3 +1,4 @@
+import { useMedia, WIDE } from "../lib/screen";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RuleWhy } from "./RuleBox";
 import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
@@ -978,7 +979,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       {(["plain", "highlight"] as const).map((st) => (
         <button key={st} type="button" aria-pressed={picture.labels.style === st} onClick={() => commit({ ...picture, labels: { style: st } })}
           className={`flex-1 min-h-11 rounded-control border font-semibold flex items-center justify-center gap-2 ${picture.labels.style === st ? "border-accent ring-2 ring-accent" : ""}`}>
-          <span className={`px-2 py-0.5 text-sm font-bold ${st === "plain" ? "bg-white text-ink border rounded-md" : "bg-[#c62828] text-white rounded-full"}`}>Scratch</span>
+          <span className={`px-2 py-0.5 text-sm font-bold ${st === "plain" ? "bg-white text-print border rounded-md" : "bg-tag-red text-white rounded-full"}`}>Scratch</span>
           {st === "plain" ? "Plain" : "Highlight"}
         </button>
       ))}
@@ -1097,8 +1098,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </div>
         )}
         {!question && note && (
-          <div role="status" className="rounded-control bg-[#fff1c7] text-[#8a3b12] shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
-            <p>{ruleLine(note)} {note.what}<RuleWhy rule={note.rule} /></p>
+          <div role="status" className="rounded-control note-card shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
+            <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(note)}</span> {note.what}<RuleWhy rule={note.rule} /></p>
             <div className="flex items-center gap-x-3 whitespace-nowrap">
               <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
               <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
@@ -1157,12 +1158,12 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                 </>
               )}
               {guides.map((g) => (
-                <div key={`${g.axis}${g.at}`} aria-hidden className="absolute pointer-events-none bg-[#e5177e]"
+                <div key={`${g.axis}${g.at}`} aria-hidden className="absolute pointer-events-none bg-guide"
                   style={g.axis === "x" ? { left: g.at * shown.width, top: 0, width: 1, height: shown.height } : { top: g.at * shown.height, left: 0, height: 1, width: shown.width }} />
               ))}
               {handles()}
               {hint && (
-                <p role="status" className="absolute left-1/2 -translate-x-1/2 -top-2 -translate-y-full whitespace-nowrap rounded-full bg-ink text-white text-[13px] px-3 py-1.5 pointer-events-none shadow-float">
+                <p role="status" className="absolute left-1/2 -translate-x-1/2 -top-2 -translate-y-full whitespace-nowrap rounded-full bg-toast text-ink text-[13px] px-3 py-1.5 pointer-events-none shadow-float">
                   Drag ✥ to move, drag inside to adjust the photo
                 </p>
               )}
@@ -1180,9 +1181,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     : [];
                 return at.map((m) => (
                   <button key={`${b.rule.id}-${m.id}`} type="button" data-rule-marker={b.rule.id} aria-label={`eBay: ${b.rule.rule}. Show the note`}
-                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-[#fff1c7] text-[#8a3b12] text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
                     style={{ left: Math.max(0, m.x * shown.width), top: Math.max(18, m.y * shown.height) }} onClick={() => setOpen(b.rule.id)}>
-                    <span aria-hidden className="size-1.5 rounded-full bg-[#8a3b12]" />eBay
+                    <span aria-hidden className="size-1.5 rounded-full bg-warn" />eBay
                   </button>
                 ));
               })}
@@ -1333,7 +1334,7 @@ function LayoutChoices({ picture, sizes, pictures, offered, current, reset, onCh
               <span className={`relative grid place-items-center aspect-square rounded-control border bg-canvas p-1 overflow-hidden ${active ? "ring-[3px] ring-accent" : ""}`}>
                 <canvas ref={(el) => { if (el) canvases.current.set(id, el); else canvases.current.delete(id); }} aria-hidden className="max-w-full max-h-full" />
                 {/* Phones show the name only while the tile is held or focused */}
-                <span aria-hidden className="lg:hidden absolute inset-x-0 bottom-0 bg-ink/85 text-white text-[11px] font-semibold leading-tight px-1 py-0.5 opacity-0 group-active:opacity-100 group-focus-visible:opacity-100 transition-opacity">{name}</span>
+                <span aria-hidden className="lg:hidden absolute inset-x-0 bottom-0 bg-toast/90 text-ink text-[11px] font-semibold leading-tight px-1 py-0.5 opacity-0 group-active:opacity-100 group-focus-visible:opacity-100 transition-opacity">{name}</span>
               </span>
               {active && <span aria-hidden className="lg:hidden absolute -top-1 -right-1 grid place-items-center size-5 rounded-full bg-accent text-accent-ink text-xs font-bold shadow-float">✓</span>}
               <span className={`max-lg:sr-only block mt-1 text-[13px] font-semibold leading-tight ${active ? "text-accent" : ""}`}>{name}</span>
@@ -1358,14 +1359,5 @@ function resizeTo(l: Layer, start: Rect, k: number, moved: { x: number; y: numbe
   return { ...l, frame: { x, y, width, height } };
 }
 
-/** A computer-sized window (1024 px and wider), followed as it changes. */
-function useWide() {
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
-  useEffect(() => {
-    const m = window.matchMedia("(min-width: 1024px)");
-    const on = () => setWide(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return wide;
-}
+/** The computer arrangement (1024 px and wider, or a phone held sideways), followed as it changes. */
+const useWide = () => useMedia(WIDE);

@@ -1,3 +1,4 @@
+import type { History } from "../lib/history";
 /**
  * Everything done to one photo, as plain JSON. The photo itself is never changed: the browser and the
  * server both draw the result from this, so any change here needs the same change on the server.
@@ -5,8 +6,11 @@
  * Positions and lengths are fractions, so one state fits every output size.
  */
 export interface EditState {
-  /** 2 when it has covers, or had them: older apps and servers then refuse it rather than lose them. */
-  version: 1 | 2;
+  /**
+   * 2 when it has covers, or had them; 3 when one is a mosaic, or was. Older apps and servers then refuse it
+   * rather than lose them.
+   */
+  version: 1 | 2 | 3;
   /** Which version of the photo's pixels to use. Erase and Repair create new revisions on the server. */
   source: {
     /** False shows the original photo. The cutout is kept, so switching back loses nothing. */
@@ -26,7 +30,8 @@ export interface EditState {
   background: Background;
   subject: Placement;
   /** From -1 to 1. 0 leaves the photo as it is. Affects the subject only. */
-  adjust: { brightness: number; contrast: number };
+  /** richerDarks: the item only (with a cutout), before brightness and contrast. Written only when on. */
+  adjust: { brightness: number; contrast: number; richerDarks?: true };
   /** Lengths are fractions of the output's shorter side. null means no shadow. Ignored while the original is shown. */
   shadow: Shadow | null;
   /** Drawn in order, the last one on top. */
@@ -37,9 +42,16 @@ export interface EditState {
   covers?: Cover[];
 }
 
-/** Fractions of the photo before turning, like brush strokes. Drawn solid, whatever is shown. */
+/** Fractions of the photo before turning, like brush strokes. Drawn opaque, whatever is shown. */
 export interface Cover extends Rect {
   color: (typeof COVER_INKS)[number];
+  /**
+   * Version 3. A mosaic blurs text so it can't be read back while the screen stays visibly lit (UX Items §4).
+   * Solid when absent.
+   */
+  style?: "solid" | "mosaic";
+  /** Mosaic: the hidden text's height, a fraction of the photo's height. Blocks are at least that tall. */
+  line?: number;
 }
 
 export const COVER_INKS = ["#14161a", "#ffffff"] as const;
@@ -159,6 +171,18 @@ export function editText(state: EditState, id: string, changes: Partial<Omit<Tex
   return edit(state, { texts: state.texts.map((t) => (t.id === id ? { ...t, ...changes } : t)) });
 }
 
+/**
+ * Takes away a text left empty, leaving no trace: when adding it was the last step, that step goes; else
+ * it leaves the current state only. Typing is what makes a text an undo step.
+ */
+export function dropEmptyText(h: History<EditState>, id: string): History<EditState> {
+  const text = h.present.texts.find((t) => t.id === id);
+  if (!text || text.text.trim()) return h;
+  const before = h.past.at(-1);
+  if (before && !before.texts.some((t) => t.id === id)) return { past: h.past.slice(0, -1), present: before, future: [], group: undefined };
+  return { ...h, present: edit(h.present, { texts: h.present.texts.filter((t) => t.id !== id) }), group: undefined };
+}
+
 /** Uses the result of removing the background, erasing or repairing. */
 /**
  * Uses a finished cutout. A photo with a set size whose position was never touched is then centred with
@@ -193,16 +217,17 @@ export function copyLook(from: EditState, to: EditState, withTexts = false): Edi
  */
 export function readEditState(value: unknown): EditState {
   const v = asObject(value);
-  if (v.version !== undefined && v.version !== 1 && v.version !== 2) throw new Error("This photo was edited in a newer version of the app.");
+  if (v.version !== undefined && v.version !== 1 && v.version !== 2 && v.version !== 3) throw new Error("This photo was edited in a newer version of the app.");
   const covers = Array.isArray(v.covers) ? v.covers.flatMap(readCover).slice(0, MAX_COVERS) : [];
-  // Once it had covers it stays version 2, so the server can refuse a save that would lose them
-  const withCovers = v.version === 2 || covers.length > 0;
+  // Once it had covers it stays version 2 (3 with mosaics), so the server can refuse a save that would lose them
+  const styled = v.version === 3 || covers.some((c) => c.style !== undefined || c.line !== undefined);
+  const withCovers = styled || v.version === 2 || covers.length > 0;
   const source = asObject(v.source);
   const orient = asObject(v.orient);
   const adjust = asObject(v.adjust);
   const cutoutRevision = revision(source.cutoutRevision);
   return {
-    version: withCovers ? 2 : 1,
+    version: styled ? 3 : withCovers ? 2 : 1,
     source: {
       removeBackground: cutoutRevision !== null && source.removeBackground !== false,
       originalRevision: revision(source.originalRevision),
@@ -219,6 +244,7 @@ export function readEditState(value: unknown): EditState {
     adjust: {
       brightness: number(adjust.brightness, 0, -1, 1),
       contrast: number(adjust.contrast, 0, -1, 1),
+      ...(adjust.richerDarks === true && { richerDarks: true as const }),
     },
     shadow: readShadow(v.shadow),
     texts: Array.isArray(v.texts) ? v.texts.flatMap(readText).slice(0, MAX_TEXTS) : [],
@@ -236,7 +262,9 @@ function readCover(value: unknown): Cover[] {
   const height = number(Math.min(Number(c.height), 1 - y), 0, 0, 1);
   if (width <= 0 || height <= 0) return [];
   const color = COVER_INKS.find((ink) => ink === c.color) ?? COVER_INKS[0];
-  return [{ x, y, width, height, color }];
+  if (c.style !== "mosaic" && c.style !== "solid") return [{ x, y, width, height, color }];
+  const line = typeof c.line === "number" && c.line >= 0.0001 ? Math.min(1, c.line) : undefined;
+  return [{ x, y, width, height, color, style: c.style, ...(c.style === "mosaic" && line !== undefined && { line }) }];
 }
 
 type Json = Record<string, unknown>;

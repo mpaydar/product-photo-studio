@@ -35,3 +35,8 @@ def tap_masks(points: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.nd
     distance = np.hypot(xx - centre[0], yy - centre[1])
     masks = np.stack([(radius - distance) / 4 for radius in (20, 50, 110)]).astype(np.float32)
     return masks, np.array([0.9, 0.6, 0.5], np.float32)
+
+
+def text_lines(rgb: np.ndarray) -> list[dict]:
+    """No text: tests that need some set their own lines (monkeypatch text_read.read_lines)."""
+    return []

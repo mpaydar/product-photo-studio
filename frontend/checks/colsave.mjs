@@ -60,14 +60,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("eBay note: "+t,t.includes("eBay picture policy: no added text. This label would break it."));ok("link",t.includes("Read the rule on ebay.com"));
  ok("Save as it is",t.includes("Save as it is"));ok("safe copy button",t.includes("Make an eBay-safe copy"));
  ok("eBay 1600: "+t.match(/\d+ × \d+/)?.[0],t.includes("1600 × "));
- const colors=await ev("(()=>{const p=[...document.querySelectorAll('[role=dialog] p')].find(p=>p.textContent.includes('policy'));const s=p&&getComputedStyle(p);return s?[s.backgroundColor,s.color]:null})()");ok("calm colours "+colors,JSON.stringify(colors)==='["rgb(255, 241, 199)","rgb(138, 59, 18)"]');
+ const colors=await ev("(()=>{const p=[...document.querySelectorAll('[role=dialog] p')].find(p=>p.textContent.includes('policy'));const s=p&&getComputedStyle(p);return s?[s.backgroundColor,s.color]:null})()");ok("calm colours "+colors,JSON.stringify(colors)==='["rgb(33, 34, 40)","rgb(245, 246, 248)"]');
  const disabled=await ev("[...document.querySelectorAll('[role=dialog] button')].filter(b=>b.disabled).map(b=>b.textContent)");ok("nothing greyed "+disabled,disabled.length===0);
  const fits=await ev("(()=>{const d=document.querySelector('[role=dialog]');return d.scrollHeight<=d.clientHeight+1})()");ok("sheet fits without scrolling",fits);
  await shot("2-ebay");
  const there=t.includes("Made on our server");console.log(W,"ebay line:",t.match(/\d+ × \d+[^\n]*/)?.[0]);
- const ready=async()=>{for(let i=0;i<60;i++){if((await text()).includes("Your collage is ready")&&await ev("[...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.trim()==='Save'&&!b.disabled)"))return true;await sleep(500)}return false};
- await click("Save as it is");if(there){ok("computer made it",await ready());await shot("2b-ready");console.log(W,"SAVE BUTTONS",await ev("JSON.stringify([...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)==='Save').map(b=>[b.tagName,!!b.closest('[role=dialog]'),b.disabled,!!b.offsetParent]))"));await click("Save")}ok("collage_01.jpg",await waitFile("collage_01.jpg"));
- await click("Make an eBay-safe copy");if(there){ok("computer made the copy",await ready());await click("Save")}ok("collage_01-ebay-safe.jpg",await waitFile("collage_01-ebay-safe.jpg"));await sleep(300);t=await text();
+ const ready=async()=>{for(let i=0;i<60;i++){if((await text()).includes("Your collage is ready")&&await ev("[...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.trim()==='Download'&&!b.disabled)"))return true;await sleep(500)}return false};
+ await click("Save as it is");if(there){ok("computer made it",await ready());await shot("2b-ready");console.log(W,"SAVE BUTTONS",await ev("JSON.stringify([...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)==='Download').map(b=>[b.tagName,!!b.closest('[role=dialog]'),b.disabled,!!b.offsetParent]))"));await click("Download")}ok("collage_01.jpg",await waitFile("collage_01.jpg"));
+ await click("Make an eBay-safe copy");if(there){ok("computer made the copy",await ready());await click("Download")}ok("collage_01-ebay-safe.jpg",await waitFile("collage_01-ebay-safe.jpg"));await sleep(300);t=await text();
  ok("safe note: "+t,t.includes("Saved a copy without labels and frames.")&&t.includes("Text that is part of the photo stays."));await shot("3-safe");
  p=await picture();ok("collage keeps its label",!!p.layers.some(l=>l.label));ok("collage output 1600",p.output.width===1600);
  await click("Close");await sleep(300);

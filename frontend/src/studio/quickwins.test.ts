@@ -1,8 +1,10 @@
+import { emptyListing, MARKETS } from "../listing/listing";
+import { listingText } from "../listing/listingText";
 import { describe, expect, it } from "vitest";
 import { neighbour, placeLine } from "./photoOrder";
 import { swipeStep } from "./swipe";
 import { busyTarget, nextBrushSize, shortcutFor, type KeyPress } from "./shortcuts";
-import { itemStem, slug, zipNames } from "./saveAll";
+import { itemStem, leftOutNote, saveAllNames, slug, zipName } from "./saveAll";
 
 const photos = [{ key: "a" }, { key: "b" }, { key: "c" }];
 
@@ -25,36 +27,42 @@ describe("swipe", () => {
     expect(swipeStep({ dx: -120, dy: 10, time: 200 })).toBe(1);
     expect(swipeStep({ dx: 120, dy: -10, time: 200 })).toBe(-1);
   });
-  it("ignores short, slow and mostly-vertical moves", () => {
-    expect(swipeStep({ dx: -30, dy: 0, time: 100 })).toBeUndefined();
-    expect(swipeStep({ dx: -200, dy: 0, time: 900 })).toBeUndefined();
-    expect(swipeStep({ dx: -100, dy: 80, time: 200 })).toBeUndefined();
+  it("counts 60 px at any speed, or a fast flick", () => {
+    expect(swipeStep({ dx: -200, dy: 0, time: 900 })).toBe(1);
+    expect(swipeStep({ dx: 30, dy: 0, time: 40 })).toBe(-1);
+  });
+  it("ignores short slow moves and mostly-vertical ones", () => {
+    expect(swipeStep({ dx: -30, dy: 0, time: 300 })).toBeUndefined();
+    expect(swipeStep({ dx: -10, dy: 0, time: 5 })).toBeUndefined();
+    expect(swipeStep({ dx: -100, dy: 120, time: 200 })).toBeUndefined();
   });
 });
 
 const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: null, ...more });
 
 describe("shortcuts", () => {
-  it("maps the agreed keys", () => {
-    expect(shortcutFor(press("e"))).toEqual({ kind: "erase" });
-    expect(shortcutFor(press("B", { shiftKey: false }))).toEqual({ kind: "restore" });
-    expect(shortcutFor(press("t"))).toEqual({ kind: "tap" });
-    expect(shortcutFor(press("["))).toEqual({ kind: "brush", step: -1 });
-    expect(shortcutFor(press("]", { repeat: true }))).toEqual({ kind: "brush", step: 1 });
+  it("maps the spec's keys", () => {
     expect(shortcutFor(press("z", { ctrlKey: true }))).toEqual({ kind: "undo" });
     expect(shortcutFor(press("Z", { ctrlKey: true, shiftKey: true }))).toEqual({ kind: "redo" });
     expect(shortcutFor(press("z", { metaKey: true, shiftKey: true }))).toEqual({ kind: "redo" });
     expect(shortcutFor(press("y", { ctrlKey: true }))).toEqual({ kind: "redo" });
     expect(shortcutFor(press("s", { metaKey: true }))).toEqual({ kind: "save" });
+    expect(shortcutFor(press("b"))).toEqual({ kind: "compare" });
+    expect(shortcutFor(press("1"))).toEqual({ kind: "look", index: 0 });
+    expect(shortcutFor(press("4"))).toEqual({ kind: "look", index: 3 });
+    expect(shortcutFor(press("l"))).toEqual({ kind: "listing" });
+    expect(shortcutFor(press("Delete"))).toEqual({ kind: "delete" });
+    expect(shortcutFor(press("Backspace"))).toEqual({ kind: "delete" });
     expect(shortcutFor(press("?", { shiftKey: true }))).toEqual({ kind: "help" });
-    expect(shortcutFor(press("ArrowRight"))).toEqual({ kind: "photo", step: 1 });
-    expect(shortcutFor(press("ArrowLeft"))).toEqual({ kind: "photo", step: -1 });
+    expect(shortcutFor(press("[", { code: "BracketLeft" }))).toEqual({ kind: "brush", step: -1 });
+    expect(shortcutFor(press("e"))).toEqual({ kind: "edge" });
+    expect(shortcutFor(press("ü", { code: "BracketRight", repeat: true }))).toEqual({ kind: "brush", step: 1 });
   });
   it("leaves other keys and held letters alone", () => {
-    expect(shortcutFor(press("x"))).toBeUndefined();
-    expect(shortcutFor(press("e", { repeat: true }))).toBeUndefined();
-    expect(shortcutFor(press("e", { altKey: true }))).toBeUndefined();
-    expect(shortcutFor(press("E", { shiftKey: true }))).toBeUndefined();
+    for (const k of ["q", "t", "5", "x", "ArrowLeft", "PageDown", "Escape"]) expect(shortcutFor(press(k))).toBeUndefined();
+    expect(shortcutFor(press("b", { repeat: true }))).toBeUndefined();
+    expect(shortcutFor(press("l", { altKey: true }))).toBeUndefined();
+    expect(shortcutFor(press("L", { shiftKey: true }))).toBeUndefined();
     expect(shortcutFor(press("c", { ctrlKey: true }))).toBeUndefined();
   });
   it("never fires while typing in a field", () => {
@@ -69,12 +77,13 @@ describe("shortcuts", () => {
     const slider = element("SPAN", ["[role=slider]"]);
     for (const target of [text, area]) {
       expect(busyTarget(target)).toBe(true);
-      expect(shortcutFor(press("e", { target }))).toBeUndefined();
+      expect(shortcutFor(press("l", { target }))).toBeUndefined();
+      expect(shortcutFor(press("Backspace", { target }))).toBeUndefined();
       expect(shortcutFor(press("z", { ctrlKey: true, target }))).toBeUndefined();
-      expect(shortcutFor(press("ArrowLeft", { target }))).toBeUndefined();
     }
     expect(busyTarget(box)).toBe(false);
-    expect(shortcutFor(press("ArrowLeft", { target: slider }))).toBeUndefined();
+    expect(shortcutFor(press("1", { target: slider }))).toBeUndefined();
+    expect(shortcutFor(press("b", { target: element("DIV", ["[role=dialog]"]) }))).toBeUndefined();
   });
   it("steps the brush along the slider's sizes, from any size", () => {
     expect(nextBrushSize(36, 1)).toBe(48);
@@ -86,14 +95,49 @@ describe("shortcuts", () => {
 });
 
 describe("Save all names", () => {
-  it("names by item, numbered per item in the order chosen", () => {
+  it("names by item and look; repeats get -2, untitled items are photo-1", () => {
     const dell = { brand: "Dell", model: "Latitude 7490", category: "laptop" as const, category_other: null };
     const sony = { brand: "Sony", model: null, category: "headphones" as const, category_other: null };
-    const stems = [itemStem(dell, "IMG_1.jpg"), itemStem(sony, "IMG_2.jpg"), itemStem(dell, "IMG_3.jpg"), itemStem(undefined, "My Photo.HEIC")];
-    expect(zipNames(stems, "jpg")).toEqual(["dell-latitude-7490_1.jpg", "sony-headphones_1.jpg", "dell-latitude-7490_2.jpg", "my-photo_1.jpg"]);
+    const names = saveAllNames([
+      { stem: itemStem(dell), look: "ebay", format: "jpg" },
+      { stem: itemStem(sony), look: "white", format: "jpg" },
+      { stem: itemStem(dell), look: "ebay", format: "jpg" },
+      { stem: itemStem(undefined), look: "ebay", format: "jpg" },
+      { stem: itemStem(dell), look: "ebay", format: "jpg" },
+      { stem: "", look: "white", format: "png" },
+    ]);
+    expect(names).toEqual([
+      "dell-latitude-7490-ebay.jpg", "sony-headphones-white.jpg", "dell-latitude-7490-ebay-2.jpg",
+      "photo-1.jpg", "dell-latitude-7490-ebay-3.jpg", "photo-2.png",
+    ]);
   });
   it("keeps names safe", () => {
     expect(slug("Café / Ünïcode: 12\"")).toBe("cafe-unicode-12");
-    expect(itemStem(undefined, "....")).toBe("photo");
+    expect(itemStem(undefined)).toBe("");
+    expect(itemStem({ brand: null, model: null, category: "other", category_other: "  " })).toBe("");
+  });
+  it("names the ZIP by the local date and says what was left out", () => {
+    expect(zipName(new Date(2026, 11, 2, 23, 59))).toBe("photo-studio-2026-12-02.zip");
+    expect(leftOutNote(0, true)).toBeUndefined();
+    expect(leftOutNote(2, true)).toBe("2 photos are still processing, so they aren't in the ZIP.");
+    expect(leftOutNote(1, false)).toBe("1 photo is still processing, so it isn't saved.");
+  });
+});
+
+describe("listing text", () => {
+  it("keeps every label and its value on one line, for every condition and marketplace", () => {
+    const conditions = ["new_sealed", "open_box", "used_like_new", "used_good", "used_fair", "for_parts"] as const;
+    for (const market of MARKETS) {
+      for (const condition of conditions) {
+        const text = listingText({ ...emptyListing(), category: "laptop", brand: "Dell", model: "Latitude E6430", condition }, market);
+        const parts = text.split("\n\n");
+        // The condition is one line; eBay's specifics are "Name: value" lines
+        const said = parts.find((p) => p.startsWith("Condition: "));
+        if (said) expect(said, `${market} ${condition}`).not.toContain("\n");
+        const specifics = parts.find((p) => p.startsWith("Brand: "));
+        for (const line of specifics?.split("\n") ?? []) expect(line, `${market} ${condition}`).toMatch(/^[A-Z][\w ]*: \S/);
+      }
+    }
+    expect(listingText({ ...emptyListing(), brand: "Dell", condition: "used_good" }, "ebay")).toContain("Condition: Used – Good\n");
   });
 });

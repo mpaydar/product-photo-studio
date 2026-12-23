@@ -1,7 +1,16 @@
+import type { EdgeCheck } from "./edge";
 import { create } from "zustand";
-import { deleteImage, listImages, removeBg, uploadFiles } from "../lib/api";
+import { forgetRicher } from "./richerAuto";
+import { deleteImage, listImages, removeBg, restoreImage, uploadFiles } from "../lib/api";
 import { ApiError } from "../lib/http";
 import { forgetEdit, restartEdit } from "./edits";
+
+/** How long Undo is offered after a delete, unless the server keeps the photos for less. */
+export const UNDO_MS = 10_000;
+/** Undo ends this long before the server's own time, for the request on its way. */
+export const UNDO_MARGIN_MS = 1000;
+/** What an older server keeps a deleted photo for, when its answer doesn't say. */
+const SERVER_UNDO_MS = 8000;
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
 
@@ -51,6 +60,8 @@ export interface StudioPhoto {
   finishedAt?: number;
   /** The detector's listing word for the item, when it has one. Only ever a hint. */
   guess?: string;
+  /** Where the outline may be a guess, for the cutout it names. */
+  edgeCheck?: EdgeCheck;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -67,8 +78,28 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (image.guess_state === "done" && image.guess?.category) out.guess = image.guess.category;
   const expires = Date.parse(image.expires_at ?? "");
   if (!Number.isNaN(expires)) out.expiresAt = expires;
+  if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
   return out;
 };
+
+/** Photos sent within this long of the one before came in one go. */
+const SAME_BATCH_MS = 60_000;
+
+/**
+ * The start screen's order from the server's list (oldest first): the newest batch first, each batch in the
+ * order the seller picked it, as this page shows them while adding. Without times, newest first.
+ */
+export function homeOrder<T extends { created_at?: string | null }>(images: T[]): T[] {
+  const runs: T[][] = [];
+  let last = NaN;
+  for (const image of images) {
+    const at = image.created_at ? Date.parse(image.created_at) : NaN;
+    if (runs.length > 0 && at - last >= 0 && at - last <= SAME_BATCH_MS) runs[runs.length - 1].push(image);
+    else runs.push([image]);
+    last = at;
+  }
+  return runs.reverse().flat();
+}
 
 /**
  * The server's list decides which photos there are, the same on every device: newest first, with what this
@@ -77,7 +108,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
  */
 function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], images: ServerPhoto[], keepStatus = false): StudioPhoto[] {
   const out: StudioPhoto[] = [];
-  for (const image of [...images].reverse()) {
+  for (const image of homeOrder(images)) {
     const photo = known.find((p) => p.imageId === image.image_id);
     const cutout = image.version_revisions?.nobg;
     if (photo) {
@@ -95,7 +126,9 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
   }
   // Deleted on another device, or its time ran out: its edits here go too
   for (const p of known) if (p.imageId && !images.some((i) => i.image_id === p.imageId)) forgetEdit(p.key);
-  return out;
+  // The order this page showed is kept, also after a reload; photos new here (another device) come first
+  const at = (p: StudioPhoto) => known.findIndex((k) => k.imageId === p.imageId);
+  return [...out.filter((p) => at(p) < 0), ...out.filter((p) => at(p) >= 0).sort((a, b) => at(a) - at(b))];
 }
 
 const LIST = "studio.photos";
@@ -293,7 +326,23 @@ interface PhotosState {
   /** Keeps the background: stops waiting, or settles a failed photo. */
   keepBackground: (key: string) => void;
   markSaved: (key: string) => void;
-  remove: (key: string) => Promise<void>;
+  /** Deletes at once; Undo brings the photos back for a few seconds (`deleted`). */
+  /** first: what must finish before the server is asked (the editor's last save); the photo leaves the list at once. */
+  remove: (key: string, first?: Promise<unknown>) => Promise<void>;
+  removeMany: (keys: string[], first?: Promise<unknown>) => Promise<void>;
+  /** The photos deleted last, while Undo can still bring them back. */
+  deleted?: {
+    /** until: when the server stops keeping it (ms), as its delete answered. */
+    photos: { photo: StudioPhoto; index: number; batch: number; until?: number }[];
+    at: number;
+    /** When the toast goes, unless it is held. */
+    hideAt: number;
+  };
+  undoDelete: () => Promise<void>;
+  /** The pointer on the toast or focus on Undo holds it; never past what the server keeps. */
+  holdDeleted: (held: boolean) => void;
+  /** The Undo time is over: what this browser kept of them goes too. */
+  forgetDeleted: () => void;
   setThumb: (key: string, thumb: string) => void;
   clearProblem: () => void;
 }
@@ -313,6 +362,51 @@ export const usePhotos = create<PhotosState>((set, get) => {
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
+  // Loaded only when needed: the listings store reads this browser's storage as it starts
+  const forgetListing = (key: string) => void import("../listing/listings").then(({ useListings }) => useListings.getState().forget(key));
+  // Undo's time, kept here so it runs whichever screen shows: the toast's 10 s, and never past what the
+  // server keeps (each photo's until, less a second for the request on the way)
+  const held = { on: false, left: 0 };
+  /** DELETE requests on their way, by photo key. */
+  const sending = new Map<string, Promise<unknown>>();
+  /** Deleted on the server, so Undo must ask it to restore. */
+  const sent = new Set<string>();
+  let deletedTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleDeleted = (): void => {
+    clearTimeout(deletedTimer);
+    const deleted = get().deleted;
+    if (!deleted) {
+      held.on = false;
+      return;
+    }
+    const now = Date.now();
+    const lost = deleted.photos.filter((d) => d.until !== undefined && d.until - UNDO_MARGIN_MS <= now);
+    if (lost.length) {
+      for (const { photo } of lost) {
+        sent.delete(photo.key);
+        forgetEdit(photo.key);
+        forgetListing(photo.key);
+      }
+      const photos = deleted.photos.filter((d) => !lost.includes(d));
+      set({ deleted: photos.length ? { ...deleted, photos } : undefined });
+      return scheduleDeleted();
+    }
+    if (!held.on && deleted.hideAt <= now) return get().forgetDeleted();
+    const next = Math.min(held.on ? Infinity : deleted.hideAt, ...deleted.photos.map((d) => (d.until === undefined ? Infinity : d.until - UNDO_MARGIN_MS)));
+    if (Number.isFinite(next)) deletedTimer = setTimeout(scheduleDeleted, Math.max(0, next - now));
+  };
+  /** Deleted photos back where they were, among those added since. */
+  const putBack = (items: { photo: StudioPhoto; index: number }[]) => {
+    if (items.length === 0) return;
+    // A refresh may already have listed a restored photo again, under a new key: the original replaces it
+    const back = new Set(items.map((d) => d.photo.imageId).filter(Boolean));
+    const photos = get().photos.filter((p) => !p.imageId || !back.has(p.imageId) || items.some((d) => d.photo.key === p.key));
+    for (const { photo, index } of [...items].sort((a, b) => a.index - b.index)) {
+      if (!photos.some((p) => p.key === photo.key)) photos.splice(Math.min(index, photos.length), 0, photo);
+    }
+    set({ photos });
+    remember();
+  };
 
   const finish = (key: string, cutoutRevision: number, image?: ServerPhoto) => {
     // The server's finish time, never later than now (its clock may differ from the phone's)
@@ -565,10 +659,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
         // Offline: this browser's own list, until the server answers
         const photos = images ? mergeServer(known, images) : known.map((p): StudioPhoto => ({ ...p, status: p.cutoutRevision || p.stopped ? "ready" : "waiting" }));
         for (const p of photos) if (p.imageId) setOriginalStamp(p.imageId, p.stamp);
-        // Photos may have been added while the list was loading
-        set({ photos: [...get().photos, ...photos], loaded: true });
+        // Photos may have been added while the list was loading: those are here already, not twice
+        const added = get().photos;
+        const listed = photos.filter((p) => !added.some((a) => a.imageId && a.imageId === p.imageId));
+        set({ photos: [...added, ...listed], loaded: true });
         remember();
-        for (const photo of photos) if (photo.status === "waiting") startRemoval(photo.key);
+        for (const photo of listed) if (photo.status === "waiting") startRemoval(photo.key);
       })()),
 
     refresh: async () => {
@@ -582,7 +678,13 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const now = get().photos;
       // Photos still being added here aren't on the server's list yet; nor is anything this page works on
       const busy = now.filter((p) => !p.imageId || p.status === "uploading" || p.status === "removing" || followed.has(p.key));
-      const merged = mergeServer(now.filter((p) => !busy.includes(p)), images, true);
+      // An upload can be on the server before its id is here: wait for the next look rather than add it twice
+      if (busy.some((p) => !p.imageId)) return;
+      // The server's own copies of busy photos aren't new photos. Nor are deleted ones still on its list: their
+      // delete waits for the editor's last save, and Undo may yet bring them back under their own key
+      const undoable = new Set((get().deleted?.photos ?? []).map((d) => d.photo.imageId));
+      const mine = images.filter((image) => !busy.some((p) => p.imageId === image.image_id) && !undoable.has(image.image_id));
+      const merged = mergeServer(now.filter((p) => !busy.includes(p)), mine, true);
       const fresh = merged.filter((p) => !now.some((x) => x.key === p.key));
       const next = [...busy, ...merged.filter((p) => !busy.some((b) => b.key === p.key))];
       if (next.length === now.length && fresh.length === 0) return;
@@ -655,19 +757,106 @@ export const usePhotos = create<PhotosState>((set, get) => {
     },
     markSaved: (key) => patch(key, { saved: true }),
 
-    remove: async (key) => {
-      const photo = find(key);
-      if (!photo) return;
-      try {
-        if (photo.imageId) {
-          await deleteImage(photo.imageId);
+    remove: (key, first) => get().removeMany([key], first),
+
+    removeMany: async (keys, first) => {
+      const all = get().photos;
+      // Deletes inside the Undo time join the ones before: one toast, one Undo for all, the time starts again
+      const before = get().deleted?.photos ?? [];
+      const batch = before.reduce((n, d) => Math.max(n, d.batch), -1) + 1;
+      const going = all.flatMap((photo, index) => (keys.includes(photo.key) ? [{ photo, index, batch }] : []));
+      if (going.length === 0) return;
+      for (const { photo } of going) followed.delete(photo.key);
+      const now = Date.now();
+      set({ photos: all.filter((p) => !keys.includes(p.key)), deleted: { photos: [...before, ...going], at: now, hideAt: now + UNDO_MS } });
+      remember();
+      scheduleDeleted();
+      await first?.catch(() => undefined);
+      // The server keeps them for Undo; one it couldn't delete comes back at once
+      const failed: typeof going = [];
+      let problem: unknown;
+      for (const item of going) {
+        if (!item.photo.imageId) continue;
+        // Undone before its turn (or before the editor's last save went): never deleted at all
+        if (!get().deleted?.photos.some((d) => d.photo.key === item.photo.key)) continue;
+        try {
+          // Marked as deleted the moment the server answers, before anyone waiting on it goes on
+          const request = deleteImage(item.photo.imageId).then((until) => {
+            sent.add(item.photo.key);
+            return until;
+          });
+          // An Undo meanwhile waits for this answer, so its restore comes after the delete
+          sending.set(item.photo.key, request.catch(() => undefined));
+          // An older server doesn't say: its 8 s, counted from before the request
+          const until = (await request.finally(() => sending.delete(item.photo.key))) ?? now + SERVER_UNDO_MS;
+          const deleted = get().deleted;
+          if (deleted) set({ deleted: { ...deleted, photos: deleted.photos.map((d) => (d === item ? { ...d, until } : d)) } });
+          scheduleDeleted();
+        } catch (err) {
+          failed.push(item);
+          problem = err;
         }
-        forgetEdit(key);
-        followed.delete(key);
-        set({ photos: get().photos.filter((p) => p.key !== key) });
-        remember();
-      } catch (err) {
-        set({ problem: messageOf(err) });
+      }
+      if (failed.length) {
+        putBack(failed);
+        const deleted = get().deleted;
+        if (deleted) set({ deleted: { ...deleted, photos: deleted.photos.filter((d) => !failed.some((f) => f.photo.key === d.photo.key)) } });
+        set({ problem: messageOf(problem) });
+      }
+    },
+
+    holdDeleted: (on) => {
+      const deleted = get().deleted;
+      if (!deleted || on === held.on) return;
+      // Held, the time left stands still; let go, it runs on from where it was
+      if (on) held.left = Math.max(0, deleted.hideAt - Date.now());
+      else set({ deleted: { ...deleted, hideAt: Date.now() + held.left } });
+      held.on = on;
+      scheduleDeleted();
+    },
+
+    undoDelete: async () => {
+      const deleted = get().deleted;
+      if (!deleted) return;
+      set({ deleted: undefined });
+      scheduleDeleted();
+      const back: typeof deleted.photos = [];
+      let late = 0;
+      for (const item of deleted.photos) {
+        await sending.get(item.photo.key);
+        // Never sent (Undo came first): nothing to ask the server
+        if (!sent.delete(item.photo.key)) {
+          back.push(item);
+          continue;
+        }
+        try {
+          if (item.photo.imageId) await restoreImage(item.photo.imageId);
+          back.push(item);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) back.push(item); // not deleted after all
+          else late++;
+        }
+      }
+      // The latest delete first, so each batch goes back into the list it was taken from
+      for (const batch of [...new Set(back.map((d) => d.batch))].sort((a, b) => b - a)) putBack(back.filter((d) => d.batch === batch));
+      for (const { photo } of deleted.photos.filter((d) => !back.includes(d))) {
+        forgetEdit(photo.key);
+        forgetRicher(photo.key);
+        forgetListing(photo.key);
+      }
+      if (late) set({ problem: late === 1 ? "1 photo couldn't be restored: it's deleted for good." : `${late} photos couldn't be restored: they're deleted for good.` });
+    },
+
+    forgetDeleted: () => {
+      const deleted = get().deleted;
+      if (!deleted) return;
+      set({ deleted: undefined });
+      scheduleDeleted();
+      for (const { photo } of deleted.photos) {
+        sent.delete(photo.key);
+        forgetEdit(photo.key);
+        forgetRicher(photo.key);
+        forgetListing(photo.key);
       }
     },
 

@@ -1,4 +1,5 @@
-import { readEditState, type EditState } from "../editor/editState";
+import { edit, newEditState, readEditState, type EditState } from "../editor/editState";
+import { lastSize, withSize } from "./saving";
 import { ApiError } from "../lib/http";
 import { getEdit, putEdit } from "./server";
 
@@ -31,6 +32,12 @@ function writeLocal(key: string, edit: LocalEdit) {
   } catch {
     // Storage is full or switched off: the server still has a copy
   }
+}
+
+/** A new photo starts white, at the size chosen last (eBay the first time). */
+export function startState(): EditState {
+  const state: EditState = { ...newEditState(), background: { kind: "color", color: "#ffffff" } };
+  return edit(state, withSize(state, lastSize()));
 }
 
 export const loadLocalEdit = (key: string): EditState | undefined => readLocal(key)?.state;
@@ -117,6 +124,13 @@ export class EditSaver {
     return local?.base ?? 0;
   }
 
+  /** The photo is being deleted: nothing more is sent, also not a save that was waiting or due again. */
+  stop() {
+    this.blocked = true;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+  }
+
   save(state: EditState) {
     const local = readLocal(this.key);
     if (local && JSON.stringify(local.state) === JSON.stringify(state)) return;
@@ -141,7 +155,10 @@ export class EditSaver {
         this.retryLater();
         return;
       }
-      if (err.code === "edit_conflict") {
+      if (err.status === 404) {
+        // The photo is gone (deleted here or elsewhere): nothing to save it to, so it isn't tried again
+        this.stop();
+      } else if (err.code === "edit_conflict") {
         this.blocked = true;
         this.onProblem("This photo was changed in another window. Reload the page to continue from there.");
       } else if (err.status === 413 || err.status === 422) {

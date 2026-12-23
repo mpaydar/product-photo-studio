@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../lib/http";
-import { Button, Chip, IconButton } from "../studio/ui";
+import { Button, Chip, Icon, IconButton } from "../studio/ui";
 import { PREVIEW_SIDE } from "../studio/pictures";
 import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
@@ -296,13 +296,13 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
                         download(fetched.url, fetched.file.name, fetched.safe);
                         keepJob(undefined);
                         setFetched(undefined);
-                      }}>Save</Button>
-                      {shareableThere && <Button icon="share" className="min-h-13" onClick={() => void share(fetched)}>Share</Button>}
+                      }}>Download</Button>
+                      {shareableThere && <Button icon="share" className="min-h-13" onClick={() => void share(fetched)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
                     </div>
                   </>
                 ) : !working && (
                   <Button kind="primary" icon="download" className="min-h-13 w-full" onClick={() => void makeThere(false)}>
-                    {official.length > 0 ? "Save as it is" : "Save"}
+                    {official.length > 0 ? "Save as it is" : "Download"}
                   </Button>
                 )}
               </div>
@@ -311,7 +311,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
                 {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share(made)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
                 <Button kind={shareFirst ? "plain" : "primary"} icon="download" className="min-h-13" disabled={!made}
                   onClick={() => made && download(made.url, made.file.name, false)}>
-                  {official.length > 0 ? "Save as it is" : "Save"}
+                  {official.length > 0 ? "Save as it is" : "Download"}
                 </Button>
               </div>
             )}
@@ -333,8 +333,8 @@ function RuleNotes({ broken }: { broken: Broken[] }) {
     <div className="space-y-2">
       <RuleBox broken={broken.filter((b) => b.rule.source === "official")} subject="this collage" />
       {reported.map((b) => (
-        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control bg-[#fff1c7] text-[#8a3b12] p-3 text-sm" : "text-sm text-muted"}>
-          {b.rule.source === "official" ? `${ruleLine(b)} ${b.what}` : reportLine(b)}
+        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control note-card p-3 text-sm" : "text-sm text-muted"}>
+          {b.rule.source === "official" ? <><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(b)}</span> {b.what}</> : reportLine(b)}
           <RuleWhy rule={b.rule} />{" "}
           <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
         </p>

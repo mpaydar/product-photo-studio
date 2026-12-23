@@ -6,8 +6,25 @@
 export type Category = "laptop" | "phone" | "tablet" | "console" | "camera" | "headphones" | "watch" | "monitor" | "other";
 export type Condition = "new_sealed" | "open_box" | "used_like_new" | "used_good" | "used_fair" | "for_parts";
 export type Tested = "yes" | "issue" | "untested" | "no";
-export type Market = "ebay" | "facebook" | "poshmark";
-export const MARKETS: Market[] = ["ebay", "facebook", "poshmark"];
+/** Poshmark was dropped (Spotlight §5): old drafts may still hold its text, which the app no longer shows. */
+export type Market = "ebay" | "facebook" | "mercari" | "swappa";
+export const MARKETS: Market[] = ["ebay", "facebook", "mercari", "swappa"];
+
+/** Swappa takes phones, laptops and consoles here (UX): its tab shows only for those. */
+const ON_SWAPPA: Category[] = ["phone", "laptop", "console"];
+
+/** The marketplaces offered for this item, in tab order. */
+export function marketsFor(l: Listing): Market[] {
+  return MARKETS.filter((m) => m !== "swappa" || (l.category !== null && ON_SWAPPA.includes(l.category)));
+}
+
+/** Where a marketplace caps the text (Market research [X]); no number where none was found, so no warning there. */
+export const LIMITS: Record<Market, { title?: number; description?: number }> = {
+  ebay: { title: 80 },
+  facebook: {},
+  mercari: { title: 80, description: 1000 },
+  swappa: {},
+};
 
 export interface Listing {
   revision: number;
@@ -26,6 +43,29 @@ export interface Listing {
   description: Partial<Record<Market, string | null>>;
   cards_done: string[];
   cards_dismissed: boolean;
+  /** Read only, from the server: serials and IMEIs found in the typed fields. Warn only, never change. */
+  warnings?: ListingWarning[];
+}
+
+/** A serial or IMEI the server found, by position in a field (`title.ebay`, `model`, `included.2`...). Never the text. */
+export interface ListingWarning {
+  field: string;
+  kind: "from_photo" | "imei" | "serial";
+  start: number;
+  end: number;
+}
+
+export const SERIAL_WARNING =
+  "This looks like a serial number or IMEI. Buyers don't need it, and it can be used to report a device as lost or to fake a warranty claim.";
+
+/** What was found, quoted from the seller's own text for them to spot it: "“S/N: C02XK…”", at most 3, each cut at 24 characters. */
+export function foundIn(text: string, warnings: Pick<ListingWarning, "start" | "end">[]): string[] {
+  const seen = new Set<string>();
+  for (const { start, end } of [...warnings].sort((a, b) => a.start - b.start)) {
+    const part = text.slice(Math.max(0, start), Math.min(text.length, end)).trim();
+    if (part) seen.add(part.length > 24 ? `${part.slice(0, 23)}…` : part);
+  }
+  return [...seen].slice(0, 3);
 }
 
 export const emptyListing = (): Listing => ({
@@ -93,6 +133,20 @@ export function readiness(l: Listing, photoReady: boolean): number {
   return Math.round((100 * parts.filter(Boolean).length) / parts.length);
 }
 
+/**
+ * What the readiness row asks for next (Spotlight §5.1): the first missing answer, in readiness's order. Undefined
+ * when everything's there. "Add your price to finish" comes once the listing has a price.
+ */
+export function nextStep(l: Listing, photoReady: boolean): string | undefined {
+  if (l.category === null) return "Say what it is to finish";
+  if (!l.brand) return "Add the brand to finish";
+  if (l.condition === null) return "Add the condition to finish";
+  if (l.tested === null) return "Say if it's tested to finish";
+  if (l.included.length === 0) return "Add what's included to finish";
+  if (!photoReady) return "The photo is almost ready";
+  return undefined;
+}
+
 /** The detector's word as a listing category, or null for classes that aren't something to sell here. */
 export function categoryOfGuess(category: string | null | undefined): Category | null {
   return category && (Object.keys(NAMES) as string[]).includes(category) && category !== "other" ? (category as Category) : null;
@@ -100,16 +154,30 @@ export function categoryOfGuess(category: string | null | undefined): Category |
 
 const itemWord = (l: Listing) => (l.category === "other" ? l.category_other?.trim() || "" : l.category ? NAMES[l.category] : "");
 
+/**
+ * What the header calls the item (Spotlight §4): brand and model ("Nintendo Switch"), else what it is
+ * ("Laptop"), else "Untitled item". Never the file's name.
+ */
+export function itemName(l: Listing | undefined): string {
+  if (!l) return "Untitled item";
+  const name = [l.brand, l.model].map((s) => s?.trim()).filter(Boolean).join(" ");
+  return name || itemWord(l) || "Untitled item";
+}
+
 export const TITLE_LIMIT = 80;
 
-/** `{Brand} {Model} {Category} – {Tested} – {Included}`, shortened from the end to fit. */
-export function buildTitle(l: Listing): string {
+/**
+ * `{Brand} {Model} {Category} – {Included}`, shortened from the end to fit. No condition words: eBay's own
+ * guides put condition in the item specifics, so the characters go to what identifies the item. Only
+ * "For Parts" stays, so nobody buys a broken one by its title.
+ */
+export function buildTitle(l: Listing, market?: string): string {
+  if (market === "facebook" || market === "offerup") return shortTitle(l);
   const name = [l.brand, l.model, itemWord(l)].map((s) => s?.trim()).filter(Boolean).join(" ");
   const forParts = l.condition === "for_parts" || l.tested === "no";
-  const tested = forParts ? "Not Working" : l.tested === "yes" ? "Tested, Works" : l.tested === "issue" ? "Works, See Description" : l.tested === "untested" ? "Untested" : "";
   const extras = l.included.filter((i) => i !== ONLY_ITEM);
   const included = extras.length > 0 ? `With ${extras.join(", ")}` : "";
-  const parts = [forParts ? `For Parts: ${name}` : name, tested, included].filter(Boolean);
+  const parts = [forParts ? `For Parts: ${name}` : name, included].filter(Boolean);
   // Drop whole parts from the end first, then cut the name itself at a word
   while (parts.length > 1 && parts.join(" – ").length > TITLE_LIMIT) parts.pop();
   let title = parts.join(" – ");
@@ -118,6 +186,28 @@ export function buildTitle(l: Listing): string {
 }
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+export const SHORT_TITLE = 50;
+/**
+ * Facebook (and OfferUp): short and friendly, in sentence case: "Lenovo ThinkPad T480 laptop with charger". No
+ * condition words (Facebook has its own field), no dashes. Over about 50, "with …" goes first, then the kind.
+ * Facebook's conditions have no "for parts", so that one stays, as "For parts:".
+ */
+function shortTitle(l: Listing): string {
+  const kind = lower(itemWord(l).trim());
+  const main = l.included.find((i) => i !== ONLY_ITEM)?.trim();
+  const brandModel = [l.brand, l.model].map((s) => s?.trim()).filter(Boolean).join(" ");
+  const forParts = l.condition === "for_parts" || l.tested === "no";
+  const parts = [forParts ? "For parts:" : "", brandModel, kind, main ? `with ${lower(main)}` : ""];
+  const say = () => {
+    const text = parts.filter(Boolean).join(" ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+  if (say().length > SHORT_TITLE) parts[3] = "";
+  if (say().length > SHORT_TITLE && brandModel) parts[2] = "";
+  const title = say();
+  return title.length > SHORT_TITLE ? title.slice(0, SHORT_TITLE).replace(/\s+\S*$/, "") : title;
+}
 const listOf = (items: string[]) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 /** Plain and honest: only what the seller answered. */
@@ -126,12 +216,15 @@ export function buildDescription(l: Listing): string {
   const item = lower(itemWord(l)) || "item";
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const out: string[] = [];
+  // What the title no longer says comes first here
   if (forParts) out.push("For parts / not working.");
+  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   if (name) out.push(`${name.charAt(0).toUpperCase()}${name.slice(1)}.`);
   const condition = CONDITIONS.find((c) => c.value === l.condition);
   if (condition && !forParts) out.push(`Condition: ${lower(condition.label)}.`);
-  if (l.tested === "yes") out.push("Tested: turns on and works.");
-  else if (l.tested === "issue") out.push(l.issue_note?.trim() ? `Works, with one issue: ${l.issue_note.trim().replace(/\.$/, "")}.` : "Works, with one issue.");
+  if (l.tested === "yes") {
+    // Said first
+  } else if (l.tested === "issue") out.push(l.issue_note?.trim() ? `Works, with one issue: ${l.issue_note.trim().replace(/\.$/, "")}.` : "Works, with one issue.");
   else if (l.tested === "untested") out.push("Not tested; sold as is.");
   else if (l.tested === "no") out.push("Does not work; sold for parts.");
   const extras = l.included.filter((i) => i !== ONLY_ITEM).map(lower);
@@ -158,8 +251,17 @@ export function marketCondition(market: Market, c: Condition | null): { value: s
     };
     return { value: map[c] };
   }
+  if (market === "mercari") {
+    // Mercari's own five; a broken item is Poor, said plainly in the description
+    const map: Record<Condition, string> = {
+      new_sealed: "New", open_box: "Like New", used_like_new: "Like New", used_good: "Good", used_fair: "Fair", for_parts: "Poor",
+    };
+    return { value: map[c] };
+  }
+  // Swappa sells working devices only, with no cracked glass or water damage: no condition for a broken one.
+  // New is factory-sealed only, so open box is Mint (Market research, swappa.com/about/conditions)
   const map: Record<Condition, string | null> = {
-    new_sealed: "New With Tags", open_box: "Like New", used_like_new: "Like New", used_good: "Good", used_fair: "Fair", for_parts: null,
+    new_sealed: "New", open_box: "Mint", used_like_new: "Mint", used_good: "Good", used_fair: "Fair", for_parts: null,
   };
   return map[c] ? { value: map[c] } : null;
 }
