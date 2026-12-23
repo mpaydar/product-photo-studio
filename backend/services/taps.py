@@ -15,7 +15,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import cv2
 import numpy as np
@@ -279,26 +279,15 @@ class Taps:
         cutout = np.asarray(load_image(cutout_path).getchannel("A").resize((w, h), Image.Resampling.BILINEAR)) > 127
         if not cutout.any():
             return []
+        item = self._item(prep, cutout, points)
 
         def areas_at(point: tuple[int, int]) -> list[np.ndarray]:
             at = np.array([[point[0] / w * SIDE, point[1] / h * SIDE]], np.float32)
             logits, _ = self._decode(prep, at, np.ones(1, np.int32), wait=True)
             return sorted((tidy(_resize(m, (w, h)), [point]) for m in logits), key=lambda m: int(m.sum()))
 
-        if points:  # what the seller's keep taps chose, as select() suggests it
-            at = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in points]
-            logits, scores = self._decode(prep, np.array([[x * SIDE, y * SIDE] for x, y in points], np.float32),
-                                          np.ones(len(points), np.int32), wait=True)
-            masks = [tidy(_resize(m, (w, h)), at) for m in logits]
-            picked = choose(masks, [float(s) for s in scores], cutout, "keep")
-            if not picked["order"]:
-                return []
-            item = masks[picked["order"][picked["suggested"]]]
-            if (item & cutout).sum() * 2 < item.sum():  # the taps chose background, not the item
-                points = None
-        if not points:  # the cutout is the item: its largest piece
-            count, labels, stats, _ = cv2.connectedComponentsWithStats(cutout.astype(np.uint8), connectivity=8)
-            item = labels == 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+        if item is None:
+            return []
         detections = np.zeros((0, 6), np.float32)
         if not fake_models.enabled() and detector.available():
             photo = load_image(original).convert("RGB").resize((w, h), Image.Resampling.BILINEAR)
@@ -309,10 +298,35 @@ class Taps:
                  "point": [round(thing["point"][0] / w, 4), round(thing["point"][1] / h, 4)],
                  "mask": _png(thing["mask"])} for thing in found]
 
+    def _item(self, prep: Preparation, cutout: np.ndarray, points: Optional[Sequence]) -> Optional[np.ndarray]:
+        """The item the seller chose, at the prepared size: what their keep taps (fractions) chose, as select()
+        suggests it, or with none (they confirmed the cutout) the cutout's largest piece. None if the taps found
+        nothing."""
+        w, h = prep.size
+        if points:
+            at = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in points]
+            logits, scores = self._decode(prep, np.array([[x * SIDE, y * SIDE] for x, y in points], np.float32),
+                                          np.ones(len(points), np.int32), wait=True)
+            masks = [tidy(_resize(m, (w, h)), at) for m in logits]
+            picked = choose(masks, [float(s) for s in scores], cutout, "keep")
+            if not picked["order"]:
+                return None
+            item = masks[picked["order"][picked["suggested"]]]
+            if (item & cutout).sum() * 2 >= item.sum():
+                return item
+            # the taps chose background, not the item
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(cutout.astype(np.uint8), connectivity=8)
+        if count < 2:
+            return None
+        return labels == 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+
     # --- tapping
 
     def select(self, owner: str, photo_id: str, revision: int, points: list[list[float]], action: str,
-               batch_id: Optional[str] = None, keep_points: tuple = ()) -> dict:
+               batch_id: Optional[str] = None, keep_points: tuple = (), item_confirmed: bool = False) -> dict:
+        """For "remove", each area also has inside_item: the share of it inside the item the seller confirmed
+        (their keep taps, or the cutout after "Is this your item? Yes"), or null with neither. UX: over 0.5 the app
+        doesn't offer Remove ("That's part of your item")."""
         cutout = self._cutout_file(owner, photo_id, revision, batch_id)
         prep = self._ready(owner, photo_id, batch_id)
         w, h = prep.size
@@ -329,8 +343,16 @@ class Taps:
         if not picked["order"]:
             raise ApiError(422, "nothing_found", "Nothing was found there. Tap on the thing itself.")
         item = max(int(kept.sum()), 1)
+        chosen = None
+        if action == "remove" and (keep_points or item_confirmed):
+            chosen = self._item(prep, kept, keep_points or None)
+
+        def inside(mask: np.ndarray) -> Optional[float]:
+            return None if chosen is None else round(float((mask & chosen).sum() / max(int(mask.sum()), 1)), 3)
+
         areas = [{"mask": _png(masks[i]), "share": round(float((masks[i] & kept).sum() / item), 3),
-                  "box": _fraction_box(masks[i]), **({"covered": covered(masks[i], kept)} if action == "remove" else {})}
+                  "box": _fraction_box(masks[i]),
+                  **({"covered": covered(masks[i], kept), "inside_item": inside(masks[i])} if action == "remove" else {})}
                  for i in picked["order"]]
         selection_id = secrets.token_urlsafe(12)
         with self._lock:
