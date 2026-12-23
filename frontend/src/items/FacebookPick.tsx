@@ -5,8 +5,6 @@ import { Button } from "../studio/ui";
 import { facebookPhotos, FB_LIMIT, keepFacebookChoice as keep } from "./facebookChoice";
 import { listingOrder, type Item } from "./shots";
 
-export { facebookExtra, facebookPhotos } from "./facebookChoice";
-
 /** Not mounted yet: it belongs on Ready to post → Facebook and in the Save sheet with Facebook chosen (UX), not on the item page.
  * B9: Facebook's 7. The choice itself is in facebookChoice, shared with Save all. */
 export function FacebookPick({ item, onComputer }: { item: Item; onComputer: boolean }) {
