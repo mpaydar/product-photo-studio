@@ -10,7 +10,7 @@ import {
 } from "./listing";
 import { FIELD } from "./field";
 import { useListings, type ListingChanges } from "./listings";
-import { answered, useTyped } from "./typed";
+import { cardWithWords, leftCard, useTyped } from "./typed";
 
 /**
  * Quick listing cards, while the first cutout runs: one question at a time, one tap each, never waiting for the
@@ -29,7 +29,10 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   const listing = useListings((s) => s.entries[photo.key]?.listing);
   // The guess counts only if it is already there when the first card shows; a later one only tags a chip
   const [askGuess] = useState(() => (categoryOfGuess(photo.guess) && !listing?.category ? categoryOfGuess(photo.guess) : null));
-  const [step, setStep] = useState(() => firstCard(listing));
+  const [step, setStep] = useState(() => {
+    const waiting = cardWithWords(photo.key);
+    return waiting ? CARDS.indexOf(waiting) : firstCard(listing);
+  });
   const [note, setNote] = useState<string>();
   const askStop = useListings((s) => s.askStopFor === photo.key);
   if (!listing) return null;
@@ -38,8 +41,8 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
 
   const save = (changes: ListingChanges, done = true) => {
     const cards_done = done && card && !listing.cards_done.includes(card) ? [...listing.cards_done, card] : listing.cards_done;
-    answered(photo.key, changes);
     answer(photo.key, photo.imageId, { ...changes, cards_done });
+    if (done && card) leftCard(photo.key, card);
     if (done) next({ ...listing, ...changes, cards_done });
   };
   // Past what's answered already, when the seller came back for the rest

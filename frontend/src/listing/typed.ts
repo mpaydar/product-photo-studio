@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { CardId } from "./listing";
 import type { ListingChanges } from "./listings";
 
 /** The question cards' own words: what a seller types before Use or Next. */
@@ -11,12 +12,25 @@ type Field = "category_other" | "brand" | "model" | "issue_note";
 const typed = new Map<string, string>();
 const at = (photoKey: string, field: Field) => `${photoKey}/${field}`;
 
+export const waitingWords = (photoKey: string, field: Field) => typed.get(at(photoKey, field));
+export const keepWords = (photoKey: string, field: Field, words: string) => void typed.set(at(photoKey, field), words);
+
+const CARD_OF: Record<Field, CardId> = { category_other: "what", brand: "brand", model: "brand", issue_note: "tested" };
+const FIELDS = Object.keys(CARD_OF) as Field[];
+/** The card with words still waiting: the questions come back there, also when its first part is answered. */
+export const cardWithWords = (photoKey: string): CardId | undefined => {
+  const field = FIELDS.find((f) => waitingWords(photoKey, f)?.trim());
+  return field && CARD_OF[field];
+};
+/** The seller went on from this card, with Next or Skip. */
+export const leftCard = (photoKey: string, card: CardId) => FIELDS.forEach((f) => CARD_OF[f] === card && typed.delete(at(photoKey, f)));
+
 /** A text field on a card: the words left there, else the saved answer. `left`: there were words. */
 export function useTyped(photoKey: string, field: Field, saved: string) {
-  const [left] = useState(() => typed.has(at(photoKey, field)));
-  const [value, setValue] = useState(() => typed.get(at(photoKey, field)) ?? saved);
+  const [left] = useState(() => waitingWords(photoKey, field) !== undefined);
+  const [value, setValue] = useState(() => waitingWords(photoKey, field) ?? saved);
   const set = (next: string) => {
-    typed.set(at(photoKey, field), next);
+    keepWords(photoKey, field, next);
     setValue(next);
   };
   return [value, set, left] as const;

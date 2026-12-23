@@ -787,7 +787,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
-              if (id) showTool("text");
+              // Beside the questions on a phone, a label is too easy to touch by accident: only the rail opens a tool there
+              if (id && (desk || !cardsShown)) showTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
