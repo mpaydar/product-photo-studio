@@ -1,4 +1,4 @@
-// node purge.mjs <base url> <WxH...>: delete a photo with "Also remove it from the collage" ticked; the server keeps nothing of it
+// node purge.mjs <base url> <WxH...>: deleting a photo collages use: at once, with Undo, collages keep their copy; deleting all asks
 import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
@@ -55,35 +55,41 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let ex;for(let i=0;i<40;i++){ex=(await api(`/api/collages/${three.serverId}/exports/${job.body.id}`)).body;if(ex?.status==="done")break;await sleep(500)}ok("export done",ex?.status==="done");if(ex?.status!=="done")console.log(W,"EXPORT",JSON.stringify(job),JSON.stringify(ex));
  await ev(`localStorage['studio.collageFile.${three.key}']=JSON.stringify({serverId:${JSON.stringify(three.serverId)},file:${JSON.stringify(ex)}})`);
  ok("copy there before",(await api(`/api/collages/${three.serverId}/files/${gone}/0?size=preview`)).status===200);
- // Delete it from the start screen
+ // Delete it from the start screen. Since editor-fixes (#74) a delete doesn't ask: it goes at once, with Undo, and
+ // collages keep their own copy. The old "This can't be undone." dialog and its "Also remove it from the collages"
+ // box are gone, with the permanent removal they did (collages.takeOut is no longer called)
  const name=await ev(`JSON.parse(localStorage['studio.photos']).find(p=>p.imageId===${JSON.stringify(gone)}).name`);
- if(!(await ev(`[...document.querySelectorAll('button')].some(b=>b.ariaLabel===${JSON.stringify("Delete "+name)}&&b.offsetParent)`)))console.log(W,"BUTTONS",name,await ev("location.hash+' | '+[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>b.ariaLabel||b.textContent.trim()).join('|')"));
- await click("Delete "+name);await sleep(500);
- let t=await text();ok("asks",t.includes("This can't be undone."));ok("kept line while unticked: "+t,t.includes("2 collages that use it keep their own copy"));
- ok("box unticked",await ev("document.querySelector('[role=alertdialog] input[type=checkbox]')?.checked===false"));
- ok("Keep focused",await ev("document.activeElement?.textContent.trim()==='Keep'"));
- ok("box row 44 px",await ev("document.querySelector('[role=alertdialog] label').getBoundingClientRect().height>=43.5"));
- // The whole row is tappable: a click on its text ticks it
- await ev("(()=>{const l=document.querySelector('[role=alertdialog] label');l.click()})()");await sleep(300);
- t=await text();ok("ticked",await ev("document.querySelector('[role=alertdialog] input[type=checkbox]').checked"));
- ok("two-photo line: "+t,/Collage \d has only 2 photos, so it will be deleted too\./.test(t));ok("saved pictures line",t.includes("Pictures you've already saved or posted aren't changed."));
- ok("no kept line when ticked",!t.includes("keep their own copy"));
- await shot("1-ticked");
- await click("Delete");for(let i=0;i<40&&(await ev("!!document.querySelector('[role=alertdialog]')"));i++)await sleep(250);
- ok("dialog closed",!(await ev("!!document.querySelector('[role=alertdialog]')")));await sleep(800);await shot("2-after");
- // Here: the photo, the two-photo collage and the ready file are gone; the other collage has two photos
- const local=await ev("JSON.parse(localStorage['studio.collages'])");
- ok("two-photo collage gone here",!local.some(c=>c.key==="c-two"));
- const left=local.find(c=>c.key===three.key);ok("three now has 2: "+left?.picture.layers.map(l=>l.photo.imageId),left?.picture.layers.length===2&&!left.picture.layers.some(l=>l.photo.imageId===gone));
- ok("no purge waiting",!left?.purge);ok("ready file forgotten",await ev(`localStorage['studio.collageFile.${three.key}']===undefined`));
+ const count=()=>ev("JSON.parse(localStorage['studio.photos']||'[]').length");
+ const before=await count();
+ await click("Delete "+name);
+ for(let i=0;i<30&&(await ev(`JSON.parse(localStorage['studio.photos']).some(p=>p.imageId===${JSON.stringify(gone)})`));i++)await sleep(100);await sleep(300);
+ ok("one photo: no question",!(await ev("!!document.querySelector('[role=alertdialog]')")));
  ok("photo gone here",!(await ev(`JSON.parse(localStorage['studio.photos']).some(p=>p.imageId===${JSON.stringify(gone)})`)));
- // The server: nothing of it left
- ok("two-photo collage gone there",(await api(`/api/collages/${two.serverId}`)).status===404);
- const srv=(await api(`/api/collages/${three.serverId}`)).body;ok("server state without it",srv&&!JSON.stringify(srv.state).includes(gone));
- ok("copy gone there",(await api(`/api/collages/${three.serverId}/files/${gone}/0?size=preview`)).status===404);
- ok("other copy stays",(await api(`/api/collages/${three.serverId}/files/${stays}/0?size=preview`)).status===200);
- ok("export gone",(await api(`/api/collages/${three.serverId}/exports/${job.body.id}`)).status===404);
- ok("photo gone there",(await api(`/api/images/${gone}`)).status===404);
+ ok("Undo offered",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Undo'&&b.offsetParent)"));
+ await shot("1-deleted");
+ // Collages keep their own copy: nothing of them changes, here or on the server
+ const local=await ev("JSON.parse(localStorage['studio.collages'])");
+ ok("two-photo collage kept",local.some(c=>c.key==="c-two"));
+ ok("three keeps 3",local.find(c=>c.key===three.key)?.picture.layers.length===3);
+ ok("copy kept there",(await api(`/api/collages/${three.serverId}/files/${gone}/0?size=preview`)).status===200);
+ ok("export kept",(await api(`/api/collages/${three.serverId}/exports/${job.body.id}`)).status===200);
+ // Undo brings it back
+ await click("Undo");await sleep(1500);
+ ok("Undo brings it back",(await count())===before);
+ // Deleting every photo at once still asks (the user's rule), with Keep focused; Keep deletes nothing
+ await click("Select…");await sleep(300);await click("Select all");await sleep(300);
+ await ev("[...document.querySelectorAll('[aria-label=\"Selected photos\"] button')].find(b=>b.textContent.trim()==='Delete'&&b.offsetParent)?.click()");await sleep(600);
+ const t=await text();ok("all: asks: "+t,new RegExp(`Delete all ${before} photos\\?`).test(t)&&t.includes("You can undo for 10 seconds."));
+ ok("Keep focused",await ev("document.activeElement?.textContent.trim()==='Keep'"));
+ ok("small targets in the dialog: "+await small(),!(await ev("[...document.querySelectorAll('[role=alertdialog] button')].some(b=>b.getBoundingClientRect().height<43.5)")));
+ await shot("2-asks");
+ await click("Keep");await sleep(500);
+ ok("Keep keeps them",(await count())===before&&!(await ev("!!document.querySelector('[role=alertdialog]')")));
+ await ev("[...document.querySelectorAll('[aria-label=\"Selected photos\"] button')].find(b=>b.textContent.trim()==='Delete'&&b.offsetParent)?.click()");await sleep(600);
+ await ev("[...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Delete')?.click()");await sleep(1200);
+ ok("all deleted, with Undo",(await count())===0&&await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Undo'&&b.offsetParent)"));
+ await click("Undo");await sleep(2000);
+ ok("Undo brings them all back",(await count())===before);
  ok("no page errors: "+bad.join("|"),bad.length===0);
  await c("Page.close").catch(()=>{});close();return problems};
 for(const s of widths){const[W,H]=s.split("x").map(Number);const p=await run(W,H);console.log(`${s}: ${p.length?"PROBLEMS "+JSON.stringify(p,null,1):"all ok"}`)}

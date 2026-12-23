@@ -14,7 +14,8 @@ Short = Annotated[str, Len(0, 40)]
 Category = Literal["laptop", "phone", "tablet", "console", "camera", "headphones", "watch", "monitor", "other"]
 Condition = Literal["new_sealed", "open_box", "used_like_new", "used_good", "used_fair", "for_parts"]
 Tested = Literal["yes", "issue", "untested", "no"]
-MARKETS = ("ebay", "facebook", "poshmark")
+# Poshmark was dropped from the product (UX Spotlight §5); kept so older drafts still load and save
+MARKETS = ("ebay", "facebook", "mercari", "swappa", "poshmark")
 
 
 class _Strict(BaseModel):
@@ -24,12 +25,16 @@ class _Strict(BaseModel):
 class Titles(_Strict):
     ebay: Optional[Annotated[str, Len(0, 200)]] = None
     facebook: Optional[Annotated[str, Len(0, 200)]] = None
+    mercari: Optional[Annotated[str, Len(0, 200)]] = None
+    swappa: Optional[Annotated[str, Len(0, 200)]] = None
     poshmark: Optional[Annotated[str, Len(0, 200)]] = None
 
 
 class Descriptions(_Strict):
     ebay: Optional[Annotated[str, Len(0, 4000)]] = None
     facebook: Optional[Annotated[str, Len(0, 4000)]] = None
+    mercari: Optional[Annotated[str, Len(0, 4000)]] = None
+    swappa: Optional[Annotated[str, Len(0, 4000)]] = None
     poshmark: Optional[Annotated[str, Len(0, 4000)]] = None
 
 
