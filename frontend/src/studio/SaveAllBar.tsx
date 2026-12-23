@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
-import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
+import { findDrafts, leftOutNote, PART_SIZE, partsLine, phoneExtraNote } from "./saveAll";
 import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
-import { download, extraNote, type LatePlan, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { download, extraNote, type LatePlan, hasDraft, localDraft, partsOf, partZipName, prepareSaveAll, sharesFiles, zipOf, type SaveAllPart, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { keepAwake } from "../lib/keepAwake";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
 import { Button, Chip } from "./ui";
@@ -31,7 +32,12 @@ type Step =
   | { kind: "idle"; note?: string; problem?: Problem; saved?: string; checks?: Checks; inFolder?: boolean }
   | { kind: "preparing"; done: number; total: number }
   | { kind: "writing"; total: number }
-  | { kind: "share"; result: SaveAllResult; to: SaveAllTarget; photos: StudioPhoto[] };
+  | { kind: "share"; result: SaveAllResult; to: SaveAllTarget; photos: StudioPhoto[] }
+  | Parts;
+
+/** A big Save all, in parts of PART_SIZE photos: the parts saved, the one being made, the one waiting for a tap. */
+type Parts = { kind: "parts"; total: number; saved: number; savedPhotos: number; done: number; of: number; ready?: { part: SaveAllPart; share: boolean } };
+
 
 /** "Dell Latitude 7490 – 2 more photos.zip": the late ones, after the first ZIP. */
 const moreZipName = (result: SaveAllResult) => {
@@ -130,6 +136,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
 
   /** Phones: share sheet, else a ZIP. Computers without folder saving: a ZIP. */
   const saveFiles = async (to: SaveAllTarget, photos = chosen, late?: Late) => {
+    if (!late && partsOf(photos, PART_SIZE) > 1) return saveInParts(to, photos);
     try {
       const result = await prepare(to, photos, "files", late);
       if (!result) return;
@@ -140,6 +147,93 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       setStep({ kind: "idle", saved: savedLine(result), checks: checksOf(result, photos, to, "files"), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
     } catch (err) {
       failed(err);
+    }
+  };
+
+  // The tap that saves the part waiting
+  const deliver = useRef<() => void>(undefined);
+  /**
+   * Many photos: saved in parts, each as soon as it's made while the next is made, so the first photos are saved
+   * within a minute and what's saved stays saved if the page is left. The screen is kept on meanwhile.
+   */
+  const saveInParts = async (to: SaveAllTarget, photos: StudioPhoto[]) => {
+    const controller = new AbortController();
+    stop.current = controller;
+    const total = partsOf(photos, PART_SIZE);
+    let saved = 0;
+    let savedPhotos = 0;
+    let shared = false;
+    let progress = { done: 0, of: photos.length };
+    const show = (ready?: Parts["ready"]) => setStep({ kind: "parts", total, saved, savedPhotos, ...progress, ready });
+    show();
+    const awake = await keepAwake();
+    // A tap on "Save part 2": the browser lets a page download or share once per tap
+    const tap = (ready: NonNullable<Parts["ready"]>) => new Promise<void>((resolve, reject) => {
+      if (controller.signal.aborted) return reject(new DOMException("Cancelled", "AbortError"));
+      deliver.current = resolve;
+      controller.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true });
+      show(ready);
+    });
+    try {
+      const result = await prepareSaveAll(photos, {
+        target: to,
+        withText: withText && drafts && !phone,
+        signal: controller.signal,
+        onProgress: (done, of) => {
+          progress = { done, of };
+          setStep((s) => (s.kind === "parts" ? { ...s, done, of } : s));
+        },
+        parts: {
+          size: PART_SIZE,
+          onPart: async (part) => {
+            if (part.files.length + part.extra.length === 0) return;
+            const share = sharesFiles(part.files);
+            if (share) {
+              shared = true;
+              for (;;) {
+                await tap({ part, share });
+                deliver.current = undefined;
+                try {
+                  await navigator.share({ files: part.files });
+                  savedPhotos += part.files.length;
+                  break;
+                } catch (err) {
+                  // Closed: the same part waits for another tap. Anything else: this part as a ZIP
+                  if (err instanceof DOMException && err.name === "AbortError") continue;
+                  download(await zipOf(part, partZipName(part), { folders: true }));
+                  savedPhotos += part.files.length + part.extra.length;
+                  break;
+                }
+              }
+            } else {
+              const zip = await zipOf(part, partZipName(part), { folders: true });
+              // The first ZIP downloads by itself; each after waits for a tap, so the browser never blocks a run of downloads
+              if (part.index > 1 || saved > 0) {
+                await tap({ part, share });
+                deliver.current = undefined;
+              }
+              download(zip);
+              savedPhotos += part.files.length + part.extra.length;
+            }
+            saved = part.index;
+            show();
+          },
+        },
+      });
+      const part = coveredPart(result.covered);
+      const line = `All ${total} parts saved \u00b7 ${savedPhotos} photo${savedPhotos === 1 ? "" : "s"}${part ? ` \u00b7 ${part}` : ""}`;
+      const notes = shared
+        ? [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)]
+        : [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()];
+      setStep({ kind: "idle", saved: line, checks: checksOf(result, photos, to, "files"), note: notes.filter(Boolean).join(shared ? "\n" : " ") || undefined });
+    } catch (err) {
+      const cancelled = err instanceof DOMException && err.name === "AbortError";
+      const kept = saved > 0 ? `${saved === 1 ? "Part 1" : `Parts 1 to ${saved}`} of ${total} saved (${savedPhotos} photos).` : undefined;
+      setStep({ kind: "idle", note: cancelled ? (kept ? `${kept} The rest weren't saved.` : undefined)
+        : `${kept ? `${kept} ` : ""}Couldn't prepare the ${kept ? "rest of the " : ""}photos. Please try again.` });
+    } finally {
+      deliver.current = undefined;
+      awake();
     }
   };
 
@@ -271,6 +365,19 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
         <div className="flex items-center gap-3">
           <p role="status" className="flex-1 text-sm">Preparing {step.total} photo{step.total === 1 ? "" : "s"}… {step.done} of {step.total}</p>
           <Button className="min-h-11" onClick={() => { stop.current?.abort(); setStep({ kind: "idle" }); }}>Cancel</Button>
+        </div>
+      ) : step.kind === "parts" ? (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="status" className="flex-1 text-sm">{partsLine(step)}</p>
+            {step.ready && (
+              <Button kind="primary" icon={step.ready.share ? "share" : undefined} className="min-h-11" onClick={() => deliver.current?.()}>
+                {step.ready.share ? `Save part ${step.ready.part.index} to Photos` : `Download part ${step.ready.part.index}`}
+              </Button>
+            )}
+            <Button className="min-h-11" onClick={() => stop.current?.abort()}>Cancel</Button>
+          </div>
+          <p className="text-sm text-muted">Keep this page open until every part is saved. Parts already saved stay saved.</p>
         </div>
       ) : step.kind === "writing" ? (
         <p role="status" className="min-h-11 flex items-center text-sm">Saving {step.total} photo{step.total === 1 ? "" : "s"}…</p>

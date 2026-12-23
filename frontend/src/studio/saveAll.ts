@@ -91,3 +91,13 @@ export function phoneExtraNote(result: { items: { label: string; extra: unknown[
   const lines = left.map((item) => `${item.extra.length} more of ${item.label} ${item.extra.length === 1 ? "stays" : "stay"} in the app.`);
   return [`${target === "facebook" ? "Facebook" : "eBay"} takes ${PER_LISTING[target]} photos per item.`, ...lines].join("\n");
 }
+
+/** About a minute's work on a phone, and a ZIP of a size a phone handles easily. */
+export const PART_SIZE = 50;
+
+/** "Part 1 of 6 saved. Making part 2 of 6… 63 of 300 photos" */
+export function partsLine(step: { total: number; saved: number; done: number; of: number; ready?: { part: { index: number } } }): string {
+  const saved = step.saved ? `Part ${step.saved} of ${step.total} saved. ` : "";
+  if (step.ready) return `${saved}Part ${step.ready.part.index} of ${step.total} is ready.`;
+  return `${saved}Making part ${Math.min(step.total, step.saved + 1)} of ${step.total}\u2026 ${step.done} of ${step.of} photos`;
+}

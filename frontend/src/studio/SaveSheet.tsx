@@ -22,7 +22,11 @@ interface Finished {
   reduced: boolean;
 }
 
-export async function makeFile(edited: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
+/**
+ * The finished file. `measure: false` (Save all) skips opening the file again to read its size: no address to
+ * revoke, and the size given is the photo's.
+ */
+export async function makeFile(edited: EditState, imageId: string, name: string, format: FileFormat, size?: Size, { measure = true } = {}): Promise<Finished> {
   const state = fileState(edited, format);
   const { source, background, brush } = state;
   let photo = size;
@@ -43,6 +47,7 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
     blob = await exportFile(state, { photo: picture, original, background: backdrop }, format);
   }
   const file = new File([blob], fileName(name, state, format), { type: blob.type });
+  if (!measure) return { file, url: "", width: photo!.width, height: photo!.height, photo: photo!, reduced: reduced && exportSideLimit(state, photo!) !== Infinity };
   const url = URL.createObjectURL(blob);
   const { width, height } = await loadPicture(url);
   return { file, url, width, height, photo: photo!, reduced: reduced && exportSideLimit(state, photo!) !== Infinity };
