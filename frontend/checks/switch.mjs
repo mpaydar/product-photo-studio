@@ -98,14 +98,21 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   ok("dragged far left, the item stays partly in the frame: x="+sub.x,sub.mode==="manual"&&sub.x>-0.45);await shot("2b-kept-in-frame");
   // A full-width item: no space around it, then a swipe from the empty stage bounces
   await ev(`(()=>{const i=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Space around the item'))?.querySelector('input');if(!i)return;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(600);
-  await click("Done");await sleep(400);pic=await picture();await drag(line([s.x+120,s.y],[s.x-120,s.y]));await sleep(900);
-  ok("full-width item: the swipe bounces",await here()===order[1]&&pic===await picture());await shot("2c-wide");
+  await click("Done");await sleep(400);
+  // On a short phone the frame is narrower than the stage: the empty strips beside it still switch photos,
+  // and the item never moves. Only a frame that fills the stage must bounce.
+  const edit=()=>ev(`JSON.stringify(JSON.parse(localStorage['studio.edit.${order[1]}']||'{}').state?.subject)`);
+  const filled=await ev("(()=>{const c=document.querySelector('main canvas').getBoundingClientRect();return c.width>=innerWidth*0.9})()");
+  const back=async()=>{if(await here()!==order[1]){await ev(`location.replace('#/photo/${order[1]}')`);await sleep(2500)}};
+  let was=await edit();await drag(line([s.x+120,s.y],[s.x-120,s.y]));await sleep(900);
+  ok("full-width item: the item stays put"+(filled?" and the swipe bounces":""),(!filled||await here()===order[1])&&was===await edit());await shot("2c-wide");await back();
   // the tester's case: from the margin left of the frame (2% across, 20% down), right across the stage
-  pic=await picture();await drag(line([W*0.02,H*0.2],[W*0.9,H*0.21]));await sleep(900);
-  ok("from the margin beside the frame: nothing moves",await here()===order[1]&&pic===await picture());
+  was=await edit();await drag(line([W*0.02,H*0.2],[W*0.9,H*0.21]));await sleep(900);
+  ok("from the margin beside the frame: the item stays put"+(filled?", same photo":""),(!filled||await here()===order[1])&&was===await edit());await back();
   await click("Previous photo: headphones".replace("headphones","laptop"));await sleep(1500);ok("← chevron opens photo 1",await here()===order[0]);
  }
  const kept=await ev("[...document.querySelectorAll('button[aria-pressed=true]')].map(b=>b.textContent.trim()).join('|')");ok("the look is kept: "+kept,kept.includes("Soft shadow"));await shot("3-back");
+ if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};
 for(const w of widths){const[W,H]=w.split("x").map(Number);await run(W,H||900)}
-end(0);
+end(globalThis.failed?1:0);

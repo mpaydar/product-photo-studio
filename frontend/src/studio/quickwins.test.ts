@@ -1,8 +1,10 @@
+import { emptyListing, MARKETS } from "../listing/listing";
+import { listingText } from "../listing/listingText";
 import { describe, expect, it } from "vitest";
 import { neighbour, placeLine } from "./photoOrder";
 import { swipeStep } from "./swipe";
 import { busyTarget, nextBrushSize, shortcutFor, type KeyPress } from "./shortcuts";
-import { itemStem, slug, zipNames } from "./saveAll";
+import { itemStem, leftOutNote, saveAllNames, slug, zipName } from "./saveAll";
 
 const photos = [{ key: "a" }, { key: "b" }, { key: "c" }];
 
@@ -92,39 +94,49 @@ describe("shortcuts", () => {
 });
 
 describe("Save all names", () => {
-  it("names by item, numbered per item in the order chosen", () => {
+  it("names by item and look; repeats get -2, untitled items are photo-1", () => {
     const dell = { brand: "Dell", model: "Latitude 7490", category: "laptop" as const, category_other: null };
     const sony = { brand: "Sony", model: null, category: "headphones" as const, category_other: null };
-    const stems = [itemStem(dell, "IMG_1.jpg"), itemStem(sony, "IMG_2.jpg"), itemStem(dell, "IMG_3.jpg"), itemStem(undefined, "My Photo.HEIC")];
-    expect(zipNames(stems, "jpg")).toEqual(["dell-latitude-7490_1.jpg", "sony-headphones_1.jpg", "dell-latitude-7490_2.jpg", "my-photo_1.jpg"]);
+    const names = saveAllNames([
+      { stem: itemStem(dell), look: "ebay", format: "jpg" },
+      { stem: itemStem(sony), look: "white", format: "jpg" },
+      { stem: itemStem(dell), look: "ebay", format: "jpg" },
+      { stem: itemStem(undefined), look: "ebay", format: "jpg" },
+      { stem: itemStem(dell), look: "ebay", format: "jpg" },
+      { stem: "", look: "white", format: "png" },
+    ]);
+    expect(names).toEqual([
+      "dell-latitude-7490-ebay.jpg", "sony-headphones-white.jpg", "dell-latitude-7490-ebay-2.jpg",
+      "photo-1.jpg", "dell-latitude-7490-ebay-3.jpg", "photo-2.png",
+    ]);
   });
   it("keeps names safe", () => {
     expect(slug("Café / Ünïcode: 12\"")).toBe("cafe-unicode-12");
-    expect(itemStem(undefined, "....")).toBe("photo");
+    expect(itemStem(undefined)).toBe("");
+    expect(itemStem({ brand: null, model: null, category: "other", category_other: "  " })).toBe("");
+  });
+  it("names the ZIP by the local date and says what was left out", () => {
+    expect(zipName(new Date(2026, 11, 2, 23, 59))).toBe("photo-studio-2026-12-02.zip");
+    expect(leftOutNote(0, true)).toBeUndefined();
+    expect(leftOutNote(2, true)).toBe("2 photos are still processing, so they aren't in the ZIP.");
+    expect(leftOutNote(1, false)).toBe("1 photo is still processing, so it isn't saved.");
   });
 });
 
-describe("item names", () => {
-  const name = (c: string) => ({ laptop: "Laptop" })[c] ?? c;
-  it("brand and model, else brand and item, else the photo's name", async () => {
-    const { itemName } = await import("./photoOrder");
-    expect(itemName({ brand: "Dell", model: "Latitude 7490", category: "laptop", category_other: null }, "x.jpg", name)).toBe("Dell Latitude 7490");
-    expect(itemName({ brand: null, model: null, category: "laptop", category_other: null }, "x.jpg", name)).toBe("Laptop");
-    expect(itemName(undefined, "headphones.jpg", name)).toBe("headphones");
-  });
-});
-
-describe("the whole listing as text", () => {
-  it("title, condition, specifics and description, in that order", async () => {
-    const { listingText } = await import("../listing/listingText");
-    const { emptyListing } = await import("../listing/listing");
-    const listing = { ...emptyListing(), category: "laptop" as const, brand: "Dell", model: "Latitude 7490", condition: "used_good" as const, tested: "yes" as const, included: ["Charger"] };
-    const text = listingText(listing);
-    const [title, condition, specifics, description] = text.trim().split("\n\n");
-    expect(title).toContain("Dell Latitude 7490");
-    expect(condition).toMatch(/^Condition: /);
-    expect(specifics).toBe("Brand: Dell\nModel: Latitude 7490\nType: Laptop");
-    expect(description.length).toBeGreaterThan(10);
-    expect(listingText({ ...listing, title: { ebay: "My own title" } }).startsWith("My own title\n\n")).toBe(true);
+describe("listing text", () => {
+  it("keeps every label and its value on one line, for every condition and marketplace", () => {
+    const conditions = ["new_sealed", "open_box", "used_like_new", "used_good", "used_fair", "for_parts"] as const;
+    for (const market of MARKETS) {
+      for (const condition of conditions) {
+        const text = listingText({ ...emptyListing(), category: "laptop", brand: "Dell", model: "Latitude E6430", condition }, market);
+        const parts = text.split("\n\n");
+        // The condition is one line; eBay's specifics are "Name: value" lines
+        const said = parts.find((p) => p.startsWith("Condition: "));
+        if (said) expect(said, `${market} ${condition}`).not.toContain("\n");
+        const specifics = parts.find((p) => p.startsWith("Brand: "));
+        for (const line of specifics?.split("\n") ?? []) expect(line, `${market} ${condition}`).toMatch(/^[A-Z][\w ]*: \S/);
+      }
+    }
+    expect(listingText({ ...emptyListing(), brand: "Dell", condition: "used_good" }, "ebay")).toContain("Condition: Used – Good\n");
   });
 });
