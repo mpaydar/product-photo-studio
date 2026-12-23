@@ -10,7 +10,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:M-tech_Gamepad_Joystick_(52711424910).jpg",
    "licence": "CC BY 2.0",
    "sha256": "64d1748d6c2658fef8a7bced6c0077dedf83cea468d1e021521def4980ba60b7",
-   "author": "Reza Almanda from Bogor, Indonesia"
+   "author": "Reza Almanda from Bogor, Indonesia",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q01",
@@ -20,7 +22,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Casio-Loopy-Controller-FR.jpg",
    "licence": "Public domain",
    "sha256": "82934fa6452978d38cfaa034802dccf001566f52ed0057b948142fdac66c1813",
-   "author": "Evan-Amos"
+   "author": "Evan-Amos",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q02",
@@ -30,7 +34,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Gameboy_Advance_SP_with_aftermarket_shell.jpg",
    "licence": "CC BY 4.0",
    "sha256": "446d37389a21f6c299b55b9483182775d813aad01a05b6a3545ef0bf9d76ecd8",
-   "author": "ProtoKiwi"
+   "author": "ProtoKiwi",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q03",
@@ -40,7 +46,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Nikon_D3100.jpg",
    "licence": "CC BY 2.0",
    "sha256": "c964188cf712143985c3472822c3f2f724d49f8686e14ed2b822bad6db65ef62",
-   "author": "Nikon Polska"
+   "author": "Nikon Polska",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q04",
@@ -50,7 +58,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:HP_Victus_15_gaming_laptop_side_view.jpg",
    "licence": "CC0",
    "sha256": "3cf820b510d8a758ac9d4c9f7187caff63d6ef86172ffe5926ea17ee642951fc",
-   "author": "Laziz940"
+   "author": "Laziz940",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q05",
@@ -60,7 +70,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Earphone_cable.jpg",
    "licence": "CC BY 2.0",
    "sha256": "55675096eeec25348ddd6a713d96978ba3900ca743ffb84649560a8aa53b8ade",
-   "author": "tony_duell"
+   "author": "tony_duell",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q06",
@@ -70,7 +82,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Acer_USB_Wired_Optical_Scroll_Mouse.jpg",
    "licence": "CC0",
    "sha256": "8d00212be03342bb2cb294d08628725b1881a689baf8f26727e6129949579fa7",
-   "author": "SardorjonovnaF"
+   "author": "SardorjonovnaF",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q07",
@@ -80,7 +94,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:CreativeTools.se_-_PackshotCreator_-_Logitech_Mouse_(5077914311).jpg",
    "licence": "CC BY 2.0",
    "sha256": "5a786053ff4a00cbd9aa31f404643b42da09cfdcdd619f12b3fac9017d4ff3aa",
-   "author": "Creative Tools from Halmstad, Sweden (www.creativetools.se"
+   "author": "Creative Tools from Halmstad, Sweden (www.creativetools.se",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q08",
@@ -90,7 +106,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Recables_for_UE_canalphones01.JPG",
    "licence": "CC BY 3.0",
    "sha256": "254eca0336f9534f9ff80e21496b0943f51cd780269b4a793eda45cb966af638",
-   "author": "Kansai explorer"
+   "author": "Kansai explorer",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q09",
@@ -100,7 +118,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Nintendo-Game-Boy-Advance-Headphone-Adapter.jpg",
    "licence": "Public domain",
    "sha256": "326b7a4054fc571347fb43556c826c4d4cfaee78bb14378dfc956b885334c048",
-   "author": "Evan-Amos"
+   "author": "Evan-Amos",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q10",
@@ -110,7 +130,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Yves_St_Laurent_early_gown_deYoung_Museum_San_Francisco.jpg",
    "licence": "CC BY 2.0",
    "sha256": "8825e9cafc6cb391375b3eb9f9ce7e5c1ae2255516a171716b5314055e8daa0e",
-   "author": "David Hilowitz"
+   "author": "David Hilowitz",
+   "seller_like": false,
+   "seller_like_why": "mannequin in a museum display"
   },
   {
    "id": "q11",
@@ -120,7 +142,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Jacket,_flying_(AM_1979.118-1).jpg",
    "licence": "CC BY 4.0",
    "sha256": "5ac4accdc1af2cc819ec00ed9d6b9fcc895a9f71b8e10acc49a9f7ef307713f4",
-   "author": "(see source page)"
+   "author": "(see source page)",
+   "seller_like": false,
+   "seller_like_why": "mannequin in a museum display"
   },
   {
    "id": "q12",
@@ -130,7 +154,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:White_dressers_on_hangers_(Unsplash).jpg",
    "licence": "CC0",
    "sha256": "d7db9b4ef9b9f142bd804476923f1b6f08dd93db6e8fa25ad3e6279fe205f6f7",
-   "author": "Celia Michon celiamichon"
+   "author": "Celia Michon celiamichon",
+   "seller_like": false,
+   "seller_like_why": "shop rack scene"
   },
   {
    "id": "q13",
@@ -140,7 +166,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Commemorative_Jackets_(17129938116).jpg",
    "licence": "Public domain",
    "sha256": "66d4e1bf653b75dbf9ca24a628abf48a924c9dd238677b7b682eb6f31adfdf16",
-   "author": "U.S. Department of State from United States"
+   "author": "U.S. Department of State from United States",
+   "seller_like": false,
+   "seller_like_why": "shop rack with a person"
   },
   {
    "id": "q14",
@@ -150,7 +178,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Genuine_leather_shoes_in_shop_window.jpg",
    "licence": "CC BY 4.0",
    "sha256": "a7c639e3aeac4d283559c4f006c35ad9dae18911f3868036e59ac235c2492d99",
-   "author": "Anna.Massini"
+   "author": "Anna.Massini",
+   "seller_like": false,
+   "seller_like_why": "shop window display"
   },
   {
    "id": "q15",
@@ -160,7 +190,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Perfection_high-top_sneakers,_1900-1929_-_Bata_Shoe_Museum_-_DSC00727.JPG",
    "licence": "CC0",
    "sha256": "776da378e26f933717dc0a1d144ba3919a2387d3979c04124b373662ba5bebf1",
-   "author": "Daderot"
+   "author": "Daderot",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q16",
@@ -170,7 +202,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Garrison_high-top_sneakers,_1940,_US_Army,_manufacturer_unknown_-_Bata_Shoe_Museum_-_DSC00771.JPG",
    "licence": "CC0",
    "sha256": "693a8c77239efcbb725dc483a6a16d91173f868c826f1dda7c7c569320a4a1c2",
-   "author": "Daderot"
+   "author": "Daderot",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q17",
@@ -180,7 +214,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Gone_with_the_Wind_handbag.jpg",
    "licence": "CC BY 2.0",
    "sha256": "6e1daf8edc48376edd8c3a8099c0fb002995d09db08562435b95f58e449304ae",
-   "author": "Ilovehatemycity"
+   "author": "Ilovehatemycity",
+   "seller_like": false,
+   "seller_like_why": "worn"
   },
   {
    "id": "q18",
@@ -190,7 +226,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Two_people_meeting_with_iphone_and_ipad_(Unsplash).jpg",
    "licence": "CC0",
    "sha256": "4d9919424e7948e9e5c31b179b734133b4423929c35128ff10bd82626f71fb2f",
-   "author": "Alejandro Escamilla alejandroescamilla"
+   "author": "Alejandro Escamilla alejandroescamilla",
+   "seller_like": false,
+   "seller_like_why": "staged cafe scene with people"
   },
   {
    "id": "q19",
@@ -200,7 +238,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Port_wine.jpg",
    "licence": "Public domain",
    "sha256": "9352de0169b6fadd9372c8f9c582b11498addfb019dd4a3da5a46aa1aa370bb2",
-   "author": "Jon Sullivan"
+   "author": "Jon Sullivan",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q20",
@@ -210,7 +250,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Wine_Glass_MET_19225.jpg",
    "licence": "CC0",
    "sha256": "7650d0159a912837ca49c7cbc8bbfe8debd799af2072c785a2021c562f2ff343",
-   "author": "(see source page)"
+   "author": "(see source page)",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q21",
@@ -220,7 +262,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Mastcam_100_(PIA13018).jpg",
    "licence": "Public domain",
    "sha256": "1604814d1997ddecec766cf134b4f045a42f9606b27ec78e7c773cf1fd1c47c2",
-   "author": "NASA/JPL/Malin Space Science Systems"
+   "author": "NASA/JPL/Malin Space Science Systems",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q22",
@@ -230,7 +274,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Top_view_image_of_two_smartphone_on_a_wooden_table,_space_for_text,_ready_for_mockup._Empty_space._(47955056488).jpg",
    "licence": "CC BY 2.0",
    "sha256": "c80e7c382fa8668c2942b234a022bd8aaf60b2c805bac30dd5023bb91ec2664f",
-   "author": "Artem Beliaikin from Moscow, Russia"
+   "author": "Artem Beliaikin from Moscow, Russia",
+   "seller_like": false,
+   "seller_like_why": "staged cafe table scene"
   },
   {
    "id": "q23",
@@ -240,7 +286,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:AudioQuest_NightHawk_Carbon_headphones_(33582571334).jpg",
    "licence": "CC BY 2.0",
    "sha256": "b4467efd5c4912d7b33f10e4567c0ba771d7816549db67698986cc25260465aa",
-   "author": "david falkner from Birmingham, England"
+   "author": "david falkner from Birmingham, England",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q24",
@@ -250,7 +298,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:AudioQuest_NightHawk_Carbon_headphones_(34424584065).jpg",
    "licence": "CC BY 2.0",
    "sha256": "7a453ca0d48aefd75d7f7364927567b7d7c279146dcc33b7437f9da688ad1abe",
-   "author": "david falkner from Birmingham, England"
+   "author": "david falkner from Birmingham, England",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q25",
@@ -260,7 +310,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Bluedio_Turbine_headset.JPG",
    "licence": "Public domain",
    "sha256": "1d34728f3b68a6252253b6456646f5229dac4bedb5df213e704a819a2480ab5c",
-   "author": "MKFI"
+   "author": "MKFI",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q26",
@@ -270,7 +322,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Eaton_Street_House_Interior,_Key_West_Florida_1975_-_Side_table,_dining_room.jpg",
    "licence": "CC BY 2.0",
    "sha256": "c314dab0e26dfa5161bc143a22069488298e5fb25a6fdc004f3218e23335fe97",
-   "author": "Florida Keys--Public Libraries"
+   "author": "Florida Keys--Public Libraries",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q27",
@@ -280,7 +334,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Michael_Mroczek_2016-12-31_(Unsplash).jpg",
    "licence": "CC0",
    "sha256": "673f9b5147bfd5509788bfef93a006006330ca9b6d79ce084feacc8e576ac5f1",
-   "author": "Michael  Mroczek mroczekm"
+   "author": "Michael  Mroczek mroczekm",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q28",
@@ -290,7 +346,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Headphones_on_wood_in_black_and_white_(Unsplash).jpg",
    "licence": "CC0",
    "sha256": "933de69a96db8bac799315208eaec90c749a3c8fc58a2c38063963291f256f4c",
-   "author": "Corey Blaz blazphoto"
+   "author": "Corey Blaz blazphoto",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q29",
@@ -300,7 +358,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:A_quiet,_productive_evening._(43199265951).jpg",
    "licence": "CC BY 2.0",
    "sha256": "70939516519549671b473e14e8ec67aba767ff9ea9f88a5c03bf66f8eb11fe9c",
-   "author": "Billie Grace Ward from New York, USA"
+   "author": "Billie Grace Ward from New York, USA",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q30",
@@ -310,7 +370,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Headphones_and_smartphone_(Unsplash).jpg",
    "licence": "CC0",
    "sha256": "4b35db922c66ef432b42ba94323ec79a048ce1b5b6211f69303a4fed7923ad2c",
-   "author": "wu yi takeshi2"
+   "author": "wu yi takeshi2",
+   "seller_like": false,
+   "seller_like_why": "staged mood shot with a phone"
   },
   {
    "id": "q31",
@@ -320,7 +382,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Headphones_(219748761).jpeg",
    "licence": "CC BY 3.0",
    "sha256": "cb8283a41ea7be6c4662697cbd6fa300ff7f8fcd0f127318b7f75510bff0daf7",
-   "author": "Vladislav Pashaiev"
+   "author": "Vladislav Pashaiev",
+   "seller_like": false,
+   "seller_like_why": "staged on a DJ deck"
   },
   {
    "id": "q32",
@@ -330,7 +394,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Helios_44M-6_(58mm_f_2)on_Canon_EOS_5D_mkII_(4285501933).jpg",
    "licence": "CC BY 2.0",
    "sha256": "405f6172032a68cc7c5b901f29ba54b39692fd1ba039be0e4dd7e74deba46cd4",
-   "author": "bengt-re from Sweden"
+   "author": "bengt-re from Sweden",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q33",
@@ -340,7 +406,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:AirPod_pro.jpg",
    "licence": "CC0",
    "sha256": "80ab105bf7a1b5ecd05322efa38615d0a35f9de9e80fb74245caa0c9c9f97c2a",
-   "author": "Jackienyyy"
+   "author": "Jackienyyy",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q34",
@@ -350,7 +418,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:AirPods_Pro_3_with_case.jpg",
    "licence": "CC BY 3.0",
    "sha256": "d2b86061052226e8f5b9e5ca85244997e1a3c5e011bf5ae5a99b13b12b3ee029",
-   "author": "Auggie G"
+   "author": "Auggie G",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q35",
@@ -360,7 +430,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:AirPods_(cropped).jpg",
    "licence": "CC BY 2.0",
    "sha256": "39fc9e185468cff9f25afc813481bc2504559dcb868afaa273b3a5c8dbcdd2de",
-   "author": "Maurizio Pesce from Milan, Italia"
+   "author": "Maurizio Pesce from Milan, Italia",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q36",
@@ -370,7 +442,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Bowl_(DMA_K.1.2014.1089).jpg",
    "licence": "CC0",
    "sha256": "f4b7efe02d6edaadc63700d65685dd2085939b584eca36ae2234c99b80b786c5",
-   "author": "anonymous"
+   "author": "anonymous",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q37",
@@ -380,7 +454,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Apple-flowers-iphone-desk_(23699855483).jpg",
    "licence": "CC0",
    "sha256": "c7f291f22220f2fddb2982450094be598cae23d0a0454c58607bd2c33f6685df",
-   "author": "www.Pixel.la Free Stock Photos"
+   "author": "www.Pixel.la Free Stock Photos",
+   "seller_like": false,
+   "seller_like_why": "staged lifestyle shot with flowers"
   },
   {
    "id": "q38",
@@ -390,7 +466,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Fashion-wristwatch-time-watch_(24217032812).jpg",
    "licence": "CC0",
    "sha256": "61c7ab5368de9e03ecd46de989a089c886052b5750a5ca2f77845c6441686287",
-   "author": "www.Pixel.la Free Stock Photos"
+   "author": "www.Pixel.la Free Stock Photos",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q39",
@@ -400,7 +478,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Gerald_R._Ford_1976_Presidential_Campaign_Wristwatch_-_DPLA_-_3166db29279c25d0b3444783939f7561.jpg",
    "licence": "Public domain",
    "sha256": "0346c65cfb87f067d85a5ea7944028bd6d8c294e7c1b0c6a8492e41178d763d2",
-   "author": "National Archives and Records Administration. Office of Presidential Libraries. Gerald R. Ford Museum. 4/1/1985"
+   "author": "National Archives and Records Administration. Office of Presidential Libraries. Gerald R. Ford Museum. 4/1/1985",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q40",
@@ -410,7 +490,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Light_bulb_and_keys_on_table.jpg",
    "licence": "CC0",
    "sha256": "cc66a3f7e53b1d26160add74ff5aa345b7ce552f67357a3a6b10a45720eca1c0",
-   "author": "Aphiwat chuangchoem"
+   "author": "Aphiwat chuangchoem",
+   "seller_like": false,
+   "seller_like_why": "staged art shot with a bulb"
   },
   {
    "id": "q41",
@@ -420,7 +502,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Huawei_Smartwatch_(Band_4).jpg",
    "licence": "CC0",
    "sha256": "d88347208a68a5ce4e802d3e727170110904c9de0db99a4bf6b4b0c3f7eb6c60",
-   "author": "TheArchivistMan"
+   "author": "TheArchivistMan",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q42",
@@ -430,7 +514,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Flea_Market_in_Pensacola,_Florida,_2020.jpg",
    "licence": "Public domain",
    "sha256": "2b4d199a2a058582df236375839dda04a9186c0a8413df3fc9258555048b9f4b",
-   "author": "Carol M. Highsmith"
+   "author": "Carol M. Highsmith",
+   "seller_like": false,
+   "seller_like_why": "market stall scene"
   },
   {
    "id": "q43",
@@ -440,7 +526,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Edge_of_the_Wilderness_-_Browsing_for_Bargains_on_the_Edge_of_the_Wilderness_-_NARA_-_7718178.jpg",
    "licence": "Public domain",
    "sha256": "399a92bb957e6556a5e49fb61fd19d600212a11c1eb566960b7b244218b2a4db",
-   "author": "S. Clyde"
+   "author": "S. Clyde",
+   "seller_like": false,
+   "seller_like_why": "garage-sale table scene"
   },
   {
    "id": "q44",
@@ -450,7 +538,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Teenage_Engineering_Pocket_Operators_-_PO-14_sub_%26_brochures_-_2015_NAMM_Show.jpg",
    "licence": "CC BY 2.0",
    "sha256": "b1c41c6f8902fd022646fbbe74bb27f90adb01e869e8bd0d059800fcf27c9d35",
-   "author": "Pete Brown from Gambrills, MD, USA"
+   "author": "Pete Brown from Gambrills, MD, USA",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q45",
@@ -460,7 +550,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Garage_Sale_-_Drum_Set_(5603234574).jpg",
    "licence": "CC BY 2.0",
    "sha256": "209d0860f8df2d8b0a6e2b3c0441a9374a727e456d79765f353327e4bdae1d9b",
-   "author": "slgckgc"
+   "author": "slgckgc",
+   "seller_like": false,
+   "seller_like_why": "close-up of a drum kit in use"
   },
   {
    "id": "q46",
@@ -470,7 +562,9 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Tools_66.jpg",
    "licence": "CC0",
    "sha256": "47abb21d9ff588fbae2fd71c39790b1f22f06a9f5c640873aa31c4da1f357a36",
-   "author": "Wilfredo Rodr\u00edguez (Wilfredor)"
+   "author": "Wilfredo Rodr\u00edguez (Wilfredor)",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   },
   {
    "id": "q47",
@@ -480,7 +574,10 @@
    "source_page": "https://commons.wikimedia.org/wiki/File:Airpods_4.jpg",
    "licence": "CC0",
    "sha256": "0a364c835a69f88fe489f8c17153e95ffe2bc3b2a7d4c11c7a5840feb3a79ceb",
-   "author": "AppleFans 1"
+   "author": "AppleFans 1",
+   "seller_like": true,
+   "seller_like_why": "item on a table, floor, cloth, stand or plain backdrop"
   }
- ]
+ ],
+ "seller_like_note": "Tagged from the original photos only, before the last 12 lite results and before any full-model result were seen (q00-q35 lite grades had been seen)."
 }
