@@ -605,9 +605,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (blocked) useRetakes.getState().set(key, { kind: "problem", text: blocked });
     else retake.current?.click();
   };
+  /** A tool takes the panel, so the listing's questions wait behind "Finish the listing". */
+  const showTool = (name: ToolName) => {
+    setCardsHidden(true);
+    setTool(name);
+  };
   const openFix = () => {
     onEnd();
-    setTool("touchup");
+    showTool("touchup");
     setFixMode("tap");
   };
 
@@ -615,7 +620,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     // Picking a tool leaves the listing (the computer's panel)
     if (listingInPanel) setDraftOpen(false);
     onEnd();
-    setTool(name);
+    showTool(name);
     if (name !== "text") setSelectedText(undefined);
   };
   const turned = original && turnedSize(original, state.orient);
@@ -782,7 +787,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
-              if (id) setTool("text");
+              if (id) showTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>

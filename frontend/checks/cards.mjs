@@ -125,7 +125,17 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await files(["headphones"]);
   ok("cards for photo "+(n+2),await card1(2500));
   if(n===1&&!process.env.REAL){await click("Skip ›");ok("skip goes on",await has("What brand?"));await click("‹ Back");ok("back",await has("What are you selling?"))}
-  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");if(!(await has("Finish the listing",1500)))await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim()))?.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
+  // Beside the stage, a tool on the rail opens in the panel, and the questions wait behind Finish the listing. It isn't a Not now
+  if(n===0&&(!touch||W>H)){
+   const rail=t=>`[...document.querySelectorAll('nav button')].find(b=>b.textContent.trim()==='${t}')`,panel=t=>ev(`[...document.querySelectorAll('aside')].some(a=>a.ariaLabel==='${t}'&&a.offsetParent)`),asking=()=>panel("Your listing");
+   for(let i=0;i<40&&await ev(`${rail("Background")}?.disabled!==false`);i++)await sleep(200);const row=await ev("localStorage['studio.notNowInARow']");
+   ok("the questions are in the panel",await asking());await ev(`${rail("Background")}.click()`);await sleep(400);ok("Background opens from the rail",await panel("Background")&&!(await asking()));await shot("10-rail");
+   ok("the questions wait",await has("Finish the listing",1500));await clickStart("Finish the listing");ok("and come back",await asking());
+   await ev(`${rail("Looks")}.click()`);await sleep(400);ok("Looks opens from the rail",await panel("Looks")&&!(await asking()));ok("not counted as Not now",await ev("localStorage['studio.notNowInARow']")===row);await clickStart("Finish the listing")}
+  if(n===0&&touch&&H>W){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");
+   // It may fold into "2 notes" at any moment, and the guess may be in by the time the questions are back
+   let line=false;for(let i=0;i<20&&!line;i++){line=await has("Finish the listing (5 left)",300);if(!line)await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim())&&b.ariaExpanded!=='true')?.click()")}
+   ok("finish line",line);await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await card1(3000))}
   await click("Not now ×");
   if(await has("Stop asking about the item",800)){asked=n===2;await shot("9-stop-asking");await click("Keep asking")}
   else console.log("NOTNOWDBG",n,JSON.stringify(await ev("localStorage['studio.notNowInARow']")));
