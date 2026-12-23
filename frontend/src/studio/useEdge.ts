@@ -17,7 +17,6 @@ const editors = new Map<string, OpenEditor>();
 
 /** Light: a light checker, for dark rims. Dark: for light rims. Photo: the original, faint, behind. */
 export type EdgeBackdrop = "light" | "dark" | "photo";
-const BACKDROP_KEY = "studio.edgeBackdrop";
 
 export type EdgePhase =
   | { kind: "idle" }
@@ -33,8 +32,10 @@ export type EdgePhase =
  * Edge mode in Fix cutout. Strokes are batched: they run together about 1.5 s after the last one, one job at a time;
  * strokes painted while one runs go in the next. The result is one undo step: the cutout revision it made.
  */
-export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
+export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBackdrop }: {
   photoKey: string;
+  /** Light or dark, from the flagged stretch's brightness or the rim's. */
+  autoBackdrop: EdgeBackdrop;
   imageId?: string;
   state: EditState;
   photo?: { width: number; height: number };
@@ -42,23 +43,10 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd }: {
   onEnd: () => void;
 }) {
   const [size, setSize] = useState<EdgeSize>("M");
-  /** What's behind the cutout while judging an edge (UX edge brush §7). Remembered on this device. */
-  const [backdrop, setBackdropState] = useState<EdgeBackdrop>(() => {
-    try {
-      const saved = localStorage.getItem(BACKDROP_KEY);
-      return saved === "dark" || saved === "photo" ? saved : "light";
-    } catch {
-      return "light";
-    }
-  });
-  const setBackdrop = (next: EdgeBackdrop) => {
-    setBackdropState(next);
-    try {
-      localStorage.setItem(BACKDROP_KEY, next);
-    } catch {
-      // Storage off: for this visit only
-    }
-  };
+  /** What's behind the cutout while judging an edge (UX edge brush §7): the seller's pick in this editor, else the automatic one. */
+  const [picked, setBackdrop] = useState<EdgeBackdrop | null>(null);
+  const backdrop: EdgeBackdrop = picked ?? autoBackdrop;
+
   /** Painted, not sent yet. */
   const [bands, setBands] = useState<EdgeStroke[]>([]);
   /** Sent, while the server works on them. */

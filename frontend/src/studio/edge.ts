@@ -143,7 +143,10 @@ const DARK = 0.25;
 
 /** "Check the edges" names what's wrong in the seller's words. */
 export function edgeCheckLine(check: EdgeCheck): string {
-  return (check.stretches[0]?.luminance ?? 1) < DARK ? "Your item is dark on a dark surface here." : "This edge blends into the background.";
+  // The smart camera's after-shot says the same (UX smart camera §9.1)
+  return (check.stretches[0]?.luminance ?? 1) < DARK
+    ? "Dark edges on a dark surface can get cut off. Check the edges."
+    : "Some edges blend into the background and can get cut off. Check the edges.";
 }
 
 /** The flagged stretches as M bands, already painted (UX edge brush §4). */
@@ -159,6 +162,59 @@ export interface AlphaMap {
   height: number;
   /** One byte a pixel, 0 to 255. */
   alpha: Uint8ClampedArray;
+  /** 0 black to 1 white, a pixel. */
+  light?: Float32Array;
+}
+
+const maps = new WeakMap<object, AlphaMap>();
+/** A 256 px copy of a cutout's alpha and brightness, made once per picture. Undefined if it can't be read. */
+export function cutoutMap(picture: { image: CanvasImageSource; width: number; height: number }): AlphaMap | undefined {
+  const known = maps.get(picture.image as object);
+  if (known) return known;
+  try {
+    const scale = Math.min(1, 256 / Math.max(picture.width, picture.height));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(picture.width * scale));
+    c.height = Math.max(1, Math.round(picture.height * scale));
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    ctx.drawImage(picture.image, 0, 0, c.width, c.height);
+    const rgba = ctx.getImageData(0, 0, c.width, c.height).data;
+    const alpha = new Uint8ClampedArray(c.width * c.height);
+    const light = new Float32Array(c.width * c.height);
+    for (let i = 0; i < alpha.length; i++) {
+      alpha[i] = rgba[i * 4 + 3];
+      light[i] = (0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]) / 255;
+    }
+    const map = { width: c.width, height: c.height, alpha, light };
+    maps.set(picture.image as object, map);
+    return map;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The mean brightness of the item's own rim: opaque pixels next to a transparent one. */
+export function outlineLuminance(map: AlphaMap): number | undefined {
+  if (!map.light) return undefined;
+  let sum = 0;
+  let n = 0;
+  const { width: w, height: h, alpha } = map;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (alpha[i] < 128) continue;
+      if (alpha[i - 1] < 128 || alpha[i + 1] < 128 || alpha[i - w] < 128 || alpha[i + w] < 128) {
+        sum += map.light[i];
+        n++;
+      }
+    }
+  }
+  return n > 0 ? sum / n : undefined;
+}
+
+/** UX edge brush §7: the backdrop the rim stands out against. Bright rims (a silver lid, white earbuds) on Dark. */
+export function autoBackdrop(luminance: number | undefined): "light" | "dark" {
+  return luminance !== undefined && luminance > 0.6 ? "dark" : "light";
 }
 
 /**

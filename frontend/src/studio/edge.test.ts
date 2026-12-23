@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { alongOutline, edgeBody, edgeCheckLine, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
+import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -76,8 +76,8 @@ describe("a finished refine", () => {
 describe("Check the edges", () => {
   const check = (luminance: number): EdgeCheck => ({ revision: 3, share: 0.3, check: true, stretches: [{ points: [[100, 50], [200, 50]], luminance }] });
   it("says dark on dark below 0.25, otherwise that the edge blends in", () => {
-    expect(edgeCheckLine(check(0.1))).toBe("Your item is dark on a dark surface here.");
-    expect(edgeCheckLine(check(0.6))).toBe("This edge blends into the background.");
+    expect(edgeCheckLine(check(0.1))).toBe("Dark edges on a dark surface can get cut off. Check the edges.");
+    expect(edgeCheckLine(check(0.6))).toBe("Some edges blend into the background and can get cut off. Check the edges.");
   });
   it("paints each stretch as an M band, in fractions of the photo", () => {
     expect(stretchBands(check(0.1), { width: 400, height: 200 })).toEqual([{ size: "M", points: [[0.25, 0.25], [0.5, 0.25]] }]);
@@ -104,5 +104,22 @@ describe("a stroke along the outline", () => {
   it("cleans away from it, or crosses it once", () => {
     expect(alongOutline([0.9, 0.1, 0.9, 0.5, 0.9, 0.9], map)).toBe(false);
     expect(alongOutline([0.1, 0.5, 0.3, 0.5, 0.5, 0.5, 0.7, 0.5, 0.9, 0.5], map)).toBe(false);
+  });
+});
+
+describe("the backdrop for judging an edge", () => {
+  it("is Dark only for a bright rim", () => {
+    expect(autoBackdrop(0.8)).toBe("dark");
+    expect(autoBackdrop(0.1)).toBe("light");
+    expect(autoBackdrop(0.4)).toBe("light");
+    expect(autoBackdrop(undefined)).toBe("light");
+  });
+  it("reads the rim's brightness from the item's own outline pixels", () => {
+    // 10x10: a bright 4x4 item with a dark middle; the rim is all bright
+    const alpha = new Uint8ClampedArray(100);
+    const light = new Float32Array(100);
+    for (let y = 3; y < 7; y++) for (let x = 3; x < 7; x++) { alpha[y * 10 + x] = 255; light[y * 10 + x] = 0.9; }
+    light[44] = light[45] = light[54] = light[55] = 0;
+    expect(outlineLuminance({ width: 10, height: 10, alpha, light })).toBeCloseTo(0.9);
   });
 });

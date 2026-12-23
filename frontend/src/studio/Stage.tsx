@@ -1,4 +1,4 @@
-import { alongOutline, type AlphaMap } from "./edge";
+import { alongOutline, cutoutMap, type AlphaMap } from "./edge";
 import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
@@ -367,29 +367,7 @@ export function Stage(props: StageProps) {
       if (map) onStroke(alongOutline(paint.stroke.points, map));
     }
   };
-  /** A small copy of the cutout's alpha, made once per cutout, for telling where its outline is. */
-  const alphaCache = useRef<{ image: CanvasImageSource; map: AlphaMap } | null>(null);
-  const alphaMap = (): AlphaMap | undefined => {
-    const picture = pictures.photo;
-    if (!state.source.removeBackground) return undefined;
-    if (alphaCache.current?.image === picture.image) return alphaCache.current.map;
-    try {
-      const scale = Math.min(1, 256 / Math.max(picture.width, picture.height));
-      const c = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(picture.width * scale));
-      c.height = Math.max(1, Math.round(picture.height * scale));
-      const ctx = c.getContext("2d", { willReadFrequently: true })!;
-      ctx.drawImage(picture.image, 0, 0, c.width, c.height);
-      const rgba = ctx.getImageData(0, 0, c.width, c.height).data;
-      const alpha = new Uint8ClampedArray(c.width * c.height);
-      for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
-      const map = { width: c.width, height: c.height, alpha };
-      alphaCache.current = { image: picture.image, map };
-      return map;
-    } catch {
-      return undefined;
-    }
-  };
+  const alphaMap = (): AlphaMap | undefined => (state.source.removeBackground ? cutoutMap(pictures.photo) : undefined);
 
   const startPinch = () => {
     const [a, b] = [...pointers.current.values()];

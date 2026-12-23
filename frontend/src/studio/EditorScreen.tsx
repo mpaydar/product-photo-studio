@@ -1,9 +1,9 @@
 import { postJson } from "../lib/http";
-import { EDGE_WIDTH, edgeCheckLine, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
+import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeCheckLine, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { useEdge } from "./useEdge";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
@@ -333,7 +333,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
   // Edge in Fix cutout: bands refined on the server, one undo step each
-  const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd });
+  // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
+  const stretchLight = photo.edgeCheck?.revision === state.source.cutoutRevision ? photo.edgeCheck.stretches[0]?.luminance : undefined;
+  const rimLight = useMemo(() => {
+    if (stretchLight !== undefined || !picture || !state.source.removeBackground) return stretchLight;
+    const map = cutoutMap(picture);
+    return map && outlineLuminance(map);
+  }, [stretchLight, picture, state.source.removeBackground]);
+  const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd, autoBackdrop: autoBackdrop(rimLight) });
   const edging = tool === "touchup" && fixMode === "edge" && usesCutout && Boolean(cutout);
   const stageEdge: StageEdge | undefined = edging ? {
     bands: edge.bands.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
