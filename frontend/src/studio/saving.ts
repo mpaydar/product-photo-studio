@@ -87,7 +87,7 @@ export function saveCheck(
   if (ebay && file.bytes > EBAY_MAX_BYTES) return warn("Too large for eBay, which allows 12 MB. Choose JPG.");
   if (file.reduced) return warn("Made smaller, because the full size is too large for this device.");
   if (file.format === "png" && state.source.removeBackground && (state.background.kind !== "transparent" || state.shadow)) {
-    return { text: "Saved without the background and shadow, to place elsewhere.", warn: false };
+    return { text: "No background or shadow, to place on your own.", warn: false };
   }
   if (file.format === "jpg" && state.source.removeBackground && state.background.kind === "transparent") {
     return { text: "Transparent parts become white.", warn: false };
