@@ -17,7 +17,8 @@ if it's typed into a listing later. Brand and model text are kept.
 - **The seller asks** (`POST`): first in line, after photos waiting for their cutout, with two extra reads of the
   photo turned a quarter each way (sideways labels). About 3 times as long.
 - **Otherwise, when the server is idle:** every photo, newest first, upright only. Never while a photo waits for
-  its cutout. A retaken photo is read again.
+  its cutout, and never while a seller is active (any request in the last 60 s, not counting the app's own
+  polling). A retaken photo is read again.
 
 | Call | Answer |
 |---|---|

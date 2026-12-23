@@ -41,8 +41,10 @@ IOPaint is installed. Each file is checked by its sha256; a wrong file answers 5
 
 Models load when first used and unload when idle. All three loaded together need about 4.9 GB free
 (`STUDIO_MODEL_MEMORY_MB` 2800, `STUDIO_TAP_MEMORY_MB` 1500, `STUDIO_DETECTOR_MEMORY_MB` 600). With less, photos
-wait for memory instead of failing. Reading text asks for `STUDIO_OCR_MEMORY_MB` (1200, a margin until measured) and runs only
-when no photo waits for its cutout.
+wait for memory instead of failing. Reading text asks for `STUDIO_OCR_MEMORY_MB` (1000: measured peak 836 MB on
+an i3-550 for a dense label; 25 s upright, 72 s with the turned reads; 6 s and 18 s on a newer
+CPU). Reading every photo when idle waits until no photo waits for its cutout and no seller has made a request
+for 60 s; a seller's own "Hide serials" goes at once.
 
 ## Disk
 

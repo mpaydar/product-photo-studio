@@ -191,12 +191,12 @@ def process_next_photo(library: Library) -> bool:
 
 def process_next_text(library: Library, idle: bool) -> bool:
     """Read the text on one photo (text_read.py): a seller's request, or with idle one never read. Only when no
-    photo waits for its cutout."""
-    from backend.services import text_read
+    photo waits for its cutout; the idle reads also wait while a seller is active (any request in the last 60 s)."""
+    from backend.services import activity, text_read
 
     if not text_read.available():
         return False
-    claimed = library.claim_text(idle)
+    claimed = library.claim_text(idle and not activity.seller_active())  # a seller's own request still goes
     if claimed is None:
         return False
     photo_id, path, source, screen, asked = claimed

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from backend.services import batch_work, text_read
+from backend.services import activity, batch_work, text_read
 from backend.services.text_read import analyse, keyed_hash, luhn_ok
 
 from .conftest import png, product_photo
@@ -98,6 +98,7 @@ def test_a_windows_battery_report():
 @pytest.fixture
 def ocr(monkeypatch, library):
     monkeypatch.setattr(text_read, "OCR_DIR", "/stand-in")
+    monkeypatch.setattr(activity, "ACTIVE_SECONDS", 0)  # tests' own requests aren't a seller (see below)
     seen = []
 
     def read_lines(rgb, turns):
@@ -216,3 +217,21 @@ def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     again = json.loads(model_worker.execute("ocr", {"turns": False}, [out]).tobytes())
     read = " ".join(x["text"] for x in again if x["conf"] >= 0.5).replace(" ", "")
     assert "CN0K4X2D7486" not in read and "490154203237518" not in read and "P26S" in read
+
+
+def test_idle_reads_wait_while_a_seller_is_active(client, upload, library, ocr, monkeypatch):
+    monkeypatch.setattr(activity, "ACTIVE_SECONDS", 60)
+    a = upload(png(product_photo()))
+    assert not batch_work.process_next_text(library, idle=True), "the upload just now"
+    client.post(f"/api/images/{a}/text")
+    assert batch_work.process_next_text(library, idle=False), "what the seller asked for still goes"
+    monkeypatch.setattr(activity, "_last", -1e9)
+    b = upload(png(product_photo()))
+    monkeypatch.setattr(activity, "_last", -1e9)
+    for path in ("/api/images", f"/api/images/{b}/status", f"/api/images/{b}/text"):
+        client.get(path)  # what an open app asks by itself
+    client.get("/api/images", headers={"If-None-Match": '"x"'})
+    assert not activity.seller_active()
+    assert batch_work.process_next_text(library, idle=True)
+    client.get(f"/api/images/{b}/listing")  # the seller opened something
+    assert activity.seller_active()

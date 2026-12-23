@@ -35,7 +35,9 @@ DETECTOR_MEMORY_MB = int(os.environ.get("STUDIO_DETECTOR_MEMORY_MB") or 600)
 
 
 # Reading text (RapidOCR, PP-OCRv6 small): its three model files are 31 MB; to be measured, so a margin for now
-OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1200)
+# Measured 2026-12-22, a dense 1418x1920 label, peak of the whole process: 836 MB on the i3-550 with the turned reads
+# (784 upright), 696 on moeserver (591). 1000 leaves room for the photo being decoded.
+OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1000)
 
 
 def memory_needed(model: str) -> int:
