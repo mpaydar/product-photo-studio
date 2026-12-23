@@ -58,6 +58,8 @@ class Stroke(_Part):
     mode: Literal["erase", "restore"]
     size: Annotated[Number, Ge(0.001), Le(1)] = 0.05
     points: Annotated[list[Position], Len(2, 4000)]
+    # Erase only: stop at the item's core (render.protect_core), as the editor did while it was painted
+    protect: bool = False
 
     @model_validator(mode="after")
     def _pairs(self) -> "Stroke":
