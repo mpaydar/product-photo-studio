@@ -7,8 +7,8 @@ export const EditorScreen = onDemand(() => import("./EditorScreen").then((m) => 
 export const CollageRoute = onDemand(() => import("../collage/CollageScreen").then((m) => m.CollageRoute), opening("collage"));
 export const ItemScreen = onDemand(() => import("../items/ItemScreen").then((m) => m.ItemScreen), opening("item"));
 export const ItemCards = onDemand(() => import("../items/ItemCards").then((m) => m.ItemCards));
-export const SaveAllBar = onDemand(() => import("./SaveAllBar").then((m) => m.SaveAllBar));
-export const DeleteAllDialog = onDemand(() => import("./DeleteAllDialog").then((m) => m.DeleteAllDialog));
+export const SaveAllBar = onDemand(() => import("./SaveAllBar").then((m) => m.SaveAllBar), null, { floating: true });
+export const DeleteAllDialog = onDemand(() => import("./DeleteAllDialog").then((m) => m.DeleteAllDialog), null, { floating: true });
 
 /** The screen an address opens, asked for right away: it arrives while the photos list is still on its way. */
 export function preloadFor(route: string) {
