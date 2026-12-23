@@ -35,7 +35,8 @@ Photo = {
   "version_revisions": {"nobg": 1},
   "edit_revision": 0,              // see "Saved edits" in images-api.md
   "needs_review": null | ["..."],  // reasons to look at the cutout; null = not checked. Always null for now
-  "doubt": null | 0.4              // 0 to 1, for showing doubtful photos first
+  "doubt": null | 0.4,             // 0 to 1, for showing doubtful photos first
+  "edge_check": null | {...}       // "Check the edges" in images-api.md
 }
 
 Export = {

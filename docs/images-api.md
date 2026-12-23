@@ -27,9 +27,38 @@ being listed is not. A photo that is queued or running is never deleted.
   "waiting_reason": null, "ahead": 0, "started_at": null,  // see "Removing the background"
   "error": null,                   // or {"code", "message", "retryable"} from the last removal
   "edit_revision": 0,              // 0 until an edit is saved
-  "needs_review": null, "doubt": null  // as in batch-api.md
+  "needs_review": null, "doubt": null, // as in batch-api.md
+  "edge_check": null               // see "Check the edges"
 }
 ```
+
+## Check the edges
+
+Every saved cutout (the first one, taps, brush, Fix) is checked against the photo for outline stretches where
+the item and the surface next to it look alike, such as a space-grey laptop on a dark desk. There the cutout is a
+guess, and the app can suggest "Check the edges". The check takes well under a second, uses no model, and never
+stops a save (on any error the field is null).
+
+```jsonc
+"edge_check": null | {
+  "revision": 3,          // the cutout it belongs to: the same number as version_revisions.nobg
+  "share": 0.31,          // of the outline, photo borders left out
+  "check": true,          // share >= 0.12 (UX): suggest "Check the edges"
+  "stretches": [          // at most 5, longest first
+    {"points": [[x, y], ...],                         // in the photo's own pixels, simplified to about 2 px
+     "box": {"x", "y", "width", "height", "fraction": {"x", "y", "width", "height"}},
+     "luminance": 0.12}   // 0 black to 1 white, both sides of the outline: below 0.25 use the "dark" wording
+  ],
+  "box": {...} | null     // around all stretches, same shape as a stretch's box
+}
+```
+
+Single photos have it in GET /api/images/{id}/status and GET /api/images; batch photos in the batch's photos.
+
+| Call | Answer |
+|---|---|
+| `POST /api/edge-check/choices` `{"choice": "check_edges" \| "keep_as_is"}` | The counts below. Only a count goes up: nothing about the photo or the seller is kept |
+| `GET /api/edge-check/choices` | `{"check_edges": 12, "keep_as_is": 30, "trigger": 0.12}`, for tuning when the suggestion shows |
 
 ## Removing the background
 
