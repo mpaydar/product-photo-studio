@@ -28,6 +28,7 @@
   --color-line: #d9dde3; /* dividers and card edges */
   --color-control: #878e99; /* edges of buttons and inputs, 3.3:1 on white */
   --color-accent: #1f4fe0;
+  --color-band: #84cc16; /* Edge: the band the seller paints, readable on light and dark backdrops */
   --color-accent-ink: #ffffff;
   --color-accent-soft: #e6edff;
   --color-warn: #8a3b12;

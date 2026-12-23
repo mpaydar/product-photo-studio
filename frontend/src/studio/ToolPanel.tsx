@@ -5,7 +5,8 @@ import { cropToRatio, mirror, turnedSize, turnRight, type Size } from "../editor
 import { chooseSize, SIZES, sizeOf } from "./saving";
 import { uploadBackground } from "./server";
 import type { BrushSettings } from "./Stage";
-import { FixModes, type FixMode } from "./TapPanel";
+import { EdgeControls, FixModes, type FixMode } from "./TapPanel";
+import type { Edge } from "./useEdge";
 import type { Taps } from "./useTaps";
 import type { ToolName } from "./tools";
 import { Button, Chip, ColorPicker, Icon, IconButton, Slider, Swatch, Switch } from "./ui";
@@ -31,7 +32,7 @@ export interface PanelProps {
   onEdit: (state: EditState, group?: string) => void;
   onEnd: () => void;
   /** Fix cutout's Tap mode, when the server can tap. */
-  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps };
+  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge };
 }
 
 const COLORS = [
@@ -141,6 +142,7 @@ function TouchUpPanel({ state, pending, brush, onBrush, fix }: PanelProps) {
     return <p className="text-muted">{pending ? "You can fix the cutout as soon as the background is gone." : "Turn on Background removed first, under Background."}</p>;
   }
   if (fix?.mode === "tap") return <FixModes {...fix} />;
+  if (fix?.mode === "edge" && fix.edge) return <><FixModes {...fix} /><EdgeControls edge={fix.edge} /></>;
   return (
     <div className="space-y-3">
       {fix ? <FixModes {...fix} /> : (

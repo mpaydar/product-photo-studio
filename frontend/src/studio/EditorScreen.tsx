@@ -1,3 +1,5 @@
+import { EDGE_WIDTH } from "./edge";
+import { useEdge } from "./useEdge";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,8 +20,8 @@ import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { DeleteDialog } from "./DeleteDialog";
 import { photoUrl } from "./server";
-import { Stage, type BrushSettings } from "./Stage";
-import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode } from "./TapPanel";
+import { Stage, type BrushSettings, type StageEdge } from "./Stage";
+import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
@@ -320,6 +322,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  // Edge in Fix cutout: bands refined on the server, one undo step each
+  const edge = useEdge({ imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd });
+  const edging = tool === "touchup" && fixMode === "edge" && usesCutout && Boolean(cutout);
+  const stageEdge: StageEdge | undefined = edging ? {
+    bands: edge.bands.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
+    sent: edge.sent.map((b) => ({ points: b.points, width: EDGE_WIDTH[b.size] })),
+    width: EDGE_WIDTH[edge.size],
+    onBand: edge.addBand,
+  } : undefined;
+  // Done, or another tool: bands still waiting for the pause run now
+  const edgeNow = useRef(edge.refineNow);
+  edgeNow.current = edge.refineNow;
+  useEffect(() => {
+    if (!edging) edgeNow.current();
+  }, [edging]);
   // Any edit answers "Is this your item?" for good
   const edits = history.past.length;
   const asking = taps.confirming;
@@ -333,7 +350,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const onFixMode = (mode: FixMode) => {
     if (mode !== "tap") taps.dropQuestion();
     setFixMode(mode);
-    if (mode !== "tap") setBrush((b) => ({ ...b, mode }));
+    if (mode === "erase" || mode === "restore") setBrush((b) => ({ ...b, mode }));
   };
   const retake = useRef<HTMLInputElement>(null);
   // The panel's height on a phone, so messages can sit just above it, over the photo
@@ -390,6 +407,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} />
+      <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
       {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
       {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
       {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
@@ -458,7 +476,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
               )}
             </div>
           </aside>
@@ -466,7 +484,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage swipe={swipe} edge={comparing ? undefined : stageEdge} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}

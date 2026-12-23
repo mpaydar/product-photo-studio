@@ -2,17 +2,20 @@ import type { ReactNode } from "react";
 import { checkMessage } from "./tap";
 import { MARK_COLOURS } from "./tapMarks";
 import { Button, Chip, IconButton } from "./ui";
+import type { Edge } from "./useEdge";
 import type { TapNote, Taps } from "./useTaps";
 
-export type FixMode = "tap" | "erase" | "restore";
+export type FixMode = "tap" | "edge" | "erase" | "restore";
 
 /** The top of Fix cutout: Tap opens first, Erase and Bring back are the brush. */
-export function FixModes({ mode, onMode, taps }: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps }) {
+export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge }) {
   const ready = taps.prep === "ready";
   return (
     <div className="space-y-3">
-      <div role="group" aria-label="How to fix the cutout" className="grid grid-cols-3 gap-2">
+      {/* Big to small: whole parts, edges, pixels */}
+      <div role="group" aria-label="How to fix the cutout" className={`grid ${edge ? "grid-cols-4" : "grid-cols-3"} gap-2`}>
         <Chip active={mode === "tap"} onClick={() => onMode("tap")}>Tap</Chip>
+        {edge && <Chip active={mode === "edge"} onClick={() => onMode("edge")}>Edge</Chip>}
         <Chip active={mode === "erase"} onClick={() => onMode("erase")}>Erase</Chip>
         <Chip active={mode === "restore"} onClick={() => onMode("restore")}>Bring back</Chip>
       </div>
@@ -37,6 +40,49 @@ export function FixModes({ mode, onMode, taps }: { mode: FixMode; onMode: (mode:
       )}
     </div>
   );
+}
+
+/** Edge: the band's size and Refine now (UX edge brush §3, §5). */
+export function EdgeControls({ edge }: { edge: Edge }) {
+  const waiting = edge.bands.length > 0;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">Paint along an unclear edge. We'll find the line inside your stroke.</p>
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-semibold mr-1">Size</span>
+        <div role="group" aria-label="Band size" className="flex gap-2">
+          {(["S", "M", "L"] as const).map((s) => <Chip key={s} active={edge.size === s} onClick={() => edge.setSize(s)}>{s}</Chip>)}
+        </div>
+        {waiting && <Button kind="primary" className="ml-auto text-sm!" onClick={edge.refineNow}>Refine now</Button>}
+      </div>
+      <p className="text-sm text-muted">Zoom in for thin edges.</p>
+    </div>
+  );
+}
+
+/** What Edge is doing, in the editor's one message place. Polite: heard once per change. */
+export function EdgeMessage({ edge, onUndo, onMode }: { edge: Edge; onUndo: () => void; onMode: (mode: FixMode) => void }) {
+  const p = edge.phase;
+  const small = "text-sm! shrink-0";
+  switch (p.kind) {
+    case "idle":
+      return null;
+    case "waiting":
+      return <Line><Text>Refining in a moment…</Text><Button kind="quiet" className={small} onClick={edge.refineNow}>Refine now</Button></Line>;
+    case "running":
+      return <Line><Text>{p.ahead > 0 ? `Waiting for ${p.ahead} ${p.ahead === 1 ? "photo" : "photos"} first…` : `Refining… about ${edge.estimate} s`}</Text></Line>;
+    case "result":
+      return (
+        <Line>
+          <Text>{p.text}</Text>
+          {p.undo && <Button kind="quiet" className={small} onClick={() => { edge.dismiss(); onUndo(); }}>Undo</Button>}
+          {p.grey && <Button kind="quiet" className={small} onClick={() => { edge.dismiss(); onMode("restore"); }}>Bring back</Button>}
+          <IconButton icon="close" label="Close" className="-mr-2" onClick={edge.dismiss} />
+        </Line>
+      );
+    case "problem":
+      return <Line alert><Text>{p.text}</Text><Button kind="quiet" className={small} onClick={edge.refineNow}>Try again</Button></Line>;
+  }
 }
 
 const line = "flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
