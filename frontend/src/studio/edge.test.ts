@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../lib/http";
+import { edit, newEditState } from "../editor/editState";
+import { alongOutline, autoBackdrop, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
+
+const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
+vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
+
+const answer = (job: Partial<EdgeJob>) => ({ json: async () => ({ job_id: "j1", ...job }) });
+const noWait = () => Promise.resolve();
+
+beforeEach(() => {
+  http.postJson.mockReset();
+  http.request.mockReset();
+});
+
+it("sends cutout pixels and the band width at 1600", () => {
+  expect(edgeBody(4, [{ points: [[0.5, 0.25], [0.75, 0.5]], size: "M" }], { width: 2000, height: 1000 })).toEqual({
+    revision: 4, strokes: [{ points: [[1000, 250], [1500, 500]], width: 48 }],
+  });
+});
+
+it("follows the job until it is done", async () => {
+  http.postJson.mockResolvedValue(answer({ state: "queued", ahead: 1 }));
+  http.request.mockResolvedValueOnce(answer({ state: "running" })).mockResolvedValueOnce(answer({ state: "done", revision: 6, base_revision: 5, changed: 0.1, method: "refine" }));
+  const seen: string[] = [];
+  const job = await refineEdge("img", edgeBody(5, [], { width: 1, height: 1 }), (j) => seen.push(j.state), noWait);
+  expect(seen).toEqual(["queued", "running", "done"]);
+  expect(job.revision).toBe(6);
+  expect(http.request).toHaveBeenCalledWith("/api/images/img/edge/j1");
+});
+
+it("sends again once when the server restarted and lost the job", async () => {
+  http.postJson.mockResolvedValue(answer({ state: "queued" }));
+  http.request.mockRejectedValueOnce(new ApiError("gone", 404, { code: "edge_job_expired" })).mockResolvedValueOnce(answer({ state: "done", changed: 0.1 }));
+  const job = await refineEdge("img", edgeBody(5, [], { width: 1, height: 1 }), () => {}, noWait);
+  expect(http.postJson).toHaveBeenCalledTimes(2);
+  expect(job.state).toBe("done");
+});
+
+it("says what happened, honestly", () => {
+  expect(edgeMessage({ job_id: "", state: "done", changed: 0.12, method: "refine" })).toEqual({ text: "Edge refined.", undo: true, grey: false });
+  expect(edgeMessage({ job_id: "", state: "done", changed: 0.01, method: "refine" }).text).toBe("Edge refined: a small change.");
+  expect(edgeMessage({ job_id: "", state: "done", changed: 0.12, method: "quick" }).text).toBe("Quick refine used. Try again later for a finer edge.");
+  expect(edgeMessage({ job_id: "", state: "done", changed: 0 })).toMatchObject({ undo: false, grey: true });
+  expect(edgeMessage({ job_id: "", state: "undecided" }).text).toBe("This edge is hard to tell apart. Use Bring back or Erase here.");
+});
+
+it("estimates from recent refines, starting at about 7 s", () => {
+  expect(edgeEstimate([])).toBe(7);
+  expect(edgeEstimate([5, 6, 7])).toBe(6);
+});
+
+describe("a finished refine", () => {
+  const at = (revision: number) => edit(newEditState(revision), { source: { removeBackground: true, originalRevision: null, cutoutRevision: revision } });
+  const done: EdgeJob = { job_id: "j", state: "done", revision: 9, base_revision: 5, changed: 0.1 };
+  it("goes into the open editor when its cutout is still the one sent", () => {
+    const out = edgeOutcome(done, 5, { open: at(5) });
+    expect(out.kind === "apply" && out.state.source.cutoutRevision).toBe(9);
+  });
+  it("never overwrites a tap made meanwhile: the strokes go again on top", () => {
+    expect(edgeOutcome(done, 5, { open: at(7) }).kind).toBe("again");
+  });
+  it("goes into the photo's saved edit after the seller left, unless it changed or is gone", () => {
+    const out = edgeOutcome(done, 5, { saved: at(5) });
+    expect(out.kind === "save" && out.state.source.cutoutRevision).toBe(9);
+    expect(edgeOutcome(done, 5, { saved: at(6) }).kind).toBe("nothing");
+    expect(edgeOutcome(done, 5, { saved: undefined }).kind).toBe("nothing");
+  });
+  it("changes nothing when undecided or unchanged", () => {
+    expect(edgeOutcome({ job_id: "j", state: "undecided" }, 5, { open: at(5) }).kind).toBe("nothing");
+    expect(edgeOutcome({ ...done, changed: 0 }, 5, { open: at(5) }).kind).toBe("nothing");
+  });
+});
+
+describe("Check the edges", () => {
+  const check = (luminance: number): EdgeCheck => ({ revision: 3, share: 0.3, check: true, stretches: [{ points: [[100, 50], [200, 50]], luminance }] });
+  it("says dark on dark below 0.25, otherwise that the edge blends in", () => {
+    expect(edgeCheckLine(check(0.1))).toBe("Dark edges on a dark surface can get cut off. Check the edges.");
+    expect(edgeCheckLine(check(0.6))).toBe("Some edges blend into the background and can get cut off. Check the edges.");
+  });
+  it("paints each stretch as an M band, in fractions of the photo", () => {
+    expect(stretchBands(check(0.1), { width: 400, height: 200 })).toEqual([{ size: "M", points: [[0.25, 0.25], [0.5, 0.25]] }]);
+  });
+});
+
+describe("zooming to a stretch", () => {
+  it("centres the box and fills about 60% of the stage, at most 4x", async () => {
+    const { focusView } = await import("./zoom");
+    // A 1000x1000 output at fit 0.5 on a 600x600 stage; a 100x100 box at the top left
+    const v = focusView({ x: 0, y: 0, width: 100, height: 100 }, { width: 1000, height: 1000 }, { width: 600, height: 600 }, 0.5);
+    expect(v.zoom).toBe(4);
+    expect(v.x).toBeCloseTo(0.5 * 4 * (500 - 50));
+    expect(focusView({ x: 0, y: 0, width: 1000, height: 1000 }, { width: 1000, height: 1000 }, { width: 600, height: 600 }, 0.5).zoom).toBe(1);
+  });
+});
+
+describe("a stroke along the outline", () => {
+  // A 100x100 cutout: the left half is the item
+  const map = { width: 100, height: 100, alpha: new Uint8ClampedArray(100 * 100).map((_, i) => (i % 100 < 50 ? 255 : 0)) };
+  it("runs down the edge", () => {
+    expect(alongOutline([0.5, 0.1, 0.5, 0.5, 0.51, 0.9], map)).toBe(true);
+  });
+  it("cleans away from it, or crosses it once", () => {
+    expect(alongOutline([0.9, 0.1, 0.9, 0.5, 0.9, 0.9], map)).toBe(false);
+    expect(alongOutline([0.1, 0.5, 0.3, 0.5, 0.5, 0.5, 0.7, 0.5, 0.9, 0.5], map)).toBe(false);
+  });
+});
+
+describe("the backdrop for judging an edge", () => {
+  it("is Dark only for a bright rim", () => {
+    expect(autoBackdrop(0.8)).toBe("dark");
+    expect(autoBackdrop(0.1)).toBe("light");
+    expect(autoBackdrop(0.4)).toBe("light");
+    expect(autoBackdrop(undefined)).toBe("light");
+  });
+  it("reads the rim's brightness from the item's own outline pixels", () => {
+    // 10x10: a bright 4x4 item with a dark middle; the rim is all bright
+    const alpha = new Uint8ClampedArray(100);
+    const light = new Float32Array(100);
+    for (let y = 3; y < 7; y++) for (let x = 3; x < 7; x++) { alpha[y * 10 + x] = 255; light[y * 10 + x] = 0.9; }
+    light[44] = light[45] = light[54] = light[55] = 0;
+    expect(outlineLuminance({ width: 10, height: 10, alpha, light })).toBeCloseTo(0.9);
+  });
+});
+
+describe("the edge card (UX smart camera §9.3)", () => {
+  const flagged = (...stretches: [number, boolean?][]): EdgeCheck => ({
+    revision: 1, share: 0.3, check: true, stretches: stretches.map(([luminance, bright_inside]) => ({ points: [[0, 0]], luminance, bright_inside })),
+  });
+  const phone = { camera: true };
+  it("offers a retake on paper for a dark stretch, and on a dark cloth for a very light one, on phones", () => {
+    expect(edgeOffer(flagged([0.1]), phone)).toMatchObject({ retake: "Retake on paper", text: expect.stringContaining("sheet of paper") });
+    expect(edgeOffer(flagged([0.9]), phone)).toMatchObject({ retake: "Retake on a dark cloth", text: expect.stringContaining("dark cloth") });
+  });
+  it("keeps the plain wording for a mid stretch, or both kinds at once", () => {
+    expect(edgeOffer(flagged([0.5]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5])) });
+    expect(edgeOffer(flagged([0.1], [0.9]), phone).retake).toBeUndefined();
+  });
+  it("gives the computer a tip instead of a retake", () => {
+    expect(edgeOffer(flagged([0.1]), { camera: false })).toEqual({ text: edgeCheckLine(flagged([0.1])), tip: "Tip: a retake on a contrasting surface fixes this best." });
+  });
+  it("never offers a retake on a screen, and shows the rim card only when the shot is known to be screen-on", () => {
+    expect(edgeOffer(flagged([0.1, true]), phone)).toEqual({ text: edgeCheckLine(flagged([0.1])) });
+    expect(edgeOffer(flagged([0.1, true]), { camera: true, screenOn: true })).toEqual({ text: "The dark rim blends into the bright screen.", rim: true });
+    expect(edgeOffer(flagged([0.1]), { camera: true, screenOn: true }).retake).toBeUndefined();
+    expect(edgeOffer(flagged([0.1, true]), { camera: true, screenOn: false }).retake).toBe("Retake on paper");
+  });
+});

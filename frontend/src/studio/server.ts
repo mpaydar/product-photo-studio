@@ -1,3 +1,4 @@
+import type { EdgeCheck } from "./edge";
 import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
 import { postFormWithProgress, postJson, request } from "../lib/http";
@@ -13,6 +14,8 @@ export interface ServerPhoto extends ImageEntry {
   waiting_reason?: string | null;
   /** Photos that come first. Servers with a queue only. */
   ahead?: number | null;
+  /** Check the edges, for the cutout it names. Servers with the edge check only. */
+  edge_check?: EdgeCheck | null;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */
