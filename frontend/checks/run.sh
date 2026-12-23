@@ -10,7 +10,7 @@
 # One check at a time on the whole computer, to go easy on it: a run waits until no other heavy job holds LOCK,
 # for LOCK_WAIT seconds (default 1800), then gives up with exit code 75. Other heavy jobs take the same lock:
 # lockf -k "$LOCK" COMMAND on macOS, flock "$LOCK" COMMAND on Linux, or exec 9>"$LOCK"; flock 9 in a shell. A run
-# started inside any of these uses the lock they hold.
+# started inside any of these uses the lock they hold. On the team's Linux server, waiting CI jobs go first.
 set -u
 cd "$(dirname "$0")/../.." || exit 1
 check=$1; shift
@@ -55,6 +55,8 @@ trap cleanup EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 
 lock_is_ours() {  # a command we run inside holds it
+  # The team's CI runner takes it for the whole job, in a process of its own that we can't see from here
+  [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && return 0
   local pid=$PPID
   while [ "${pid:-0}" -gt 1 ]; do
     case "$(ps -o comm= -p "$pid")" in lockf|*/lockf|flock|*/flock)
@@ -76,22 +78,49 @@ for fd in range(3, 256):
         if os.path.samestat(os.fstat(fd), lock): print(fd); break
     except OSError: pass' "$LOCK")
   # Otherwise held by this script's file 9 until it ends, however it ends; what it starts gets 9>&-, so can't keep it
-  if [ -z "$fd" ]; then exec 9>>"$LOCK" || exit 1; fd=9; fi
+  marker=
+  if [ -z "$fd" ]; then
+    exec 9>>"$LOCK" || exit 1; fd=9
+    # There, the CI runner keeps touching this file while a job of its waits for the lock
+    [ "$LOCK" -ef "$HOME/photo-studio/.lock" ] && marker=$HOME/photo-studio/tmp/ci-waiting
+  fi
   # flock from Python: lockf uses the same kind of lock, and neither command is on both systems
   "$python" -c '
-import fcntl, signal, sys
-fd, limit = int(sys.argv[1]), int(sys.argv[2])
-try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    print("waiting for another heavy job to finish", flush=True)
-    def give_up(*_):
-        print(f"GAVE UP: another heavy job still held {sys.argv[3]} after {limit} s", flush=True)
-        sys.exit(75)
-    signal.signal(signal.SIGALRM, give_up)
-    signal.alarm(limit)
-    fcntl.flock(fd, fcntl.LOCK_EX)' "$fd" "${LOCK_WAIT:-1800}" "$LOCK" & waiting=$!
+import fcntl, os, signal, sys, time
+fd, limit, lock, marker = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+end = time.monotonic() + limit
+said = set()
+def say(text):
+    if text not in said: print(text, flush=True)
+    said.add(text)
+def give_up(*_):
+    say(f"GAVE UP: another heavy job still held {lock} after {limit} s")
+    sys.exit(75)
+def ci_waits():  # a marker 2 minutes old was left behind; one that is gone, even just now, means no
+    try: return time.time() - os.stat(marker).st_mtime < 120
+    except OSError: return False
+signal.signal(signal.SIGALRM, give_up)
+while True:  # the same order as the server script for heavy jobs, photo-studio-tools/remote
+    while ci_waits() and time.monotonic() < end:
+        say("a CI job is waiting for this computer; it goes first")
+        time.sleep(min(5, max(0, end - time.monotonic())))
+    try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        left = end - time.monotonic()
+        if left <= 0: give_up()
+        say("waiting for another heavy job to finish")
+        signal.setitimer(signal.ITIMER_REAL, left)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    if not ci_waits() or time.monotonic() >= end: break
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    time.sleep(2)' "$fd" "${LOCK_WAIT:-1800}" "$LOCK" "$marker" & waiting=$!
   wait "$waiting" || exit $?
   waiting=
+  # Once more, from a new process: nothing starts unless this file really holds the lock
+  if ! "$python" -c 'import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$fd" 2>/dev/null; then
+    echo "LOST the lock $LOCK before starting"; exit 75
+  fi
 fi
 if [ -f "$note" ] && [ -O "$note" ] && [ ! -L "$note" ]; then
   { read -r left; read -r left_out; } < "$note"
