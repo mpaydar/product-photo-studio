@@ -39,7 +39,7 @@ EXPORT_RETENTION = DAY
 # 7 days: sellers often list over several days, and a listing draft lives with its photo
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
-UNDO_DELETE_SECONDS = 8  # the app shows Undo for 5 s; the rest is for a slow connection
+UNDO_DELETE_SECONDS = 30  # the app shows Undo for 10 s; the rest is for a slow connection or a late tap
 _SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
 # One photo of an item can be deleted with undo, the item staying (deleting_photos)
 _PHOTO_SHOWN = "NOT EXISTS (SELECT 1 FROM deleting_photos dp WHERE dp.photo_id = p.id)"
@@ -1329,7 +1329,7 @@ class Library:
         """Pairs of image id and file name, oldest first."""
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
                          f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}"
-                         " ORDER BY b.created, p.position", owner)
+                         " ORDER BY b.created, b.rowid, p.position", owner)
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:

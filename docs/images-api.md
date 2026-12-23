@@ -13,7 +13,8 @@ being listed is not. A photo that is queued or running is never deleted.
 | `GET /api/images/{id}?revision=N` | One exact edit. It never changes |
 | `GET /api/images/{id}?version=nobg` | The latest edit of that kind |
 | `...&size=preview` | Any of these as WebP, at most 1600 px a side, transparency kept |
-| `DELETE /api/images/{id}` | `{"status": "deleted"}` |
+| `DELETE /api/images/{id}` (`?collages=keep\|delete`) | `{"status": "deleted", "undo_until": ISO time}`. See "Delete and undo" |
+| `POST /api/images/{id}/restore` | Image, as `GET /api/images` lists it. 409 `not_deleted`, 410 `undo_expired` |
 | `POST /api/backgrounds` multipart `file` | 201 `{"image_id", "url", "width", "height"}`, kept out of the photo list |
 
 ```jsonc
@@ -221,3 +222,14 @@ after `Retry-After` seconds), or 500 `processing_failed` or `processing_timeout`
 - The last 20 cutouts and touch-ups are kept, and the original and first cutout always are.
 - Only the latest cropped, enhanced and composed result is kept.
 - A dropped revision returns 404 `revision_expired`; one that never existed, 404 `not_found`.
+
+## Delete and undo
+
+`DELETE /api/images/{id}` hides the photo at once, on every device: `GET /api/images` and every route for it
+answer as if it were gone. The photo, its cutouts, edit and listing draft stay for 30 s (`undo_until`), and
+`POST /api/images/{id}/restore` brings all of them back in their place in the list. After the window, or after a
+server restart, it is gone for good: restore answers 410 `undo_expired`. For several photos, restore each.
+
+A photo used in a saved collage needs `collages=keep` (the collage keeps its own copy) or `collages=delete`;
+without either the delete answers 409 `used_in_collage`. An app that deletes without asking sends
+`collages=keep`.
