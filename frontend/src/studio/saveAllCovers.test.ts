@@ -15,7 +15,7 @@ vi.mock("./edits", async () => {
   return { loadLocalEdit: () => undefined, startState: () => ({ ...newEditState(), background: { kind: "color", color: "#ffffff" } }) };
 });
 const { withSerialCovers, checkingLine, uncheckedLine, coveredPart, saveCheckingLabel } = await import("./saveAllCovers");
-const { prepareSaveAll } = await import("./saveAllRun");
+const { prepareSaveAll, groupItems, placeLate } = await import("./saveAllRun");
 globalThis.URL.revokeObjectURL = () => undefined;
 
 const SERIAL = { id: "c1", kind: "serial" as const, conf: "high" as const, apply: true, box: [100, 200, 300, 240] as [number, number, number, number], line_height: 30 };
@@ -85,6 +85,40 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(result.covered).toBe(1);
     expect(checkingLine(result.checking.length)).toBe("1 photo is still being checked for serial numbers, so it wasn't saved.");
     expect(saveCheckingLabel(1)).toBe("Save it");
+  });
+  it("a photo still being checked keeps its number and place; Save them fills that gap, never a \"-2\"", async () => {
+    const photo = (key: string, file?: boolean) => ({ key, file: file ? new File(["x"], key) : undefined, group: "item:dell", item: "dell", stem: "dell", label: "Dell", look: "facebook", format: "jpg" as const });
+    // Facebook 7: the 3rd and the 9th are still being checked
+    const made = Array.from({ length: 9 }, (_, i) => photo(`p${i + 1}`, i !== 2 && i !== 8));
+    const first = groupItems(made, "facebook", false);
+    expect(first.files.map((f) => f.name)).toEqual(["01-dell-facebook.jpg", "02-dell-facebook.jpg", "04-dell-facebook.jpg", "05-dell-facebook.jpg", "06-dell-facebook.jpg", "07-dell-facebook.jpg"]);
+    expect(first.extra.map((f) => f.name)).toEqual(["08-dell-facebook.jpg"]);
+    expect(first.late.get("p3")).toEqual({ folder: "01-dell", label: "Dell", name: "03-dell-facebook.jpg", extra: false });
+    expect(first.late.get("p9")).toEqual({ folder: "01-dell", label: "Dell", name: "09-dell-facebook.jpg", extra: true });
+    // Later, read: each goes where it would have gone, in the same item folder
+    const later = placeLate([photo("p3", true), photo("p9", true)], first.late);
+    expect(later.items).toHaveLength(1);
+    expect(later.items[0].folder).toBe("01-dell");
+    expect(later.files.map((f) => f.name)).toEqual(["03-dell-facebook.jpg"]);
+    expect(later.extra.map((f) => f.name)).toEqual(["09-dell-facebook.jpg"]);
+  });
+  it("Save them, from the start: the late photo is written with its kept name", async () => {
+    made.length = 0;
+    let t = 0;
+    const reads: Record<string, TextRead> = { img1: { status: "done", cover: [] }, img2: { status: "running" } };
+    const covers = { read: async (id: string) => reads[id], ask: async (id: string) => reads[id], applied: () => new Set<string>(), wait: async (ms: number) => void (t += ms), now: () => t };
+    const two = [PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }];
+    const run = { target: "ebay" as const, withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers };
+    const first = await prepareSaveAll(two, run);
+    expect(first.files.map((f) => f.name)).toEqual(["01-laptop-ebay.jpg"]);
+    const place = first.late.get("k2");
+    expect(place).toBeDefined();
+    reads.img2 = { status: "done", cover: [SERIAL] };
+    const second = await prepareSaveAll([two[1]], { ...run, late: first.late });
+    expect(second.files.map((f) => f.name)).toEqual([place!.name]);
+    expect(second.items[0].folder).toBe(place!.folder);
+    expect(second.covered).toBe(1);
+    expect(second.checking).toEqual([]);
   });
   it("the lines, as UX worded them: one each per Save all, with a count", () => {
     expect(checkingLine(2)).toBe("2 photos are still being checked for serial numbers, so they weren't saved.");

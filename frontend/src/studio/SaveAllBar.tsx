@@ -4,14 +4,19 @@ import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
 import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
-import { download, extraNote, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { download, extraNote, type LatePlan, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
 import { Button, Chip } from "./ui";
 
 type Problem = { text: string; retry?: "pick" | "again" };
 /** After a save: photos still being checked for serial numbers (not saved), and ones that couldn't be checked. */
-type Checks = { checking: StudioPhoto[]; unchecked: string[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean };
+type Checks = {
+  checking: StudioPhoto[]; unchecked: string[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean;
+  /** Where the first Save all placed them, and (in a folder) the item folders as written on disk. */
+  late: LatePlan; dirs?: Map<string, string>;
+};
+type Late = { plan: LatePlan; dirs?: Map<string, string> };
 
 // Which couldn't-be-checked photos Show has opened, so the next Show steps on (kept while the app is open)
 const shownUnchecked = new Set<string>();
@@ -27,6 +32,13 @@ type Step =
   | { kind: "preparing"; done: number; total: number }
   | { kind: "writing"; total: number }
   | { kind: "share"; result: SaveAllResult; to: SaveAllTarget; photos: StudioPhoto[] };
+
+/** "Dell Latitude 7490 – 2 more photos.zip": the late ones, after the first ZIP. */
+const moreZipName = (result: SaveAllResult) => {
+  const count = result.files.length + result.extra.length;
+  const more = `${count} more photo${count === 1 ? "" : "s"}`;
+  return result.items.length === 1 ? `${result.items[0].label} \u2013 ${more}.zip` : `${more}.zip`;
+};
 
 const idle0 = (step: Step) => (step.kind === "idle" ? step : undefined);
 
@@ -92,7 +104,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   // What the last try already wrote, so Try again skips it
   const written = useRef({ key: "", done: newProgress() });
 
-  const prepare = async (to: SaveAllTarget, photos: StudioPhoto[], via: Checks["via"]) => {
+  const prepare = async (to: SaveAllTarget, photos: StudioPhoto[], via: Checks["via"], late?: Late) => {
     const controller = new AbortController();
     stop.current = controller;
     const result = await prepareSaveAll(photos, {
@@ -100,29 +112,31 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       withText: withText && drafts && !phone,
       signal: controller.signal,
       onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
+      late: late?.plan,
     });
     if (result.files.length === 0) {
-      if (result.checking.length && !result.leftOut) setStep({ kind: "idle", checks: { ...checksOf(result, photos, to, via)!, all: true } });
+      if (result.checking.length && !result.leftOut) setStep({ kind: "idle", checks: { ...checksOf(result, photos, to, via, late?.dirs)!, all: true } });
       else setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
       return undefined;
     }
     return result;
   };
-  const checksOf = (result: SaveAllResult, photos: StudioPhoto[], to: SaveAllTarget, via: Checks["via"]): Checks | undefined =>
+  const checksOf = (result: SaveAllResult, photos: StudioPhoto[], to: SaveAllTarget, via: Checks["via"], dirs?: Map<string, string>): Checks | undefined =>
     result.checking.length || result.unchecked.length
-      ? { checking: photos.filter((p) => result.checking.includes(p.key)), unchecked: result.unchecked, to, via }
+      ? { checking: photos.filter((p) => result.checking.includes(p.key)), unchecked: result.unchecked, to, via, late: result.late, dirs }
       : undefined;
   const failed = (err: unknown) =>
     setStep({ kind: "idle", note: err instanceof DOMException && err.name === "AbortError" ? undefined : "Couldn't prepare the photos. Please try again." });
 
   /** Phones: share sheet, else a ZIP. Computers without folder saving: a ZIP. */
-  const saveFiles = async (to: SaveAllTarget, photos = chosen) => {
+  const saveFiles = async (to: SaveAllTarget, photos = chosen, late?: Late) => {
     try {
-      const result = await prepare(to, photos, "files");
+      const result = await prepare(to, photos, "files", late);
       if (!result) return;
       // Sharing needs a fresh tap, so the phone asks once more when the files are ready
       if (sharesFiles(result.files)) return setStep({ kind: "share", result, to, photos });
-      download(await zipOf(result));
+      // The late ones: a second small ZIP, with the same listing numbers inside
+      download(await zipOf(result, late ? moreZipName(result) : undefined));
       setStep({ kind: "idle", saved: savedLine(result), checks: checksOf(result, photos, to, "files"), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
     } catch (err) {
       failed(err);
@@ -130,7 +144,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   };
 
   /** Chrome and Edge: the folder first, on this tap (the picker and Chrome's prompt need it), then the photos. */
-  const saveToFolder = async (choose: boolean, photos = chosen) => {
+  const saveToFolder = async (choose: boolean, photos = chosen, late?: Late) => {
     let to = choose ? undefined : folder;
     try {
       if (!to) {
@@ -159,7 +173,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     }
     let result: SaveAllResult | undefined;
     try {
-      result = await prepare(target, photos, "folder");
+      result = await prepare(target, photos, "folder", late);
     } catch (err) {
       return failed(err);
     }
@@ -167,12 +181,17 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     // A new selection or target starts afresh; the same one again skips what is already saved
     const key = `${target}:${photos.map((p) => p.key).join(",")}`;
     if (written.current.key !== key) written.current = { key, done: newProgress() };
+    // The late ones go into their item's folder as written the first time (no "-2"), if it's the same folder
+    if (late?.dirs && to === folder) for (const [planned, onDisk] of late.dirs) if (!written.current.done.dirs.has(planned)) written.current.done.dirs.set(planned, onDisk);
     setStep({ kind: "writing", total: result.files.length + result.extra.length });
     try {
       await writeItems(to, result.items, written.current.done);
       const where = result.items.length === 1 ? result.items[0].label : `${result.items.length} item folders`;
       const part = coveredPart(result.covered);
-      setStep({ kind: "idle", inFolder: true, saved: `Saved to ${to.name} \u203a ${where}${part ? ` \u00b7 ${part}` : ""}`, checks: checksOf(result, photos, target, "folder"), note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
+      const count = result.files.length + result.extra.length;
+      const line = late ? `Added ${count} photo${count === 1 ? "" : "s"} to ${where}` : `Saved to ${to.name} \u203a ${where}`;
+      const dirs = new Map([...(late?.dirs ?? []), ...written.current.done.dirs]);
+      setStep({ kind: "idle", inFolder: true, saved: `${line}${part ? ` \u00b7 ${part}` : ""}`, checks: checksOf(result, photos, target, "folder", dirs), note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
       // As written: a second save of the item is "01-laptop-2"
       setFirstFolder(written.current.done.dirs.get(result.items[0]?.folder) ?? result.items[0]?.folder);
       written.current = { key: "", done: newProgress() };
@@ -228,7 +247,10 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       clearTimeout(timer);
     };
   }, [waitingKey]);
-  const saveChecking = (checks: Checks) => (checks.via === "folder" ? saveToFolder(false, checks.checking) : saveFiles(checks.to, checks.checking));
+  const saveChecking = (checks: Checks) => {
+    const late = { plan: checks.late, dirs: checks.dirs };
+    return checks.via === "folder" ? saveToFolder(false, checks.checking, late) : saveFiles(checks.to, checks.checking, late);
+  };
   // Show: the first not yet opened, then the next; in the editor, where covers can be added by hand
   const showUnchecked = (keys: string[]) => {
     const next = keys.find((k) => !shownUnchecked.has(k)) ?? keys[0];

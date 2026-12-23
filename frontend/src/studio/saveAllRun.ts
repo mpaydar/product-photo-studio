@@ -48,7 +48,13 @@ export interface SaveAllResult {
   unchecked: string[];
   /** Photos saved with serial-number covers Save all added. */
   covered: number;
+  /** Where each photo still being checked belongs, kept from this Save all, so Save it / Save them fills the gaps. */
+  late: LatePlan;
 }
+
+/** A photo's place in a Save all: its item folder (as planned, before any rename on disk), file name, extra/ or not. */
+export interface Place { folder: string; label: string; name: string; extra: boolean }
+export type LatePlan = Map<string, Place>;
 
 /** Still being uploaded or processed, so there is nothing to save yet. */
 export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploading", "waiting", "removing"].includes(photo.status);
@@ -87,12 +93,14 @@ async function listingOf(photo: StudioPhoto): Promise<Listing | undefined> {
  * Draws each chosen photo with the same exporter as Save, one at a time. Photos still processing, or never
  * given a look, are left out and counted.
  */
-export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, onProgress, signal, covers = coverDeps }: {
+export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, onProgress, signal, covers = coverDeps, late }: {
   target: SaveAllTarget;
   withText: boolean;
   onProgress: (done: number, total: number) => void;
   signal: AbortSignal;
   covers?: CoverDeps;
+  /** Save it / Save them: these photos go where the first Save all placed them, not numbered afresh. */
+  late?: LatePlan;
 }): Promise<SaveAllResult> {
   const made: MadeFile[] = [];
   let leftOut = 0;
@@ -110,6 +118,11 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
       const check = await withSerialCovers(photo, await editOf(photo), until, covers);
       if (check.kind === "reading") {
         checking.push(photo.key);
+        // Not saved, but its place is kept: the photos after it keep their numbers, and it fills the gap later
+        if (!late) {
+          const listing = await listingOf(photo);
+          made.push({ key: photo.key, ...placeOf(photo, listing, target), format: "jpg", listing });
+        }
         onProgress(i + 1, photos.length);
         continue;
       }
@@ -122,26 +135,45 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
       const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
       const [finished, listing] = await Promise.all([makeFile(state, photo.imageId!, photo.name, format, full), listingOf(photo)]);
       URL.revokeObjectURL(finished.url);
-      // By the item when there is a draft, else by the photo's own name, as Save does
-      const item = itemStem(listing);
-      const base = photo.name.replace(/\.[^.]+$/, "");
-      const label = listing?.brand && listing.model ? `${listing.brand} ${listing.model}` : item ? item.replace(/-/g, " ") : base;
-      // Photos share a folder only by their listing draft; same-named photos ("image.jpg") stay apart
-      made.push({ file: finished.file, group: item ? `item:${item}` : `photo:${photo.key}`, item, stem: item || slug(base) || "photo", label, look: target, format, listing });
+      made.push({ key: photo.key, file: finished.file, ...placeOf(photo, listing, target), format, listing });
     }
     onProgress(i + 1, photos.length);
   }
+  if (late) return { ...placeLate(made, late), leftOut, checking, unchecked, covered, late: new Map([...late].filter(([k]) => checking.includes(k))) };
   return { ...groupItems(made, target, withText), leftOut, checking, unchecked, covered };
 }
 
+/** By the item when there is a draft, else by the photo's own name, as Save does. */
+function placeOf(photo: StudioPhoto, listing: Listing | undefined, target: SaveAllTarget) {
+  const item = itemStem(listing);
+  const base = photo.name.replace(/\.[^.]+$/, "");
+  const label = listing?.brand && listing.model ? `${listing.brand} ${listing.model}` : item ? item.replace(/-/g, " ") : base;
+  // Photos share a folder only by their listing draft; same-named photos ("image.jpg") stay apart
+  return { group: item ? `item:${item}` : `photo:${photo.key}`, item, stem: item || slug(base) || "photo", label, look: target };
+}
+
+/** Save it / Save them: each photo named and placed as the first Save all planned, into its item's folder. */
+export function placeLate(made: MadeFile[], late: LatePlan): Pick<SaveAllResult, "items" | "files" | "extra"> {
+  const items: SavedItem[] = [];
+  for (const m of made) {
+    const place = m.key ? late.get(m.key) : undefined;
+    if (!place || !m.file) continue;
+    let item = items.find((i) => i.folder === place.folder);
+    if (!item) items.push((item = { folder: place.folder, label: place.label, files: [], extra: [] }));
+    (place.extra ? item.extra : item.files).push(new File([m.file], place.name, { type: m.file.type }));
+  }
+  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra) };
+}
+
 /** One photo made for Save all, before it's put in its item's folder. */
-export interface MadeFile { file: File; group: string; item: string; stem: string; label: string; look: string; format: FileFormat; listing?: Listing }
+export interface MadeFile { key?: string; /** None while its serial check runs: its place is kept. */ file?: File; group: string; item: string; stem: string; label: string; look: string; format: FileFormat; listing?: Listing }
 
 /**
  * One folder per item, in the grid's order; photos numbered inside it, main photo first. The marketplace's photos per
  * listing (Facebook 7, eBay 24) are the item's files; the rest are its extra, never dropped.
  */
 export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut" | "checking" | "unchecked" | "covered"> {
+  const late: LatePlan = new Map();
   const groups = [...new Set(made.map((m) => m.group))];
   const used = new Map<string, number>();
   const items: SavedItem[] = groups.map((group, i) => {
@@ -151,17 +183,25 @@ export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: bo
     used.set(mine[0].stem, n);
     const stem = n === 1 ? mine[0].stem : `${mine[0].stem}-${n}`;
     const two = (n: number) => String(n).padStart(2, "0");
-    const all = mine.map((m, j) => new File([m.file], `${two(j + 1)}-${stem}-${slug(m.look)}.${m.format}`, { type: m.file.type }));
-    const files = all.slice(0, PER_LISTING[target]);
-    const extra = all.slice(PER_LISTING[target]);
+    const folder = `${two(i + 1)}-${stem}`;
+    const files: File[] = [];
+    const extra: File[] = [];
+    // Numbered over every photo, those still being checked too: their numbers wait for them
+    mine.forEach((m, j) => {
+      const name = `${two(j + 1)}-${stem}-${slug(m.look)}.${m.format}`;
+      const isExtra = j >= PER_LISTING[target];
+      if (!m.file) return void (m.key && late.set(m.key, { folder, label: mine[0].label, name, extra: isExtra }));
+      (isExtra ? extra : files).push(new File([m.file], name, { type: m.file.type }));
+    });
     const listing = mine.find((m) => m.listing && m.item)?.listing;
-    return { folder: `${two(i + 1)}-${stem}`, label: mine[0].label, files, extra, text: withText && listing ? listingText(listing, target) : undefined };
-  });
-  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra) };
+    return { folder, label: mine[0].label, files, extra, text: withText && listing ? listingText(listing, target) : undefined };
+    // An item whose photos are all still being checked keeps its number; its folder comes with them
+  }).filter((item) => item.files.length > 0 || item.extra.length > 0);
+  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra), late };
 }
 
 /** One item flat at the root, named after it; several items one folder each. */
-export async function zipOf(result: SaveAllResult): Promise<File> {
+export async function zipOf(result: Pick<SaveAllResult, "items">, named?: string): Promise<File> {
   const flat = result.items.length === 1;
   const entries: ZipEntry[] = [];
   for (const item of result.items) {
@@ -170,7 +210,7 @@ export async function zipOf(result: SaveAllResult): Promise<File> {
     for (const f of item.extra) entries.push({ name: `${dir}extra/${f.name}`, data: new Uint8Array(await f.arrayBuffer()) });
     if (item.text) entries.push({ name: `${dir}listing.txt`, data: item.text });
   }
-  const name = flat ? `${result.items[0].folder.replace(/^\d+-/, "")}.zip` : zipName();
+  const name = named ?? (flat ? `${result.items[0].folder.replace(/^\d+-/, "")}.zip` : zipName());
   return new File([makeZip(entries)], name, { type: "application/zip" });
 }
 /** Phones share the photos themselves; elsewhere, or when files can't be shared, one ZIP is downloaded. */
