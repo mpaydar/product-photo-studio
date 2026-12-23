@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { newEditState } from "../editor/editState";
+import { autoCovers, coveredLine, screenCovers, screenHasText, withCovers, withoutCovers, type TextRead } from "./textRead";
+
+const photo = { width: 1000, height: 500 };
+const read: TextRead = {
+  status: "done",
+  cover: [
+    { id: "c1", kind: "serial", conf: "high", apply: true, box: [100, 100, 300, 120], line_height: 20 },
+    { id: "c2", kind: "serial-like", conf: "medium", apply: false, box: [500, 100, 600, 120], line_height: 20 },
+    { id: "c3", kind: "name", conf: "high", apply: true, box: [100, 300, 200, 320], line_height: 20 },
+  ],
+};
+
+describe("text found on a photo", () => {
+  it("covers what the server says to, as mosaics in photo fractions, once", () => {
+    const auto = autoCovers(read, photo, new Set());
+    expect(auto.ids).toEqual(["c1", "c3"]);
+    expect(auto.covers[0]).toEqual({ x: 0.1, y: 0.2, width: 0.2, height: 0.04, color: "#14161a", style: "mosaic", line: 0.04 });
+    // Applied before (and maybe shown again by the seller since): not again
+    expect(autoCovers(read, photo, new Set(["c1", "c3"])).covers).toEqual([]);
+    // Hide serials: what's only offered is covered too
+    expect(autoCovers(read, photo, new Set(["c1", "c3"]), true).ids).toEqual(["c2"]);
+  });
+  it("pads each screen line by half its height for Blur the text", () => {
+    const lines = screenCovers({ status: "done", screen: [{ box: [100, 100, 300, 120], conf: 0.9, line_height: 20 }] }, photo);
+    expect(lines[0]).toMatchObject({ x: 0.09, y: 0.18, width: 0.22, height: 0.08, style: "mosaic" });
+  });
+  it("says the screen can be read for personal lines or several lines", () => {
+    expect(screenHasText(read)).toBe(true);
+    expect(screenHasText({ status: "done", cover: [read.cover![0]] })).toBe(false);
+    const line = { box: [0, 0, 1, 1] as [number, number, number, number], conf: 0.9, line_height: 10 };
+    expect(screenHasText({ status: "done", screen: [line, line, line] })).toBe(true);
+  });
+  it("names what was covered", () => {
+    expect(coveredLine(["serial"])).toBe("Serial covered");
+    expect(coveredLine(["serial", "name"])).toBe("Serial and device name covered");
+    expect(coveredLine(["serial", "serial-like", "imei", "barcode"])).toBe("Serial, IMEI and barcode covered");
+    expect(coveredLine(["serial", "contact", "imei"])).toBe("Serial, contact details and IMEI covered");
+  });
+  it("adds and takes away only its own covers, keeping the seller's", () => {
+    const own = { x: 0.5, y: 0.5, width: 0.1, height: 0.1, color: "#ffffff" as const };
+    const start = withCovers(newEditState(1), [own]);
+    const auto = autoCovers(read, photo, new Set()).covers;
+    const covered = withCovers(start, auto);
+    expect(covered.version).toBe(3);
+    expect(covered.covers).toHaveLength(3);
+    expect(withoutCovers(covered, auto).covers).toEqual([own]);
+  });
+});

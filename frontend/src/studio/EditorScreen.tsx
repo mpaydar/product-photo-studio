@@ -1,3 +1,5 @@
+import { useTextRead } from "./useTextRead";
+import { CoveredChip, ScreenTextNote } from "./PrivacyNotes";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -320,6 +322,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  // Serials and names covered by default, screen text noted (UX Items §4)
+  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd });
   // Any edit answers "Is this your item?" for good
   const edits = history.past.length;
   const asking = taps.confirming;
@@ -426,6 +430,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // What the photo, a tap or the check has to say. On a phone held sideways, at the top of the panel, never over the photo
   const messages = (
     <>
+      {/* Privacy first (UX smart camera §10), and never folded away */}
+      {privacy.screen && <ScreenTextNote note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
+      {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
@@ -458,7 +465,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <PhotoMenu photo={photo} switcher={switcher} onShortcuts={(from) => {
           helpFrom.current = from;
           setHelpOpen(true);
-        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)} onDelete={() => {
+        }} onRetake={askRetake} onBringBack={() => void undoRetake(key, saver.current)}
+          onHideSerials={imageId ? () => void privacy.hideSerials() : undefined} onHideScreen={imageId ? () => void privacy.blurScreen() : undefined} onDelete={() => {
           setAskDelete(true);
         }} />
         {original && usesCutout && tool !== "crop" && (
@@ -655,7 +663,7 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
 }
 
 /** The photo's menu, behind its name in the header: Retake, Bring back the earlier photo (24 hours), Delete. */
-function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void }) {
+function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDelete, onHideSerials, onHideScreen }: { photo: StudioPhoto; switcher: PhotoSwitch; onShortcuts: (from: HTMLElement | null) => void; onRetake: () => void; onBringBack: () => void; onDelete: () => void; onHideSerials?: () => void; onHideScreen?: () => void }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -692,6 +700,8 @@ function PhotoMenu({ photo, switcher, onShortcuts, onRetake, onBringBack, onDele
           {switcher.prev && item("Previous photo", () => switcher.go(-1))}
           {item("Retake photo", onRetake)}
           {canBringBack && item("Bring back the earlier photo", onBringBack)}
+          {onHideSerials && item("Hide serials", onHideSerials)}
+          {onHideScreen && item("Hide screen text", onHideScreen)}
           {!touchOnly() && item("Keyboard shortcuts", () => onShortcuts(trigger.current))}
           {item("Delete photo", onDelete, true)}
         </div>

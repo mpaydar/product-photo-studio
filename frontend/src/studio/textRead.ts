@@ -1,0 +1,129 @@
+import type { Cover, EditState } from "../editor/editState";
+import { edit } from "../editor/editState";
+import { postJson, request } from "../lib/http";
+
+/** What the server read on a photo (backend/ocr, docs/text-api.md). Covered text itself never comes back. */
+export interface TextRead {
+  status: "none" | "queued" | "running" | "done" | "failed" | "unavailable";
+  cover?: CoverFound[];
+  /** Every line on a screen, only after asking with { screen: true }. */
+  screen?: { box: Box4; conf: number; line_height: number }[];
+  error?: string | null;
+}
+
+type Box4 = [number, number, number, number];
+
+export interface CoverFound {
+  id: string;
+  kind: "serial" | "imei" | "name" | "address" | "contact" | "barcode" | "serial-like";
+  conf: "high" | "medium";
+  /** Covered by default. False: only offered. */
+  apply: boolean;
+  /** In the photo's own pixels, upright. */
+  box: Box4;
+  line_height: number | null;
+}
+
+const url = (imageId: string) => `/api/images/${encodeURIComponent(imageId)}/text`;
+
+export async function readText(imageId: string): Promise<TextRead> {
+  return (await (await request(url(imageId))).json()) as TextRead;
+}
+
+/** Ask for a read now, first in line; with screen, every line on a screen too. */
+export async function askText(imageId: string, screen = false): Promise<TextRead> {
+  return (await (await postJson(url(imageId), screen ? { screen: true } : {})).json()) as TextRead;
+}
+
+export const reading = (t: TextRead | undefined) => t?.status === "queued" || t?.status === "running";
+
+/** A box in photo pixels as a mosaic cover: fractions of the photo before turning, the same space. */
+function mosaic([x0, y0, x1, y1]: Box4, lineHeight: number | null, photo: { width: number; height: number }, pad = 0): Cover {
+  const x = Math.max(0, x0 - pad) / photo.width;
+  const y = Math.max(0, y0 - pad) / photo.height;
+  return {
+    x,
+    y,
+    width: Math.min(1 - x, (x1 - x0 + 2 * pad) / photo.width),
+    height: Math.min(1 - y, (y1 - y0 + 2 * pad) / photo.height),
+    color: "#14161a",
+    style: "mosaic",
+    ...(lineHeight ? { line: lineHeight / photo.height } : {}),
+  };
+}
+
+/** The covers the server says to apply by default, minus any applied before (and maybe shown again since). */
+export function autoCovers(text: TextRead, photo: { width: number; height: number }, applied: ReadonlySet<string>, all = false) {
+  // all: the seller asked (Hide serials), so the medium finds the server only offers are covered too
+  const found = (text.cover ?? []).filter((c) => (all || c.apply) && !applied.has(c.id));
+  return { ids: found.map((c) => c.id), kinds: found.map((c) => c.kind), covers: found.map((c) => mosaic(c.box, c.line_height, photo)) };
+}
+
+/** UX Items §4: blurred, not covered, so the screen stays visibly lit. Each line padded by half its height. */
+export function screenCovers(text: TextRead, photo: { width: number; height: number }): Cover[] {
+  return (text.screen ?? []).map((l) => mosaic(l.box, l.line_height, photo, l.line_height / 2));
+}
+
+/**
+ * "Buyers can read what's on the screen": personal lines (a name, an email or phone, an address) were found,
+ * or several lines on a screen. Until photos have shot slots, this is the rule for every photo.
+ */
+export function screenHasText(text: TextRead): boolean {
+  return (text.cover ?? []).some((c) => c.kind === "name" || c.kind === "contact" || c.kind === "address") || (text.screen?.length ?? 0) >= 3;
+}
+
+const KIND_NAMES: Record<CoverFound["kind"], string> = {
+  serial: "Serial",
+  "serial-like": "Serial",
+  imei: "IMEI",
+  barcode: "Barcode",
+  name: "Device name",
+  address: "Address",
+  contact: "Contact details",
+};
+
+/** "Serial covered", "Serial and device name covered", "Serial, IMEI and barcode covered". */
+export function coveredLine(kinds: CoverFound["kind"][]): string {
+  const names = [...new Set(kinds.map((k) => KIND_NAMES[k]))];
+  if (names.length === 0) return "";
+  // Lower case after the first, except an acronym (IMEI)
+  const lower = (n: string) => (n === n.toUpperCase() ? n : n.toLowerCase());
+  const list = names.length === 1 ? names[0] : `${[names[0], ...names.slice(1, -1).map(lower)].join(", ")} and ${lower(names.at(-1)!)}`;
+  return `${list[0].toUpperCase()}${list.slice(1)} covered`;
+}
+
+/** The edit with these covers added on top of the seller's own, as one step. */
+export function withCovers(state: EditState, covers: Cover[]): EditState {
+  return covers.length === 0 ? state : edit(state, { covers: [...(state.covers ?? []), ...covers] });
+}
+
+/** The edit without these covers (Show), matched by place, so the seller's own covers stay. */
+export function withoutCovers(state: EditState, covers: Cover[]): EditState {
+  const same = (a: Cover, b: Cover) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6 && Math.abs(a.width - b.width) < 1e-6 && Math.abs(a.height - b.height) < 1e-6;
+  return edit(state, { covers: (state.covers ?? []).filter((c) => !covers.some((d) => same(c, d))) });
+}
+
+/** What was applied or answered on this device, per photo: auto-covered ids, and whether the screen note was seen. */
+export function textMemory(key: string) {
+  const name = `studio.text.${key}`;
+  let saved: { applied?: string[]; screenSeen?: boolean } = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(name) ?? "{}") as typeof saved;
+  } catch {
+    // Storage off or damaged: as if new
+  }
+  const write = (next: typeof saved) => {
+    saved = next;
+    try {
+      localStorage.setItem(name, JSON.stringify(next));
+    } catch {
+      // Storage off: it may ask again another visit
+    }
+  };
+  return {
+    applied: new Set(saved.applied ?? []),
+    screenSeen: saved.screenSeen === true,
+    markApplied: (ids: string[]) => write({ ...saved, applied: [...new Set([...(saved.applied ?? []), ...ids])] }),
+    markScreenSeen: () => write({ ...saved, screenSeen: true }),
+  };
+}

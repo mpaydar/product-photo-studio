@@ -1,0 +1,55 @@
+import { useState } from "react";
+import { Button } from "./ui";
+import type { ScreenNote } from "./useTextRead";
+
+const line = "flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11";
+const small = "text-sm! shrink-0 px-3!";
+
+/**
+ * UX Items §4: what's on a lit screen. Retake first, as the best fix. Never folds behind the notes chip
+ * (data-keep): it's about privacy.
+ */
+export function ScreenTextNote({ note, onRetake, onBlur, onKeep }: { note: ScreenNote; onRetake: () => void; onBlur: () => void; onKeep: () => void }) {
+  switch (note.kind) {
+    case "ask":
+      return (
+        <div data-keep role="status" className={line}>
+          <span className="mr-auto py-1.5"><span className="font-semibold">Buyers can read what's on the screen.</span> eBay doesn't allow personal information in photos.</span>
+          <Button kind="primary" className={small} onClick={onRetake}>Retake</Button>
+          <Button className={small} onClick={onBlur}>Blur the text</Button>
+          <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onKeep}>Keep as is</Button>
+        </div>
+      );
+    case "blurring":
+      return <div data-keep role="status" className={line}><span className="py-1.5 text-muted">Finding the text on the screen…</span></div>;
+    case "nothing":
+    case "failed":
+      return (
+        <div data-keep role="status" className={line}>
+          <span className="mr-auto py-1.5">{note.kind === "nothing" ? "No text found to blur on the screen. Retake with a plain screen, to be sure." : "The screen couldn't be checked just now. Retake with a plain screen, to be sure."}</span>
+          <Button className={small} onClick={onRetake}>Retake</Button>
+          <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onKeep}>Got it</Button>
+        </div>
+      );
+  }
+}
+
+/** "Serial covered · Show": showing it again asks once, since eBay doesn't allow it. */
+export function CoveredChip({ text, onShow }: { text: string; onShow: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (asking) {
+    return (
+      <div data-keep role="alertdialog" aria-label="Show what's covered?" className={line}>
+        <span className="mr-auto py-1.5"><span className="font-semibold">Show it?</span> eBay doesn't allow personal information in photos, and buyers rarely need it.</span>
+        <Button kind="primary" className={small} onClick={() => setAsking(false)}>Keep covered</Button>
+        <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={() => { setAsking(false); onShow(); }}>Show it</Button>
+      </div>
+    );
+  }
+  return (
+    <div data-keep role="status" className={line}>
+      <span className="mr-auto py-1.5 font-semibold">{text}</span>
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={() => setAsking(true)}>Show</Button>
+    </div>
+  );
+}
