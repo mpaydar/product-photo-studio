@@ -42,7 +42,7 @@ describe("saving and loading", () => {
   });
 
   it("refuses a state from a newer version instead of losing edits", () => {
-    expect(() => readEditState({ ...full, version: 3 })).toThrow("newer version");
+    expect(() => readEditState({ ...full, version: 4 })).toThrow("newer version");
   });
 
   it("keeps covers as version 2, and version 1 without them, so older servers never get an unknown field", () => {
@@ -53,6 +53,15 @@ describe("saving and loading", () => {
     expect(covered.covers).toEqual([{ x: 0.9, y: 0.1, width: 0.1, height: 0.2, color: "#ffffff" }]);
     // Once version 2, always version 2, so the server can refuse a save that would lose covers
     expect(readEditState({ ...covered, covers: [] })).toMatchObject({ version: 2, covers: [] });
+  });
+
+  it("keeps mosaic covers as version 3, always, so an app that only knows solid ones can't save over them", () => {
+    const mosaic = readEditState({ version: 2, covers: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.05, color: "#14161a", style: "mosaic", line: 0.012 }] });
+    expect(mosaic.version).toBe(3);
+    expect(mosaic.covers).toEqual([{ x: 0.1, y: 0.2, width: 0.3, height: 0.05, color: "#14161a", style: "mosaic", line: 0.012 }]);
+    expect(readEditState({ ...mosaic, covers: [] })).toMatchObject({ version: 3, covers: [] });
+    // A solid cover stays as it was, without the version 3 fields
+    expect(readEditState({ version: 2, covers: [{ x: 0, y: 0, width: 0.1, height: 0.1 }] }).version).toBe(2);
   });
 
   it("drops empty covers and unknown inks", () => {
