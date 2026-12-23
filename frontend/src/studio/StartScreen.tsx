@@ -77,6 +77,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const camera = useRef<HTMLInputElement>(null);
   const collagePicker = useRef<HTMLInputElement>(null);
   const { collages, start, remove: removeCollage, pull } = useCollages();
+  // Someone with photos or collages here gets straight to them (UX §15)
+  const returning = photos.length > 0 || collages.length > 0;
   // Collages saved on another device, or before this browser's storage was cleared
   useEffect(() => void pull(), [pull]);
   const files = useCollageFiles(collages.map((c) => c.key));
@@ -199,22 +201,36 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet py-4 lg:py-10 ${hasStartPicture ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+        <section className={`rounded-sheet ${returning ? "py-2" : "py-4 lg:py-10"} ${hasStartPicture && !returning ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
           <div>
-          <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
-            Make your item look worth buying.
-          </h1>
-          <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
-            Add a photo. The background is removed for you, then pick a look and save it for your listing.
-          </p>
-          <div className="mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none">
-            <Button kind="primary" icon="camera" className="min-h-14.5 px-7! text-[19px]! hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()}>
+          {returning ? (
+            // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
+            <h1 className="sr-only">Your photos</h1>
+          ) : (
+            <>
+              <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
+                Make your item look worth buying.
+              </h1>
+              <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
+                Add a photo. The background is removed for you, then pick a look and save it for your listing.
+              </p>
+            </>
+          )}
+          <div className={returning ? "grid grid-cols-2 pointer-fine:flex gap-3" : "mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none"}>
+            <Button kind="primary" icon="camera" className={`${returning ? "min-h-13" : "min-h-14.5 px-7! text-[19px]!"} hidden pointer-coarse:inline-flex`} onClick={() => camera.current?.click()}>
               Take photo
             </Button>
-            <Button icon="photos" className="min-h-14.5 px-7! text-[19px]! font-bold! pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
+            <Button icon="photos" className={`${returning ? "min-h-13 pointer-coarse:col-auto col-span-2" : "min-h-14.5 px-7! text-[19px]! font-bold!"} pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink`} onClick={() => library.current?.click()}>
               Choose photos
             </Button>
           </div>
+          {returning ? (
+            <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
+              <CollageIcon />
+              <span className="flex-1"><span className="font-semibold">Collage</span><span className="text-muted"> · several photos in one picture</span></span>
+              <span aria-hidden className="text-muted">›</span>
+            </button>
+          ) : (
           <button type="button" className="mt-4 flex items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
             <CollageIcon />
             <span>
@@ -222,15 +238,16 @@ export function StartScreen({ missing }: { missing: boolean }) {
               <span className="block text-sm text-muted">Several photos in one picture</span>
             </span>
           </button>
+          )}
           {collageNote && (
             <p role="status" className="mt-3 text-sm max-w-sm">
               {collageNote.text}{" "}
               {collageNote.change && <button type="button" className="underline min-h-11" onClick={() => collagePicker.current?.click()}>Change</button>}
             </p>
           )}
-          <p className="mt-4 text-sm text-muted hidden pointer-fine:block">You can also drop photos here or paste one.</p>
+          <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden pointer-fine:block`}>You can also drop photos here or paste one.</p>
           </div>
-          <StartPicture className="mt-8 lg:mt-0" />
+          {!returning && <StartPicture className="mt-8 lg:mt-0" />}
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {
@@ -238,32 +255,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
             e.target.value = "";
           }} />
         </section>
-
-        {collages.length > 0 && (
-          <section>
-            <h2 className="text-lg font-semibold mb-3">Your collages</h2>
-            <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              {collages.map((c, i) => (
-                <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
-                  <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <span className="block aspect-square bg-canvas">
-                      {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
-                    </span>
-                    <span className="block pl-3 pr-12 py-2.5 text-sm">
-                      <span className="block truncate font-medium">Collage {collages.length - i}</span>
-                      {files[c.key] === "done" ? <span className="block truncate font-semibold text-accent">Your collage is ready</span>
-                        : files[c.key] === "making" ? <span className="block truncate text-muted">Making your collage…</span>
-                        : <span className="block truncate text-muted">{c.picture ? `${c.picture.layers.length} photos` : "Adding photos…"}</span>}
-                    </span>
-                  </a>
-                  <IconButton icon="trash" label={`Delete collage ${collages.length - i}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm("Delete this collage? Its photos stay.")) removeCollage(c.key);
-                  }} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -303,6 +294,32 @@ export function StartScreen({ missing }: { missing: boolean }) {
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
                     setAskDelete(photo.key);
+                  }} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {collages.length > 0 && (
+          <section>
+            <h2 className="text-lg font-semibold mb-3">Your collages</h2>
+            <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              {collages.map((c, i) => (
+                <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
+                  <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
+                    <span className="block aspect-square bg-canvas">
+                      {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
+                    </span>
+                    <span className="block pl-3 pr-12 py-2.5 text-sm">
+                      <span className="block truncate font-medium">Collage {collages.length - i}</span>
+                      {files[c.key] === "done" ? <span className="block truncate font-semibold text-accent">Your collage is ready</span>
+                        : files[c.key] === "making" ? <span className="block truncate text-muted">Making your collage…</span>
+                        : <span className="block truncate text-muted">{c.picture ? `${c.picture.layers.length} photos` : "Adding photos…"}</span>}
+                    </span>
+                  </a>
+                  <IconButton icon="trash" label={`Delete collage ${collages.length - i}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
+                    if (window.confirm("Delete this collage? Its photos stay.")) removeCollage(c.key);
                   }} />
                 </li>
               ))}
