@@ -159,6 +159,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  down.on=undefined;const count=(await item()).photo_ids.length;await goTo("Charger");down.answer=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
  ok("a lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not uploaded"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(1500);
  ok("a lost answer: one photo, not two",(await item()).photo_ids.length===count+1&&await on("laptop.charger")===1);
+ // The same on a retake: the new photo is there beside the old one, so it isn't sent again and the old one goes
+ const was=(await item()),old=Object.keys(was.shots).find(k=>was.shots[k].shot_id==="laptop.charger");await goTo("Charger");down.answer=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
+ ok("a retake's lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not uploaded"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(2000);
+ const now=await item();ok("a retake's lost answer: one photo on the shot",now.photo_ids.length===was.photo_ids.length&&await on("laptop.charger")===1);ok("a retake's lost answer: the new one stays",!now.photo_ids.includes(old));
  // Back in the app with no connection: the walk stays
  down.on=q=>q.url.includes("/api/items/");await ev("document.dispatchEvent(new Event('visibilitychange'))");await sleep(800);
  ok("the walk stays without a connection",await ev("!!document.querySelector('[aria-label=Shots]')"));ok("the item isn't called deleted",!(await text()).includes("deleted"));

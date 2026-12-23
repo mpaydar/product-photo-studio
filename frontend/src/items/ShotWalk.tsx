@@ -28,14 +28,15 @@ interface Photo {
   asScreenshot: boolean;
   /** A close-up's place among them. */
   index?: number;
-  /** The shot's photo when this one was taken, which it replaces. */
-  before?: string;
+  /** The photos on the shot when this one was taken: it replaces the first. */
+  before: string[];
 }
 /** One that didn't upload, kept while the walk is open; told: its message has been cleared by a later upload. */
 interface Unsent extends Photo {
   why: string;
   told: boolean;
 }
+const onShot = (item: Item, shotId: string) => item.photo_ids.filter((id) => item.shots[id]?.shot_id === shotId);
 const shotName = (shot: Shot) => (isWear(shot) ? "Your close-up" : shot.title);
 
 type Card = { kind: "shot"; shot: Shot } | { kind: "wear" } | { kind: "skipped"; shots: Shot[] };
@@ -160,7 +161,7 @@ export function ShotWalk({ item, start, onItem, onClose, onUnsent, leaving }: {
     const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
     // A new photo of a shot takes the place of the one that didn't upload
     if (!wear) setUnsent((u) => u.filter((x) => x.shot.id !== shot.id));
-    void send({ shot, file, asScreenshot, index: wear ? nextWearIndex.current++ : undefined, before: wear ? undefined : photoFor(item, shot.id) });
+    void send({ shot, file, asScreenshot, index: wear ? nextWearIndex.current++ : undefined, before: wear ? [] : onShot(item, shot.id) });
     if (!wear) advance(new Set([shot.id]), skipped);
   };
   const sendAgain = (photo: Unsent) => {
@@ -174,17 +175,16 @@ export function ShotWalk({ item, start, onItem, onClose, onUnsent, leaving }: {
     setPending((p) => [...p, { shotId: shot.id, url }]);
     if (wear) setCloseUps((n) => n + 1);
     try {
-      const old = photo.before;
-      let image: string;
+      const old = photo.before[0];
+      let image: string | undefined;
       try {
         if (again) {
-          // The first try may have arrived with only its answer lost: then there is nothing to send
+          // The first try may have arrived with only its answer lost: a photo on the shot that wasn't there before
           const now = await getItem(item.id);
-          const arrived = wear ? Object.values(now.shots).some((s) => s.shot_id === shot.id && s.shot_index === index) : photoFor(now, shot.id) !== old;
           onItem(now);
-          if (arrived) return sentOne();
+          image = onShot(now, shot.id).find((id) => (wear ? now.shots[id].shot_index === index : !photo.before.includes(id)));
         }
-        image = (await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot })).image_id;
+        image ??= (await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot })).image_id;
       } catch (err) {
         if (wear) setCloseUps((n) => n - 1);
         if (canSendAgain(err)) setUnsent((u) => [...u, { ...photo, why: whyNot(err), told: false }]);
