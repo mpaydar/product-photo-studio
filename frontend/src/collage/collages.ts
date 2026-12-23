@@ -206,7 +206,10 @@ export const useCollages = create<CollagesState>((set, get) => {
       patch(key, { picture, pending: undefined, updatedAt: Date.now(), unsent: true });
       later(key);
     },
-    setThumb: (key, thumb) => patch(key, { thumb }),
+    // The same picture again changes nothing: no write of every collage to storage
+    setThumb: (key, thumb) => {
+      if (get().collages.find((c) => c.key === key)?.thumb !== thumb) patch(key, { thumb });
+    },
     remove: (key) => {
       const serverId = get().collages.find((c) => c.key === key)?.serverId;
       change((list) => list.filter((c) => c.key !== key));

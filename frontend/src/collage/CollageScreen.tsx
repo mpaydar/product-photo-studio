@@ -178,10 +178,12 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   // Until a photo's new picture arrives (its cutout, say), the one shown before stays, never a blank frame
   const lastShown = useRef(new Map<string, Picture>());
   for (const u of urls) if (loaded[u.url]) lastShown.current.set(u.id, loaded[u.url]);
-  const pictures: CollagePictures = { layers: Object.fromEntries(urls.flatMap((u) => {
+  // The same object while the same pictures are in use, so the canvas and the thumbnail are only made again for a change
+  const picturesKey = urls.map((u) => `${u.id}=${loaded[u.url] ? u.url : lastShown.current.has(u.id) ? "last" : "-"}`).join("|");
+  const pictures: CollagePictures = useMemo(() => ({ layers: Object.fromEntries(urls.flatMap((u) => {
     const p = loaded[u.url] ?? lastShown.current.get(u.id);
     return p ? [[u.id, { photo: p }]] : [];
-  })) };
+  })) }), [picturesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Every photo shows its own current picture, so a saved file is exactly what the seller asked for. */
   const allLoaded = urls.every((u) => loaded[u.url]);
 
@@ -208,7 +210,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       }
     });
     return () => cancelAnimationFrame(frame);
-  });
+    // Only when what's drawn changes: storing the thumbnail below re-renders this screen, and drawing after every
+    // render made a loop, about once a second while the collage sat open
+  }, [picture, pictures, shown.width, shown.height, fontsReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Small picture for the start screen
   useEffect(() => {
@@ -216,7 +220,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       if (canvas.current && Object.keys(pictures.layers).length === picture.layers.length) setThumb(collageKey, canvas.current.toDataURL("image/webp", 0.6));
     }, 800);
     return () => clearTimeout(timer);
-  });
+  }, [picture, pictures, collageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const layer = picture.layers.find((l) => l.id === selected);
   const setLayer = (id: string, change: (l: Layer) => Layer, group?: string) =>
