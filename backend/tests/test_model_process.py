@@ -233,7 +233,7 @@ def test_a_wrong_model_file_fails_the_photo_at_once_with_a_clear_error(client, l
     def wrong_file(*args, **kwargs):
         raise ApiError(503, "model_unavailable", bg_removal.MODEL_UNAVAILABLE)
 
-    monkeypatch.setattr(batch_work, "remove_background", wrong_file)
+    monkeypatch.setattr(bg_removal, "predict", wrong_file)
     photo = f"/api/images/{upload(png(product_photo()))}"
     client.post(f"{photo}/cutout")
     assert batch_work.process_next_photo(library) is True
