@@ -70,7 +70,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("draft opens",await has("Listing draft"));
  await sleep(400);
  const title=await ev("document.querySelector('#draft-title')?.value");
- ok("title "+title,title==="Lenovo ThinkPad T480 Laptop – Tested, Works – With Charger");
+ ok("title "+title,title==="Lenovo ThinkPad T480 Laptop – With Charger");
  await shot("6-draft");
  const kept=await text();ok("kept and more lines",/Kept with this photo until \w{3}, \w{3} \d+\./.test(kept)&&/Opening the photo again keeps it \d+ more (days|hours)\./.test(kept));
  ok("no cut values",!(await ev("[...document.querySelectorAll('dd')].some(d=>d.scrollWidth>d.clientWidth+1)")));
@@ -79,17 +79,20 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let srv;for(let i=0;i<30;i++){srv=await server();if(srv?.included?.length)break;await sleep(300)}
  console.log(W,"server:",JSON.stringify({category:srv?.category,brand:srv?.brand,model:srv?.model,condition:srv?.condition,tested:srv?.tested,included:srv?.included,cards_done:srv?.cards_done,guess_label:srv?.guess_label,guess_confirmed:srv?.guess_confirmed}));
  ok("server has the answers",srv?.brand==="Lenovo"&&srv?.model==="ThinkPad T480"&&srv?.condition==="used_good"&&srv?.tested==="yes"&&srv?.included?.[0]==="Charger"&&srv?.category==="laptop");
- await click("Facebook");await sleep(200);ok("facebook condition",(await text()).includes("Used – Good"));await shot("7-facebook");
+ await click("Facebook");await sleep(200);ok("facebook condition",(await text()).includes("Used – Good"));ok("facebook short title",(await ev("document.querySelector('#draft-title')?.value"))==="Lenovo ThinkPad T480 laptop with charger");await shot("7-facebook");
  await click("eBay");
  // edit, then rebuild
  await type("#draft-title","My own title");ok("rebuild offered",await has("Rebuild from answers"));
  await click("Rebuild from answers");ok("rebuilt",(await ev("document.querySelector('#draft-title').value"))===title);
- await click("Delete now");ok("delete asks",await has("This can't be undone."));await shot("8-delete");
- ok("focus starts on Keep",await ev("document.activeElement?.textContent.trim()==='Keep'"));
- ok("Delete and Keep 44 px",await ev("[...document.querySelectorAll('[role=alertdialog] button')].every(b=>b.getBoundingClientRect().height>=43.5)"));
- await key("Escape");await sleep(300);ok("Escape means Keep",!(await has("This can't be undone.",300))&&await ev("!!document.querySelector('[aria-label=\"Listing draft\"][role=dialog]')"));
- await click("Close");await sleep(300);
- const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after the draft",after);
+ // Delete now deletes at once, with Undo on Home; Undo brings the photo and its answers back
+ const photoCount=()=>ev("JSON.parse(localStorage['studio.photos']||'[]').length");const count=await photoCount();
+ await click("Delete now");ok("deleted at once: Home with Undo",await has("Photo deleted",3000)&&!(await has("This can't be undone.",300)));await shot("8-deleted");
+ ok("one photo fewer",await photoCount()===count-1);
+ await click("Undo");let back=false;for(let i=0;i<20&&!back;i++){await sleep(250);back=await photoCount()===count}
+ ok("Undo brings the photo back",back);
+ const again=await server();ok("and its answers",again?.brand==="Lenovo"&&again?.model==="ThinkPad T480");
+ const backKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");await c("Page.navigate",{url:U+"/#/photo/"+backKey});await sleep(1500);
+ const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after Undo",after);
  // Not now, three photos in a row: asked once
  let asked=false;
  for(let n=0;n<3;n++){

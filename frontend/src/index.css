@@ -4,6 +4,20 @@
 @import "@fontsource-variable/archivo/wdth.css";
 
 /*
+ * A phone held sideways (under 500 px tall, 640 px or wider) gets the computer arrangement, compacted with
+ * land: (UX §17). WIDE in src/lib/screen.ts says the same for the code.
+ */
+@custom-variant lg {
+  @media (min-width: 1024px) {
+    @slot;
+  }
+  @media (min-width: 640px) and (max-height: 499.98px) {
+    @slot;
+  }
+}
+@custom-variant land (@media (min-width: 640px) and (max-height: 499.98px));
+
+/*
  * The whole look of the new app is set here. Components only use these names, never colors of their own.
  */
 @theme {

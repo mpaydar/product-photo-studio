@@ -1,3 +1,4 @@
+import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { CollageRoute } from "../collage/CollageScreen";
 import { EditorScreen } from "./EditorScreen";
@@ -35,7 +36,7 @@ export function StudioApp() {
   }, [finished]);
 
   // Its pages were never made for phones, so an old bookmark opens the new app there
-  if (route === "/classic" && window.matchMedia("(min-width: 1024px)").matches) {
+  if (route === "/classic" && window.matchMedia(WIDE).matches) {
     return (
       <div className="classic">
         <Suspense fallback={null}>

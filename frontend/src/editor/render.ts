@@ -1,4 +1,5 @@
 import interBold from "./fonts/Inter-Bold.ttf?url";
+import { applyRicherDarks } from "./richerDarks";
 import interRegular from "./fonts/Inter-Regular.ttf?url";
 import { edit, type Cover, type EditState, type Rect, type Shadow, type Stroke, type TextLayer } from "./editState";
 import {
@@ -297,14 +298,19 @@ export class Renderer {
     ];
     if (!this.subject || !sameInputs(this.subject.inputs, inputs)) {
       const { canvas, ctx } = drawCropped(state, pictures, size);
-      if (state.adjust.brightness !== 0 || state.adjust.contrast !== 0) {
+      const richer = state.adjust.richerDarks === true && state.source.removeBackground;
+      if (richer || state.adjust.brightness !== 0 || state.adjust.contrast !== 0) {
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const table = adjustTable(state.adjust);
         const { data } = pixels;
-        for (let i = 0; i < data.length; i += 4) {
-          data[i] = table[data[i]];
-          data[i + 1] = table[data[i + 1]];
-          data[i + 2] = table[data[i + 2]];
+        // Richer darks first, on the item only, then the sliders fine-tune; the server does the same
+        if (richer) applyRicherDarks(data, canvas.width, canvas.height);
+        if (state.adjust.brightness !== 0 || state.adjust.contrast !== 0) {
+          const table = adjustTable(state.adjust);
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = table[data[i]];
+            data[i + 1] = table[data[i + 1]];
+            data[i + 2] = table[data[i + 2]];
+          }
         }
         ctx.putImageData(pixels, 0, 0);
       }
@@ -386,9 +392,14 @@ export function layOutTexts(state: EditState, photo: Size): EditState {
   return edit(state, { texts: state.texts.map((text) => ({ ...text, lines: breakLines(text, out) })) });
 }
 
+/** What an empty text box asks for, in the text field and on the stage. */
+export const TEXT_PLACEHOLDER = "Type your text";
+
 /** The space a text takes up, for touching and dragging it. */
 export function textBounds(text: TextLayer, out: Size): Rect {
   const measure = measurer(text);
+  // A new text is empty until typed: its box is one line, as wide as the words asking for it
+  if (!text.lines.some((line) => line.trim())) return textRect({ ...text, lines: [""] }, measure(TEXT_PLACEHOLDER) * text.size * out.height, out);
   return textRect(text, Math.max(...text.lines.map(measure)) * text.size * out.height, out);
 }
 
