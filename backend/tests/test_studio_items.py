@@ -188,7 +188,7 @@ def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_pat
     batch = lib.single_batch("me", photo)
     lib.close()
     db = sqlite3.connect(tmp_path / "library.db")
-    db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category; ALTER TABLE batches DROP COLUMN no_wear;"
+    db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category; ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
                      " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
                      " DROP TABLE deleting_photos; PRAGMA user_version = 8;")
     db.execute("INSERT INTO listings VALUES (?, ?, 1, ?, 0)", (batch, photo, '{"brand": "Mug Co"}'))
@@ -350,3 +350,16 @@ def test_no_wear_and_real_background_on_upload(client, library):
     assert sorted(body["real_background"]) == sorted(kept) and body["cutouts"]["queued"] == 1
     run(library)
     assert cutouts(client, body["photo_ids"]) == [True, False, False]
+
+
+def test_cutouts_finishing_never_make_a_sellers_edit_conflict(client, library):
+    item_id, ids = new_item(client, 3, remove_bg="true")
+    revision = item(client, item_id)["revision"]
+    assert batch_work.process_next_photo(library)  # claim, stages, a finished cutout
+    assert item(client, item_id)["revision"] == revision
+    res = client.patch(f"/api/items/{item_id}", json={"base_revision": revision, "no_wear": True})
+    assert res.status_code == 200 and res.json()["revision"] == revision + 1
+    # A seller's change does conflict: a photo added elsewhere
+    client.post("/api/upload", files=files(1), data={"item_id": item_id})
+    stale = client.patch(f"/api/items/{item_id}", json={"base_revision": revision + 1, "photo_ids": ids})
+    assert stale.status_code == 409

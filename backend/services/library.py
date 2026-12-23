@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS batches (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'batch', mode TEXT NOT NULL DEFAULT 'active', model TEXT NOT NULL,
     marketplaces TEXT NOT NULL, look TEXT, revision INTEGER NOT NULL DEFAULT 0,
     grouping_revision INTEGER NOT NULL DEFAULT 0, title TEXT, category TEXT, no_wear INTEGER NOT NULL DEFAULT 0,
+    item_revision INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL, last_activity REAL NOT NULL, last_claim REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS batches_owner ON batches (owner, created);
@@ -163,6 +164,7 @@ ALTER TABLE revisions ADD COLUMN edge_check TEXT;
 ALTER TABLE batches ADD COLUMN title TEXT;
 ALTER TABLE batches ADD COLUMN category TEXT;
 ALTER TABLE batches ADD COLUMN no_wear INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE batches ADD COLUMN item_revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE photos ADD COLUMN shot_id TEXT;
 ALTER TABLE photos ADD COLUMN shot_index INTEGER;
 ALTER TABLE photos ADD COLUMN real_background INTEGER NOT NULL DEFAULT 0;
@@ -282,11 +284,12 @@ class Library:
             raise not_found("Photo")
         return row
 
-    def _bump(self, batch_id: str) -> int:
-        """Record a change to the batch and return its new revision."""
+    def _bump(self, batch_id: str, seller: bool = False) -> int:
+        """Record a change to the batch and return its new revision. seller: a change an item's base_revision is
+        about (its photos, order, fields); the worker's stages move only the batch revision (lists, ETags)."""
         return self._db.execute(
-            "UPDATE batches SET revision = revision + 1, last_activity = ? WHERE id = ? RETURNING revision",
-            (time.time(), batch_id),
+            "UPDATE batches SET revision = revision + 1, item_revision = item_revision + ?, last_activity = ?"
+            " WHERE id = ? RETURNING revision", (int(seller), time.time(), batch_id),
         ).fetchone()[0]
 
     def _path(self, batch_id: str, name: str) -> Path:
@@ -557,7 +560,7 @@ class Library:
 
     def _insert_photo(self, db: sqlite3.Connection, batch_id: str, client_key: str, upload_bytes: int, name: str,
                       relative_path: Optional[str], prepared: Any) -> str:
-        photo_id, revision = secrets.token_urlsafe(16), self._bump(batch_id)
+        photo_id, revision = secrets.token_urlsafe(16), self._bump(batch_id, seller=True)
         size = len(prepared.data) + len(prepared.thumb)
         position = self._one("SELECT COALESCE(MAX(position), -1) + 1 p FROM photos WHERE batch_id = ?", batch_id)
         files = {f"{photo_id}{prepared.ext}": prepared.data, f"{photo_id}-thumb.webp": prepared.thumb}
@@ -1346,7 +1349,7 @@ class Library:
         with self._tx() as db:
             db.execute("INSERT OR REPLACE INTO deleting_photos VALUES (?, ?, ?, ?)",
                        (image["id"], image["batch_id"], until, collages))
-            self._bump(image["batch_id"])
+            self._bump(image["batch_id"], seller=True)
         if was_main:
             self._cut_main(owner, image["batch_id"])
         if UNDO_DELETE_SECONDS <= 0:
@@ -1364,7 +1367,7 @@ class Library:
         with self._tx() as db:
             batch = self._one("SELECT batch_id FROM deleting_photos WHERE photo_id = ?", image_id)["batch_id"]
             db.execute("DELETE FROM deleting_photos WHERE photo_id = ?", (image_id,))
-            self._bump(batch)
+            self._bump(batch, seller=True)
 
     def delete_later(self, batch_id: str, collages: Optional[str] = None) -> float:
         """For a single photo's or a collage's own batch."""
@@ -1455,7 +1458,7 @@ class Library:
                 "cutouts": self._cutout_counts(photos),
                 "created_at": _iso(item["created"]), "last_used_at": _iso(_last_use(item, used)),
                 "expires_at": _iso(max(_last_use(item, used) + SINGLE_RETENTION, self.held_until(item_id))),
-                "revision": item["revision"]}
+                "revision": item["item_revision"]}  # seller changes only: cutouts finishing never move it
 
     def _cutout_counts(self, photos: list[sqlite3.Row]) -> dict:
         """For "Cleaning 3 of 8 photos…" and "2 photos still have their real background": done, queued (waiting or
@@ -1489,7 +1492,7 @@ class Library:
         """photo_ids is the whole new order (reorder, make main). A new main photo gets its cutout."""
         with self._tx() as db:
             item = self._item(owner, item_id)
-            if item["revision"] != base_revision:
+            if item["item_revision"] != base_revision:
                 raise ApiError(409, "edit_conflict", "This item was changed somewhere else. Load it again.")
             photos = self._item_photos(item_id)
             main = photos[0]["id"] if photos else None
@@ -1506,7 +1509,7 @@ class Library:
                 db.execute("UPDATE batches SET category = ? WHERE id = ?", (category.strip()[:64] or None, item_id))
             if no_wear is not None:  # "No visible wear": the seller says there's no flaw to photograph
                 db.execute("UPDATE batches SET no_wear = ? WHERE id = ?", (int(no_wear), item_id))
-            self._bump(item_id)
+            self._bump(item_id, seller=True)
         if photo_ids and photo_ids[0] != main:
             self._cut_main(owner, item_id)
         return self.item_info(owner, item_id)
@@ -1540,7 +1543,7 @@ class Library:
                            (fields["shot_id"], fields.get("shot_index") if fields["shot_id"] else None, photo_id))
             if "real_background" in fields:
                 db.execute("UPDATE photos SET real_background = ? WHERE id = ?", (int(fields["real_background"]), photo_id))
-            self._bump(item_id)
+            self._bump(item_id, seller=True)
         if fields.get("real_background") is True:
             self.withdraw_cutout(owner, photo_id)
         elif fields.get("real_background") is False and photo["real_background"]:
@@ -1617,7 +1620,7 @@ class Library:
                                    " state = CASE WHEN state = 'waiting' AND ? THEN 'idle' ELSE state END WHERE id = ?",
                                    (new_id, position, mode != "active", photo_id))
                         db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)",
-                                   (photo_id, batch_id, self._bump(batch_id)))
+                                   (photo_id, batch_id, self._bump(batch_id, seller=True)))
                     if group["id"] is not None:
                         db.execute("UPDATE listings SET batch_id = ?, key = 'item' WHERE batch_id = ? AND key = ?",
                                    (new_id, batch_id, group["id"]))

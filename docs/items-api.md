@@ -43,7 +43,8 @@ item = {
   "real_background": ["<photo id>"],  // kept whole by the seller
   "cutouts": {"done": 3, "queued": 5, "none": 0},  // "Cleaning 3 of 8 photos…"; none > 0: "[Clean them]"
   "created_at": "...", "last_used_at": "...", "expires_at": "...",
-  "revision": 7                       // send as base_revision; rises with every change to the item
+  "revision": 7                       // send as base_revision; rises only with a seller's change (photos added,
+                                      // deleted or restored, order, fields, shots), never as cutouts run
 }
 ```
 
