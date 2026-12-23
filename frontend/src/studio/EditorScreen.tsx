@@ -354,34 +354,46 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // Until the photo opens there is no panel: the notes stay in their usual place
   const notesInPanel = land && Boolean(original);
   // UX §17: in portrait the photo keeps at least 60% of the height. Two or more notes that would take more fold
-  // behind a chip. Measured with the notes folded too (they stay laid out, unseen), so it never flips back and forth
+  // behind a chip, except notes marked data-keep (privacy: what buyers can read), which always stay in view.
+  // Folded notes stay laid out, unseen, so the sums never depend on folding and it never flips back and forth
   const [notesEl, setNotesEl] = useState<HTMLElement | null>(null);
-  const [notes, setNotes] = useState({ count: 0, height: 0, stage: 0 });
+  const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, stage: 0 });
   const [notesOpen, setNotesOpen] = useState(false);
+  const chip = useRef<HTMLButtonElement>(null);
   const foldable = !wide && !land && tool !== "touchup";
-  const folded = foldable && notes.count >= 2 && notes.stage - notes.height < window.innerHeight * 0.6;
-  const foldedNow = useRef(folded);
-  foldedNow.current = folded;
+  const folded = foldable && notes.count >= 2 && notes.folding > 0 && notes.stage - notes.height < window.innerHeight * 0.6;
   useEffect(() => {
     if (!notesEl || !stageEl || !foldable) return;
     const measure = () => {
-      const count = [...notesEl.children].filter((c) => (c as HTMLElement).offsetHeight > 0).length;
-      const height = notesEl.offsetHeight;
-      // The photo's height with the notes in line: as it is, or as it would be once they're unfolded
-      const stage = stageEl.offsetHeight + (foldedNow.current ? 0 : height);
-      setNotes((n) => (n.count === count && n.height === height && n.stage === stage ? n : { count, height, stage }));
+      const shown = [...notesEl.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.offsetHeight > 0);
+      const kept = shown.filter((c) => c.matches("[data-keep]"));
+      const folding = shown.filter((c) => !kept.includes(c));
+      const height = shown.reduce((sum, c) => sum + c.offsetHeight, 0);
+      // The photo's height with no notes at all: as it is, plus what sits in line with it now
+      const stage = stageEl.offsetHeight + notesEl.offsetHeight;
+      const warn = folding.some((c) => c.matches("[data-warn]") || c.querySelector("[data-warn]"));
+      setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.stage === stage
+        ? n : { count: shown.length, folding: folding.length, warn, height, stage }));
     };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(notesEl);
     watch.observe(stageEl);
-    const children = new MutationObserver(measure);
+    for (const c of notesEl.children) watch.observe(c);
+    const children = new MutationObserver(() => {
+      for (const c of notesEl.children) watch.observe(c);
+      measure();
+    });
     children.observe(notesEl, { childList: true, subtree: true });
     return () => {
       watch.disconnect();
       children.disconnect();
     };
   }, [notesEl, stageEl, foldable]);
+  const hideNotes = () => {
+    setNotesOpen(false);
+    chip.current?.focus();
+  };
   useEffect(() => {
     if (!folded) setNotesOpen(false);
   }, [folded]);
@@ -497,9 +509,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {folded && (
-            <button type="button" aria-expanded={notesOpen} onClick={() => setNotesOpen((o) => !o)}
-              className="absolute top-2 left-1/2 -translate-x-1/2 z-30 min-h-9 px-4 rounded-full bg-panel border text-sm font-semibold shadow-md">
-              {notesOpen ? "Hide notes" : `${notes.count} notes`}
+            <button ref={chip} type="button" aria-expanded={notesOpen} onClick={() => (notesOpen ? hideNotes() : setNotesOpen(true))}
+              className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
+              {notesOpen ? "Hide notes" : notes.folding < notes.count ? `${notes.folding} more ${notes.folding === 1 ? "note" : "notes"}` : `${notes.count} notes`}
             </button>
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
@@ -522,9 +534,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           ? "absolute inset-x-0 z-20 pointer-events-none"
           : notesInPanel ? "hidden"
           // Too many to fit with 60% left for the photo: behind the "2 notes" chip, opened over the photo
-          : folded ? (notesOpen ? "absolute inset-x-0 z-30 max-h-[50dvh] overflow-y-auto shadow-lg" : "absolute inset-x-0 invisible pointer-events-none")
+          : folded ? (notesOpen ? "absolute inset-x-0 z-30 max-h-[50dvh] overflow-y-auto shadow-lg"
+            // Only the kept notes stay in line; the others are laid out out of the way, unseen
+            : "order-2 relative [&>*:not([data-keep])]:absolute [&>*:not([data-keep])]:inset-x-0 [&>*:not([data-keep])]:top-0 [&>*:not([data-keep])]:invisible")
           : "order-2 lg:order-none lg:absolute lg:left-26 lg:right-88 lg:bottom-0 lg:z-10 lg:pointer-events-none"}
-          style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && stageEl ? { top: stageEl.offsetTop + 44 } : undefined}>
+          style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && notesOpen && stageEl ? { top: stageEl.offsetTop + 52 } : undefined}>
           {!notesInPanel && messages}
         </div>
         {/* Retake: the new photo replaces this one and keeps its look. Cancelling changes nothing */}
