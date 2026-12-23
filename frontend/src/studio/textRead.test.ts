@@ -30,6 +30,8 @@ describe("text found on a photo", () => {
     expect(screenHasText({ status: "done", summary: { lines: 5, personal: false } })).toBe(true);
     expect(screenHasText({ status: "done", summary: { lines: 1, personal: false }, cover: read.cover })).toBe(false);
     expect(screenHasText({ status: "done", summary: { lines: 0, personal: true } })).toBe(true);
+    // A read stored before the summary existed: by the covers
+    expect(screenHasText({ status: "done", summary: null, unread: [], cover: read.cover })).toBe(true);
   });
   it("points Look now at the largest label read too poorly", () => {
     const t: TextRead = { status: "done", unread: [{ box: [0, 0, 100, 50], lines: 2 }, { box: [500, 250, 900, 450], lines: 4 }, { box: [0, 0, 999, 499], lines: 1 }] };

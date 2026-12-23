@@ -7,7 +7,7 @@ export interface TextRead {
   status: "none" | "queued" | "running" | "done" | "failed" | "unavailable";
   cover?: CoverFound[];
   /** Every read, the idle one too: readable lines (conf 0.5 or more), and whether a name, contact or address was covered. */
-  summary?: { lines: number; personal: boolean };
+  summary?: { lines: number; personal: boolean } | null;
   /** Text found but not readable (a blurry or angled label), at least 2 lines a region. */
   unread?: { box: Box4; lines: number }[];
   /** Every line on a screen, only after asking with { screen: true }. Boxes already padded by half a line. */
