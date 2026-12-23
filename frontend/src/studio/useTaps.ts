@@ -98,6 +98,7 @@ function checkDone(key: string): boolean {
 export function forgetCheck(key: string) {
   try {
     localStorage.removeItem(storageKey(key));
+    localStorage.removeItem(confirmedKey(key));
   } catch {
     // Nothing stored
   }
@@ -121,6 +122,24 @@ export function markAsked(key: string) {
     // Storage switched off: it may ask again next time
   }
 }
+/** "Is this your item? Yes" on this photo. */
+const confirmedKey = (key: string) => `studio.item.${key}`;
+function itemConfirmed(key: string): boolean {
+  try {
+    return localStorage.getItem(confirmedKey(key)) === "1";
+  } catch {
+    return false;
+  }
+}
+function markItemConfirmed(key: string) {
+  try {
+    localStorage.setItem(confirmedKey(key), "1");
+  } catch {
+    // Storage switched off: protected for this visit only through keep taps
+  }
+}
+const olderServer = { refusesConfirmed: false };
+
 function markCheckDone(key: string) {
   try {
     localStorage.setItem(storageKey(key), "done");
@@ -292,11 +311,22 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   const ask = async (action: TapAction, points: TapPoint[], before: EditState): Promise<Selection> => {
     setNote({ kind: "finding", slow: false });
     const timer = setTimeout(() => setNote((n) => (n?.kind === "finding" ? { kind: "finding", slow: true } : n)), SLOW_TAP_MS);
+    const body = {
+      revision: before.source.cutoutRevision!, points, action,
+      ...(action === "remove" && keepPoints.current.length > 0 && { keep_points: keepPoints.current }),
+    };
+    // "Yes, this is my item": the server measures each remove area against it (inside_item), so the item is protected
+    const confirmed = action === "remove" && keepPoints.current.length === 0 && itemConfirmed(photoKey) && !olderServer.refusesConfirmed;
     try {
-      return await select(imageId!, {
-        revision: before.source.cutoutRevision!, points, action,
-        ...(action === "remove" && keepPoints.current.length > 0 && { keep_points: keepPoints.current }),
-      });
+      if (!confirmed) return await select(imageId!, body);
+      try {
+        return await select(imageId!, { ...body, item_confirmed: true });
+      } catch (err) {
+        // A server from before inside_item refuses the field: asked again without it, and not sent again
+        if (!(err instanceof ApiError) || err.status !== 422) throw err;
+        olderServer.refusesConfirmed = true;
+        return await select(imageId!, body);
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -689,6 +719,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     /** "Yes" on "Is this your item?": the cutout is the item. */
     confirmItem: () => {
       markAsked(photoKey);
+      markItemConfirmed(photoKey);
       if (revision) runCheck(revision, undefined, true);
     },
     /** "Tap your item": answered; the check follows the seller's taps. */

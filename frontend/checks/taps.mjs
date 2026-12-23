@@ -78,6 +78,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok(`revision changed after Remove (${rev0} → ${rev1})`,rev1!==rev0);
  await shot("2-removed");
  // 3. The rest of the same thing, within 5 s: no second question
+ // On phones the covered-part note sits over the photo's bottom: put away first, as a seller would
+ if((await text()).includes("Got it"))await click("Got it");
  await tap(...mid(.5,.6));
  let asked=false,removed=false;for(let i=0;i<40&&!removed;i++){const t=await text();asked||=t.includes("Remove this?")||t.includes("Add this?");removed=t.includes("Removed.")&&(await rev())!==rev1;await sleep(200)}
  console.log(W,"second tap:",asked?"asked":"no question",removed?"removed":"not removed","|",(await ev("[...document.querySelectorAll('[role=status],[role=alert]')].map(e=>e.textContent.trim()).filter(Boolean).join(' / ')")).slice(0,160));

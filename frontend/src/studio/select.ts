@@ -63,7 +63,7 @@ export async function selectStatus(imageId: string): Promise<SelectStatus> {
 }
 
 export async function select(
-  imageId: string, body: { revision: number; points: TapPoint[]; action: TapAction; keep_points?: TapPoint[] },
+  imageId: string, body: { revision: number; points: TapPoint[]; action: TapAction; keep_points?: TapPoint[]; item_confirmed?: boolean },
 ): Promise<Selection> {
   return (await postJson(base(imageId), body)).json();
 }
