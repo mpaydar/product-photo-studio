@@ -376,8 +376,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         else setDraftOpen(true);
         break;
       case "delete":
-        // With a text chosen, Delete takes the text away, never the whole photo
-        if (selectedText) return removeText();
+        // With a text chosen, Delete takes the text away, never the whole photo; not while Compare hides its bar
+        if (selectedText) return comparing ? undefined : removeText();
         deleteNow();
         break;
       case "brush":
@@ -621,7 +621,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const editChosenText = () => {
     // At once, inside the tap, so a phone brings its keyboard up
     flushSync(() => showTool("text"));
-    const box = document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Text]");
+    const box = document.querySelector<HTMLTextAreaElement>("textarea[data-text-box]");
     box?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "nearest" });
   };

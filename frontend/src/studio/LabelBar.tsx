@@ -11,8 +11,11 @@ export function LabelBar({ box, area, onEdit, onRemove }: {
 }) {
   const width = 250;
   const left = Math.max(8, Math.min(area.width - width - 8, box.left + box.width / 2 - width / 2));
+  // Below, else above; on a short stage with room for neither (a phone on its side), the side with more room
   const below = box.top + box.height + 10;
-  const top = below + 48 <= area.height - 8 ? below : Math.max(8, box.top - 58);
+  const above = box.top - 58;
+  const top = below + 48 <= area.height - 8 ? below : above >= 8 ? above
+    : area.height - (box.top + box.height) >= box.top ? Math.min(below, area.height - 56) : Math.max(8, above);
   const button = "flex-1 min-h-11 rounded-full font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent";
   return (
     // Its own taps: never a tap on the picture under it

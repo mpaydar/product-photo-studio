@@ -299,7 +299,7 @@ function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: Pane
           onSelectText(undefined);
         }}>Remove label</Button>
       </div>
-      <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} placeholder={TEXT_PLACEHOLDER} autoFocus={!text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
+      <textarea aria-label="Text" data-text-box rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} placeholder={TEXT_PLACEHOLDER} autoFocus={!text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
       <div className="flex flex-wrap gap-1.5 py-1">
         {TEXT_COLORS.map((color) => (
           <Swatch key={color} label={`Text color ${color}`} background={color} active={text.color === color} onClick={() => change({ color })} />
