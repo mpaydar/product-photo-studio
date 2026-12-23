@@ -304,3 +304,14 @@ export function EdgeCheckLine({ text, onCheck, onKeep }: { text: string; onCheck
     </div>
   );
 }
+
+/** After a few strokes along the outline with Erase or Bring back (UX edge brush §5). */
+export function EdgeNudge({ onTry, onNo }: { onTry: () => void; onNo: () => void }) {
+  return (
+    <div role="status" className={`${line} min-h-11`}>
+      <span className="mr-auto py-1.5"><span className="font-semibold">Fixing an edge?</span> Try Edge: paint along it and we'll find the line.</span>
+      <Button className="text-sm! shrink-0 px-3!" onClick={onTry}>Try Edge</Button>
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onNo}>No thanks</Button>
+    </div>
+  );
+}

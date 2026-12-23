@@ -1,5 +1,5 @@
 import { postJson } from "../lib/http";
-import { EDGE_WIDTH, edgeCheckLine, stretchBands } from "./edge";
+import { EDGE_WIDTH, edgeCheckLine, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { useEdge } from "./useEdge";
 import { createPortal } from "react-dom";
 import { LAND, useMedia, WIDE } from "../lib/screen";
@@ -22,7 +22,7 @@ import { SaveSheet } from "./SaveSheet";
 import { DeleteDialog } from "./DeleteDialog";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
-import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine } from "./TapPanel";
+import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
@@ -342,6 +342,29 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     onBand: edge.addBand,
     backdrop: edge.backdrop,
   } : undefined;
+  // UX edge brush §5: several Erase or Bring back strokes along the outline suggest Edge. Once a device
+  const [nudgeShown, setNudgeShown] = useState(() => {
+    try {
+      return localStorage.getItem(NUDGE_KEY) === "1";
+    } catch {
+      return true;
+    }
+  });
+  const [nudge, setNudge] = useState(false);
+  const alongStrokes = useRef(0);
+  const countStroke = (along: boolean) => {
+    if (!along) return;
+    alongStrokes.current += 1;
+    if (alongStrokes.current < NUDGE_AFTER) return;
+    setNudge(true);
+    setNudgeShown(true);
+    try {
+      localStorage.setItem(NUDGE_KEY, "1");
+    } catch {
+      // Storage off: shown again another visit at most
+    }
+  };
+  const endNudge = () => setNudge(false);
   // "Check the edges": once per cutout the server flagged, when nothing else asks
   const flagged = photo.edgeCheck?.check && photo.edgeCheck.revision === state.source.cutoutRevision && state.source.removeBackground ? photo.edgeCheck : undefined;
   const [edgesAnswered, setEdgesAnswered] = useState(() => answeredEdges(key));
@@ -436,6 +459,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
       <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
+      {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
+        <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />
+      )}
       {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
       {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
       {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
@@ -515,7 +541,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage swipe={swipe} edge={comparing ? undefined : stageEdge} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}

@@ -59,7 +59,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Edge");
  ok("help line",await has("We'll find the line inside your stroke.",3000));
  const sb=await stageBox(),mid=(fx,fy)=>[sb.x+sb.w*fx,sb.y+sb.h*fy];
- const rev0=await rev();
+ // The editor saves its first edit a moment after opening: that is the starting point, not "nothing yet"
+ let rev0=await rev();for(let i=0;i<40&&rev0==null;i++){await sleep(250);rev0=await rev()}
+ ok(`an edit saved first (${rev0})`,rev0!=null);
  // Along the right side of the (stand-in) cutout's outline
  await drag(line(mid(.86,.35),mid(.86,.65)));
  ok("band drawn",(await ev("document.querySelectorAll('[data-edge-bands] path').length"))>0);

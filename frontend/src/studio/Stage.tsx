@@ -1,3 +1,4 @@
+import { alongOutline, type AlphaMap } from "./edge";
 import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
@@ -56,6 +57,8 @@ interface StageProps {
   swipe?: StageSwipe;
   /** Fix cutout's Edge mode: a stroke paints a band instead of changing pixels. */
   edge?: StageEdge;
+  /** After each Erase or Bring back stroke: whether it ran along the cutout's outline (for Edge's nudge). */
+  onStroke?: (alongOutline: boolean) => void;
 }
 
 /** Edge's bands on the stage. Widths are in pixels of the 1600 px output, scaled to the photo's long side. */
@@ -129,7 +132,7 @@ let gestureCount = 0;
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
   const { state: given, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
-  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe, edge } = props;
+  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe, edge, onStroke } = props;
   const [liveBand, setLiveBand] = useState<TapPoint[]>([]);
   // Fix cutout shows the item on white, with what was removed faintly behind it
   const state: EditState = tapping
@@ -357,8 +360,36 @@ export function Stage(props: StageProps) {
     band.last = p;
     setLiveBand([...band.points]);
   };
-  const commitPaint = (paint: Extract<Gesture, { kind: "paint" }>) =>
+  const commitPaint = (paint: Extract<Gesture, { kind: "paint" }>) => {
     onEdit(edit(paint.from, { brush: [...paint.from.brush, paint.stroke] }));
+    if (onStroke) {
+      const map = alphaMap();
+      if (map) onStroke(alongOutline(paint.stroke.points, map));
+    }
+  };
+  /** A small copy of the cutout's alpha, made once per cutout, for telling where its outline is. */
+  const alphaCache = useRef<{ image: CanvasImageSource; map: AlphaMap } | null>(null);
+  const alphaMap = (): AlphaMap | undefined => {
+    const picture = pictures.photo;
+    if (!state.source.removeBackground) return undefined;
+    if (alphaCache.current?.image === picture.image) return alphaCache.current.map;
+    try {
+      const scale = Math.min(1, 256 / Math.max(picture.width, picture.height));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(picture.width * scale));
+      c.height = Math.max(1, Math.round(picture.height * scale));
+      const ctx = c.getContext("2d", { willReadFrequently: true })!;
+      ctx.drawImage(picture.image, 0, 0, c.width, c.height);
+      const rgba = ctx.getImageData(0, 0, c.width, c.height).data;
+      const alpha = new Uint8ClampedArray(c.width * c.height);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
+      const map = { width: c.width, height: c.height, alpha };
+      alphaCache.current = { image: picture.image, map };
+      return map;
+    } catch {
+      return undefined;
+    }
+  };
 
   const startPinch = () => {
     const [a, b] = [...pointers.current.values()];

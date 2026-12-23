@@ -152,3 +152,44 @@ export function stretchBands(check: EdgeCheck, photo: { width: number; height: n
     .filter((s) => s.points.length > 0)
     .map((s) => ({ size: "M" as const, points: s.points.map(([x, y]): TapPoint => [x / photo.width, y / photo.height]) }));
 }
+
+/** Opaque or not at fractions of the photo, from a small copy of the cutout's alpha. */
+export interface AlphaMap {
+  width: number;
+  height: number;
+  /** One byte a pixel, 0 to 255. */
+  alpha: Uint8ClampedArray;
+}
+
+/**
+ * The stroke runs along the cutout's outline: at some point both the item and the removed part lie within
+ * `reach` (a fraction of the photo's longer side). Points are x, y, x, y… as fractions of the photo.
+ */
+export function alongOutline(points: number[], map: AlphaMap, reach = 0.02): boolean {
+  const r = Math.max(1, Math.round(reach * Math.max(map.width, map.height)));
+  let near = 0;
+  let count = 0;
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    count++;
+    const cx = Math.round(points[i] * (map.width - 1));
+    const cy = Math.round(points[i + 1] * (map.height - 1));
+    let inside = false;
+    let outside = false;
+    for (let dy = -r; dy <= r && !(inside && outside); dy += Math.max(1, r >> 1)) {
+      for (let dx = -r; dx <= r; dx += Math.max(1, r >> 1)) {
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= map.width || y >= map.height) continue;
+        if (map.alpha[y * map.width + x] >= 128) inside = true;
+        else outside = true;
+      }
+    }
+    if (inside && outside) near++;
+  }
+  // Mostly along it: a stroke that only crosses the outline once is cleaning, not edging
+  return count > 0 && near / count >= 0.6;
+}
+
+/** UX edge brush §5: 3 Erase or Bring back strokes along the outline in one visit suggest Edge, once a device. */
+export const NUDGE_AFTER = 3;
+export const NUDGE_KEY = "studio.edgeNudge";

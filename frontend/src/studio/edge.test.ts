@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { edgeBody, edgeCheckLine, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
+import { alongOutline, edgeBody, edgeCheckLine, edgeEstimate, edgeMessage, edgeOutcome, refineEdge, stretchBands, type EdgeCheck, type EdgeJob } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -92,5 +92,17 @@ describe("zooming to a stretch", () => {
     expect(v.zoom).toBe(4);
     expect(v.x).toBeCloseTo(0.5 * 4 * (500 - 50));
     expect(focusView({ x: 0, y: 0, width: 1000, height: 1000 }, { width: 1000, height: 1000 }, { width: 600, height: 600 }, 0.5).zoom).toBe(1);
+  });
+});
+
+describe("a stroke along the outline", () => {
+  // A 100x100 cutout: the left half is the item
+  const map = { width: 100, height: 100, alpha: new Uint8ClampedArray(100 * 100).map((_, i) => (i % 100 < 50 ? 255 : 0)) };
+  it("runs down the edge", () => {
+    expect(alongOutline([0.5, 0.1, 0.5, 0.5, 0.51, 0.9], map)).toBe(true);
+  });
+  it("cleans away from it, or crosses it once", () => {
+    expect(alongOutline([0.9, 0.1, 0.9, 0.5, 0.9, 0.9], map)).toBe(false);
+    expect(alongOutline([0.1, 0.5, 0.3, 0.5, 0.5, 0.5, 0.7, 0.5, 0.9, 0.5], map)).toBe(false);
   });
 });
