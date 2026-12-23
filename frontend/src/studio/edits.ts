@@ -1,4 +1,5 @@
-import { readEditState, type EditState } from "../editor/editState";
+import { edit, newEditState, readEditState, type EditState } from "../editor/editState";
+import { lastSize, withSize } from "./saving";
 import { ApiError } from "../lib/http";
 import { getEdit, putEdit } from "./server";
 
@@ -31,6 +32,12 @@ function writeLocal(key: string, edit: LocalEdit) {
   } catch {
     // Storage is full or switched off: the server still has a copy
   }
+}
+
+/** A new photo starts white, at the size chosen last (eBay the first time). */
+export function startState(): EditState {
+  const state: EditState = { ...newEditState(), background: { kind: "color", color: "#ffffff" } };
+  return edit(state, withSize(state, lastSize()));
 }
 
 export const loadLocalEdit = (key: string): EditState | undefined => readLocal(key)?.state;
