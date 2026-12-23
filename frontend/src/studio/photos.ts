@@ -675,8 +675,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const busy = now.filter((p) => !p.imageId || p.status === "uploading" || p.status === "removing" || followed.has(p.key));
       // An upload can be on the server before its id is here: wait for the next look rather than add it twice
       if (busy.some((p) => !p.imageId)) return;
-      // The server's own copies of busy photos aren't new photos
-      const mine = images.filter((image) => !busy.some((p) => p.imageId === image.image_id));
+      // The server's own copies of busy photos aren't new photos. Nor are deleted ones still on its list: their
+      // delete waits for the editor's last save, and Undo may yet bring them back under their own key
+      const undoable = new Set((get().deleted?.photos ?? []).map((d) => d.photo.imageId));
+      const mine = images.filter((image) => !busy.some((p) => p.imageId === image.image_id) && !undoable.has(image.image_id));
       const merged = mergeServer(now.filter((p) => !busy.includes(p)), mine, true);
       const fresh = merged.filter((p) => !now.some((x) => x.key === p.key));
       const next = [...busy, ...merged.filter((p) => !busy.some((b) => b.key === p.key))];
