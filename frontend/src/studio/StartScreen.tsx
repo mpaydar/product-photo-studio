@@ -4,7 +4,7 @@ import { itemOf, useItems } from "../items/useItems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
-import { JOB, type FileJob } from "../collage/fileJob";
+import { isCurrent, JOB, keptJob, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
 import { useNear } from "../lib/useNear";
 import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
@@ -478,14 +478,9 @@ function useCollageFiles(keys: string[]): Record<string, "making" | "done"> {
     const look = async () => {
       const next: Record<string, "making" | "done"> = {};
       for (const key of list.split("|").filter(Boolean)) {
-        let job: FileJob | null = null;
-        try {
-          job = JSON.parse(localStorage.getItem(JOB(key)) ?? "null") as FileJob | null;
-        } catch {
-          job = null;
-        }
-        // Left by another version of the app: not ours to read
-        if (!job?.serverId || !job.file?.id) continue;
+        // Left by another version of the app, or made before the collage changed: not its file
+        let job = keptJob(key);
+        if (!isCurrent(job, useCollages.getState().collages.find((c) => c.key === key)?.picture)) continue;
         if (job.file.status !== "done") {
           try {
             const file = (await (await request(`/api/collages/${job.serverId}/exports/${job.file.id}`)).json()) as FileJob["file"];
