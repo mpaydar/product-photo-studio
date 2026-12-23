@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.services import batch_work, guess, library as library_module
+from backend.services import batch_work, bg_removal, guess, library as library_module
 
 from .conftest import png, product_photo
 from .test_safety import assert_error
@@ -84,7 +84,7 @@ def test_queue_ahead_is_the_real_count(client, library, upload):
 def test_a_failed_cutout_says_so(client, library, upload, monkeypatch):
     photo = f"/api/images/{upload(png(product_photo()))}"
     client.post(f"{photo}/cutout")
-    monkeypatch.setattr(batch_work, "remove_background", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(bg_removal, "predict", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     while run(library):
         pass
     assert client.get(f"{photo}/status").json()["progress"]["stage"] == "failed"
@@ -200,10 +200,13 @@ def test_an_older_library_is_upgraded(tmp_path):
     lib = library_module.Library(tmp_path)
     lib._db.executescript("ALTER TABLE photos DROP COLUMN stage; ALTER TABLE photos DROP COLUMN stage_started;"
                           " ALTER TABLE photos DROP COLUMN guess; DROP TABLE listings; ALTER TABLE revisions DROP COLUMN edge_check;"
+                          " ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
+                          " ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
+                          " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
                           " PRAGMA user_version = 5;")
     lib.close()
     lib = library_module.Library(tmp_path)
-    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 8
+    assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 9
     assert lib.made_before_colours
     assert lib._one("SELECT COUNT(*) n FROM listings")["n"] == 0
     lib.close()

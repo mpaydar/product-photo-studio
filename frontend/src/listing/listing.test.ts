@@ -5,18 +5,28 @@ const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "
 
 describe("title", () => {
   it("follows the template", () => {
-    expect(buildTitle(t480({ tested: "yes", included: ["Charger"] }))).toBe("Lenovo ThinkPad T480 Laptop – Tested, Works – With Charger");
-    expect(buildTitle(t480({ condition: "for_parts", tested: "no" }))).toBe("For Parts: Lenovo ThinkPad T480 Laptop – Not Working");
-    expect(buildTitle(t480({ tested: "untested" }))).toBe("Lenovo ThinkPad T480 Laptop – Untested");
+    expect(buildTitle(t480({ tested: "yes", included: ["Charger"] }))).toBe("Lenovo ThinkPad T480 Laptop – With Charger");
+    expect(buildTitle(t480({ condition: "for_parts", tested: "no" }))).toBe("For Parts: Lenovo ThinkPad T480 Laptop");
+    expect(buildTitle(t480({ tested: "untested" }))).toBe("Lenovo ThinkPad T480 Laptop");
+  });
+  it("has no condition words: those are eBay's item specifics", () => {
+    for (const condition of ["new_sealed", "open_box", "used_like_new", "used_good", "used_fair"] as const) {
+      for (const tested of ["yes", "issue", "untested"] as const) {
+        expect(buildTitle(t480({ condition, tested }))).not.toMatch(/tested|works|new|used|open box|condition|description/i);
+      }
+    }
   });
   it("leaves out what wasn't answered, and Only the item", () => {
     expect(buildTitle(t480({ included: ["Only the item"] }))).toBe("Lenovo ThinkPad T480 Laptop");
     expect(buildTitle({ ...emptyListing(), category: "other", category_other: "Speaker" })).toBe("Speaker");
   });
   it("fits 80, dropping parts from the end, brand and model first", () => {
-    const long = buildTitle(t480({ tested: "yes", included: ["Charger", "Original box", "Case", "Mouse", "Manuals"] }));
+    // The freed room now fits what's included
+    const fits = buildTitle(t480({ tested: "yes", included: ["Charger", "Original box", "Case", "Mouse", "Manuals"] }));
+    expect(fits).toBe("Lenovo ThinkPad T480 Laptop – With Charger, Original box, Case, Mouse, Manuals");
+    const long = buildTitle(t480({ tested: "yes", included: ["Charger", "Original box", "Case", "Mouse", "Manuals", "Docking station", "Bag"] }));
     expect(long.length).toBeLessThanOrEqual(TITLE_LIMIT);
-    expect(long).toBe("Lenovo ThinkPad T480 Laptop – Tested, Works");
+    expect(long).toBe("Lenovo ThinkPad T480 Laptop");
     const huge = buildTitle(t480({ model: "X".repeat(30) + " " + "Y".repeat(70) }));
     expect(huge.length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(huge.startsWith("Lenovo XXX")).toBe(true);
@@ -26,7 +36,7 @@ describe("title", () => {
 describe("description", () => {
   it("says only what was answered", () => {
     expect(buildDescription(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }))).toBe(
-      "Lenovo ThinkPad T480 laptop. Condition: used, good. Tested: turns on and works. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
+      "Tested: turns on and works. Lenovo ThinkPad T480 laptop. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
     );
   });
   it("words an issue and untested honestly", () => {
@@ -83,5 +93,32 @@ describe("kept lines", () => {
     expect(keptLines(undefined, 168, now).kept).toBe("Kept with this photo for 7 days. Copy it into your listing before then.");
     expect(keptLines(undefined, 24, now).kept).toBe("Kept with this photo for 24 hours. Copy it into your listing before then.");
     expect(keptLines(undefined, undefined, now)).toEqual({});
+  });
+});
+
+describe("short title for Facebook and OfferUp", () => {
+  it("brand, model, the kind in lower case, then with the main included item", () => {
+    const fb = buildTitle(t480({ tested: "yes", condition: "used_good", included: ["Charger", "Case"] }), "facebook");
+    expect(fb).toBe("Lenovo ThinkPad T480 laptop with charger");
+    expect(fb).toHaveLength(40);
+    expect(buildTitle(t480({ included: ["Charger"] }), "offerup")).toBe("Lenovo ThinkPad T480 laptop with charger");
+    expect(fb).not.toMatch(/–|tested|works|used|new|good/i);
+  });
+  it("a long name drops with …, then the kind, then cuts at a word", () => {
+    const long = { ...t480({ included: ["Power adapter"] }), brand: "Microsoft", model: "Surface Laptop Studio 2 Intel Core i7" };
+    expect(buildTitle(long, "facebook")).toBe("Microsoft Surface Laptop Studio 2 Intel Core i7");
+    const longer = { ...long, model: "Surface Laptop Studio 2 Intel Core i7 64GB RAM 2TB SSD" };
+    const t = buildTitle(longer, "facebook");
+    expect(t.length).toBeLessThanOrEqual(50);
+    expect(t).not.toMatch(/laptop$|with/);
+  });
+  it("only the item: no with; for parts stays (Facebook has no such condition)", () => {
+    expect(buildTitle(t480({ included: ["Only the item"] }), "facebook")).toBe("Lenovo ThinkPad T480 laptop");
+    expect(buildTitle(t480({ condition: "for_parts", tested: "no" }), "facebook")).toBe("For parts: Lenovo ThinkPad T480 laptop");
+  });
+  it("other markets keep the eBay title within 80", () => {
+    const e = buildTitle(t480({ included: ["Charger"] }));
+    expect(buildTitle(t480({ included: ["Charger"] }), "mercari")).toBe(e);
+    expect(buildTitle(t480({ included: ["Charger"] }), "swappa").length).toBeLessThanOrEqual(80);
   });
 });

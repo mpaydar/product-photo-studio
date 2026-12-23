@@ -10,8 +10,8 @@ from pathlib import Path
 
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
-from backend.routers import (edge, text, images, background, batches, inpaint, export, compose, rules, collages, replace,
-                             taps, listings)
+from backend.routers import (edge, items, text, images, background, batches, inpaint, export, compose, rules, collages,
+                             replace, taps, listings)
 from backend.services import activity, batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
 from backend.services.collages import get_collages
@@ -87,6 +87,7 @@ app.add_middleware(
 
 app.include_router(replace.router)
 app.include_router(listings.router)
+app.include_router(items.router)
 app.include_router(text.router)
 app.include_router(edge.router)
 app.include_router(taps.router)  # before batches, whose /photos/{photo_id}/{kind} would catch /select

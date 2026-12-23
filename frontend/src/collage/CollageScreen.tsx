@@ -1,3 +1,4 @@
+import { useMedia, WIDE } from "../lib/screen";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RuleWhy } from "./RuleBox";
 import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
@@ -1358,14 +1359,5 @@ function resizeTo(l: Layer, start: Rect, k: number, moved: { x: number; y: numbe
   return { ...l, frame: { x, y, width, height } };
 }
 
-/** A computer-sized window (1024 px and wider), followed as it changes. */
-function useWide() {
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
-  useEffect(() => {
-    const m = window.matchMedia("(min-width: 1024px)");
-    const on = () => setWide(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return wide;
-}
+/** The computer arrangement (1024 px and wider, or a phone held sideways), followed as it changes. */
+const useWide = () => useMedia(WIDE);

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { loadLocalEdit } from "./edits";
+import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { JOB, type FileJob } from "../collage/SaveCollageSheet";
 import { request } from "../lib/http";
-import { DeleteDialog } from "./DeleteDialog";
 import { SaveAllBar } from "./SaveAllBar";
+import { DeletedToast } from "./DeletedToast";
+import { DeleteAllDialog } from "./DeleteAllDialog";
 import { photoUrl } from "./server";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
@@ -59,7 +62,10 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 }
 
 export function StartScreen({ missing }: { missing: boolean }) {
-  const { photos, problem, add, remove, clearProblem } = usePhotos();
+  const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
+  // Each ready photo's cutout is checked once for lifted blacks; the cards then show the tag
+  const [, recheck] = useState(0);
+  useRicherCheck(photos, () => recheck((n) => n + 1));
   // Photos taken on another device show up when this page comes back into view
   useEffect(() => {
     const look = () => document.visibilityState === "visible" && void usePhotos.getState().refresh();
@@ -72,20 +78,20 @@ export function StartScreen({ missing }: { missing: boolean }) {
     };
   }, []);
   const [dragging, setDragging] = useState(false);
-  const [askDelete, setAskDelete] = useState<string>();
-  const deleting = photos.find((p) => p.key === askDelete);
   const library = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const collagePicker = useRef<HTMLInputElement>(null);
   const { collages, start, remove: removeCollage, pull } = useCollages();
+  // Someone with photos or collages here gets straight to them (UX §15)
+  const returning = photos.length > 0 || collages.length > 0;
   // Collages saved on another device, or before this browser's storage was cleared
   useEffect(() => void pull(), [pull]);
   const files = useCollageFiles(collages.map((c) => c.key));
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [askDeleteAll, setAskDeleteAll] = useState<string[] | null>(null);
   const [barHeight, setBarHeight] = useState(0);
-  const [askDeleteMany, setAskDeleteMany] = useState(false);
   const stopSelecting = () => { setSelecting(false); setSelected([]); setCollageNote(undefined); };
   // Escape leaves select mode, unless a dialog is open over it
   useEffect(() => {
@@ -212,22 +218,36 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet py-4 lg:py-10 ${hasStartPicture ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+        <section className={`rounded-sheet ${returning ? "py-2" : "py-4 lg:py-10"} ${hasStartPicture && !returning ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
           <div>
-          <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
-            Make your item look worth buying.
-          </h1>
-          <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
-            Add a photo. The background is removed for you, then pick a look and save it for your listing.
-          </p>
-          <div className="mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none">
-            <Button kind="primary" icon="camera" className="min-h-14.5 px-7! text-[19px]! hidden pointer-coarse:inline-flex" onClick={() => camera.current?.click()}>
+          {returning ? (
+            // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
+            <h1 className="sr-only">Your photos</h1>
+          ) : (
+            <>
+              <h1 className="font-display font-[850] text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance" style={{ fontStretch: "80%" }}>
+                Make your item look worth buying.
+              </h1>
+              <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
+                Add a photo. The background is removed for you, then pick a look and save it for your listing.
+              </p>
+            </>
+          )}
+          <div className={returning ? "grid grid-cols-2 pointer-fine:flex gap-3" : "mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none"}>
+            <Button kind="primary" icon="camera" className={`${returning ? "min-h-13" : "min-h-14.5 px-7! text-[19px]!"} hidden pointer-coarse:inline-flex`} onClick={() => camera.current?.click()}>
               Take photo
             </Button>
-            <Button icon="photos" className="min-h-14.5 px-7! text-[19px]! font-bold! pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
+            <Button icon="photos" className={`${returning ? "min-h-13 pointer-coarse:col-auto col-span-2" : "min-h-14.5 px-7! text-[19px]! font-bold!"} pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink`} onClick={() => library.current?.click()}>
               Choose photos
             </Button>
           </div>
+          {returning ? (
+            <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
+              <CollageIcon />
+              <span className="flex-1"><span className="font-semibold">Collage</span><span className="text-muted"> · several photos in one picture</span></span>
+              <span aria-hidden className="text-muted">›</span>
+            </button>
+          ) : (
           <button type="button" className="mt-4 flex items-center gap-3 min-h-11 text-left rounded-control" onClick={() => collagePicker.current?.click()}>
             <CollageIcon />
             <span>
@@ -235,15 +255,16 @@ export function StartScreen({ missing }: { missing: boolean }) {
               <span className="block text-sm text-muted">Several photos in one picture</span>
             </span>
           </button>
+          )}
           {collageNote && (
             <p role="status" className="mt-3 text-sm max-w-sm">
               {collageNote.text}{" "}
               {collageNote.change && <button type="button" className="underline min-h-11" onClick={() => collagePicker.current?.click()}>Change</button>}
             </p>
           )}
-          <p className="mt-4 text-sm text-muted hidden pointer-fine:block">You can also drop photos here or paste one.</p>
+          <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden pointer-fine:block`}>You can also drop photos here or paste one.</p>
           </div>
-          <StartPicture className="mt-8 lg:mt-0" />
+          {!returning && <StartPicture className="mt-8 lg:mt-0" />}
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {
@@ -251,32 +272,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
             e.target.value = "";
           }} />
         </section>
-
-        {collages.length > 0 && (
-          <section>
-            <h2 className="text-lg font-semibold mb-3">Your collages</h2>
-            <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              {collages.map((c, i) => (
-                <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
-                  <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <span className="block aspect-square bg-canvas">
-                      {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
-                    </span>
-                    <span className="block pl-3 pr-12 py-2.5 text-sm">
-                      <span className="block truncate font-medium">Collage {collages.length - i}</span>
-                      {files[c.key] === "done" ? <span className="block truncate font-semibold text-accent">Your collage is ready</span>
-                        : files[c.key] === "making" ? <span className="block truncate text-muted">Making your collage…</span>
-                        : <span className="block truncate text-muted">{c.picture ? `${c.picture.layers.length} photos` : "Adding photos…"}</span>}
-                    </span>
-                  </a>
-                  <IconButton icon="trash" label={`Delete collage ${collages.length - i}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    if (window.confirm("Delete this collage? Its photos stay.")) removeCollage(c.key);
-                  }} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -308,7 +303,13 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </button>
                   )}
                   <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
-                    <Thumb photo={photo} />
+                    <span className="relative block">
+                      <Thumb photo={photo} />
+                      {/* Applied by itself, so the card says so */}
+                      {richerTagged(photo.key, loadLocalEdit(photo.key)) && (
+                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-ink/80 text-white text-xs font-medium px-2 py-0.5">Richer darks</span>
+                      )}
+                    </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">
                       <span className="block truncate font-medium">{photo.name}</span>
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>
@@ -317,7 +318,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
-                    setAskDelete(photo.key);
+                    void remove(photo.key);
                   }} />
                 </li>
               ))}
@@ -325,28 +326,53 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </section>
         )}
 
+        {collages.length > 0 && (
+          <section>
+            <h2 className="text-lg font-semibold mb-3">Your collages</h2>
+            <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              {collages.map((c, i) => (
+                <li key={c.key} className="relative rounded-control border bg-panel overflow-hidden">
+                  <a href={`#/collage/${c.key}`} onClick={() => { if (files[c.key] === "done") sessionStorage.setItem("studio.openSave", c.key); }} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
+                    <span className="block aspect-square bg-canvas">
+                      {c.thumb ? <img src={c.thumb} alt="" className="size-full object-contain" /> : c.picture && <CollageSketch collage={c} />}
+                    </span>
+                    <span className="block pl-3 pr-12 py-2.5 text-sm">
+                      <span className="block truncate font-medium">Collage {collages.length - i}</span>
+                      {files[c.key] === "done" ? <span className="block truncate font-semibold text-accent">Your collage is ready</span>
+                        : files[c.key] === "making" ? <span className="block truncate text-muted">Making your collage…</span>
+                        : <span className="block truncate text-muted">{c.picture ? `${c.picture.layers.length} photos` : "Adding photos…"}</span>}
+                    </span>
+                  </a>
+                  <IconButton icon="trash" label={`Delete collage ${collages.length - i}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {
+                    if (window.confirm("Delete this collage? Its photos stay.")) removeCollage(c.key);
+                  }} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <p className="text-sm text-muted">
           <a href="/third-party-licenses.txt" target="_blank" rel="noopener" className="underline underline-offset-2 inline-block py-3">Licences</a>
           <span> for the fonts, libraries and AI models this app uses.</span>
         </p>
       </main>
+      {/* Over the selection bar while selecting, so Undo stays in reach */}
+      <DeletedToast bottom={selecting && barHeight ? barHeight + 24 : undefined} />
       {selecting && (
         <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
           collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
-          onDelete={() => setAskDeleteMany(true)} onHeight={setBarHeight} />
-      )}
-      {askDeleteMany && selected.length > 0 && (
-        <DeleteDialog name="" imageId={undefined}
-          title={selected.length === 1 ? `Delete ${photos.find((p) => p.key === selected[0])?.name ?? "1 photo"} and its listing draft?` : `Delete ${selected.length} photos and their listing drafts?`}
           onDelete={() => {
             const keys = selected;
-            setAskDeleteMany(false);
+            // Every photo at once asks first; one or some go at once, with Undo
+            if (photos.length > 1 && photos.every((p) => keys.includes(p.key))) return setAskDeleteAll(keys);
             stopSelecting();
-            void (async () => { for (const key of keys) await remove(key); })();
-          }}
-          onClose={() => setAskDeleteMany(false)} />
+            void removeMany(keys);
+          }} onHeight={setBarHeight} />
       )}
-      {deleting && <DeleteDialog name={deleting.name} imageId={deleting.imageId} onDelete={() => { setAskDelete(undefined); void remove(deleting.key); }} onClose={() => setAskDelete(undefined)} />}
+      {askDeleteAll && (
+        <DeleteAllDialog count={askDeleteAll.length} onClose={() => setAskDeleteAll(null)}
+          onDelete={() => { const keys = askDeleteAll; setAskDeleteAll(null); stopSelecting(); void removeMany(keys); }} />
+      )}
     </div>
   );
 }
