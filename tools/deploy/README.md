@@ -30,6 +30,52 @@ python3 tools/deploy/deploy.py rollback --root $ROOT --port 8023     # only if n
 
 Exit codes: 0 done, 1 failed, 3 stopped for a person to decide.
 
+## Go-live checklist, for when the user isn't around
+
+`ROOT` and `REL` are as above. **Being away is not an OK.** Without the user, never go live with something they haven't
+approved, never use `--restore-data` and never use `prune --delete`: leave it and ask.
+
+**Before: go live only if every answer is yes**
+
+1. Has the user approved everything in this commit, and is it merged to main with its checks green?
+2. Did `trial` end with "trial passed" for this release, on this computer?
+3. Did `trial` say nothing about upgrading the database? If it did, wait for the user: going back would then lose
+   whatever they added since.
+4. Is nobody using or testing the app? It is down for a short while during the swap.
+5. Can you stay for the checks afterwards?
+
+```sh
+python3 tools/deploy/deploy.py go-live --root $ROOT --port 8023 --release $REL
+```
+
+**After: by exit code**
+
+| Exit code | Meaning | Do |
+|---|---|---|
+| 0 | Live and checked | The checks below |
+| 1 | Failed | Read the last lines: they say if nothing was changed or the previous version is running again. Run `check`. Don't try again until the cause is known |
+| 3 | The new version is unhealthy and upgraded the database | Change nothing, and ask the user |
+
+1. Run the check again after a few minutes. `COUNT` is `images` in the newest `backups/before-*/manifest.json`; a
+   different number is fine if the user added or deleted photos since.
+
+   ```sh
+   python3 tools/deploy/deploy.py check http://127.0.0.1:8023 COUNT --commit <sha>
+   ```
+2. Open the app and look: photos show, one opens in the editor, the save sheet opens. Don't edit or delete the
+   user's photos.
+3. Tell the user the commit, how long the app was down, and what changed for them.
+
+**Roll back if** `check` fails twice in a row, photos are missing or don't open, or adding, editing or saving is broken.
+For something small, such as wording or spacing, leave it and report it.
+
+```sh
+python3 tools/deploy/deploy.py rollback --root $ROOT --port 8023
+```
+
+If it ends with exit code 0, run `check` with the previous commit and tell the user. If it stops with exit code 3,
+nothing was changed: it needs the user's decision, so ask and wait.
+
 ## When something goes wrong
 
 | What happened | What the script does |
