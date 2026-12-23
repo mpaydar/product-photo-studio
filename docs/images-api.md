@@ -125,6 +125,7 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 | `GET /api/images/{id}/listing` | Listing; before any answer, revision 0 and every field empty |
 | `PATCH /api/images/{id}/listing` any subset of the fields | `{"revision", "listing"}` |
 | `GET` and `PATCH /api/batches/{b}/items/{item}/listing` | The same, for an item |
+| `POST /api/images/{id}/listing/check` `{"text"}` (and `.../items/{item}/listing/check`) | `{"warnings"}` for text the app built or is copying (Copy listing). Nothing is stored |
 
 ```
 { "revision", "updated_at",
@@ -135,7 +136,8 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
   "tested": "yes"|"issue"|"untested"|"no"|null, "issue_note": ≤200,
   "included": [≤40] (at most 12),
   "title": {"ebay", "facebook", "poshmark": ≤200 | null}, "description": {the same: ≤4000 | null},
-  "cards_done": [ids ≤20] (at most 20), "cards_dismissed": false }
+  "cards_done": [ids ≤20] (at most 20), "cards_dismissed": false,
+  "warnings": [{"field": "description.ebay", "kind": "from_photo"|"imei"|"serial", "start": 12, "end": 26}] }
 ```
 
 - A PATCH replaces the fields it sends; `title` and `description` merge per marketplace. The last write wins
@@ -147,6 +149,12 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
   after its last use (`STUDIO_RETENTION_HOURS`). Opening the photo again starts the time over. An item's
   listing stays with the item id that survives a regrouping and goes when the item does.
 - Free text is the seller's content: stored only in the library, never logged.
+- **Serials (warn, never change):** `warnings` marks, by position in a field (`brand`, `model`, `issue_note`,
+  `included.2`, `title.ebay`, `description.facebook`...), a value covered on one of the listing's photos
+  (`from_photo`, however it's typed: spaces, dashes, case; docs/text-api.md), an IMEI (15 digits with a valid
+  check digit) or a value after a serial's key ("S/N:", "Serial number"). Model numbers alone never warn. The app
+  says "This looks like a serial number or IMEI. Buyers don't need it, and it can be used to report a device as
+  lost or to fake a warranty claim." The text itself is never in a warning.
 
 ## Saved edits
 
@@ -222,6 +230,26 @@ after `Retry-After` seconds), or 500 `processing_failed` or `processing_timeout`
 - The last 20 cutouts and touch-ups are kept, and the original and first cutout always are.
 - Only the latest cropped, enhanced and composed result is kept.
 - A dropped revision returns 404 `revision_expired`; one that never existed, 404 `not_found`.
+
+## Covers: solid or mosaic
+
+An edit's `covers` hide private details (serial numbers, an inbox on a screen) in every file the server draws:
+render, export, collage files and batch ZIPs. Each is a box in fractions of the photo before turning:
+
+```jsonc
+{"x": 0.2, "y": 0.6, "width": 0.3, "height": 0.05,
+ "color": "#14161a",            // solid covers: "#14161a" or "#ffffff"
+ "style": "solid" | "mosaic",   // version 3 only
+ "line": 0.012}                 // mosaic: the hidden text's height, a fraction of the photo's height
+```
+
+- **Solid** (the default) fills the box.
+- **Mosaic** averages the box into square blocks at least one text line tall (`line`, at least 8 px at the output
+  size), then blurs them by half a block. Averaging whole letters together is many-to-one, so nothing is left to
+  undo, and the blur hides the block edges that known-font attacks need. It's opaque, like a solid cover. Without
+  `line`, blocks are 2% of the photo's height.
+- **Version 3** is version 2 plus `style` and `line`. An edit using either must say `"version": 3`, so an app that
+  only knows solid covers can't open it and save over a mosaic.
 
 ## Delete and undo
 

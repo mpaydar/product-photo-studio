@@ -10,9 +10,9 @@ from pathlib import Path
 
 from backend.errors import install_error_handlers
 from backend.limits import RequestSizeLimit
-from backend.routers import (edge, images, background, batches, inpaint, export, compose, rules, collages, replace, taps,
-                             listings)
-from backend.services import batch_work, model_process, worker
+from backend.routers import (edge, text, images, background, batches, inpaint, export, compose, rules, collages, replace,
+                             taps, listings)
+from backend.services import activity, batch_work, model_process, worker
 from backend.services.image_store import cleanup_legacy_files
 from backend.services.collages import get_collages
 from backend.services.library import get_library
@@ -70,7 +70,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Product Photo Studio", lifespan=lifespan)
 install_error_handlers(app)
 
+
 app.add_middleware(RequestSizeLimit)
+app.add_middleware(activity.NoteActivity)  # idle work waits while a seller is active
 # The app's code and JSON go compressed (the JS: 501 KB raw, 157 KB gzipped: seconds on a slow phone line).
 # Starlette leaves images, ZIPs and fonts alone, as they are compressed already. Level 6: nearly as small as
 # 9, at a fraction of the time.
@@ -85,6 +87,7 @@ app.add_middleware(
 
 app.include_router(replace.router)
 app.include_router(listings.router)
+app.include_router(text.router)
 app.include_router(edge.router)
 app.include_router(taps.router)  # before batches, whose /photos/{photo_id}/{kind} would catch /select
 app.include_router(images.router)

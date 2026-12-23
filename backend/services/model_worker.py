@@ -42,6 +42,12 @@ def execute(op: str, params: dict, arrays: list[np.ndarray]) -> np.ndarray:
         from backend.services.detector import detect
 
         return detect(arrays[0])
+    if op == "ocr":
+        import json
+
+        from backend.services.text_read import run_lines
+
+        return np.frombuffer(json.dumps(run_lines(arrays[0], params["turns"])).encode(), np.uint8)
     if op == "unload":
         return unload(params["models"])
     raise ValueError(f"Unknown operation: {op}")
@@ -60,6 +66,8 @@ def unload(models: list[str]) -> list[np.ndarray]:
         sys.modules["backend.services.detector"]._model.clear()
     if "tap" in models and "backend.services.tap_model" in sys.modules:
         sys.modules["backend.services.tap_model"]._sessions.clear()
+    if "ocr" in models and "backend.services.text_read" in sys.modules:
+        sys.modules["backend.services.text_read"].unload()
     gc.collect()
     try:
         import ctypes
