@@ -46,8 +46,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await files(["laptop","headphones"]);await sleep(1500);
  await c("Page.navigate",{url:U+"/#/"});await sleep(1500);
  // A collage too, so both lists are there
- await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Select')?.click()");await sleep(300);
- await ev("[...document.querySelectorAll('button[aria-label^=\"Select \"]')].slice(0,2).forEach(b=>b.click())");await sleep(200);
+ await ev("[...document.querySelectorAll('button')].find(b=>/^Select…?$/.test(b.textContent.trim()))?.click()");await sleep(300);
+ await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Select all')?.click()");await sleep(300);
  await clickStart("Make a collage");await sleep(2500);
  await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(2500);
  const t=await text();
