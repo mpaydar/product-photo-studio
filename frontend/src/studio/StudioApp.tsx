@@ -1,12 +1,15 @@
 import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
-import { CollageRoute } from "../collage/CollageScreen";
-import { ItemScreen } from "../items/ItemScreen";
-import { EditorScreen } from "./EditorScreen";
+import { CollageRoute, EditorScreen, ItemScreen, preloadAll, preloadFor } from "./screens";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
+import { flagOn } from "../lib/flags";
 
 const ClassicApp = lazy(() => import("../App"));
+/** Behind the printCatalog flag, so its code and styles load only when it is on. */
+const PrintScreen = lazy(() => import("../print/PrintScreen").then((m) => ({ default: m.PrintScreen })));
+
+preloadFor(window.location.hash.slice(1));
 
 const subscribe = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange);
@@ -20,6 +23,13 @@ export function StudioApp() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The other screens, once this one is up and the phone has nothing better to do
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = setTimeout(preloadAll, 1500);
+    return () => clearTimeout(timer);
+  }, [loaded]);
 
   // Someone waiting in another tab sees it in the tab's title
   useEffect(() => {
@@ -44,6 +54,14 @@ export function StudioApp() {
           <ClassicApp />
         </Suspense>
       </div>
+    );
+  }
+  if (route === "/print" && flagOn("printCatalog")) {
+    if (!loaded) return <p className="p-6 text-muted">Opening your photos…</p>;
+    return (
+      <Suspense fallback={null}>
+        <PrintScreen />
+      </Suspense>
     );
   }
   // Items (server STUDIO_ITEMS=1): "#/item/<id>", or "#/item/<id>/walk?shot=<id>" straight into the walk

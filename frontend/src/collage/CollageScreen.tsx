@@ -16,6 +16,7 @@ import { useCollages } from "./collages";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, type CollagePictures } from "./render";
+import { asPhoto, asScreenshot, looksLikeScreenshot, pictureWord, pngFromCamera, type BeforeScreenshot } from "./screenshot";
 import { readRules, SaveCollageSheet } from "./SaveCollageSheet";
 import { brokenRules, lastMarket, rememberMarket, ruleLine, type Broken, type Market, type RulesList } from "./rules";
 
@@ -38,12 +39,15 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   const pending = saved?.pending;
   const chosen = pending?.flatMap((key) => photos.filter((p) => p.key === key)) ?? [];
   const ready = chosen.filter((p) => p.imageId && p.width && p.height);
+  /** The collage being made: reading its files takes a moment. */
+  const making = useRef<string>(undefined);
   useEffect(() => {
-    if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2) return;
-    update(collageKey, newCollage(ready.map((p) => ({
+    if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2 || making.current === collageKey) return;
+    making.current = collageKey;
+    void Promise.all(ready.map(async (p) => ({
       key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, cutoutRevision: p.cutoutRevision ?? null, editRevision: 0,
-      screenshot: looksLikeScreenshot(p),
-    }))));
+      screenshot: looksLikeScreenshot({ name: p.name, type: p.file?.type, width: p.width, height: p.height, camera: p.file && await pngFromCamera(p.file) }),
+    }))).then((made) => update(collageKey, newCollage(made)));
   });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
@@ -60,9 +64,6 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   }
   return <CollageScreen collageKey={collageKey} start={saved.picture} />;
 }
-
-/** A PNG is most likely a screenshot; the seller can change that with one tap. */
-const looksLikeScreenshot = (p: StudioPhoto) => /\.png$/i.test(p.name) || p.file?.type === "image/png";
 
 function CollageScreen({ collageKey, start }: { collageKey: string; start: PictureState }) {
   const { update, setThumb } = useCollages();
@@ -630,7 +631,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
             const changed = { ...picture, layers: picture.layers.map((l) => (l.id === layer.id ? (group ? { ...l, frame: keepInside(next, l.rotate, aspect) } : refit({ ...l, frame: next })) : l)) };
             commit(placeLabels(group ? changed : asCustom(changed)), `corner-${layer.id}`);
           })}>
-          <span className={`${dot} rounded-full bg-white ring-2 ring-accent shadow`} />
+          <span className={`${dot} rounded-full bg-white ring-2 ring-accent outline-1 outline-offset-2 outline-paper shadow`} />
         </div>,
       );
     }
@@ -655,7 +656,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
             const rotate = turnAt(p, startFrame, aspect, { fine: e.shiftKey, snap: coarse ? 6 : 4 });
             setLayer(layer.id, (l) => withTurn({ ...l, frame: keepInside(l.frame, rotate, aspect) }, rotate), `turn-${layer.id}`);
           })}>
-          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent shadow text-accent ${coarse ? "size-7" : "size-5.5"}`}>
+          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent outline-1 outline-offset-2 outline-paper shadow text-print ${coarse ? "size-7" : "size-5.5"}`}>
             <svg viewBox="0 0 24 24" className={coarse ? "size-4.5" : "size-3.5"} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4" />
             </svg>
@@ -681,7 +682,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               const layers = moved.layers.map((l) => ([...d.before, ...d.after].includes(l.id) ? refit(l) : l));
               commit(placeLabels(asCustom({ ...picture, layers })), `divider-${d.axis}-${d.before.join()}`);
             })}>
-            <span className={`block rounded-full bg-white ring-2 ring-accent shadow ${d.axis === "x" ? "w-1.5 h-7" : "h-1.5 w-7"}`} />
+            <span className={`block rounded-full bg-white ring-2 ring-accent outline-1 outline-offset-2 outline-paper shadow ${d.axis === "x" ? "w-1.5 h-7" : "h-1.5 w-7"}`} />
           </div>,
         );
       }
@@ -698,7 +699,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
             lift(layer.id, toCollage(e));
           }}
           onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => endGesture()}>
-          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent shadow text-accent ${coarse ? "size-7" : "size-5.5"}`}>
+          <span className={`grid place-items-center rounded-full bg-white ring-2 ring-accent outline-1 outline-offset-2 outline-paper shadow text-print ${coarse ? "size-7" : "size-5.5"}`}>
             <svg viewBox="0 0 24 24" className={coarse ? "size-4.5" : "size-3.5"} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />
             </svg>
@@ -824,6 +825,22 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     if (on && !l.edit.source.cutoutRevision) pendingCut.current.add(l.id);
   };
   const pendingCut = useRef(new Set<string>());
+  const beforeScreenshot = useRef(new Map<string, BeforeScreenshot>());
+  const switchScreenshot = (l: Layer) => {
+    if (l.kind !== "screenshot") {
+      beforeScreenshot.current.set(l.id, { cut: l.edit.source.removeBackground || pendingCut.current.has(l.id), adjust: l.edit.adjust });
+      // A cutout still on its way is no longer wanted
+      pendingCut.current.delete(l.id);
+      return setLayer(l.id, asScreenshot);
+    }
+    const before = beforeScreenshot.current.get(l.id);
+    const photo = photoOf(l);
+    if (photo && asPhoto(l, before).needsCutout) {
+      retry(photo.key);
+      pendingCut.current.add(l.id);
+    }
+    setLayer(l.id, (x) => asPhoto(x, before).layer);
+  };
   // A photo set to Cut out uses its cutout as soon as it arrives
   useEffect(() => {
     for (const id of pendingCut.current) {
@@ -921,7 +938,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     <div className="flex items-center gap-2">
       <div role="group" aria-label="Kind" className="flex rounded-control border p-0.5 shrink-0">
         {(["layout", "group"] as const).map((k) => (
-          <button key={k} type="button" aria-pressed={picture.kind === k} className={`min-h-11 px-4 rounded-[calc(var(--radius-control)-2px)] font-semibold ${picture.kind === k ? "bg-accent text-accent-ink" : ""}`}
+          <button key={k} type="button" aria-pressed={picture.kind === k} className={`min-h-11 px-4 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel rounded-[calc(var(--radius-control)-2px)] font-semibold ${picture.kind === k ? "bg-accent text-accent-ink" : ""}`}
             onClick={() => commit(k === "group" ? toGroup(picture) : arrange(picture, sizes, { kind: "layout" }))}>
             {k === "layout" ? "Layout" : "Group"}
           </button>
@@ -930,7 +947,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       <div role="group" aria-label="Shape" className="flex ml-auto">
         {(Object.keys(SHAPES) as Shape[]).map((sh) => (
           <button key={sh} type="button" aria-pressed={design.shape === sh} title={SHAPES[sh].name} aria-label={SHAPES[sh].name}
-            className={`grid place-items-center size-11 rounded-control ${design.shape === sh ? "text-accent bg-accent-soft" : "text-muted"}`}
+            className={`grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent ${design.shape === sh ? "text-accent bg-accent-soft" : "text-muted"}`}
             onClick={() => commit(arrange(picture, sizes, { shape: sh }))}>
             <span aria-hidden className="block border-2 border-current rounded-[3px]" style={{ width: SHAPES[sh].width / 75, height: SHAPES[sh].height / 75 }} />
           </button>
@@ -962,7 +979,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         {LOOKS.filter((l) => l.id !== "ebay").map((l) => (
           <li key={l.id} className="shrink-0 min-w-16 lg:w-auto">
             <button type="button" aria-pressed={l === look} onClick={() => commit({ ...picture, background: l.changes.background, shadow: l.changes.shadow })}
-              className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2">
+              className="block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-panel">
               <span className={`block max-lg:h-12 lg:aspect-[4/3] rounded-control border ${l === look ? "ring-[3px] ring-accent" : ""}`} style={{ background: swatch(l.changes.background) }} />
               <span className={`block mt-1 text-xs lg:text-[13px] font-semibold whitespace-nowrap ${l === look ? "text-accent" : ""}`}>{l.label}</span>
             </button>
@@ -978,7 +995,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     <div role="group" aria-label="Label style" className="flex gap-2">
       {(["plain", "highlight"] as const).map((st) => (
         <button key={st} type="button" aria-pressed={picture.labels.style === st} onClick={() => commit({ ...picture, labels: { style: st } })}
-          className={`flex-1 min-h-11 rounded-control border font-semibold flex items-center justify-center gap-2 ${picture.labels.style === st ? "border-accent ring-2 ring-accent" : ""}`}>
+          className={`flex-1 min-h-11 rounded-control border outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel font-semibold flex items-center justify-center gap-2 ${picture.labels.style === st ? "border-accent ring-2 ring-accent" : "border-control"}`}>
           <span className={`px-2 py-0.5 text-sm font-bold ${st === "plain" ? "bg-white text-print border rounded-md" : "bg-tag-red text-white rounded-full"}`}>Scratch</span>
           {st === "plain" ? "Plain" : "Highlight"}
         </button>
@@ -987,10 +1004,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   );
 
   const photoBar = layer && (
-    <section aria-label={`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} settings`} data-photo-bar className="lg:space-y-2">
+    <section aria-label={`${pictureWord(layer.kind, photoOf(layer)?.name)} ${picture.layers.indexOf(layer) + 1} settings`} data-photo-bar className="lg:space-y-2">
       {/* Phones show which photo by its outline on the collage; the title would cost a row */}
       <div className="flex items-center justify-between max-lg:hidden">
-        <h2 className="font-semibold">{layer.kind === "screenshot" ? "Screenshot" : "Photo"} {picture.layers.indexOf(layer) + 1}</h2>
+        <h2 className="font-semibold">{pictureWord(layer.kind, photoOf(layer)?.name)} {picture.layers.indexOf(layer) + 1}</h2>
         <Button kind="quiet" onClick={() => { setSelected(undefined); setMode(undefined); }}>Done</Button>
       </div>
       <div className="flex gap-2">
@@ -1002,7 +1019,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </div>
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (ownWords.trim()) setLabel(ownWords.trim()); }}>
             <input value={ownWords} maxLength={24} onChange={(e) => setOwnWords(e.target.value)} placeholder="Own words" aria-label="Own words, up to 24 characters"
-              className="flex-1 min-w-0 min-h-11 rounded-control border px-3" />
+              className="flex-1 min-w-0 min-h-11 rounded-control border border-control bg-paper px-3 outline-none focus-visible:ring-2 focus-visible:ring-accent" />
             <Button type="submit">Use</Button>
             {layer.label && <Button kind="quiet" onClick={() => setLabel(null)}>Remove</Button>}
           </form>
@@ -1046,11 +1063,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                       <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
                     </>
                   )}
-                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => setLayer(layer.id, (l) => ({ ...l, kind: l.kind === "screenshot" ? "photo" : "screenshot", edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: false }, adjust: { brightness: 0, contrast: 0 } }) }))}>Screenshot</Chip>
+                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => switchScreenshot(layer)}>Screenshot</Chip>
                   {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => {
                     commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
                     setSelected(undefined); setMore(false);
-                    setRemoved(`${layer.kind === "screenshot" ? "Screenshot" : "Photo"} ${picture.layers.indexOf(layer) + 1} removed.`);
+                    setRemoved(`${pictureWord(layer.kind, photoOf(layer)?.name)} ${picture.layers.indexOf(layer) + 1} removed.`);
                   }}>Remove</Chip>}
                 </>)}
               </>
@@ -1072,9 +1089,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     <ul aria-label="Photos in this collage" className={`flex gap-2 justify-center px-3 pb-2 ${picture.kind === "group" ? "" : "max-lg:hidden"}`}>
       {picture.layers.map((l, i) => (
         <li key={l.id}>
-          <button type="button" aria-pressed={selected === l.id} aria-label={`Select ${l.kind === "screenshot" ? "screenshot" : "photo"} ${i + 1}`}
+          <button type="button" aria-pressed={selected === l.id} aria-label={`Select ${pictureWord(l.kind, photoOf(l)?.name).toLowerCase()} ${i + 1}`}
             onClick={() => { setSelected(l.id); setMode(undefined); }}
-            className={`block size-11 lg:size-14 rounded-control overflow-hidden border bg-panel ${selected === l.id ? "ring-[3px] ring-accent" : ""}`}>
+            className={`block size-11 lg:size-14 rounded-control overflow-hidden border bg-panel outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-paper ${selected === l.id ? "ring-[3px] ring-accent" : ""}`}>
             <img src={urls.find((u) => u.id === l.id)?.url} alt="" className="size-full object-contain" />
           </button>
         </li>
@@ -1085,7 +1102,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const prompts = (question || note) ? (
     <div className="space-y-2 max-lg:pointer-events-none">
         {question && (
-          <div role="group" aria-label="Where will you sell this?" className="flex flex-wrap items-center gap-2 rounded-control bg-panel shadow-float lg:shadow-none lg:border px-3 py-1 pointer-events-auto">
+          <div role="group" aria-label="Where will you sell this?" className="flex flex-wrap items-center gap-2 rounded-control bg-panel border shadow-float lg:shadow-none px-3 py-1 pointer-events-auto">
             <p className="text-sm font-semibold basis-full pt-1">Where will you sell this?</p>
             {(["ebay", "facebook", "other"] as const).map((m) => (
               <Chip key={m} active={market === m} className="min-h-11 px-3" onClick={() => chooseMarket(m)}>{m === "ebay" ? "eBay" : m === "facebook" ? "Facebook" : "Other"}</Chip>
@@ -1101,9 +1118,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           <div role="status" className="rounded-control note-card shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
             <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(note)}</span> {note.what}<RuleWhy rule={note.rule} /></p>
             <div className="flex items-center gap-x-3 whitespace-nowrap">
-              <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
-              <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
-              <button type="button" className="min-h-11 ml-auto font-semibold" onClick={() => setOpen(undefined)}>Got it</button>
+              <button type="button" className="min-h-11 rounded-control font-semibold underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
+              <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 rounded-control inline-flex items-center underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent">Read the rule</a>
+              <button type="button" className="min-h-11 min-w-11 ml-auto rounded-control font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => setOpen(undefined)}>Got it</button>
             </div>
           </div>
         )}
@@ -1111,12 +1128,12 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   ) : null;
 
   return (
-    <div className="h-dvh flex flex-col safe-top overflow-hidden bg-canvas">
+    <div className="h-dvh flex flex-col safe-top overflow-hidden bg-paper">
       <header className="flex items-center gap-1 px-2 sm:px-4 h-14 shrink-0 bg-panel border-b">
-        <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control"><Icon name="back" /></a>
+        <a href="#/" aria-label="All photos" title="All photos" className="grid place-items-center size-11 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent"><Icon name="back" /></a>
         <p className="flex-1 min-w-0 truncate font-semibold"><span className="max-[379px]:hidden">Collage</span></p>
         {market && market !== "other" && (
-          <button type="button" className="min-h-11 px-3 rounded-full border text-sm font-semibold whitespace-nowrap" aria-label={`For ${market === "ebay" ? "eBay" : "Facebook"}. Change where you sell`} onClick={() => setAsking(true)}>
+          <button type="button" className="min-h-11 px-3 rounded-full border border-control outline-none focus-visible:ring-2 focus-visible:ring-accent text-sm font-semibold whitespace-nowrap" aria-label={`For ${market === "ebay" ? "eBay" : "Facebook"}. Change where you sell`} onClick={() => setAsking(true)}>
             For {market === "ebay" ? "eBay" : "Facebook"}
           </button>
         )}
@@ -1148,7 +1165,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                 onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { pinch.current = undefined; fingers.current.delete(e.pointerId); endGesture(); }}
               />
               {layer && !lifted && (
-                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_white]"
+                <div aria-hidden className="absolute pointer-events-none border-2 border-accent shadow-[0_0_0_1px_var(--color-paper)]"
                   style={layer.rotate ? { ...px(layer.frame), transform: `rotate(${layer.rotate}deg)` } : px(onPicture(layer.frame))} />
               )}
               {lifted && (
@@ -1181,7 +1198,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     : [];
                 return at.map((m) => (
                   <button key={`${b.rule.id}-${m.id}`} type="button" data-rule-marker={b.rule.id} aria-label={`eBay: ${b.rule.rule}. Show the note`}
-                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-[''] outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     style={{ left: Math.max(0, m.x * shown.width), top: Math.max(18, m.y * shown.height) }} onClick={() => setOpen(b.rule.id)}>
                     <span aria-hidden className="size-1.5 rounded-full bg-warn" />eBay
                   </button>
@@ -1199,8 +1216,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </div>
           <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem || message === STORAGE_FULL || message === STORAGE_FULL_DOWNLOADED ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
             {message}
-            {problem && <button type="button" className="ml-2 underline min-h-11" onClick={() => setProblem(undefined)}>OK</button>}
-            {!problem && removed && message === removed && <button type="button" className="ml-2 underline min-h-11 font-semibold text-accent" onClick={() => { setHistory(undo); setRemoved(undefined); }}>Undo</button>}
+            {problem && <button type="button" className="ml-2 min-w-11 min-h-11 rounded-control underline outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => setProblem(undefined)}>OK</button>}
+            {!problem && removed && message === removed && <button type="button" className="ml-2 min-w-11 min-h-11 rounded-control underline font-semibold text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => { setHistory(undo); setRemoved(undefined); }}>Undo</button>}
             {!problem && message === STORAGE_FULL && <Button className="ml-2 my-1" onClick={() => void save()}>Download picture</Button>}
             {!problem && message === STORAGE_FULL_DOWNLOADED && <IconButton icon="close" label="Hide this message" className="ml-1 align-middle" onClick={() => setFullHidden(true)} />}
           </p>
@@ -1208,7 +1225,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         </div>
 
         {/* Same height whatever it shows, so the picture never jumps under the finger */}
-        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto p-2 lg:p-5 lg:space-y-4 max-lg:h-36 max-lg:overflow-y-auto">
+        <aside className="shrink-0 bg-panel border-t lg:border-t-0 lg:border-l lg:w-96 lg:overflow-y-auto thin-scroll p-2 lg:p-5 lg:space-y-4 max-lg:h-36 max-lg:overflow-y-auto">
           {/* On a computer the panel has room: the prompts go at its top, over nothing */}
           {wide && prompts}
           {layer ? photoBar : (
@@ -1234,7 +1251,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           <nav aria-label="Tools" className="lg:hidden flex shrink-0 bg-panel safe-bottom px-1">
             {([["layout", "Layout", "crop"], ["look", "Look", "looks"], ["labels", "Labels", "text"]] as const).map(([t, label, icon]) => (
               <button key={t} type="button" aria-pressed={!layer && tab === t} onClick={() => { setTab(t); setSelected(undefined); setMode(undefined); }}
-                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-13 rounded-control text-[13px] font-semibold ${!layer && tab === t ? "text-accent" : "text-muted"}`}>
+                className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-13 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset text-[13px] font-semibold ${!layer && tab === t ? "text-accent" : "text-muted"}`}>
                 <Icon name={icon} />
                 {label}
               </button>
@@ -1318,7 +1335,7 @@ function LayoutChoices({ picture, sizes, pictures, offered, current, reset, onCh
     <ul aria-label="Layouts" className="flex gap-3 overflow-x-auto [scrollbar-width:none] -mx-1 px-1 pt-1 pb-0.5 lg:pt-0 lg:pb-1 lg:grid lg:grid-cols-3 lg:overflow-visible">
       {reset && (
         <li className="shrink-0 w-16 lg:hidden">
-          <button type="button" onClick={reset} className="grid place-items-center size-16 rounded-control border-2 border-accent text-accent text-xs font-semibold leading-tight text-center outline-none focus-visible:ring-2 ring-accent ring-offset-2">
+          <button type="button" onClick={reset} className="grid place-items-center size-16 rounded-control border-2 border-accent text-accent text-xs font-semibold leading-tight text-center outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-panel">
             Custom<br />Reset
           </button>
         </li>
@@ -1330,8 +1347,8 @@ function LayoutChoices({ picture, sizes, pictures, offered, current, reset, onCh
         return (
           <li key={id} className="shrink-0 w-16 lg:w-auto">
             <button type="button" aria-pressed={active} title={name} onClick={() => onChoose(id)}
-              className="group relative block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 text-left">
-              <span className={`relative grid place-items-center aspect-square rounded-control border bg-canvas p-1 overflow-hidden ${active ? "ring-[3px] ring-accent" : ""}`}>
+              className="group relative block w-full rounded-control outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-panel text-left">
+              <span className={`relative grid place-items-center aspect-square rounded-control border bg-paper p-1 overflow-hidden ${active ? "ring-[3px] ring-accent" : ""}`}>
                 <canvas ref={(el) => { if (el) canvases.current.set(id, el); else canvases.current.delete(id); }} aria-hidden className="max-w-full max-h-full" />
                 {/* Phones show the name only while the tile is held or focused */}
                 <span aria-hidden className="lg:hidden absolute inset-x-0 bottom-0 bg-toast/90 text-ink text-[11px] font-semibold leading-tight px-1 py-0.5 opacity-0 group-active:opacity-100 group-focus-visible:opacity-100 transition-opacity">{name}</span>

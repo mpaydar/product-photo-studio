@@ -40,7 +40,7 @@ export function EbayHowTo({ onClose, folder }: { onClose: () => void; folder?: s
           </ol>
           <p className="text-sm text-muted">
             eBay takes up to 24 photos per listing.{" "}
-            <a className="underline underline-offset-2 inline-block py-2" target="_blank" rel="noopener" href="https://www.ebay.com/help/selling/listings/adding-pictures-listings?id=4148">From eBay Help</a>
+            <a className="underline underline-offset-2 inline-block py-2 rounded outline-none focus-visible:ring-2 ring-accent" target="_blank" rel="noopener" href="https://www.ebay.com/help/selling/listings/adding-pictures-listings?id=4148">From eBay Help</a>
           </p>
           <Dialog.Close asChild>
             <Button kind="primary" className="w-full min-h-11">Got it</Button>

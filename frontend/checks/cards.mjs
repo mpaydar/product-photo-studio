@@ -1,17 +1,17 @@
 // node cards.mjs <base url> <WxH...>: the quick listing cards and the draft
 import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
-const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
+const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t)),PORT=process.env.CDP||9349;
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
-fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-c",{recursive:true,force:true});
-const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port=9349","--user-data-dir="+D+"/prof-c","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-c"+PORT,{recursive:true,force:true});
+const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port="+PORT,"--user-data-dir="+D+"/prof-c"+PORT,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
 const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
-let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9349/json/version")).json()}catch{}}
-const open=async()=>{const t=await(await fetch("http://127.0.0.1:9349/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:"+PORT+"/json/version")).json()}catch{}}
+const open=async()=>{const t=await(await fetch("http://127.0.0.1:"+PORT+"/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
@@ -40,7 +40,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const text=()=>ev("document.body.innerText");
  const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
  const server=async()=>ev(`(async()=>{const id=JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId;if(!id)return null;return await (await fetch('/api/images/'+id+'/listing')).json()})()`);
- await c("Browser.grantPermissions",{permissions:["clipboardReadWrite","clipboardSanitizedWrite"]}).catch(()=>{});
+ await c("Emulation.setFocusEmulationEnabled",{enabled:true});await c("Browser.grantPermissions",{permissions:["clipboardReadWrite","clipboardSanitizedWrite"]}).catch(()=>{});
  await c("Page.navigate",{url:U+"/"});await sleep(900);
  await c("Network.emulateNetworkConditions",{offline:false,latency:20,downloadThroughput:-1,uploadThroughput:60*1024});
  await files(["laptop"]);
@@ -72,6 +72,31 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const title=await ev("document.querySelector('#draft-title')?.value");
  ok("title "+title,title==="Lenovo ThinkPad T480 Laptop – With Charger");
  await shot("6-draft");
+ // The order a seller copies in, with the delete last
+ const at=(x)=>ev(`(()=>{const e=${x};return e?e.getBoundingClientRect().top:-1})()`),btn=(re)=>`[...document.querySelectorAll('button')].findLast(b=>${re}.test(b.textContent))`;
+ const tops=[await at("document.querySelector('[role=tablist]')"),await at("document.querySelector('#draft-title')"),await at("document.querySelector('#draft-description')"),await at(btn("/^Copy whole listing$/")),await at("document.querySelector('dl')"),await at("document.querySelector('a[href*=\"ebay.com\"]')"),await at(btn("/^Delete now$/"))];
+ ok("order: marketplaces, title, description, copy all, specifics, sold prices, delete "+tops.map(Math.round),tops[0]>0&&tops.every((t,i)=>!i||t>tops[i-1]));
+ ok("the description starts on screen",H<600||tops[2]<H-60);
+ ok("a short kept line under the heading",/Listing draft\nKept until \w{3}, \w{3} \d+\n/.test((await text()).replace(/\n+/g,"\n")));
+ // Copying, also where the browser gives no clipboard (plain http) and where nothing works
+ const clip=()=>ev("navigator.clipboard.readText()"),said=()=>ev("[...document.querySelectorAll('[role=status]')].map(e=>e.textContent).join(' ')");
+ const press=async(label)=>{await ev(`document.querySelector('button[aria-label="${label}"]').click()`);await sleep(200)};
+ await press("Copy title");ok("the title is copied",await clip()===title);
+ await click("Copy whole listing");const whole=await clip();ok("the whole listing is copied",whole?.includes(title)&&whole.includes("Included:"));
+ await ev("Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true})");
+ await press("Copy description");const old=await said();await click("Copy whole listing");const oldAll=await said();await click("Copy specifics");const oldSpecs=await said();await ev("delete navigator.clipboard");
+ ok("without a clipboard it still copies: "+[old,oldAll,oldSpecs],/Description copied/.test(old)&&/Listing copied/.test(oldAll)&&/Item specifics copied/.test(oldSpecs)&&/Brand: Lenovo/.test(await clip()));
+ await ev("Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true});document.execCommand=()=>false");
+ await press("Copy title");const hint=await said(),sel=await ev("(()=>{const t=document.activeElement;return t.id+' '+(t.selectionEnd-t.selectionStart)})()");await shot("6-copy-by-hand");await ev("delete navigator.clipboard;delete document.execCommand");
+ ok("copying by hand: "+hint+" / "+sel,(touch?/Long-press/:/Press (⌘C|Ctrl\+C)/).test(hint)&&sel==="draft-title "+title.length);
+ // The keyboard: arrows between marketplaces, the theme's ring on everything, and Tab stays in the phone's sheet
+ const tab=async(mods=0)=>{for(const t of["rawKeyDown","keyUp"])await c("Input.dispatchKeyEvent",{type:t,key:"Tab",code:"Tab",windowsVirtualKeyCode:9,modifiers:mods});await sleep(30)};
+ await ev("document.querySelector('[role=tab][aria-selected=true]').focus()");await key("ArrowRight");ok("arrow keys change the marketplace",await ev("document.activeElement.textContent+document.activeElement.ariaSelected")==="Facebooktrue");await key("Home");
+ const stops=[];for(let i=0;i<30;i++){await tab();const f=await ev("(()=>{const e=document.activeElement,s=getComputedStyle(e);return{what:(e.id||e.ariaLabel||e.textContent.trim()||e.type||e.tagName).slice(0,30),ring:/200, 243, 90/.test(s.boxShadow)||/200, 243, 90/.test(s.outlineColor)&&s.outlineStyle!=='none',inside:!!e.closest('[role=dialog],aside[aria-label=\"Listing draft\"]')}})()");stops.push(f);if(f.what==="Delete now")break}
+ ok("the theme's focus ring on all, not on: "+stops.filter(f=>f.inside&&!f.ring).map(f=>f.what),stops.length>8&&stops.at(-1).what==="Delete now"&&stops.every(f=>f.ring));
+ if(touch){let out="";for(let i=0;i<5;i++){await tab();const o=await ev("document.activeElement.closest('[role=dialog]')?'':document.activeElement.outerHTML.slice(0,80)");if(o)out=o}ok("Tab stays in the sheet "+out,!out)}
+ const faint=await ev("[...document.querySelectorAll('#draft-title,#draft-description')].map(e=>getComputedStyle(e).borderTopColor).join()");ok("text boxes have the visible edge: "+faint,faint==="rgb(108, 112, 123),rgb(108, 112, 123)");
+ const thin=await small();ok("small targets in the draft: "+thin,!/Copy|Delete now|sold prices|eBay|Facebook|Mercari|Swappa|Close/.test(thin));ok("no overflow in the draft",!(await overflow()));
  const kept=await text();ok("kept and more lines",/Kept with this photo until \w{3}, \w{3} \d+\./.test(kept)&&/Opening the photo again keeps it \d+ more (days|hours)\./.test(kept));
  ok("no cut values",!(await ev("[...document.querySelectorAll('dd')].some(d=>d.scrollWidth>d.clientWidth+1)")));
  await click("Copy");const toast=await ev("[...document.querySelectorAll('[role=status]')].map(e=>e.textContent).find(t=>/copied|copy/.test(t))||''");console.log(W,"toast:",toast);ok("copied toast",/copied|Couldn't copy/.test(toast));
@@ -100,12 +125,18 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await files(["headphones"]);
   ok("cards for photo "+(n+2),await card1(2500));
   if(n===1&&!process.env.REAL){await click("Skip ›");ok("skip goes on",await has("What brand?"));await click("‹ Back");ok("back",await has("What are you selling?"))}
-  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
+  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");if(!(await has("Finish the listing",1500)))await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim()))?.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
   await click("Not now ×");
   if(await has("Stop asking about the item",800)){asked=n===2;await shot("9-stop-asking");await click("Keep asking")}
   else console.log("NOTNOWDBG",n,JSON.stringify(await ev("localStorage['studio.notNowInARow']")));
  }
  ok("asked once, on the third Not now",asked);
+ // A draft with nothing answered: the questions first, and nothing to copy
+ await ev("(()=>{const b=document.querySelector('header button[aria-label=\"Listing draft\"]');b.focus();b.click()})()");ok("an empty draft",await has("we'll write the title and description"));await sleep(300);await shot("11-empty");
+ ok("the questions come before the empty title",await at(btn("/^Answer (5 quick questions|the rest)$/"))<await at("document.querySelector('#draft-title')"));
+ ok("no copy of an empty title",await ev("document.querySelector('button[aria-label=\"Copy title\"]').disabled&&[...document.querySelectorAll('button')].find(b=>b.textContent==='Copy whole listing').disabled"));
+ ok("focus starts on its heading",await ev("document.activeElement?.textContent.trim()==='Listing draft'"));
+ await key("Escape");await sleep(500);ok("Escape closes it, focus back on Listing",await ev("!document.querySelector('#draft-title')&&document.activeElement?.ariaLabel==='Listing draft'"));
  console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));
  ok("no page errors",bad.length===0);
  close();
