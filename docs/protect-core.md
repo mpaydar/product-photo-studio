@@ -20,5 +20,5 @@ worked out, for each protected stroke, from the cutout's alpha as the strokes be
 4. A core under 5% of the item (alpha > 127) is no core: a small item can be erased freely.
 5. Back to photo size nearest: pixel (x, y) takes small `(floor(x·sw/w), floor(y·sh/h))`.
 
-`backend/tests/data/core_alpha.png` and `core_restored.png` in, `core_out.png` out (0/255) are the fixture the
-editor's worker is checked against too. Change the numbers in both places together.
+`backend/tests/data/protect_core.json` is the fixture the editor's worker is checked against too: `alpha` and
+`restored` in, `core` out, each a greyscale PNG in base64 (restored and core 0/255), 1600 × 1000. Change the numbers in both places together.

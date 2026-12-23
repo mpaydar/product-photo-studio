@@ -1,6 +1,9 @@
 """A protected Erase stroke stops at the item's core, worked out the way the editor does it: the fixture in
-tests/data (core_alpha.png and core_restored.png in, core_out.png out) is the one the editor's worker is checked
+tests/data (protect_core.json: alpha and restored in, core out) is the one the editor's worker is checked
 against too."""
+import base64
+import io
+import json
 from pathlib import Path
 
 import numpy as np
@@ -12,12 +15,15 @@ from backend.services.render import CORE_DEPTH, _brush, protect_core
 DATA = Path(__file__).parent / "data"
 
 
+FIXTURE = json.loads((DATA / "protect_core.json").read_text())
+
+
 def load(name: str) -> np.ndarray:
-    return np.asarray(Image.open(DATA / name))
+    return np.asarray(Image.open(io.BytesIO(base64.b64decode(FIXTURE[name]))))
 
 
 def test_the_core_is_the_editors():
-    alpha, restored, expected = load("core_alpha.png"), load("core_restored.png") > 0, load("core_out.png") > 0
+    alpha, restored, expected = load("alpha"), load("restored") > 0, load("core") > 0
     core = protect_core(alpha, restored)
     assert core.shape == alpha.shape and np.array_equal(core, expected)
     assert core[:, -1].any(), "an item cut off by the frame stays core up to the frame"
