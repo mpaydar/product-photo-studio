@@ -567,7 +567,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage wash={wash} swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} swipe={swipe} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
@@ -622,6 +622,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
  * on the stage's top edge and a small pill in its corner, so the photo keeps its room (UX §17). Problems and
  * buttons stay in the message place.
  */
+/** The phone stage row's height with its 8 px inset: 44 px buttons, then a finger's width (Chrome snaps a touch to a
+ *  nearby button, so a swipe starting just under Undo would be lost) */
+const STAGE_ROW = 8 + 44 + 12;
 const STAGE_ROUND = "pointer-events-auto bg-raised border border-line shadow-float";
 
 function StatusPill({ photo, problem, quietDone = false, over, slot, toolOpen = false }: { photo: StudioPhoto; problem?: string; quietDone?: boolean; over?: HTMLElement | null; slot?: HTMLElement | null; toolOpen?: boolean }) {
