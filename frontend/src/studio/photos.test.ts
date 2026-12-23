@@ -693,3 +693,55 @@ describe("Undo before the delete has gone", () => {
     expect(store.getState().photos).toHaveLength(3);
   });
 });
+
+describe("when this browser's storage is full", () => {
+  /** Storage with room for so many characters, as Safari's 5 million. */
+  const limit = (room: number) =>
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (v.length > room) throw new DOMException("full", "QuotaExceededError");
+        storage.set(k, v);
+      },
+      removeItem: (k: string) => storage.delete(k),
+    });
+  const kept = () => JSON.parse(storage.get("studio.photos") ?? "[]") as { key: string; thumb?: string }[];
+  const fourPhotos = async () => {
+    api.removeBg.mockImplementation(async (id: string) => image(id, 1));
+    const app = await openApp();
+    const keys = app.store.getState().add([file("a.jpg"), file("b.jpg"), file("c.jpg"), file("d.jpg")]);
+    await vi.runAllTimersAsync();
+    return { ...app, keys: app.store.getState().photos.map((p) => p.key), added: keys };
+  };
+
+  it("keeps the whole list, without the older photos' small pictures, and says so", async () => {
+    limit(4000);
+    const { store, keys } = await fourPhotos();
+    expect(store.getState().short).toBeUndefined();
+    for (const key of [...keys].reverse()) store.getState().setThumb(key, "x".repeat(1000));
+    expect(kept().map((p) => p.key)).toEqual(keys);
+    expect(kept().map((p) => !!p.thumb)).toEqual([true, true, false, false]);
+    expect(store.getState().short).toBe("pictures");
+    // On this page they still show
+    expect(store.getState().photos.every((p) => p.thumb)).toBe(true);
+  });
+  it("says when even the list can't be kept", async () => {
+    limit(10);
+    const { store } = await fourPhotos();
+    expect(store.getState().short).toBe("list");
+    // Room again: the next save works, so the notice goes
+    limit(100_000);
+    store.getState().setThumb(store.getState().photos[0].key, "x");
+    expect(store.getState().short).toBeUndefined();
+    expect(kept()).toHaveLength(4);
+  });
+  it("doesn't say the same again once closed", async () => {
+    limit(4000);
+    const { store, keys } = await fourPhotos();
+    for (const key of keys) store.getState().setThumb(key, "x".repeat(1000));
+    store.getState().clearShort();
+    store.getState().setThumb(keys[0], "y".repeat(1000));
+    expect(store.getState().short).toBeUndefined();
+    expect(kept()[0].thumb?.[0]).toBe("y");
+  });
+});

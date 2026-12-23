@@ -146,12 +146,13 @@ const WATCH_MS = 5000;
 const MAX_FAILED_POLLS = 10;
 const MAX_ATTEMPTS = 3;
 
-/** Storage can be full or switched off. The app still works then, but forgets the edits on reload. */
-function save(key: string, value: unknown) {
+/** Whether it was kept: storage can be full or switched off. The app still works then, but forgets on reload. */
+function save(key: string, value: unknown): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // See above
+    return false;
   }
 }
 function read(key: string): unknown {
@@ -305,6 +306,9 @@ interface PhotosState {
   loaded: boolean;
   /** About adding photos, such as files that can't be used. */
   problem?: string;
+  /** This browser's storage is full or off: older photos' small pictures weren't kept, or the list itself wasn't. */
+  short?: "pictures" | "list";
+  clearShort: () => void;
   load: () => Promise<void>;
   /** Brings in what changed on other devices: their new photos, and those deleted there. */
   refresh: () => Promise<void>;
@@ -352,15 +356,37 @@ export const usePhotos = create<PhotosState>((set, get) => {
     set({ photos: get().photos.map((p) => (p.key === key ? { ...p, ...changes } : p)) });
     remember();
   };
-  const remember = () =>
-    save(
-      LIST,
-      get()
-        .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore }) => ({
-          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore,
-        })),
-    );
+  // Safari writes the small pictures as PNG, so about 25 edited photos fill its 5 MB. The older half of the pictures
+  // then makes room, so the list is kept and edits fit too; this page goes on showing them all.
+  let picturesKept = Infinity;
+  let told: PhotosState["short"];
+  const tell = (short: "pictures" | "list") => {
+    if (told === short) return;
+    told = short;
+    set({ short });
+  };
+  const remember = () => {
+    const list = get()
+      .photos.filter((p) => p.imageId)
+      .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore }) => ({
+        key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore,
+      }));
+    const attempt = () => {
+      let left = picturesKept;
+      return save(LIST, list.map((p) => (p.thumb && left-- <= 0 ? { ...p, thumb: undefined } : p)));
+    };
+    if (attempt()) {
+      if (told !== "list") return;
+      told = undefined; // Room again
+      return set({ short: undefined });
+    }
+    const pictures = list.filter((p) => p.thumb).length;
+    while (picturesKept > 0) {
+      picturesKept = Math.floor(Math.min(picturesKept, pictures) / 2);
+      if (attempt()) return tell("pictures");
+    }
+    tell("list");
+  };
   const find = (key: string) => get().photos.find((p) => p.key === key);
   // Loaded only when needed: the listings store reads this browser's storage as it starts
   const forgetListing = (key: string) => void import("../listing/listings").then(({ useListings }) => useListings.getState().forget(key));
@@ -862,6 +888,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
 
     setThumb: (key, thumb) => patch(key, { thumb }),
     clearProblem: () => set({ problem: undefined }),
+    clearShort: () => set({ short: undefined }),
 
     unreadable: (key) => {
       // Nothing to edit: the photo leaves the list, and the start screen says why with a way on

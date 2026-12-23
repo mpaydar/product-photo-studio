@@ -65,7 +65,7 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 }
 
 export function StartScreen({ missing }: { missing: boolean }) {
-  const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
+  const { photos, problem, short, add, remove, removeMany, clearProblem, clearShort } = usePhotos();
   const items = useItems();
   // Each ready photo's cutout is checked once for lifted blacks; the cards then show the tag
   const [, recheck] = useState(0);
@@ -214,6 +214,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           );
         })()}
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
+        {short && <Notice onClose={clearShort}>{SHORT[short]}</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
             {problem}
@@ -450,6 +451,12 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
 }
 
 const TILE_SIZES = tileSizes();
+
+/** When this browser's storage is full or off. */
+const SHORT = {
+  pictures: "This browser is low on space, so some older photos may show here without your edits next time. Open a photo to see its edits.",
+  list: "This browser can't keep your photo list: it's out of space, or storage is off. Your uploaded photos are on the server, but this page may look out of date next time.",
+};
 
 /**
  * Files the server is making for collages, kept in storage by the Save sheet: followed here so a seller who
