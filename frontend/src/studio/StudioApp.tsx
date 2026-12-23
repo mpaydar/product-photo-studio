@@ -1,6 +1,8 @@
 import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { CollageRoute } from "../collage/CollageScreen";
+import { splitReviewOn } from "../lib/flags";
+import { SplitRoute } from "../split/SplitScreen";
 import { ItemScreen } from "../items/ItemScreen";
 import { EditorScreen } from "./EditorScreen";
 import { StartScreen } from "./StartScreen";
@@ -52,6 +54,8 @@ export function StudioApp() {
     const [itemId, mode] = itemPath.split("/");
     return <ItemScreen key={itemId} itemId={itemId} walkFrom={mode === "walk" ? (new URLSearchParams(itemQuery).get("shot") ?? "") : undefined} />;
   }
+  // Split into items (frontend flag, see docs/split-api.md): "#/split/demo" or "#/split/<photo key>"
+  if (route.startsWith("/split/") && splitReviewOn()) return <SplitRoute key={route} target={route.slice("/split/".length)} />;
   if (route.startsWith("/collage/")) {
     if (!loaded) return <p className="p-6 text-muted">Opening your collage…</p>;
     return <CollageRoute key={route} collageKey={route.slice("/collage/".length)} />;
