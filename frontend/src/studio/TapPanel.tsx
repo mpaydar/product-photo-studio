@@ -26,12 +26,13 @@ export function FixModes({ mode, onMode, taps }: { mode: FixMode; onMode: (mode:
               <span className="text-muted"> You can tap already, or use Erase and Bring back.</span>
             </p>
           ) : null}
-          <p className="text-sm text-muted">
-            Tap something to remove or bring it back. We'll ask first.
-          </p>
+          {/* First, so it stays in view on short phones */}
           {!taps.startingOver && (
             <Button className="w-full" onClick={taps.startOver}>Start over: tap my item's parts</Button>
           )}
+          <p className="text-sm text-muted">
+            Tap something to remove or bring it back. We'll ask first.
+          </p>
         </>
       )}
     </div>

@@ -55,7 +55,7 @@ export const PART_OF_ITEM = 0.5;
 
 /** A tap is a short touch that hardly moves. */
 export const TAP_MOVE_PX = 10;
-export const TAP_MS = 600;
+export const TAP_MS = 1000;
 
 /** The cutout with a new revision from the server. The server drew the strokes in, so they are cleared. */
 export const withTapResult = (state: EditState, revision: number): EditState => ({
