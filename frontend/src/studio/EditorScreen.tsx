@@ -223,8 +223,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, [firstNewRule]);
   const ruleNote = ruleBreaks.find((b) => b.rule.id === openRule);
   const notice = ruleNote && (
-    <div role="status" className="rounded-control bg-warn-soft text-warn-ink px-3 py-2 text-sm space-y-1">
-      <p>{ruleLine(ruleNote)} {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
+    <div role="status" className="rounded-control note-card px-3 py-2 text-sm space-y-1">
+      <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(ruleNote)}</span> {ruleNote.what}<RuleWhy rule={ruleNote.rule} /></p>
       <div className="flex items-center gap-x-3 whitespace-nowrap">
         <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpenRule(undefined); setSaving(true); }}>Make an eBay-safe copy</button>
         <a href={ruleNote.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
@@ -624,6 +624,8 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
   const canLock = photo.safe && working && status !== "uploading" && !toolOpen && window.matchMedia("(pointer: coarse)").matches;
   const hint = !problem && working ? [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ") : "";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
+  const otherListing = useListings((s) => (other ? s.entries[other.key]?.listing : undefined));
+  const otherName = otherListing && itemName(otherListing) !== "Untitled item" ? itemName(otherListing) : undefined;
   const base = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
   // One line at a time: this photo's own news first, then another photo that finished
   if (!line && !other) return null;
@@ -654,7 +656,8 @@ function StatusPill({ photo, problem, quietDone = false, over, toolOpen = false 
     <div>
       {!line && other && (
         <div role="status" className={`${base} min-h-11`}>
-          <span className="truncate">{other.name} is ready.</span>
+          {/* Named by the item, never the file (Spotlight §4) */}
+          <span className="truncate">{otherName ? `${otherName} is ready` : "Your next photo is ready"}</span>
           <a href={`#/photo/${other.key}`} className={`${buttonClass("quiet")} text-sm! underline underline-offset-4 ml-auto`}>Open</a>
         </div>
       )}

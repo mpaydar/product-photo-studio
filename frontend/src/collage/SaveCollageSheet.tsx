@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../lib/http";
-import { Button, Chip, IconButton } from "../studio/ui";
+import { Button, Chip, Icon, IconButton } from "../studio/ui";
 import { PREVIEW_SIDE } from "../studio/pictures";
 import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
@@ -333,8 +333,8 @@ function RuleNotes({ broken }: { broken: Broken[] }) {
     <div className="space-y-2">
       <RuleBox broken={broken.filter((b) => b.rule.source === "official")} subject="this collage" />
       {reported.map((b) => (
-        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control bg-warn-soft text-warn-ink p-3 text-sm" : "text-sm text-muted"}>
-          {b.rule.source === "official" ? `${ruleLine(b)} ${b.what}` : reportLine(b)}
+        <p key={b.rule.id} className={b.rule.source === "official" ? "rounded-control note-card p-3 text-sm" : "text-sm text-muted"}>
+          {b.rule.source === "official" ? <><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(b)}</span> {b.what}</> : reportLine(b)}
           <RuleWhy rule={b.rule} />{" "}
           <a href={b.rule.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 whitespace-nowrap">{ruleLink(b.rule)}</a>
         </p>

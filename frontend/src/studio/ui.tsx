@@ -23,6 +23,7 @@ const PATHS = {
   minus: "M5 12h14",
   compare: "M4 5h16v14H4zM12 3v18M7 9l2 2-2 2",
   listing: "M3 12V4h8l10 10-8 8zM7.5 7.5h.01",
+  warn: "M12 4l9 16H3zM12 10v4M12 17h.01",
 };
 export type IconName = keyof typeof PATHS;
 
@@ -121,7 +122,8 @@ export const Switch = ({ label, checked, disabled, onChange }: { label: string; 
 );
 
 export const Notice = ({ children, onClose }: { children: ReactNode; onClose?: () => void }) => (
-  <div role="alert" className="flex items-center gap-2 pl-4 rounded-control bg-warn-soft text-warn-ink">
+  <div role="alert" className="flex items-center gap-2 pl-4 rounded-control note-card">
+    <Icon name="warn" className="size-5 shrink-0 text-warn" />
     <div className="flex-1 min-w-0 py-2.5 break-words">{children}</div>
     {onClose && <IconButton icon="close" label="Close message" onClick={onClose} />}
   </div>

@@ -33,8 +33,6 @@
   --color-accent-ink: #0d0e11; /* text on accent, 15.1:1 */
   --color-accent-soft: #283216; /* selected chips; accent text on it 10.5:1 */
   --color-warn: #ffb38a; /* warning text on dark, 10:1 */
-  --color-warn-soft: #fff1c7; /* a light warning box, so it reads on dark… */
-  --color-warn-ink: #8a3b12; /* …with this text, 6.9:1 on warn-soft */
   --color-toast: #212228; /* messages and labels over the photo, with ink text */
   --color-print: #14161a; /* dark text drawn on white, as a sticker or tag in a picture */
   --color-tag-red: #c62828; /* the red sale tag's preview */
@@ -93,6 +91,13 @@ body {
 
 @utility checkerboard {
   background: repeating-conic-gradient(#d9dad5 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px;
+}
+
+/* Spotlight on dark: no light boxes. Rule warnings and tips are a raised card; a warning's heading is in warn */
+@utility note-card {
+  background-color: var(--color-raised);
+  border: 1px solid var(--color-line);
+  color: var(--color-ink);
 }
 
 @utility rise-in {

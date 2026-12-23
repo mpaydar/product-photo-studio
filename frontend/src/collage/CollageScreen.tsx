@@ -1098,8 +1098,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           </div>
         )}
         {!question && note && (
-          <div role="status" className="rounded-control bg-warn-soft text-warn-ink shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
-            <p>{ruleLine(note)} {note.what}<RuleWhy rule={note.rule} /></p>
+          <div role="status" className="rounded-control note-card shadow-float lg:shadow-none px-3 py-2 text-sm space-y-1 pointer-events-auto">
+            <p><span className="font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{ruleLine(note)}</span> {note.what}<RuleWhy rule={note.rule} /></p>
             <div className="flex items-center gap-x-3 whitespace-nowrap">
               <button type="button" className="min-h-11 font-semibold underline underline-offset-2" onClick={() => { setOpen(undefined); save(); }}>Make an eBay-safe copy</button>
               <a href={note.rule.url} target="_blank" rel="noopener noreferrer" className="min-h-11 inline-flex items-center underline underline-offset-2">Read the rule</a>
@@ -1181,9 +1181,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                     : [];
                 return at.map((m) => (
                   <button key={`${b.rule.id}-${m.id}`} type="button" data-rule-marker={b.rule.id} aria-label={`eBay: ${b.rule.rule}. Show the note`}
-                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-warn-soft text-warn-ink text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
+                    className="absolute -translate-y-full flex items-center gap-1 rounded-full bg-toast text-warn text-[11px] font-semibold px-1.5 py-0.5 shadow-float after:absolute after:-inset-3 after:content-['']"
                     style={{ left: Math.max(0, m.x * shown.width), top: Math.max(18, m.y * shown.height) }} onClick={() => setOpen(b.rule.id)}>
-                    <span aria-hidden className="size-1.5 rounded-full bg-warn-ink" />eBay
+                    <span aria-hidden className="size-1.5 rounded-full bg-warn" />eBay
                   </button>
                 ));
               })}
