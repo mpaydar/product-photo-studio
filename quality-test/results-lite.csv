@@ -1,0 +1,49 @@
+id,type,seller_like,seconds_moeserver,check_the_edges,share,rim_dropped_share,stretches,grade_a,problems_a,note_a,grade_b_blind,problems_b,note_b
+q00,electronics,True,10.82,False,0.033,0.0,1,untouched,,,untouched,,clean edges incl dark grips
+q01,electronics,True,7.28,False,0.018,0.0,0,quick_fix,halo,cable fades to white where it leaves the frame; faint pale rim on grey,quick_fix,halo,white fringe on cable tip and pale rim along bottom visible on grey
+q02,electronics,True,7.1,True,0.197,0.0,2,untouched,,,untouched,,shadow removed cleanly
+q03,electronics,True,7.84,False,0.0,0.0,0,untouched,,,untouched,,clean
+q04,electronics,True,7.76,False,0.0,0.0,0,untouched,,,untouched,,clean
+q05,thin_cables,True,8.05,False,0.0,0.0,0,quick_fix,missing_part;leftover_bg,thin dark lead partly faded; one small speck of floor kept,quick_fix,leftover_bg,small speck of floor texture left in the middle; thin wires otherwise kept
+q06,thin_cables,True,11.36,False,0.0,0.0,0,untouched,,,untouched,,cable and tape kept; edges clean
+q07,thin_cables,True,10.5,False,0.0,0.0,0,untouched,,,untouched,,cable kept to frame edge
+q08,thin_cables,True,7.27,False,0.005,0.0,0,untouched,,,untouched,,both cables and IEMs kept; clean
+q09,thin_cables,True,7.62,False,0.0,0.0,0,untouched,,,untouched,,clean
+q10,clothing,False,8.27,True,0.162,0.128,3,quick_fix,leftover_bg,dark patch of stand/shadow kept under the dress,quick_fix,leftover_bg,dark sliver of shadow/stand under the hem; mannequin kept as display
+q11,clothing,False,8.97,False,0.023,0.066,0,quick_fix,leftover_bg,small stray speck kept away from the jacket,quick_fix,leftover_bg,small white speck at top right; mannequin hand fingers kept below cuff
+q12,clothing,False,10.29,True,0.217,0.061,2,not_usable,leftover_bg;missing_part,rack shadow on the wall kept; dark garments' edges guessed into the dark background,not_usable,wrong_item;leftover_bg,dark garments on the right kept with the white shirts; rail shadow on wall kept at top right
+q13,clothing,False,7.19,True,0.149,0.018,2,quick_fix,wrong_item,the man standing beside the rack kept with the jackets,not_usable,wrong_item,man standing beside the rack kept and overlaps the last jacket; rack legs also kept
+q14,shoes_bags,False,7.23,False,0.052,0.0,0,quick_fix,wrong_item,a fragment of a woven shoe behind kept floating above the pair,quick_fix,leftover_bg,floating fragment of woven shoe from the background; three front shoes kept (pair is ambiguous)
+q15,shoes_bags,True,8.02,False,0.0,0.0,0,untouched,,,untouched,,clean incl laces
+q16,shoes_bags,True,7.75,False,0.0,0.0,0,untouched,,,untouched,,both sneakers and laces clean
+q17,shoes_bags,False,11.11,False,0.002,0.086,0,not_usable,wrong_item,the wearer's torso and legs kept with the bag,not_usable,wrong_item,person's torso arm and legs kept with the handbag
+q18,shoes_bags,False,7.38,False,0.012,0.152,0,not_usable,wrong_item;missing_part,the leather bag was dropped; hands; cup; glass and tablet kept instead,not_usable,wrong_item;missing_part,leather bag dropped entirely; hands notebook cup glass and tablet kept instead
+q19,glass_shiny,True,8.04,True,0.155,0.005,3,quick_fix,leftover_bg,the glass's long cast shadow on the table kept as part of the item,quick_fix,leftover_bg,cast shadow and wood kept as a long tail from the foot; wood also visible through the base
+q20,glass_shiny,True,8.35,False,0.034,0.0,0,untouched,,dark reflection strip under the foot kept; reads as part of the base,quick_fix,leftover_bg,dark reflection band kept under the base; foot edge slightly ragged at left
+q21,glass_shiny,True,7.85,False,0.102,0.021,2,quick_fix,leftover_bg,grey smudge of floor/shadow kept under the base,not_usable,wrong_item;leftover_bg,pocket knife kept overlapping the base plate; grey shadow smudges kept below the plate on left and middle
+q22,glass_shiny,False,8.53,True,0.159,0.032,2,not_usable,wrong_item,lamp; plate; two phones kept with the wine glass,not_usable,wrong_item,lantern bread board and two phones kept with the wine glass
+q23,holes_gaps,True,8.11,False,0.0,0.0,0,untouched,,,untouched,,stand and band gaps clean
+q24,holes_gaps,True,12.28,True,0.152,0.0,2,quick_fix,leftover_bg;missing_part,stand base dropped but its two rods kept hanging under the headphones,quick_fix,missing_part,round stand base dropped and rods end ragged; headphones themselves clean
+q25,holes_gaps,True,6.6,False,0.012,0.0,0,untouched,,,untouched,,band gap clean; no wood fringe
+q26,holes_gaps,True,6.94,True,0.197,0.055,4,not_usable,wrong_item,table and pots kept with the chair,not_usable,wrong_item,table with pots and candlesticks kept along with the chair
+q27,holes_gaps,True,6.85,False,0.051,0.0,2,untouched,,,untouched,,headphones and cable clean; desk removed
+q28,dark_on_dark,True,7.94,True,0.349,0.011,5,not_usable,missing_part,dark headband arc on the right lost into the dark table,not_usable,missing_part;other,right arc of the headband dropped (dark on dark) leaving two ragged band stubs; band ends look torn
+q29,dark_on_dark,True,7.58,False,0.116,0.022,2,quick_fix,wrong_item,the notebook next to the laptop kept too,quick_fix,wrong_item;leftover_bg,notebook kept as extra object; dark shadow sliver along laptop lower left edge
+q30,dark_on_dark,False,7.85,True,0.505,0.108,5,not_usable,missing_part;wrong_item;leftover_bg,most of the dark headphones lost; part of the phone kept with a dark smear,not_usable,wrong_item;missing_part;leftover_bg,most of the headphones lost; phone kept with smudgy dark blobs; stray streaks
+q31,dark_on_dark,False,7.77,True,0.315,0.007,4,quick_fix,missing_part,cable broken into floating pieces; headphones themselves kept,quick_fix,wrong_item,stray cable fragments and a USB plug kept as floating pieces; headphones themselves clean
+q32,dark_on_dark,True,7.71,True,0.167,0.0,3,untouched,,,quick_fix,leftover_bg,strip of grey wall kept left of the lens hood; bit of tripod mount kept under the body
+q33,white_on_pale,True,7.66,True,0.218,0.0,5,untouched,,,untouched,,floor and shadow removed cleanly
+q34,white_on_pale,True,7.44,True,0.567,0.0,3,untouched,,,untouched,,case and both buds kept; no visible fringe on grey
+q35,white_on_pale,True,7.53,True,0.176,0.022,4,quick_fix,leftover_bg,pale cast shadows kept under each piece; visible on grey,quick_fix,leftover_bg;halo,pale shadow slivers kept under the earbuds visible on grey and white
+q36,white_on_pale,True,11.93,False,0.034,0.394,0,untouched,,clear display stand kept under the plate,quick_fix,wrong_item,clear acrylic display stand legs kept under the rim; plate itself clean
+q37,white_on_pale,False,6.9,False,0.117,0.001,2,quick_fix,wrong_item,glass vase with flowers kept with the phone,quick_fix,wrong_item,vase with flowers kept as a separate extra object; phone edges clean
+q38,small_jewel,True,7.23,True,0.181,0.056,2,untouched,,,untouched,,strap and case clean; table removed
+q39,small_jewel,True,6.88,False,0.083,0.001,1,untouched,,,untouched,,clean incl buckle
+q40,small_jewel,False,7.57,True,0.332,0.018,4,quick_fix,wrong_item,light bulb kept with the keys; its glass shows the wood inside,not_usable,wrong_item;missing_part,light bulb kept touching the keys; key edges at bottom ragged and partly cut
+q41,small_jewel,True,9.19,False,0.022,0.0,1,untouched,,,untouched,,band loop gap clean; shadow removed
+q42,cluttered,False,8.76,True,0.131,0.047,2,not_usable,wrong_item;leftover_bg,lamp kept with a dark patch behind its shade plus clock; star; cat; hand and a stray piece top right,not_usable,wrong_item;leftover_bg,cat figure hand star and clock kept with the lamp; dark background patch beside the stem; stray fragment top right
+q43,cluttered,False,8.21,False,0.037,0.088,1,not_usable,wrong_item,the woman; a shelf and a basket kept instead of the sale-table items,not_usable,wrong_item;missing_part,woman and rack kept while most table items dropped; stray fragments on the right
+q44,cluttered,True,7.66,False,0.02,0.046,0,not_usable,wrong_item;leftover_bg,blue stand; synth and second headphones kept; stray specks,not_usable,wrong_item;leftover_bg,two headphones plus blue stand pocket synth cable and card all kept; stray dark fragments to the right
+q45,cluttered,False,7.9,False,0.077,0.198,2,quick_fix,missing_part,right part of the white drumhead cut away,quick_fix,missing_part;leftover_bg,drum head rim ragged and partly cut at top right; bit of stand hardware kept bottom left; sticks lying on drum kept
+q46,cluttered,True,8.3,False,0.011,0.002,0,untouched,,,untouched,,all tools kept; gaps in spanners and tape roll cleared
+q47,known_miss_standin,True,7.88,False,0.084,0.251,1,untouched,,printed cloth under the case fully removed,quick_fix,halo,thin dark fringe along the open lids' upper edges; batik fully removed
