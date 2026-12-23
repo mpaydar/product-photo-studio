@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -92,5 +92,19 @@ describe("the item's name in the header", () => {
     expect(itemName({ ...emptyListing(), category: "laptop" })).toBe("Laptop");
     expect(itemName(emptyListing())).toBe("Untitled item");
     expect(itemName(undefined)).toBe("Untitled item");
+  });
+});
+
+describe("the readiness row's next step", () => {
+  it("names the first missing answer, in readiness's order", () => {
+    expect(nextStep(emptyListing(), true)).toBe("Say what it is to finish");
+    expect(nextStep(t480({}), true)).toBe("Add the condition to finish");
+    expect(nextStep(t480({ condition: "used_good", tested: "yes" }), true)).toBe("Add what's included to finish");
+  });
+  it("is done when every answer is there and the photo is ready", () => {
+    const all = t480({ condition: "used_good", tested: "yes", included: ["Charger"] });
+    expect(nextStep(all, false)).toBe("The photo is almost ready");
+    expect(nextStep(all, true)).toBeUndefined();
+    expect(readiness(all, true)).toBe(100);
   });
 });

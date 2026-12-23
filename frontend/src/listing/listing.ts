@@ -93,6 +93,20 @@ export function readiness(l: Listing, photoReady: boolean): number {
   return Math.round((100 * parts.filter(Boolean).length) / parts.length);
 }
 
+/**
+ * What the readiness row asks for next (Spotlight §5.1): the first missing answer, in readiness's order. Undefined
+ * when everything's there. "Add your price to finish" comes once the listing has a price.
+ */
+export function nextStep(l: Listing, photoReady: boolean): string | undefined {
+  if (l.category === null) return "Say what it is to finish";
+  if (!l.brand) return "Add the brand to finish";
+  if (l.condition === null) return "Add the condition to finish";
+  if (l.tested === null) return "Say if it's tested to finish";
+  if (l.included.length === 0) return "Add what's included to finish";
+  if (!photoReady) return "The photo is almost ready";
+  return undefined;
+}
+
 /** The detector's word as a listing category, or null for classes that aren't something to sell here. */
 export function categoryOfGuess(category: string | null | undefined): Category | null {
   return category && (Object.keys(NAMES) as string[]).includes(category) && category !== "other" ? (category as Category) : null;

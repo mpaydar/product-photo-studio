@@ -14,7 +14,7 @@ import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
-import { emptyListing, itemName, readiness } from "../listing/listing";
+import { emptyListing, itemName, nextStep, readiness } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -41,7 +41,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
   const listingEntry = useListings((s) => s.entries[photo.key]);
   // The small ring on Listing (Spotlight §4)
-  const ready = readiness(listingEntry?.listing ?? emptyListing(), photo.status === "ready" && !!photo.cutoutRevision);
+  const photoReady = photo.status === "ready" && !!photo.cutoutRevision;
+  const ready = readiness(listingEntry?.listing ?? emptyListing(), photoReady);
+  const next = nextStep(listingEntry?.listing ?? emptyListing(), photoReady);
+  // The sheet's readiness row: tall phones only, where the stage keeps its 60% (Spotlight §5.1)
+  const tall = useMedia("(min-height: 700px)");
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
   const retentionHours = useListings((s) => s.retentionHours);
@@ -550,6 +554,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
                 {tool !== "looks" && <Button kind="quiet" className="land:inline-flex -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
               </div>
+              {tool === "looks" && !wide && tall && (
+                <button type="button" onClick={() => setDraftOpen(true)}
+                  className={`flex items-center gap-2.5 w-full min-h-11 px-4 mb-2 text-left text-sm outline-none focus-visible:ring-2 ring-accent rounded-control ${next ? "" : "text-accent font-semibold"}`}>
+                  <Ring percent={ready} label={false} />
+                  <span className="flex-1 min-w-0 truncate">{next ? <><span className="font-semibold">Listing {ready}%</span> · {next}</> : "Listing ready"}</span>
+                  <span className="shrink-0 font-semibold text-accent">Finish ›</span>
+                </button>
+              )}
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
