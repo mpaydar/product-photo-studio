@@ -710,7 +710,7 @@ export function Stage(props: StageProps) {
       {outline && props.textActions && (() => {
         // Under the text, or over it when there's no room below; never off the stage
         const box = place(outline, out);
-        const width = 196;
+        const width = 250;
         const left = Math.max(8, Math.min(area.width - width - 8, box.left + box.width / 2 - width / 2));
         const below = box.top + box.height + 10;
         const top = below + 48 <= area.height - 8 ? below : Math.max(8, box.top - 58);

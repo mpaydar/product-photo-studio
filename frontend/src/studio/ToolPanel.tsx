@@ -297,7 +297,7 @@ function TextControls({ state, selectedText, onSelectText, onEdit, onEnd }: Pane
         <Button icon="trash" className="text-sm! text-warn!" onClick={() => {
           onEdit(edit(state, { texts: state.texts.filter((t) => t.id !== text.id) }));
           onSelectText(undefined);
-        }}>Remove</Button>
+        }}>Remove label</Button>
       </div>
       <textarea aria-label="Text" rows={2} maxLength={MAX_TEXT_LENGTH} value={text.text} placeholder={TEXT_PLACEHOLDER} autoFocus={!text.text} onFocus={(e) => e.target.select()} onChange={(e) => change({ text: e.target.value }, `text-${text.id}`)} onBlur={onEnd} className="w-full rounded-control border border-control bg-panel px-3 py-2 text-base resize-none outline-none focus:border-accent" />
       <div className="flex flex-wrap gap-1.5 py-1">

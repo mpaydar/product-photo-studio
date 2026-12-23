@@ -48,22 +48,22 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const s=await stage(),t=(await texts())[0];
  const choose=async()=>{for(const dy of[0,0.5,-0.5,1]){await tap(s.x+t.x*s.w,s.y+(t.y+dy*t.size)*s.h);if(await bar())return true}return false};
  // 2. Tap it: Edit and Remove right under it, in view, 44 px
- ok("tapping the label shows Edit and Remove",await choose());const b=await bar();note("bar",b);await shot("2-chosen");
- ok("bar says Edit Remove: "+b?.words,b?.words==="Edit Remove");ok("bar in view",b?.inView);ok("bar buttons 44 px: "+b?.h,b?.h>=44);
+ ok("tapping the label shows Edit text and Remove label",await choose());const b=await bar();note("bar",b);await shot("2-chosen");
+ ok("bar says Edit text, Remove label: "+b?.words,b?.words==="Edit text Remove label");ok("bar in view",b?.inView);ok("bar buttons 44 px: "+b?.h,b?.h>=44);
  // 3. Edit: its words open, focused and in view
- await barBtn("Edit");const ta=await textarea();note("after Edit",ta);await shot("3-edit");
- ok("Edit opens its words",ta?.value==="Like new");ok("Edit focuses the words",ta?.focused);ok("the words in view",ta?.inView);
- ok("Remove at the top of the panel, in view: "+JSON.stringify(await visible("Remove")),(await visible("Remove")).includes("in view"));
+ await barBtn("Edit text");const ta=await textarea();note("after Edit",ta);await shot("3-edit");
+ ok("Edit text opens its words",ta?.value==="Like new");ok("Edit text focuses the words",ta?.focused);ok("the words in view",ta?.inView);
+ ok("Remove label at the top of the panel, in view: "+JSON.stringify(await visible("Remove label")),(await visible("Remove label")).includes("in view"));
  // 4. Remove from the bar, then Undo brings it back
  await ev("document.activeElement?.blur()");if(!(await bar()))await choose();
- await barBtn("Remove");ok("Remove takes it away",await count(0));ok("no bar once it's gone",!(await bar()));await shot("4-removed");
+ await barBtn("Remove label");ok("Remove label takes it away",await count(0));ok("no bar once it's gone",!(await bar()));await shot("4-removed");
  await undo();ok("Undo brings it back",await count(1));
  // 5. On a computer, Delete and Backspace with it chosen (not typing): the text, never the photo
  if(!touch){for(const k of["Delete","Backspace"]){await ev("document.activeElement?.blur()");if(!(await bar()))await choose();await key(k);
    ok(k+" removes the chosen text",await count(0));ok(k+" doesn't ask to delete the photo",!(await ev("!!document.querySelector('[role=alertdialog],[role=dialog]')")));
    ok("still one photo",(await ev("JSON.parse(localStorage['studio.photos']||'[]').length"))===1);await undo();ok("Undo after "+k,await count(1))}
   // Typing in the words: Backspace edits the words only
-  if(!(await bar()))await choose();await barBtn("Edit");await key("Backspace");await sleep(500);ok("Backspace while typing keeps the text",(await texts()).length===1)}
+  if(!(await bar()))await choose();await barBtn("Edit text");await key("Backspace");await sleep(500);ok("Backspace while typing keeps the text",(await texts()).length===1)}
  await shot("5-end");
  console.log(`${W}x${H} seen:\n  `+seen.join("\n  "));
  console.log(`${W}x${H}: `+(problems.length?"PROBLEMS: "+problems.join("; "):"all ok"));if(bad.length)console.log("page errors",bad.join(" | "));

@@ -802,8 +802,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               textActions={selectedText && !comparing ? (
                 <>
-                  <button type="button" onClick={editChosenText} className="flex-1 min-h-11 rounded-full font-semibold text-ink outline-none focus-visible:ring-2 ring-inset ring-accent">Edit</button>
-                  <button type="button" onClick={removeText} className="flex-1 min-h-11 rounded-full font-semibold text-warn outline-none focus-visible:ring-2 ring-inset ring-accent">Remove</button>
+                  <button type="button" onClick={editChosenText} className="flex-1 min-h-11 rounded-full font-semibold text-ink outline-none focus-visible:ring-2 ring-inset ring-accent">Edit text</button>
+                  <button type="button" onClick={removeText} className="flex-1 min-h-11 rounded-full font-semibold text-warn outline-none focus-visible:ring-2 ring-inset ring-accent">Remove label</button>
                 </>
               ) : undefined}
               onSelectText={(id) => {
