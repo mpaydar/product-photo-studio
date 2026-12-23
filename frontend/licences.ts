@@ -29,11 +29,24 @@ function packageRoot(id: string): string | undefined {
   return id.slice(0, i) + "/node_modules/" + name;
 }
 
+/**
+ * Some packages ship no licence file (qrcode-generator 2.0.4). Their text, from the package's own upstream
+ * repository, is kept in LICENSES/npm/<name>.txt (a scope's "/" as "__"), and used only when the package has none.
+ */
+const KEPT = path.resolve(import.meta.dirname, "..", "LICENSES", "npm");
+function keptText(name: string): string {
+  try {
+    return fs.readFileSync(path.join(KEPT, `${name.replace("/", "__")}.txt`), "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 function readPackage(root: string): Pkg | undefined {
   try {
     const json = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { name: string; version: string; license?: string | { type?: string } };
     const files = fs.readdirSync(root).filter((f) => LICENCE_FILE.test(f)).sort();
-    const text = files.map((f) => fs.readFileSync(path.join(root, f), "utf8").trim()).join("\n\n");
+    const text = files.map((f) => fs.readFileSync(path.join(root, f), "utf8").trim()).join("\n\n") || keptText(json.name);
     const licence = typeof json.license === "string" ? json.license : json.license?.type ?? "see its text";
     return { name: json.name, version: json.version, licence, text };
   } catch {
@@ -91,7 +104,9 @@ export function licences(): Plugin {
         const start = md.indexOf("## AI models");
         out.push(RULE, "PART 2. On the server (models, libraries and fonts)", RULE, "", (start >= 0 ? md.slice(start, end > start ? end : undefined) : md).trim(), "");
         const dir = path.join(repo, "LICENSES");
-        for (const f of fs.readdirSync(dir).filter((f) => f !== "frontend-libraries.txt" && !f.startsWith("OFL-1.1-Inter")).sort()) {
+        // Files only: LICENSES/npm holds the texts of browser packages that ship none, already in part 1
+        const isFile = (f: string) => fs.statSync(path.join(dir, f)).isFile();
+        for (const f of fs.readdirSync(dir).filter((f) => isFile(f) && f !== "frontend-libraries.txt" && !f.startsWith("OFL-1.1-Inter")).sort()) {
           out.push(RULE, `LICENSES/${f}`, "-".repeat(72), fs.readFileSync(path.join(dir, f), "utf8").trim(), "");
         }
       }
