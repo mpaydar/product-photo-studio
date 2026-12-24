@@ -6,6 +6,7 @@ import { getListing } from "../listing/listings";
 import { useListings } from "../listing/listings";
 import { listingText } from "../listing/listingText";
 import { currentEdit, drawnFrom, type DrawnFrom } from "./currentEdit";
+import { isRetaken } from "./picture";
 import type { StudioPhoto } from "./photos";
 import { isDraft, itemStem, PER_LISTING, slug, zipName } from "./saveAll";
 export { extraNote, PER_LISTING } from "./saveAll";
@@ -153,7 +154,22 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
       const state = sizeOf(saved)?.slug === target ? saved : edit(saved, withSize(saved, size.output));
       const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
       const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
-      const [finished, listing] = await Promise.all([makeFile(state, photo.imageId!, photo.name, format, full), listingOf(photo)]);
+      const file = await makeFile(state, photo.imageId!, photo.name, format, full, photo.picture).catch((err) => {
+        if (isRetaken(err)) return undefined;
+        throw err;
+      });
+      if (!file) {
+        // Retaken on another device while it was drawn: left out, the others go on
+        both.push(photo.key);
+        drawn.delete(photo.key);
+        if (now.unasked) unasked.pop();
+        if (check.kind === "unchecked") unchecked.pop();
+        if (check.kind === "covered") covered--;
+        await keepPlace(photo);
+        onProgress(i + 1, photos.length);
+        continue;
+      }
+      const finished = file, listing = await listingOf(photo);
       URL.revokeObjectURL(finished.url);
       made.push({ key: photo.key, file: finished.file, ...placeOf(photo, listing, target), format, listing });
     }
@@ -281,13 +297,13 @@ export class NotDrawn extends Error {
 export async function finishedPhoto(photo: StudioPhoto): Promise<File> {
   // Without the photo's own edits nothing is drawn: its hidden parts would show
   const now = await currentEdit(photo);
-  if (now.kind !== "edit") throw new NotDrawn(now.kind === "both" ? "both" : useConnection.getState().down ? "server" : "edits");
+  if (now.kind !== "edit") throw new NotDrawn(now.kind === "both" || now.kind === "retaken" ? "both" : useConnection.getState().down ? "server" : "edits");
   const saved = withAutoRicher(photo.key, now.state);
   const size = SIZES.find((s) => s.slug === "facebook")!;
   const state = sizeOf(saved)?.slug === "facebook" ? saved : edit(saved, withSize(saved, size.output));
   const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
   const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
-  const finished = await makeFile(state, photo.imageId!, photo.name, format, full);
+  const finished = await makeFile(state, photo.imageId!, photo.name, format, full, photo.picture);
   URL.revokeObjectURL(finished.url);
   return finished.file;
 }

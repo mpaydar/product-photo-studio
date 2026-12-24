@@ -11,6 +11,7 @@ import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
 import { RuleBox } from "../collage/RuleBox";
 import { hiddenElsewhere } from "./hiddenElsewhere";
+import { isRetaken } from "./picture";
 import { unaskedLine } from "./saveAll";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
@@ -24,14 +25,18 @@ interface Finished {
   reduced: boolean;
 }
 
-export async function makeFile(edited: EditState, imageId: string, name: string, format: FileFormat, size?: Size): Promise<Finished> {
+export async function makeFile(edited: EditState, imageId: string, name: string, format: FileFormat, size?: Size, picture?: number): Promise<Finished> {
   const state = fileState(edited, format);
   const { source, background, brush } = state;
   let photo = size;
   let blob: Blob | undefined;
   if (size && exportSideLimit(state, size) !== Infinity) {
-    // Too large to draw on this device. If the server can't do it either, a smaller file is made here
-    blob = await renderOnServer(imageId, state, format).catch(() => undefined);
+    // Too large to draw on this device. If the server can't do it either, a smaller file is made here; but never of a
+    // photo that was retaken meanwhile
+    blob = await renderOnServer(imageId, state, format, picture).catch((err) => {
+      if (isRetaken(err)) throw err;
+      return undefined;
+    });
   }
   const reduced = blob === undefined;
   if (!blob) {
@@ -52,8 +57,9 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, checkingWait, tooMany, onEdit, onClose }: {
-  photo: { key: string; name: string; imageId: string; size?: Size };
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, tooMany, onEdit, onRetaken, onClose }: {
+  /** picture: the number of the one on the screen (picture.ts). */
+  photo: { key: string; name: string; imageId: string; size?: Size; picture?: number };
   state: EditState;
   removing: boolean;
   /** The server is still reading the photo for serials (UX Items §4.1): saving waits for it, never blocked. */
@@ -63,6 +69,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   /** The parts found didn't fit, so none were hidden: held until the seller chooses to save as it is. */
   tooMany?: string;
   onEdit: (state: EditState) => void;
+  /** Retaken on another device: no file goes, and the editor shows the new photo and says why. */
+  onRetaken: () => void;
   onClose: () => void;
 }) {
   const transparent = state.background.kind === "transparent" && state.source.removeBackground;
@@ -72,7 +80,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   const [finished, setFinished] = useState<Finished>();
   const [problem, setProblem] = useState<string>();
   const [downloaded, setDownloaded] = useState(false);
-  const { key, imageId, name, size } = photo;
+  const { key, imageId, name, size, picture } = photo;
   const { width: photoWidth, height: photoHeight } = size ?? {};
   const { photos, markSaved } = usePhotos();
   const isSaved = photos.find((p) => p.key === key)?.saved;
@@ -94,8 +102,9 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   /** Runs `go` unless there is something the seller has to know first; then `go` waits for their tap. */
   const unlessHidden = async (go: () => void) => {
     const stored = photos.find((p) => p.key === key);
-    const found = await hiddenElsewhere({ key, imageId, cutoutRevision: stored?.cutoutRevision, stopped: stored?.stopped }, state);
+    const found = await hiddenElsewhere({ key, imageId, cutoutRevision: stored?.cutoutRevision, stopped: stored?.stopped, picture }, state);
     unasked.current = found === "unasked";
+    if (found === "retaken") return onRetaken();
     if (found === "hidden") {
       setWarned({ go });
       return;
@@ -110,7 +119,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   };
   const saveSafe = async () => {
     try {
-      const copy = await makeFile({ ...state, texts: [] }, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined);
+      const copy = await makeFile({ ...state, texts: [] }, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined, picture);
       const a = document.createElement("a");
       a.href = copy.url;
       a.download = safeName(copy.file.name);
@@ -119,6 +128,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
       setSafeSaved(true);
       setUnaskedSaved(unasked.current);
     } catch (err) {
+      if (isRetaken(err)) return onRetaken();
       setProblem((err as Error).message);
     }
   };
@@ -131,13 +141,13 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
     setFinished(undefined);
     setProblem(undefined);
     setDownloaded(false);
-    makeFile(state, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined).then(
+    makeFile(state, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined, picture).then(
       (result) => {
         url = result.url;
         if (current) setFinished(result);
         else URL.revokeObjectURL(result.url);
       },
-      (err: Error) => current && setProblem(err.message),
+      (err: Error) => current && (isRetaken(err) ? onRetaken() : setProblem(err.message)),
     );
     return () => {
       current = false;

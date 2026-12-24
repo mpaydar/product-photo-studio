@@ -93,9 +93,9 @@ export async function putEdit(imageId: string, state: EditState, baseRevision: n
   return ((await res.json()) as { revision: number }).revision;
 }
 
-/** Draws the finished file on the server, for sizes this device can't draw. */
-export async function renderOnServer(imageId: string, state: EditState, format: FileFormat): Promise<Blob> {
-  return (await postJson(`/api/images/${imageId}/render`, { state, format, quality: 92 })).blob();
+/** Draws the finished file on the server, for sizes this device can't draw. 409 "picture_changed" when `picture` is no longer the one shown. */
+export async function renderOnServer(imageId: string, state: EditState, format: FileFormat, picture?: number): Promise<Blob> {
+  return (await postJson(`/api/images/${imageId}/render`, { state, format, quality: 92, ...(picture !== undefined && { picture }) })).blob();
 }
 
 /** The server's answer to a retake: the look kept, and what it had to drop. */

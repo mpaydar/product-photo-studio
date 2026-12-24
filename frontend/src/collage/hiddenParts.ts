@@ -5,7 +5,7 @@ import type { StudioPhoto } from "../studio/photos";
 import { mergeCovers } from "../studio/mergeCovers";
 import { getEdit } from "../studio/server";
 
-type Photo = Pick<StudioPhoto, "key" | "cutoutRevision" | "stopped"> & { imageId: string };
+type Photo = Pick<StudioPhoto, "key" | "cutoutRevision" | "stopped" | "picture"> & { imageId: string };
 
 /** How long the server may take before it counts as not reached. */
 const WITHIN_MS = 15_000;
@@ -28,7 +28,9 @@ async function look(photo: Photo): Promise<Cover[] | "full" | undefined> {
   // Unasked: something may have been hidden on another device
   if (now.kind === "edit") return now.unasked ? undefined : (now.state.covers ?? []);
   if (now.kind === "unread") return undefined;
-  // Changed here and somewhere else: what is hidden in either stays hidden
-  const there = readEditState((await getEdit(photo.imageId)).state).covers;
+  // Changed here and somewhere else: what is hidden in either stays hidden. Also after a retake on another device, as
+  // the collage may still draw the old picture
+  const { state } = await getEdit(photo.imageId);
+  const there = state === null ? undefined : readEditState(state).covers;
   return mergeCovers(localEdit(photo.key)?.state.covers, there) ?? "full";
 }

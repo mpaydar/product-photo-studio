@@ -33,6 +33,14 @@ it("changed here and somewhere else: everything hidden in either stays hidden", 
   expect(await hiddenParts(photo)).toEqual([cover(0.1), cover(0.7), cover(0.4)]);
 });
 
+it("retaken on another device: the collage may still draw the old picture, so what's hidden here stays hidden too", async () => {
+  here.set("k", { state: state(cover(0.1)), base: 2, unsent: false, picture: 0 });
+  server.getEdit.mockResolvedValue({ revision: 3, state: state(cover(0.4)), picture: 4 });
+  expect(await hiddenParts({ ...photo, picture: 0 })).toEqual([cover(0.1), cover(0.4)]);
+  server.getEdit.mockResolvedValue({ revision: 0, state: null, picture: 4 });
+  expect(await hiddenParts({ ...photo, picture: 0 })).toEqual([cover(0.1)]);
+});
+
 it("a read that failed, or takes too long, is never 'nothing hidden'", async () => {
   here.set("k", { state: state(cover(0.1)), base: 2, unsent: false });
   server.getEdit.mockRejectedValue(new Error("offline"));

@@ -133,6 +133,18 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(second.unread).toEqual([]);
     expect(second.items[0].folder).toBe("01-laptop");
   });
+  it("retaken on another device while its file is drawn: only that one is left out, with its place, and nothing is counted for it", async () => {
+    const { makeFile } = await import("./SaveSheet");
+    const two = [{ ...PHOTO, picture: 0 }, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg", picture: 0 }];
+    const run = { target: "ebay" as const, withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers: deps([{ status: "done", cover: [SERIAL] }]) };
+    vi.mocked(makeFile).mockRejectedValueOnce(new ApiError("This photo was retaken. Load it again.", 409, { code: "picture_changed" }));
+    const all = await prepareSaveAll(two, run);
+    expect(all.both).toEqual(["k1"]);
+    expect(all.files.map((f) => f.name)).toEqual(["01-back-ebay.jpg"]);
+    expect(all.items[0].folder).toBe("02-back");
+    expect(all.covered).toBe(1);
+    expect([...all.drawn.keys()]).toEqual(["k2"]);
+  });
   it("a photo changed after its file was made stays behind, with its place; the others are saved", async () => {
     const two = [PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }];
     const all = await prepareSaveAll(two, { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers: deps([{ status: "done", cover: [] }]) });

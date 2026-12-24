@@ -6,7 +6,9 @@ import type { SavedEdit } from "./server";
 const here = new Map<string, LocalEdit>();
 const server = new Map<string, SavedEdit | "down" | "slow">();
 vi.mock("./edits", () => ({ localEdit: (key: string) => here.get(key), startState: () => newEditState() }));
+let cutouts: number[] | undefined;
 vi.mock("./server", () => ({
+  presentCutouts: async () => cutouts,
   getEdit: async (id: string) => {
     const answer = server.get(id) ?? { revision: 0, state: null };
     if (answer === "slow") return new Promise(() => {});
@@ -19,7 +21,7 @@ const { changedSince, currentEdit, drawnFrom } = await import("./currentEdit");
 const photo = (key = "k") => ({ key, imageId: key, cutoutRevision: 1 });
 const cover = (x: number): EditState => readEditState({ ...newEditState(1), covers: [{ x, y: 0.1, width: 0.2, height: 0.1, color: "#14161a", style: "mosaic" }] });
 const now = async () => undefined;
-beforeEach(() => { here.clear(); server.clear(); });
+beforeEach(() => { here.clear(); server.clear(); cutouts = undefined; });
 
 describe("the newest edit of a photo", () => {
   it("a failed read isn't 'no edit': never the start look", async () => {
@@ -117,5 +119,65 @@ describe("right before the files leave", () => {
     here.set("k", { state: cover(0.1), base: 2, unsent: false });
     server.set("k", "slow");
     expect(await changedSince(drawn(cover(0.1)), 20)).toEqual({ changed: [], unasked: ["k"] });
+  });
+});
+
+describe("retaken on another device", () => {
+  const at = (picture: number | undefined, more: object = {}) => ({ ...photo(), picture, ...more });
+  it("no change here and no edit ever saved: revision 0 on both sides, and still not this photo", async () => {
+    server.set("k", { revision: 0, state: null, picture: 4 });
+    expect(await currentEdit(at(0), now)).toEqual({ kind: "retaken" });
+  });
+  it("a saved edit here, the newest there or not, sent or not", async () => {
+    for (const unsent of [true, false]) for (const [base, revision] of [[2, 2], [2, 3], [0, 0]]) {
+      here.set("k", { state: cover(0.1), base, unsent, picture: 0 });
+      server.set("k", { revision, state: revision ? newEditState(5) : null, picture: 4 });
+      expect(await currentEdit(at(0), now)).toEqual({ kind: "retaken" });
+      // The list may know already: the edit here is still of the old one
+      expect(await currentEdit(at(4, { cutoutRevision: 5 }), now)).toEqual({ kind: "retaken" });
+    }
+  });
+  it("told at once, without the wait for a save on its way", async () => {
+    const wait = vi.fn(now);
+    server.set("k", { revision: 0, state: null, picture: 4 });
+    await currentEdit(at(0), wait);
+    expect(wait).not.toHaveBeenCalled();
+  });
+  it("two retakes, and one undone there: any other number", async () => {
+    here.set("k", { state: cover(0.1), base: 7, unsent: false, picture: 4 });
+    server.set("k", { revision: 7, state: cover(0.1), picture: 2 });
+    expect(await currentEdit(at(4), now)).toEqual({ kind: "retaken" });
+  });
+  it("the same picture: as before", async () => {
+    here.set("k", { state: cover(0.1), base: 7, unsent: false, picture: 4 });
+    server.set("k", { revision: 7, state: cover(0.1), picture: 4 });
+    expect(await currentEdit(at(4), now)).toMatchObject({ kind: "edit", state: cover(0.1), unasked: false });
+  });
+  it("a copy from before numbers were kept", async () => {
+    here.set("k", { state: cover(0.1), base: 2, unsent: false });
+    // Never retaken
+    server.set("k", { revision: 2, state: cover(0.1), picture: 0 });
+    expect(await currentEdit(at(0), now)).toMatchObject({ kind: "edit" });
+    // Its cutout is of an earlier picture
+    server.set("k", { revision: 3, state: newEditState(5), picture: 4 });
+    expect(await currentEdit(at(4, { cutoutRevision: 5 }), now)).toEqual({ kind: "retaken" });
+    // Above the number, but of a retake that was undone; the server's list tells
+    here.set("k", { state: newEditState(5), base: 2, unsent: true });
+    server.set("k", { revision: 3, state: newEditState(3), picture: 2 });
+    cutouts = [3];
+    expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toEqual({ kind: "retaken" });
+    cutouts = [3, 5];
+    expect((await currentEdit(at(2, { cutoutRevision: 3 }), now)).kind).not.toBe("retaken");
+  });
+  it("an older server gives no number: as before", async () => {
+    here.set("k", { state: cover(0.1), base: 2, unsent: false });
+    server.set("k", { revision: 2, state: cover(0.1) });
+    expect(await currentEdit(at(undefined), now)).toMatchObject({ kind: "edit", state: cover(0.1) });
+  });
+  it("between drawing and saving: its file stays behind, the others go", async () => {
+    const files = new Map(["a", "b"].map((key) => [key, drawnFrom({ ...photo(key), picture: 0 }, newEditState(1))]));
+    server.set("a", { revision: 0, state: null, picture: 4 });
+    server.set("b", { revision: 0, state: null, picture: 0 });
+    expect((await changedSince(files)).changed).toEqual(["a"]);
   });
 });

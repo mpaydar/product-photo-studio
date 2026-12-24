@@ -46,3 +46,10 @@ it("a server that can't be reached: not known, so the seller is told", async () 
   newest = { kind: "edit", state: hidden, unasked: true };
   expect(await hiddenElsewhere(photo, plain)).toBe("hidden");
 });
+
+it("retaken on another device: never goes, also with nothing hidden, or hidden here in another window", async () => {
+  newest = { kind: "retaken" };
+  expect(await hiddenElsewhere(photo, plain)).toBe("retaken");
+  here = hidden;
+  expect(await hiddenElsewhere(photo, plain)).toBe("retaken");
+});

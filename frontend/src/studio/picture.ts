@@ -1,3 +1,8 @@
+import { ApiError } from "../lib/http";
+
+/** The server refused: what was sent is of a picture the photo no longer shows. */
+export const isRetaken = (err: unknown) => err instanceof ApiError && err.code === "picture_changed";
+
 /**
  * Whether what this device has of a photo fits the picture the server shows now. The server numbers each photo's
  * pictures (`picture`): another number means it was retaken, or a retake undone, here or on another device. Asked

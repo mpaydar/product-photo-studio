@@ -9,11 +9,11 @@ import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
+import { EditSaver, RETAKEN, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -29,6 +29,7 @@ import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
+import { landCutout } from "./cutout";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, undoTarget, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName } from "./tools";
@@ -47,7 +48,7 @@ import { useEbayTipShowing } from "./EbaySizeTip";
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
-  const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
+  const { retry, keepBackground, setThumb, unreadable, remove, retakenElsewhere } = usePhotos();
   const listingEntry = useListings((s) => s.entries[photo.key]);
   // The small ring on Listing (Spotlight §4)
   const photoReady = photo.status === "ready" && !!photo.cutoutRevision;
@@ -117,6 +118,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     void useListings.getState().load(key, imageId).then(() => useListings.getState().flush(key, imageId));
   }, [key, imageId]);
   const askStop = useListings((s) => s.askStopFor === key);
+  // The picture this editor shows. The list may already know a newer one; what's on the screen is still this one
+  const shownPicture = useRef(photo.picture);
+  shownPicture.current ??= photo.picture;
+  const onRetaken = () => {
+    setSaving(false);
+    useRetakes.getState().set(key, { kind: "problem", text: RETAKEN });
+    void retakenElsewhere(key); // The editor starts afresh on the new photo
+  };
   // The picked file, shown at once while the editor decodes it
   const [localUrl, setLocalUrl] = useState<string>();
   useEffect(() => {
@@ -201,8 +210,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!cutout || !cutoutRevision || touching) return;
     // Not an edit of its own, so undo never brings the background back by surprise
-    // A tap's revision is newer than the photo's cutout and is kept
-    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision !== null && s.source.cutoutRevision >= cutoutRevision ? s : withCutout(s, cutoutRevision))));
+    setHistory((h) => mapHistory(h, (s) => landCutout(s, cutoutRevision)));
     // Also after edits from another device were opened, which may not know this cutout
   }, [cutout, cutoutRevision, touching, state.source.cutoutRevision]);
 
@@ -909,7 +917,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

@@ -1,8 +1,9 @@
 import { readEditState, type EditState } from "../editor/editState";
-import { localEdit, startState } from "./edits";
+import { localEdit, startState, type LocalEdit } from "./edits";
 import { withCutout } from "../editor/editState";
 import type { StudioPhoto } from "./photos";
-import { getEdit } from "./server";
+import { fits, type Copy } from "./picture";
+import { getEdit, presentCutouts, type SavedEdit } from "./server";
 
 /**
  * The newest edit of a photo, for a file that leaves the app. A part hidden since, here, in another tab or on another
@@ -14,9 +15,11 @@ export type Current =
   /** No edit here, and the server couldn't be asked: there may be one, with hidden parts. Not the same as none. */
   | { kind: "unread" }
   /** Changed here and somewhere else, and not brought together yet. */
-  | { kind: "both" };
+  | { kind: "both" }
+  /** What's here is of a picture the photo no longer shows, or may be: no file is made of it, opening the photo tells. */
+  | { kind: "retaken" };
 
-type Photo = Pick<StudioPhoto, "key" | "imageId" | "cutoutRevision" | "stopped">;
+type Photo = Pick<StudioPhoto, "key" | "imageId" | "cutoutRevision" | "stopped" | "picture">;
 
 const same = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringify(b);
 /** A save on its way looks like a change made elsewhere until its answer is here: looked at again. */
@@ -37,11 +40,26 @@ async function look(photo: Photo): Promise<Current> {
   const saved = photo.imageId ? await getEdit(photo.imageId).catch(() => undefined) : undefined;
   // Read after the answer: what was changed here meanwhile counts
   const local = localEdit(photo.key);
+  // Before any revision: a photo without a saved edit keeps revision 0 through a retake
+  if (saved && !(await ofThisPicture(photo, local, saved))) return { kind: "retaken" };
   if (!saved) return local ? { kind: "edit", state: local.state, unasked: true } : { kind: "unread" };
   const theirs = saved.revision > 0 && saved.state !== null ? readEditState(saved.state) : undefined;
   if (!theirs || (local && local.base === saved.revision)) return { kind: "edit", state: local?.state ?? startOf(photo), unasked: false };
   if (local?.unsent && !same(local.state, theirs)) return { kind: "both" };
   return { kind: "edit", state: theirs, unasked: false };
+}
+
+async function ofThisPicture(photo: Photo, local: LocalEdit | undefined, { picture, revision }: SavedEdit): Promise<boolean> {
+  if (picture === undefined) return true;
+  const copies: Copy[] = [photo];
+  // Its revision is the server's present one, and an edit is never kept through a retake under the same number
+  if (local && !(local.picture === undefined && revision > 0 && local.base === revision)) copies.push({ picture: local.picture, cutoutRevision: local.state.source.cutoutRevision });
+  let found = copies.map((c) => fits(c, picture));
+  if (found.includes("unsure")) {
+    const cutouts = await presentCutouts(photo.imageId!).catch(() => undefined);
+    found = copies.map((c) => fits(c, picture, cutouts));
+  }
+  return found.every((f) => f === "yes");
 }
 
 /** What the editor would show on first opening it: the start look, with its cutout when there is one. */
@@ -80,7 +98,7 @@ export async function changedSince(drawn: DrawnFrom, within = 10_000): Promise<{
       const [key, { photo, state }] = next;
       const now = await currentEdit(photo, undefined, () => unsure.add(key));
       unsure.delete(key);
-      if (now.kind === "both" || (now.kind === "edit" && !same(now.state, state))) changed.add(key);
+      if (now.kind === "both" || now.kind === "retaken" || (now.kind === "edit" && !same(now.state, state))) changed.add(key);
       if (now.kind === "edit" && !now.unasked) unasked.delete(key);
     }
   };

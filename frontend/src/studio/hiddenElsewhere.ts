@@ -6,21 +6,23 @@ import { localEdit } from "./edits";
  * Before one photo is saved from the screen: was it changed in another window or on another device, so that a part
  * hidden there still shows here? Other changes don't matter; what's on the screen is what the seller is saving. A
  * server that doesn't answer `within` this time isn't waited for: a phone shares only soon after the tap. The photo
- * may go then, but as "unasked", which the seller is told.
+ * may go then, but as "unasked", which the seller is told. "retaken": the screen shows a picture the photo no longer
+ * has; that one never goes, hidden parts or not.
  */
-export async function hiddenElsewhere(photo: Parameters<typeof currentEdit>[0], screen: EditState, within = 1500): Promise<"hidden" | "unasked" | "clear"> {
-  // A copy from another window of this browser is known at once, also when the server is slow
+export async function hiddenElsewhere(photo: Parameters<typeof currentEdit>[0], screen: EditState, within = 1500): Promise<"retaken" | "hidden" | "unasked" | "clear"> {
+  // A copy from another window of this browser is known also when the server is slow. The server is asked all the same:
+  // after "hidden" the seller may save it as it is, which a retaken photo must never be
   const hiddenHere = () => {
     const here = localEdit(photo.key)?.state;
     return here !== undefined && shows(screen, here);
   };
-  if (hiddenHere()) return "hidden";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), within); });
   // At the first sign of a change made elsewhere, also when the time runs out before it's certain
   let unsure = false;
   const now = await Promise.race([currentEdit(photo, undefined, () => { unsure = true; }), late]);
   clearTimeout(timer);
+  if (now?.kind === "retaken") return "retaken";
   if (hiddenHere()) return "hidden";
   if (!now) return unsure ? "hidden" : "unasked";
   if (now.kind === "unread") return "unasked";
