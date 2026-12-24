@@ -14,7 +14,8 @@ import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
-import { useCollages } from "./collages";
+import { mergedWith, useCollages } from "./collages";
+import { meetServer } from "./retaken";
 import { freshenEdits } from "./freshen";
 import { hiddenParts } from "./hiddenParts";
 import { findSerials, namesOf, serialsOf, withFound } from "./serials";
@@ -197,8 +198,24 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   })));
   const commit = (next: PictureState, group?: string) => { setRemoved(undefined); setHistory((h) => change(h, next, group)); };
 
-  // Saved as it changes, in this browser
-  useEffect(() => update(collageKey, picture), [collageKey, picture, update]);
+  // Saved as it changes, in this browser (the same picture again sends nothing)
+  useEffect(() => {
+    const stored = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
+    if (stored !== picture && JSON.stringify(stored) === JSON.stringify(picture)) return;
+    update(collageKey, picture);
+  }, [collageKey, picture, update]);
+
+  // A save here met another device's newer copy (409): each step takes the same meeting, so the next change, or an
+  // Undo, never writes the older copy back over it
+  const merged = useCollages((s) => s.collages.find((c) => c.key === collageKey)?.merged);
+  const mergedSeen = useRef(merged);
+  useEffect(() => {
+    if (merged === mergedSeen.current) return;
+    mergedSeen.current = merged;
+    const met = mergedWith.get(collageKey);
+    if (!met || met.at !== merged) return;
+    setHistory((h) => mapHistory(h, (p) => meetServer(p, met.raw, met.server, true).picture));
+  }, [collageKey, merged]);
 
   useEffect(() => {
     void loadFonts().then(() => {

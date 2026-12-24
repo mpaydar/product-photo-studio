@@ -23,6 +23,16 @@ export function readAgain(p: PictureState, ids: Iterable<string>): PictureState 
   return next;
 }
 
+/**
+ * These layers couldn't take in what another device hid as well as their own (more than a layer holds): nothing is
+ * saved until the seller looks at them, as for a photo that couldn't be read.
+ */
+export function cannotMeet(p: PictureState, ids: Iterable<string>): PictureState {
+  let next = p;
+  for (const id of ids) if (p.layers.some((l) => l.id === id)) next = withCheck(next, id, "unchecked");
+  return next;
+}
+
 export function serialsOf(p: PictureState): { waiting: string[]; unchecked: string[] } {
   const serials = designOf(p).serials ?? {};
   const of = (check: SerialCheck) => p.layers.filter((l) => serials[l.id] === check).map((l) => l.id);

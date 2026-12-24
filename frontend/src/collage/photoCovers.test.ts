@@ -46,14 +46,14 @@ describe("a collage met with the server's copy keeps the server's covers", () =>
     expect(tooMany).toEqual([]);
     expect(withServerCovers(met, there).picture).toBe(met);
   });
-  it("too many together: the server's covers whole, never some of them", async () => {
+  it("too many together: this device's covers kept whole, never dropped and never some of them", async () => {
     const { withServerCovers } = await import("./photoCovers");
     const many = (n: number, y: number) => Array.from({ length: n }, (_, i) => ({ ...serial, x: i * 0.04, y }));
     const here = picture(layer("a", "img1", edit(newEditState(2), { covers: many(15, 0.1) })));
     const there = picture(layer("a", "img1", edit(newEditState(2), { covers: many(10, 0.8) })));
     const { picture: met, tooMany } = withServerCovers(here, there);
     expect(tooMany).toEqual(["a"]);
-    expect(met.layers[0].edit.covers).toEqual(there.layers[0].edit.covers);
+    expect(met.layers[0].edit.covers).toEqual(here.layers[0].edit.covers);
   });
 });
 
