@@ -33,8 +33,9 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const missing=()=>ev("!!document.querySelector('[data-missing-cover]')");
  const DL=`${D}/dl-covermove-${W}`;fs.rmSync(DL,{recursive:true,force:true});fs.mkdirSync(DL);await c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:DL});
  const newFile=async(before,ms=15000)=>{for(let t=0;t<ms;t+=200){const f=fs.readdirSync(DL).filter(n=>!n.endsWith(".crdownload")&&!before.includes(n));if(f.length&&fs.statSync(DL+"/"+f[0]).size>0)return f[0];await sleep(200)}return undefined};
+ let saves=0;
  const save=async()=>{const before=fs.readdirSync(DL);await click("Save");for(let i=0;i<60;i++){if(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"))break;await sleep(250)}
-  await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${fs.readdirSync(DL).length}-${f}`;fs.copyFileSync(DL+"/"+f,kept);fs.unlinkSync(DL+"/"+f);await closeSheet();return kept}await closeSheet();return undefined};
+  await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${++saves}-${f}`;fs.copyFileSync(DL+"/"+f,kept);fs.unlinkSync(DL+"/"+f);await closeSheet();return kept}await closeSheet();return undefined};
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg"]});
  for(let i=0;i<60&&!(await photo())?.imageId;i++)await sleep(250);
@@ -65,6 +66,8 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const withCover=await save();ok("saved with the cover",!!withCover);
  const btns=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>(b.ariaLabel||b.textContent.trim()).slice(0,24)+(b.disabled?'(off)':'')).filter(t=>/show|undo|redo|cover/i.test(t)).join('|')");
  console.log(W,"before Show:",await btns(),"covers",await covers());
+ // Which edits are stored, and with how many covers (a phone showed the chip with none stored)
+ console.log(W,"stored:",await ev("JSON.stringify(Object.keys(localStorage).filter(k=>k.startsWith('studio.edit.')).map(k=>[k.slice(12,20),(JSON.parse(localStorage[k])?.state?.covers||[]).length,JSON.parse(localStorage[k])?.unsent]))"),"photos:",await ev("JSON.stringify(JSON.parse(localStorage['studio.photos']||'[]').map(p=>p.key.slice(0,8)))"));
  await click("Show");await sleep(300);console.log(W,"after Show:",await btns());
  if(await has("Show it",300))await click(await has("Show it anyway",100)?"Show it anyway":"Show it");
  await sleep(600);console.log(W,"after Show it:",await btns(),"covers",await covers());
