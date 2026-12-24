@@ -172,7 +172,14 @@ def _finish(library: Library, job, predicted, started: float) -> None:
 
 
 def process_next_photo(library: Library) -> bool:
-    """Process one waiting photo. Returns False if there was nothing to do, or not enough memory."""
+    """Process one waiting photo. Returns False if there was nothing to do, not enough memory, or no pinned model."""
+    problem = bg_removal.model_problem()
+    if problem:  # nothing downloaded, nothing failed: the photos wait until the file is set up and the server restarts
+        waiting = library.has_waiting()
+        if waiting and library.waiting_reason != "model_unavailable":  # once, not at every check
+            logger.error("Photos wait: %s", problem)
+        library.waiting_reason = "model_unavailable" if waiting else None
+        return False
     if not fake_models.enabled() and not model_process.models.has_memory():
         wait_finished()  # short of memory: the photo being finished frees its buffers first
     if not fake_models.enabled() and not model_process.models.has_memory():
@@ -202,7 +209,7 @@ def process_next_photo(library: Library) -> bool:
         library.fail(job, "source_unreadable")
         return True
     try:
-        predicted = bg_removal.predict(job.source, model=job.model)
+        predicted = bg_removal.predict(job.source, model=bg_removal.public_model(job.model))
         library.set_stage(job.photo_id, "edges")
         wait_finished()  # the photo before: never more than one being finished
         if OVERLAP:

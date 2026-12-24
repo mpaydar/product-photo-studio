@@ -62,3 +62,39 @@ export async function uploadShot(itemId: string, file: File, shot: { id?: string
 
 /** "No visible wear", kept on the server's item. */
 export const setNoWear = (item: Item, on: boolean): Promise<Item> => patchItem(item, { no_wear: on });
+
+/** What a move took from each item, so Undo can put it back (POST /api/items/{id}/photos/back). */
+export type MovedFrom = unknown[];
+export interface Moved {
+  item: Item;
+  from: MovedFrom;
+}
+
+/** Put photos in a folder: they leave the folder they were in (a photo is in one at a time). */
+export async function moveToItem(target: Item, photoIds: string[]): Promise<Moved> {
+  const res = await request(`/api/items/${target.id}/photos`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ photo_ids: photoIds, base_revision: target.revision }),
+  });
+  return res.json();
+}
+
+/** A new folder of these photos. */
+export async function newItemOf(title: string, photoIds: string[]): Promise<Moved> {
+  const res = await request("/api/items", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, photo_ids: photoIds }),
+  });
+  return res.json();
+}
+
+/** Undo a move: refused (409) once anything changed since. */
+export async function moveBack(moved: Moved): Promise<void> {
+  await request(`/api/items/${moved.item.id}/photos/back`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ from: moved.from, base_revision: moved.item.revision }),
+  });
+}

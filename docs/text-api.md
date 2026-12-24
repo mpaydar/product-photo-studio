@@ -60,14 +60,26 @@ text = {
   "screen": [{"box": [...], "conf": 0.93, "line_height": 21.4}],  // only after POST {"screen": true}
   "summary": {"lines": 7,          // lines read well (conf >= 0.5): 3 or more, "Buyers can read what's on the screen"
               "personal": true,          // an applied cover is a name, contact or address
-              "check_serials": true} | null,  // a serial-like line was offered, not applied: say "check for
-                                              // serial numbers", never "clear"
+              "check_serials": true} | null,  // say "check for serial numbers", never "clear": a serial-like
+                                              // line was offered, not applied; a serial key had no readable value
+                                              // (or part of it wasn't read); or a barcode was found
   "unread": [{"box": [...], "lines": 3}],  // text found but read badly (blurry, angled), largest first: "Label photo:
                                            // we couldn't check it for serials. Look before you post."
   "error": null | "processing_failed" | "model_unavailable"
 }
 ```
 
+- **A key's value** (S/N, Serial No., IMEI, Device name, Password, SSID…) is every piece in the key's row, left to
+  right while close, up to another field (P/N, Model, REV…), or else the row under it. The first piece may be
+  far right (a settings screen) if it looks like a value by itself and, on a label, the label goes on up to it.
+  On a label the cover holds the key too and runs on over print the reader left out, never off the label; a
+  value in its own column (nothing printed between) and a name's value are covered without the key's words.
+  Turned labels are followed along their text. A serial's or IMEI's value has at least 5 letters and digits; a
+  name, account, password or address any text. The padding stops at a readable line above or below.
+- **check_serials** is true for every serial cover whose print wasn't followed to its end (turned labels,
+  without the photo), as well as the cases above.
+- **Barcode covers** reach 25% of the found box's shorter side past it all round (the bars' ends), clipped to the
+  photo.
 - **Boxes** are padded already (screen boxes and unread regions by half a line, covers by 15% of the text
   height): use them as they are.
 - **Boxes** are in the photo's own pixels, upright (after EXIF rotation), the same space as the editor's boxes.
