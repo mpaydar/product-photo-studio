@@ -142,6 +142,39 @@ ok("erased with a tap: a new version", next > tapped.revision, JSON.stringify([p
 ok("which its edit uses", (await put(tapped, { source: source(next) })) === 200);
 ok("the third is cropped and turned", (await put(plain, { source: source(plain.revision), crop: { x: 0, y: 0, width: 0.4, height: 1 }, orient: { rotate: 90, flip: false } })) === 200);
 
+// Straight from Home, with no reload: the photo list still has the versions from before the tap and the edge brush
+const listed = () => ev("JSON.parse(localStorage['studio.photos']).map(p=>p.imageId+':'+p.cutoutRevision).join()");
+const px = await ev(`fetch('/api/images/${brushed.imageId}?revision=${brushed.revision}').then(r=>r.blob()).then(createImageBitmap).then(b=>({w:b.width,h:b.height}))`);
+const job = (await send(`/api/images/${brushed.imageId}/edge`, "POST", { revision: brushed.revision, strokes: [{ points: [[px.w * 0.27, px.h * 0.3], [px.w * 0.27, px.h * 0.5]], width: 48 }] })).body;
+let edged;
+await until(async () => { edged = (await send(`/api/images/${brushed.imageId}/edge/${job?.job_id}`, "GET")).body; return ["done", "undecided", "failed"].includes(edged?.state); }, 40000);
+ok("the edge brush made a new version", edged?.state === "done" && edged.revision > brushed.revision, JSON.stringify(edged));
+if (edged?.state === "done") await put(brushed, { source: source(edged.revision), brush: erase });
+const direct = async () => {
+  await ev("location.hash='/'");
+  await click("Select…");
+  await click(`Select ${brushed.name}`);
+  await click(`Select ${tapped.name}`);
+  await click("Make a collage of 2");
+  await made();
+  await sleep(1500);
+};
+const old = await listed();
+ok("the list still has the older versions", old.includes(`${brushed.imageId}:${brushed.revision}`) && old.includes(`${tapped.imageId}:${tapped.revision}`), old);
+await direct();
+const kept = (await layers()).map((x) => x.edit.source.cutoutRevision);
+ok("without a reload: the versions of the edge brush and the tap", kept[0] === (edged?.revision ?? brushed.revision) && kept[1] === next, JSON.stringify(kept));
+ok("what was erased isn't on the screen", await until(async () => white(await onScreen(await at(0))) && white(await onScreen(await at(1))), 6000), `${await onScreen(await at(0))} ${await onScreen(await at(1))}`);
+await shot("direct");
+const straight = await savedMiddle(0, 1);
+ok("nor in the file", straight.every(white), straight.join(" "));
+await click("Close");
+await sleep(400);
+await click("Group");
+await sleep(1200);
+ok("nor in a group", white(await onScreen(await at(0))) && white(await onScreen(await at(1))), JSON.stringify((await layers()).map((x) => x.edit.source.cutoutRevision)));
+await put(brushed, { source: source(brushed.revision), brush: erase });
+
 // Another photo without a cutout: on its own that makes a new collage start with whole photos
 await ev(`(()=>{const a=JSON.parse(localStorage['studio.photos']);for(const p of a){localStorage.removeItem('studio.edit.'+p.key);if(p.key===${JSON.stringify(plain.key)}){p.heldCutout=p.cutoutRevision;delete p.cutoutRevision;p.stopped=true}}localStorage['studio.photos']=JSON.stringify(a)})()`);
 await put(plain, { source: { removeBackground: false, originalRevision: null, cutoutRevision: null } });

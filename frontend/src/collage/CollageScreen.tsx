@@ -3,7 +3,7 @@ import { loadLocalEdit } from "../studio/edits";
 import { useMedia, WIDE } from "../lib/screen";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RuleWhy } from "./RuleBox";
-import { edit, MAX_COVERS, withCutout, type Cover, type EditState, type Rect } from "../editor/editState";
+import { edit, MAX_COVERS, type Cover, type EditState, type Rect } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import { FONT_FAMILY, loadFonts, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo, type History } from "../lib/history";
@@ -15,6 +15,7 @@ import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/u
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
+import { withArrivedCutouts } from "./arrived";
 import { asLeft } from "./asLeft";
 import { erasedLine, erasedOn, needsOriginal, showsErased } from "./erased";
 import { findSerials, nameFirst, namesOf, serialsOf, withFound } from "./serials";
@@ -169,17 +170,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   // A cutout that arrives is used by the layers that want it, without an undo step
   useEffect(() => {
-    setHistory((h) => mapHistory(h, (p) => {
-      let changed = false;
-      const layers = p.layers.map((l) => {
-        const revision = photos.find((ph) => ph.key === designOf(p).photoKeys[l.id])?.cutoutRevision;
-        if (!revision || l.edit.source.cutoutRevision === revision) return l;
-        changed = true;
-        const removeBackground = l.edit.source.removeBackground || (p.kind === "group" && l.kind === "photo" && l.edit.source.cutoutRevision === null);
-        return { ...l, edit: edit(withCutout(l.edit, revision), { source: { ...l.edit.source, cutoutRevision: revision, removeBackground } }) };
-      });
-      return changed ? { ...p, layers } : p;
-    }));
+    setHistory((h) => mapHistory(h, (p) => withArrivedCutouts(p, (key) => photos.find((ph) => ph.key === key)?.cutoutRevision)));
   }, [photos]);
 
   // Pictures: previews, except screenshots, which stay sharp from their full file

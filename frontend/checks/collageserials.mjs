@@ -69,15 +69,17 @@ await c("Page.addScriptToEvaluateOnNewDocument", { source: "const later=window.s
 
 // The server's reads, as docs/text-api.md has them, answered when this check says so. The minute's wait is 5 s here.
 const answers = {};
+/** How far down photo 1 its serial is: where the photo has detail, chosen below. A blur on a flat place changes nothing. */
+let V = 0.5;
 const serial = (p) => ({ status: "done", error: null, screen: [], unread: [], summary: { lines: 1, personal: true }, cover: [
-  { id: "c1", kind: "serial", conf: "high", apply: true, why: "serial", box: [0.3 * p.width, 0.4 * p.height, 0.7 * p.width, 0.6 * p.height].map(Math.round), line_height: Math.round(0.15 * p.height) }] });
+  { id: "c1", kind: "serial", conf: "high", apply: true, why: "serial", box: [0.3 * p.width, (V - 0.1) * p.height, 0.7 * p.width, (V + 0.1) * p.height].map(Math.round), line_height: Math.round(0.15 * p.height) }] });
 onPaused = (p) => {
   const id = p.request.url.match(/images\/([^/]+)\/text/)?.[1];
   void c("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: Buffer.from(JSON.stringify(answers[id] ?? { status: "running" })).toString("base64") });
 };
 await c("Fetch.enable", { patterns: [{ urlPattern: "*/api/images/*/text*", requestStage: "Request" }] });
-/** The middle of photo i in the newest file: a mosaic there changes it. */
-const middle = async (i) => { const f = (await picture()).layers[i].frame; return ev(`(async()=>{const b=window.__files.at(-1);if(!b)return 'no file';const m=await createImageBitmap(b),d=document.createElement('canvas');d.width=m.width;d.height=m.height;const x=d.getContext('2d');x.drawImage(m,0,0);const w=Math.round(${f.width}*m.width*.2),h=Math.round(${f.height}*m.height*.08);const a=x.getImageData(Math.round(${f.x + f.width / 2}*m.width-w/2),Math.round(${f.y + f.height / 2}*m.height-h/2),w,h).data;return btoa(String.fromCharCode(...a.filter((_,n)=>n%16===0).slice(0,4000)))})()`); };
+/** The place of the serial on photo i in the newest file: a mosaic there changes it. */
+const middle = async (i, v = V) => { const f = (await picture()).layers[i].frame; return ev(`(async()=>{const b=window.__files.at(-1);if(!b)return 'no file';const m=await createImageBitmap(b),d=document.createElement('canvas');d.width=m.width;d.height=m.height;const x=d.getContext('2d');x.drawImage(m,0,0);const w=Math.round(${f.width}*m.width*.2),h=Math.round(${f.height}*m.height*.08);const a=x.getImageData(Math.round(${f.x + f.width / 2}*m.width-w/2),Math.round(${f.y + f.height * v}*m.height-h/2),w,h).data;return btoa(String.fromCharCode(...a.filter((_,n)=>n%16===0).slice(0,4000)))})()`); };
 /** How different two of those are, 0 to 255 on average. */
 const apart = (a, b) => { const [x, y] = [a, b].map((t) => Buffer.from(t, "base64")); return x.length && x.length === y.length ? x.reduce((n, v, i) => n + Math.abs(v - y[i]), 0) / x.length : -1; };
 const covers = async () => (await picture()).layers.map((l) => l.edit.covers?.length ?? 0).join();
@@ -103,6 +105,13 @@ await shot("slow");
 await click("Save without the check");
 if (await until(() => visible("Save now"), 1500)) await click("Save now");
 ok("then there is a file, and the line stays", await until(async () => (await files()) > 0, 8000) && await says("may show.", 500));
+// The place with the most detail: how far its values are from their own average is about what a mosaic there changes
+const detail = (t) => { const x = Buffer.from(t, "base64"), mean = x.reduce((n, v) => n + v, 0) / x.length; return x.reduce((n, v) => n + Math.abs(v - mean), 0) / x.length; };
+const places = [];
+for (const v of [0.5, 0.4, 0.6, 0.35, 0.65]) places.push([v, detail(await middle(0, v))]);
+const best = places.reduce((a, b) => (b[1] > a[1] ? b : a));
+V = best[0];
+ok("the photo has detail where the serial goes, or this check couldn't fail", best[1] > 3, places.map(([v, d]) => `${v}: ${d.toFixed(1)}`).join(", "));
 const bare = await middle(0), other = await middle(1), before = await files();
 answers[one.imageId] = serial(one);
 ok("a late answer still goes in", await until(async () => (await covers()) === "1,0"), await covers());
