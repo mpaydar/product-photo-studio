@@ -1,6 +1,6 @@
 import { readEditState, type Cover, type EditState } from "../editor/editState";
 import { currentEdit } from "../studio/currentEdit";
-import { localEdit } from "../studio/edits";
+import { localEdit, meetEdits } from "../studio/edits";
 import type { StudioPhoto } from "../studio/photos";
 import { mergeCovers } from "../studio/mergeCovers";
 import { getEdit, hasRevision } from "../studio/server";
@@ -19,8 +19,9 @@ const WITHIN_MS = 15_000;
 
 /**
  * A photo as the seller left it in the editor, from its newest edit, for a collage, which draws the photo itself.
- * Undefined when that isn't known, which is never the same as nothing hidden. Two answers only the seller can sort
- * out: "full", two devices hid more than one photo can have; "two", it was cropped or erased differently on them.
+ * Undefined when that isn't known, which is never the same as nothing hidden. Changed on two
+ * devices, both are brought together. Two answers when that can't be done, so the photo is left out: "full", they hid
+ * more than one photo can have; "two", it was cropped or turned so differently that no part is shown on both.
  */
 export async function asLeft(photo: Photo, within = WITHIN_MS): Promise<AsLeft | "full" | "two" | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,15 +36,14 @@ async function look(photo: Photo): Promise<AsLeft | "full" | "two" | undefined> 
   // Unasked: something may have been hidden on another device
   if (now.kind === "edit") return now.unasked ? undefined : existing(photo, taken(photo, now.state));
   if (now.kind === "unread") return undefined;
-  // Changed here and somewhere else: what is hidden in either stays hidden
-  const theirs = taken(photo, readEditState((await getEdit(photo.imageId)).state));
+  // Changed here and somewhere else: what is hidden or erased in either stays so
+  const theirs = readEditState((await getEdit(photo.imageId)).state);
   const local = localEdit(photo.key);
   if (!local) return undefined;
-  const ours = taken(photo, local.state);
-  const rest = ({ covers: _covers, ...left }: AsLeft) => JSON.stringify(left);
-  if (rest(ours) !== rest(theirs)) return "two";
-  const covers = mergeCovers(ours.covers, theirs.covers);
-  return covers ? existing(photo, { ...ours, covers }) : "full";
+  // As the editor and the unsent saves do it
+  const met = meetEdits(local.state, theirs);
+  if (met) return existing(photo, taken(photo, met.state));
+  return mergeCovers(local.state.covers, theirs.covers) ? "two" : "full";
 }
 
 const taken = (photo: Photo, { covers, crop, orient, brush, source }: EditState): AsLeft =>

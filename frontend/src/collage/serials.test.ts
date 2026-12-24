@@ -5,7 +5,7 @@ import { change, mapHistory, startHistory, undo } from "../lib/history";
 import { withCovers, type TextRead } from "../studio/textRead";
 import type { CoverDeps } from "../studio/saveAllCovers";
 import { arrange, newCollage } from "./build";
-import { findSerials, namesOf, serialsOf, withFound } from "./serials";
+import { findSerials, nameFirst, namesOf, serialsOf, withFound } from "./serials";
 import { readPictureState, type PictureState } from "./pictureState";
 
 const cover = (x: number, style: Cover["style"] = "mosaic"): Cover => ({ x, y: 0.1, width: 0.2, height: 0.05, color: "#14161a", style });
@@ -54,6 +54,10 @@ it("names photos as they're read out: without the file's ending, three at most",
   expect(namesOf(["Front.jpg", "Back.HEIC", "v1.2 box.png"])).toBe("Front, Back, v1.2 box");
   expect(namesOf(["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"])).toBe("a, b, c and 2 more");
   expect(namesOf([""])).toBe("a photo");
+  // At the start of a sentence
+  expect(nameFirst("")).toBe("A photo");
+  expect(nameFirst("iPhone box.jpg")).toBe("iPhone box");
+  expect(nameFirst(`${"x".repeat(60)}.jpg`)).toBe(`${"x".repeat(39)}…`);
 });
 
 const done = (over: Partial<TextRead> = {}): TextRead => ({ status: "done", cover: [{ id: "c1", kind: "serial", conf: "high", apply: true, box: [100, 200, 300, 250], line_height: 30 }], ...over });

@@ -6,9 +6,10 @@ import { readPictureState } from "./pictureState";
 
 const here = new Map<string, LocalEdit>();
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), hasRevision: vi.fn() }));
-vi.mock("../studio/edits", () => ({ localEdit: (key: string) => here.get(key), startState: () => newEditState() }));
+vi.mock("../studio/edits", async (original) => ({ ...(await original<typeof import("../studio/edits")>()), localEdit: (key: string) => here.get(key), startState: () => newEditState() }));
 vi.mock("../studio/server", () => server);
 const { asLeft } = await import("./asLeft");
+const { meetEdits } = await import("../studio/edits");
 
 const cover = (x: number, style: Cover["style"] = "mosaic"): Cover => ({ x, y: 0.1, width: 0.2, height: 0.05, color: "#14161a", style });
 const state = (...covers: Cover[]) => readEditState({ ...newEditState(1), covers });
@@ -87,11 +88,20 @@ it("a cutout version that's gone, or can't be asked about, is never swapped for 
   expect(await asLeft(photo)).toBeUndefined();
 });
 
-it("cropped or erased differently in two places: neither is picked silently", async () => {
+it("cropped or erased differently in two places: brought together as the editor does, showing no more than either", async () => {
   server.getEdit.mockResolvedValue({ revision: 3, state: worked });
-  here.set("k", { state: readEditState({ ...worked, brush: [] }), base: 2, unsent: true });
+  // Not erased here, and cropped: what was erased or hidden there stays so, and only what both crops show
+  const crop = { x: 0.2, y: 0.2, width: 0.5, height: 0.5 };
+  const mine = readEditState({ ...newEditState(1), orient: worked.orient, crop });
+  here.set("k", { state: mine, base: 2, unsent: true });
+  const left = await asLeft(photo);
+  expect(left).toMatchObject({ covers: [cover(0.4)], brush: [erase], cutoutRevision: meetEdits(mine, worked)!.state.source.cutoutRevision });
+  expect(left).toMatchObject({ crop: meetEdits(mine, worked)!.state.crop });
+});
+
+it("turned differently in two places: nobody can say which part to show, so neither is picked", async () => {
+  server.getEdit.mockResolvedValue({ revision: 3, state: worked });
+  const orient = { ...worked.orient, rotate: worked.orient.rotate === 180 ? 0 : 180 };
+  here.set("k", { state: readEditState({ ...worked, orient, crop: { x: 0, y: 0, width: 0.3, height: 0.3 } }), base: 2, unsent: true });
   expect(await asLeft(photo)).toBe("two");
-  // Only the light differs: that isn't taken anyway
-  here.set("k", { state: readEditState({ ...worked, adjust: { brightness: 20, contrast: 0 } }), base: 2, unsent: true });
-  expect(await asLeft(photo)).toMatchObject({ covers: [cover(0.4)], brush: [erase] });
 });

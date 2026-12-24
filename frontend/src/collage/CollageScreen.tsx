@@ -17,7 +17,7 @@ import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes,
 import { useCollages } from "./collages";
 import { asLeft } from "./asLeft";
 import { erasedLine, erasedOn, needsOriginal, showsErased } from "./erased";
-import { findSerials, namesOf, serialsOf, withFound } from "./serials";
+import { findSerials, nameFirst, namesOf, serialsOf, withFound } from "./serials";
 import { COVER_WAIT_MS, coveredPart } from "../studio/saveAllCovers";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
@@ -73,13 +73,12 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
           <p role="status" className="font-semibold text-lg">{failed ? "Some photos couldn't be added." : unread ? "Not made yet" : "Adding your photos…"}</p>
           {unread && !failed ? (
             <>
-              <p className="text-muted max-w-sm">{unread.why === "full"
-                ? `${namesOf([unread.photos[0].name])} has too many hidden parts from two devices to use in a collage. Choose your photos again without it.`
+              <p className="text-muted max-w-sm break-words">{unread.why === "full"
+                ? `${nameFirst(unread.photos[0].name)} has too many hidden parts from two devices to use in a collage. Choose your photos again without it.`
                 : unread.why === "two"
-                  ? `${namesOf([unread.photos[0].name])} was also changed on another device. Open it to get the latest version and check what's hidden, then try again.`
+                  ? `${nameFirst(unread.photos[0].name)} was cropped or turned differently on two devices, so it can't be used in a collage. Choose your photos again without it.`
                   : `We couldn't check what you hid on ${namesOf(unread.photos.map((p) => p.name))}, so the collage might show it.`}</p>
-              {unread.why === "two" && <a href={`#/photo/${unread.photos[0].key}`} className={`${buttonClass("plain")} w-fit mx-auto`}>Open {namesOf([unread.photos[0].name])}</a>}
-              {unread.why !== "full" && <Button kind="primary" onClick={() => { making.current = undefined; setUnread(undefined); }}>Try again</Button>}
+              {unread.why === "unread" && <Button kind="primary" onClick={() => { making.current = undefined; setUnread(undefined); }}>Try again</Button>}
             </>
           ) : <p className="text-muted">{ready.length} of {pending?.length ?? 0} ready</p>}
           <a href="#/" className="block w-fit mx-auto underline min-h-11 py-3">All photos</a>

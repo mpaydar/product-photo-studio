@@ -44,6 +44,13 @@ export function namesOf(names: string[]): string {
   return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
 }
 
+/** One photo's name at the start of a sentence, not longer than a line or so. */
+export function nameFirst(name: string): string {
+  const shown = namesOf([name]);
+  if (shown === "a photo") return "A photo";
+  return shown.length > 40 ? `${shown.slice(0, 39)}…` : shown;
+}
+
 type Asked = { key: string; imageId?: string; width?: number; height?: number; cutoutRevision?: number; stopped?: boolean };
 
 /** What is hidden on the photo in the editor now, or undefined when that isn't known. */

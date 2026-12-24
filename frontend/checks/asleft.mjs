@@ -197,18 +197,24 @@ ok("shows in the collage", await until(async () => shown(await onScreen(await at
 const [back] = await savedMiddle(0);
 ok("and in the file", shown(back), back);
 
-// Changed differently on two devices: neither is picked
-await ev(`localStorage['studio.edit.${brushed.key}']=JSON.stringify({state:{version:1,source:${JSON.stringify(source(1))},brush:[]},base:1,unsent:true})`);
+// Changed on two devices: brought together, showing no more than either. Cropped here; erased there
+const local = (more) => ev(`localStorage['studio.edit.${brushed.key}']=JSON.stringify({state:{version:1,source:${JSON.stringify(source(brushed.revision))},brush:[],...${JSON.stringify(more)}},base:1,unsent:true})`);
+await put(brushed, { source: source(brushed.revision), brush: erase });
+await local({ crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } });
 await collageOf([brushed.key, tapped.key]);
-ok("changed on two devices: not made, with a way to the photo", await says("laptop was also changed on another device.", 12000) && (await ev(`!!document.querySelector('a[href="#/photo/${brushed.key}"]')`)) && !(await picture()));
+ok("changed on two devices: made from both", await until(picture, 20000));
+const both1 = (await layers())[0].edit;
+ok("erased there, cropped here", both1.brush.length === 1 && Math.abs(both1.crop.width - 0.8) < 1e-6, JSON.stringify([both1.brush.length, both1.crop]));
+ok("what was erased doesn't show", await until(async () => white(await onScreen(await at(0))), 8000), await onScreen(await at(0)));
+
+// Turned differently: no one can say which part to show, and opening the photo wouldn't settle it
+await put(brushed, { source: source(brushed.revision), brush: erase });
+await local({ orient: { rotate: 90, flip: false }, crop: { x: 0, y: 0, width: 0.5, height: 0.5 } });
+await collageOf([brushed.key, tapped.key]);
+ok("turned differently on two devices: not made, and says to leave it out", await says("laptop was cropped or turned differently on two devices, so it can't be used in a collage. Choose your photos again without it.", 15000) && !(await picture()));
+ok("with the way back, and no button that can't help there", (await ev("[...document.querySelectorAll('a')].some(a=>a.textContent==='All photos'&&a.offsetParent)")) && !(await visible("Try again")));
 await shot("two");
-const waitingFor = await ev("location.hash");
-await ev(`document.querySelector('a[href="#/photo/${brushed.key}"]').click()`);
-await sleep(4000); // the editor sorts it out on opening
-await ev(`location.hash=${JSON.stringify(waitingFor)}`);
-await sleep(800);
-if (await visible("Try again")) await click("Try again");
-ok("opened once, it can be made: no going in circles", await until(picture, 15000));
+await ev("localStorage.removeItem('studio.edit.'+" + JSON.stringify(brushed.key) + ")");
 
 // More hidden on the two together than one photo can have: only leaving it out helps
 const many = (y) => Array.from({ length: 12 }, (_, i) => ({ x: i / 14, y, width: 0.04, height: 0.04, color: "#14161a", style: "solid" }));
