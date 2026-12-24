@@ -24,6 +24,8 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
   const matching = useRef(false);
   const [saving, setSaving] = useState(false);
+  // The bar's height, so the page keeps room for it (as Home does)
+  const [barHeight, setBarHeight] = useState(0);
   const studioPhotos = usePhotos((st) => st.photos);
   const [phone, setPhone] = useState(false);
   const onComputer = useState(() => !window.matchMedia("(pointer: coarse)").matches)[0];
@@ -143,7 +145,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   };
 
   return (
-    <div className="min-h-dvh bg-paper lg:flex">
+    <div className="min-h-dvh bg-paper lg:flex" style={saving && barHeight ? { paddingBottom: barHeight + 24 } : undefined}>
       <div className="lg:flex-1 lg:min-w-0 lg:p-6">
         <div className="flex items-center gap-2 p-2 lg:p-0 lg:mb-4">
           <a href="#/" className="min-h-11 px-3 grid place-items-center rounded-control text-sm font-semibold outline-none focus-visible:ring-2 ring-accent">‹ Home</a>
@@ -201,7 +203,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
         void load();
       }} />}
       {saving && (
-        <SaveAllBar asFolder={item.title || categoryLabel(item.category)} onHeight={() => undefined}
+        <SaveAllBar asFolder={item.title || categoryLabel(item.category)} onHeight={setBarHeight}
           chosen={order.map((id) => studioPhotos.find((p) => p.imageId === id)).filter((p) => p !== undefined)} />
       )}
     </div>
