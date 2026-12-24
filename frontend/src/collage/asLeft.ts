@@ -1,4 +1,4 @@
-import { readEditState, type Cover, type EditState } from "../editor/editState";
+import { newEditState, readEditState, type Cover, type EditState } from "../editor/editState";
 import { currentEdit } from "../studio/currentEdit";
 import { localEdit, meetEdits } from "../studio/edits";
 import type { StudioPhoto } from "../studio/photos";
@@ -21,7 +21,8 @@ const WITHIN_MS = 15_000;
  * A photo as the seller left it in the editor, from its newest edit, for a collage, which draws the photo itself.
  * Undefined when that isn't known, which is never the same as nothing hidden. Changed on two
  * devices, both are brought together. Two answers when that can't be done, so the photo is left out: "full", they hid
- * more than one photo can have; "two", it was cropped or turned so differently that no part is shown on both.
+ * more than one photo can have; "two", it was cropped, turned
+ * or erased so differently that one could show what isn't seen on the other.
  */
 export async function asLeft(photo: Photo, within = WITHIN_MS): Promise<AsLeft | "full" | "two" | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,9 +42,23 @@ async function look(photo: Photo): Promise<AsLeft | "full" | "two" | undefined> 
   const local = localEdit(photo.key);
   if (!local) return undefined;
   // As the editor and the unsent saves do it
-  const met = meetEdits(local.state, theirs);
+  const met = clash(photo, local.state, theirs) ? undefined : meetEdits(local.state, theirs);
   if (met) return existing(photo, taken(photo, met.state));
   return mergeCovers(local.state.covers, theirs.covers) ? "two" : "full";
+}
+
+/** Whether bringing the two together could show what one of them hides: a collage then goes without the photo. */
+function clash(photo: Photo, here: EditState, there: EditState): boolean {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const [a, b] = [taken(photo, here), taken(photo, there)];
+  // What was tapped away is kept in the version: another one doesn't have it
+  if (a.cutoutRevision !== b.cutoutRevision) return true;
+  // A part brought back is painted over what was erased before it. Fine only on top of everything there
+  const onTop = b.brush.every((s, i) => same(s, a.brush[i]));
+  if (!onTop && [...a.brush, ...b.brush].some((s) => s.mode === "restore")) return true;
+  // A crop is of the turned photo
+  const whole = (e: AsLeft) => same(e.crop, newEditState().crop);
+  return !same(a.orient, b.orient) && !(whole(a) && whole(b));
 }
 
 const taken = (photo: Photo, { covers, crop, orient, brush, source }: EditState): AsLeft =>

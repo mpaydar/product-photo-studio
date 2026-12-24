@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { newEditState, readEditState, type Cover } from "../editor/editState";
+import { newEditState, readEditState, type Cover, type EditState } from "../editor/editState";
 import type { LocalEdit } from "../studio/edits";
 import { arrange, newCollage } from "./build";
 import { readPictureState } from "./pictureState";
@@ -92,7 +92,7 @@ it("cropped or erased differently in two places: brought together as the editor 
   server.getEdit.mockResolvedValue({ revision: 3, state: worked });
   // Not erased here, and cropped: what was erased or hidden there stays so, and only what both crops show
   const crop = { x: 0.2, y: 0.2, width: 0.5, height: 0.5 };
-  const mine = readEditState({ ...newEditState(1), orient: worked.orient, crop });
+  const mine = readEditState({ ...newEditState(4), orient: worked.orient, crop });
   here.set("k", { state: mine, base: 2, unsent: true });
   const left = await asLeft(photo);
   expect(left).toMatchObject({ covers: [cover(0.4)], brush: [erase], cutoutRevision: meetEdits(mine, worked)!.state.source.cutoutRevision });
@@ -104,4 +104,30 @@ it("turned differently in two places: nobody can say which part to show, so neit
   const orient = { ...worked.orient, rotate: worked.orient.rotate === 180 ? 0 : 180 };
   here.set("k", { state: readEditState({ ...worked, orient, crop: { x: 0, y: 0, width: 0.3, height: 0.3 } }), base: 2, unsent: true });
   expect(await asLeft(photo)).toBe("two");
+});
+
+it("never brought together when that could show what either erased", async () => {
+  vi.useFakeTimers();
+  const two = async (mine: Partial<EditState>, theirs: Partial<EditState>) => {
+    server.getEdit.mockResolvedValue({ revision: 3, state: readEditState({ ...newEditState(5), ...theirs }) });
+    here.set("k", { state: readEditState({ ...newEditState(5), ...mine }), base: 2, unsent: true });
+    // Looked at a few times first, as a save may be on its way
+    const left = asLeft({ ...photo, cutoutRevision: 5 });
+    await vi.advanceTimersByTimeAsync(3000);
+    return left;
+  };
+  const other = { ...erase, points: [0.1, 0.1, 0.2, 0.1] }, back = { ...erase, mode: "restore" as const };
+  const small = { x: 0, y: 0, width: 0.5, height: 0.5 };
+  // Tapped away on each: a version of the cutout holds only its own
+  expect(await two({ source: newEditState(6).source, crop: small }, { source: newEditState(7).source })).toBe("two");
+  // Brought back on one would be painted over what the other erased
+  expect(await two({ brush: [other, back] }, { brush: [other, erase] })).toBe("two");
+  expect(await two({ brush: [erase, back] }, { brush: [erase, back, erase] })).toBe("two");
+  // The same crop of a photo turned differently is another part of it
+  expect(await two({ crop: small, orient: { rotate: 90, flip: false } }, { crop: small })).toBe("two");
+  // Nothing at risk: erased on both; brought back here after all that was there; turned, with nothing cropped
+  expect(await two({ brush: [erase] }, { brush: [other] })).toMatchObject({ brush: [other, erase] });
+  expect(await two({ brush: [erase, back] }, { brush: [erase] })).toMatchObject({ brush: [erase, back] });
+  expect(await two({ orient: { rotate: 90, flip: false }, brush: [erase] }, {})).toMatchObject({ orient: { rotate: 90 } });
+  vi.useRealTimers();
 });

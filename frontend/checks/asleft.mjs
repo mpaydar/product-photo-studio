@@ -211,7 +211,7 @@ ok("what was erased doesn't show", await until(async () => white(await onScreen(
 await put(brushed, { source: source(brushed.revision), brush: erase });
 await local({ orient: { rotate: 90, flip: false }, crop: { x: 0, y: 0, width: 0.5, height: 0.5 } });
 await collageOf([brushed.key, tapped.key]);
-ok("turned differently on two devices: not made, and says to leave it out", await says("laptop was cropped or turned differently on two devices, so it can't be used in a collage. Choose your photos again without it.", 15000) && !(await picture()));
+ok("turned differently on two devices: not made, and says to leave it out", await says("laptop was edited differently on two devices, so it can't be used in a collage. Choose your photos again without it.", 15000) && !(await picture()));
 ok("with the way back, and no button that can't help there", (await ev("[...document.querySelectorAll('a')].some(a=>a.textContent==='All photos'&&a.offsetParent)")) && !(await visible("Try again")));
 await shot("two");
 await ev("localStorage.removeItem('studio.edit.'+" + JSON.stringify(brushed.key) + ")");

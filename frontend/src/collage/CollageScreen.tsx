@@ -76,7 +76,7 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
               <p className="text-muted max-w-sm break-words">{unread.why === "full"
                 ? `${nameFirst(unread.photos[0].name)} has too many hidden parts from two devices to use in a collage. Choose your photos again without it.`
                 : unread.why === "two"
-                  ? `${nameFirst(unread.photos[0].name)} was cropped or turned differently on two devices, so it can't be used in a collage. Choose your photos again without it.`
+                  ? `${nameFirst(unread.photos[0].name)} was edited differently on two devices, so it can't be used in a collage. Choose your photos again without it.`
                   : `We couldn't check what you hid on ${namesOf(unread.photos.map((p) => p.name))}, so the collage might show it.`}</p>
               {unread.why === "unread" && <Button kind="primary" onClick={() => { making.current = undefined; setUnread(undefined); }}>Try again</Button>}
             </>
