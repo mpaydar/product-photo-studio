@@ -324,6 +324,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
           )}
           <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden not-pointer-coarse:block`}>You can also drop photos here or paste one.</p>
           </div>
+          {/* Before the first photo there's no Your photos header: the switch is here instead, so it can be set first */}
+          {items !== undefined && photos.length === 0 && <div className="mt-3"><GroupSwitch /></div>}
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {
