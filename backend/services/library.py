@@ -2065,6 +2065,10 @@ class Library:
         if queued:
             db.execute("UPDATE batches SET mode = 'active', model = COALESCE(?, model), last_claim = ? WHERE id = ?",
                        (queued_model, time.time(), item_id))
+        # A source left with nothing queued is no longer queued, as cancel_cutout() leaves it
+        for source_id in {p["batch_id"] for p in photos if p["state"] == "waiting"} - {item_id}:
+            if not self._one("SELECT 1 FROM photos WHERE batch_id = ? AND state IN ('waiting', 'working')", source_id):
+                db.execute("UPDATE batches SET mode = 'manual' WHERE id = ? AND mode = 'active'", (source_id,))
 
     def _after_move(self, owner: str, mains: dict[str, Optional[str]], emptied: list[str]) -> None:
         """An item whose main photo changed gets the new one's cutout; emptied items go now if there is no undo."""

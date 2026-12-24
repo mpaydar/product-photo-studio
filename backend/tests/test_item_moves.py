@@ -306,6 +306,7 @@ def test_a_queued_photo_moves_with_its_place_in_the_queue(client, library):
     assert len(in_folder(library, b, a_ids[1])) > 1, "the original and its new cutout, in the new folder"
     assert in_folder(library, a, a_ids[1]) == [], "nothing left behind in the old folder"
     assert item(client, b)["cutouts"]["queued"] == 0
+    assert library._one("SELECT mode FROM batches WHERE id = ?", a)["mode"] == "manual", "a: nothing queued left"
 
 
 def test_queued_move_then_undo_the_cutout_lands_back_home(client, library):
