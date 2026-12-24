@@ -135,7 +135,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     return () => clearInterval(timer);
   }, [counting]);
   // The clock only ticks while counting: never older than the estimate, or a fresh one would read as more time
-  const wait = counting && eta ? waitText(eta.seconds - (Math.max(now, eta.at) - eta.at) / 1000) : undefined;
+  // A server estimate of 0 s (a busy queue it can't size yet) isn't slow: a minute stands in until that's past
+  const wait = counting && eta ? waitText((eta.seconds > 0 ? eta.seconds : 60) - (Math.max(now, eta.at) - eta.at) / 1000) : undefined;
 
   /** Cancel a read the seller asked for (Hide serials, Blur the text): nothing is covered, nothing else changes. */
   const cancel = async () => {

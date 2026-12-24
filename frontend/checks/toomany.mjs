@@ -62,7 +62,7 @@ onPaused = (p) => {
   if (p.request.method === "POST" && result) {
     asked++;
     answer = { status: "running" };
-    setTimeout(() => { answer = result; }, 3000);
+    setTimeout(() => { answer = result; }, 6000);
   }
   void c("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: Buffer.from(JSON.stringify(answer)).toString("base64") });
 };
@@ -86,8 +86,14 @@ try {
   ok("Save waits for the check", await says("Still checking this photo for serials", 3000));
   ok("while checking: no Share, no Download", !(await shown("Share or save to Photos")) && !(await shown("Share")) && !(await shown("Download")), await offered());
   ok("Save asks for the read", await until(async () => asked > 0, 3000), String(asked));
+  // "Download when checked" during the slow read: once it comes back with too many, no file comes, only the note
+  await ev("window.__files = 0; document.addEventListener('click', (e) => { if (e.target.closest?.('a[download]')) { window.__files++; e.preventDefault(); } }, true); navigator.share = async () => { window.__files++; };")
+  await click("Download when checked");
+  ok("when checked: tapped while still reading", (await says("Saving when the check is done…", 2000)) && (await ev("document.body.innerText.includes('Still checking this photo for serials')")));
   ok("then the sheet says too many", await says("Too many parts to hide automatically; check this photo.", 15000));
   ok("with Save as it is, and still no file", (await shown("Save as it is")) && !(await shown("Share")) && !(await shown("Share or save to Photos")) && !(await shown("Download")));
+  await sleep(2500);
+  ok("when checked: no file came, only the too-many line", (await ev("window.__files")) === 0 && !(await shown("Download when checked")) && !(await shown("Saving when the check is done…")), String(await ev("window.__files")));
   await c("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await c("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await sleep(600);
