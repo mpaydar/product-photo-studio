@@ -69,11 +69,13 @@ function BatchProgress({ photos }: { photos: StudioPhoto[] }) {
 
 /** The server's collages were asked for once, so coming back Home decides at once. */
 let collagesPulled = false;
+/** Without an answer from the server in this time, the welcome shows. */
+const DECIDE_MS = 2000;
 
 /** Where the photos will be, while the list loads. */
 const Placeholders = () => (
   <div aria-hidden="true" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-    {[0, 1, 2, 3, 4].map((i) => <div key={i} className={`aspect-square rounded-2xl bg-panel ${i === 4 ? "hidden lg:block" : i === 3 ? "sm:hidden lg:block" : ""}`} />)}
+    {[0, 1, 2, 3, 4].map((i) => <div key={i} className={`aspect-square rounded-control waiting-place ${i === 4 ? "hidden lg:block" : i === 3 ? "sm:hidden lg:block" : ""}`} />)}
   </div>
 );
 
@@ -102,12 +104,23 @@ export function StartScreen({ missing }: { missing: boolean }) {
   // Someone with photos or collages here gets straight to them (UX §15)
   const loaded = usePhotos((s) => s.loaded);
   const [remembered] = useState(photosRemembered);
-  const returning = photos.length > 0 || collages.length > 0 || (!loaded && remembered);
+  const known = photos.length > 0 || collages.length > 0 || (!loaded && remembered);
+  // The server was slow, so the welcome shows. Photos that arrive now are listed under it: its buttons stay where
+  // they are, until the seller adds a photo or asks for the list
+  const [waited, setWaited] = useState(false);
+  const late = waited && known;
+  const returning = known && !late;
   // Collages saved on another device, or before this browser's storage was cleared
   const [pulled, setPulled] = useState(collagesPulled);
   useEffect(() => void pull().finally(() => { collagesPulled = true; setPulled(true); }), [pull]);
-  // Nothing here yet, and the server hasn't said: neither the welcome nor a photo list, so nobody sees the wrong one
-  const deciding = !returning && !(loaded && pulled);
+  // Nothing here yet, and the server hasn't said: the welcome's words and pictures wait, so nobody sees the wrong
+  // page. Its buttons are there from the start, in the same place
+  const deciding = !known && !waited && !(loaded && pulled);
+  useEffect(() => {
+    if (!deciding) return;
+    const timer = setTimeout(() => setWaited(true), DECIDE_MS);
+    return () => clearTimeout(timer);
+  }, [deciding]);
   const files = useCollageFiles(collages.map((c) => c.key));
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
@@ -145,6 +158,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
       const [key] = add(files, { cutout: false });
       setSelected([key]);
       setSelecting(true);
+      setWaited(false);
       setCollageNote({ text: "A collage needs at least 2 photos. Choose one more, or select it below.", change: true });
       return;
     }
@@ -160,6 +174,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
     const files = [...(list ?? [])];
     if (files.length === 0) return;
     const keys = add(files);
+    setWaited(false);
     if (keys.length === 1) window.location.hash = `/photo/${keys[0]}`;
   };
   const latestPick = useRef(pick);
@@ -209,12 +224,19 @@ export function StartScreen({ missing }: { missing: boolean }) {
       <main className="max-w-5xl mx-auto px-4 sm:px-8 py-6 lg:py-12 space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-x-3 whitespace-nowrap">
           <p className="font-bold shrink-0">Product Photo Studio</p>
+          {/* As tall as the name beside it, so nothing moves when it appears */}
+          <span role="status">
+            {late && (
+              <button type="button" className="-my-2.5 min-h-11 px-2 -mr-2 font-semibold text-accent rounded-control outline-none focus-visible:ring-2 ring-accent"
+                onClick={() => { setWaited(false); window.scrollTo(0, 0); }}>Your photos ›</button>
+            )}
+          </span>
           {/* Only set for trial versions */}
           {import.meta.env.VITE_PREVIEW_NOTE && <p className="text-[13px] text-muted">{import.meta.env.VITE_PREVIEW_NOTE}</p>}
         </div>
         {flagOn("printCatalog") && <a href="#/print" className="inline-flex items-center min-h-11 font-semibold underline underline-offset-4">Print catalog</a>}
-        <BatchProgress photos={photos} />
-        {(() => {
+        {!late && <BatchProgress photos={photos} />}
+        {!late && (() => {
           // A collage file the server made or is making: above the fold, like the batch row
           const doneKey = collages.find((c) => files[c.key] === "done")?.key;
           const makingKey = collages.find((c) => files[c.key] === "making")?.key;
@@ -242,26 +264,21 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet ${returning || deciding ? "py-2" : "grid gap-4 max-[379px]:gap-3 lg:gap-9 lg:pt-4 lg:pb-8"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
-          {deciding ? (
-            <div role="status" className="space-y-3">
-              <span className="sr-only">Opening your photos…</span>
-              <div aria-hidden="true" className="h-13 rounded-full bg-panel" />
-              <Placeholders />
-            </div>
-          ) : returning ? (
+        <section className={`rounded-sheet ${returning ? "py-2" : "grid gap-4 max-[379px]:gap-3 lg:gap-9 lg:pt-4 lg:pb-8"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
+          {deciding && <span role="status" className="sr-only">Opening your photos…</span>}
+          {returning ? (
             // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-extrabold text-[min(10vw,40px)] max-[379px]:text-[8.6vw] lg:text-[64px] leading-[0.97] tracking-[-0.02em] text-balance lg:text-center">
-                Make your item look worth buying.
+              <h1 className={`${deciding ? "waiting-place rounded-control *:invisible " : ""}font-display font-extrabold text-[min(10vw,40px)] max-[379px]:text-[8.6vw] lg:text-[64px] leading-[0.97] tracking-[-0.02em] text-balance lg:text-center`}>
+                <span>Make your item look worth buying.</span>
               </h1>
               {/* What they'll get, before the button that starts it */}
-              <StartSteps />
+              <StartSteps waiting={deciding} />
             </>
           )}
-          <div hidden={deciding} className={returning || deciding ? "" : "flex flex-col items-center text-center"}>
+          <div className={returning ? "" : "flex flex-col items-center text-center"}>
           {returning ? (
           <div className="grid grid-cols-2 not-pointer-coarse:flex gap-3">
             <Button kind="primary" icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>

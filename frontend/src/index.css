@@ -104,6 +104,14 @@ body {
   color: var(--color-ink);
 }
 
+/* Where something will be, while it loads: a card's colours. The edge is an outline, so it takes no room and nothing
+   moves when the real thing comes */
+@utility waiting-place {
+  background-color: var(--color-raised);
+  outline: 1px solid var(--color-line);
+  outline-offset: -1px;
+}
+
 /* A thin dark scrollbar for the panels: the browser's grey one jars on dark (UX, Spotlight step 6) */
 @utility thin-scroll {
   scrollbar-width: thin;
