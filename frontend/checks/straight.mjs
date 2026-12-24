@@ -58,10 +58,13 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  if(e.length===2){await drag(line([e[0][0],e[0][1]],at(.5,.15)));e=await ends();await drag(line([e[1][0],e[1][1]],at(.5,.85)));}
  e=await ends();ok("ends moved upright: "+JSON.stringify(e),e.length===2&&Math.abs(e[0][0]-e[1][0])<3&&Math.abs(e[0][0]-at(.5,0)[0])<3);
  await shot("1-line");
- const before=await row(.5);
- // A stroke from the left, right across the line
- await drag(line(at(.25,.5),at(.8,.5)));await sleep(600);
- const after=await row(.5);if(!Array.isArray(before)||!Array.isArray(after))throw new Error("stage pixels: "+String(before).slice(0,200));const n=before.length,mid=Math.round(n/2),slack=Math.ceil(n*0.01);
+ // Bring back over the removed background: every pixel it paints shows, so a stroke past the line can't hide
+ await click("Bring back");await sleep(400);
+ ok("the line stays in Bring back",(await ends()).length===2);
+ const before=await row(.12);
+ // A stroke from the left, right across the line, near the top where the background was removed
+ await drag(line(at(.1,.12),at(.9,.12)));await sleep(600);
+ const after=await row(.12);if(!Array.isArray(before)||!Array.isArray(after))throw new Error("stage pixels: "+String(before).slice(0,200));const n=before.length,mid=Math.round(n/2),slack=Math.ceil(n*0.01);
  const changed=(a,b)=>before.slice(a,b).filter((v,i)=>v!==after[a+i]).length;
  console.log(W,"changed left",changed(0,mid-slack),"right",changed(mid+slack,n));
  ok("the stroke painted on its own side",changed(Math.round(n*.25),mid-slack)>0);
