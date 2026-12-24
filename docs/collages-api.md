@@ -11,7 +11,7 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `POST /api/collages` `{"state", "title"?}` | 201 `{id, revision, title, updated_at, expires_at}` |
 | `GET /api/collages` | `{"collages": [...]}`, newest first |
 | `GET /api/collages/{id}` | The same fields plus `state` and `layers` (below) |
-| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one |
+| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one. 409 `picture_changed` (also for POST) if a layer names a cutout or original of a picture its photo no longer shows (retaken since), unless the saved collage already draws it |
 | `DELETE /api/collages/{id}` | 204 |
 | `GET /api/collages/{id}/files/{image_id}/{number}?size=preview` (or `medium`) | The collage's own copy of a photo. `number` 0 is the original; other numbers are revision numbers, as in the photo's edit |
 
@@ -50,6 +50,10 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed` |
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 
+- **Serials first:** 409 `text_pending` while a layer's photo's text read is still to come for its current
+  picture (a retake, say): the read goes first in line; try again in a moment. The error carries `photo_ids` (the
+  photos still being read) and `estimate_seconds`; `Retry-After` is set (at most 30 s). What it covers is merged into the
+  layers (text-api.md "Collages").
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or
   a dropped connection loses nothing. It is kept for 24 hours.
 - **It waits while a photo is in the AI model,** as memory is short then (`STUDIO_FILES_WAIT_FOR_MODEL=0`

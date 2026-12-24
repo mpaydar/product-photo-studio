@@ -72,8 +72,10 @@ class EnhanceRequest(BaseModel):
 @router.post("/enhance")
 async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
     # Default to the latest product edit, never an already framed image
+    picture = library.picture(req.image_id)
     version = req.version or library.latest_version(owner, req.image_id, among=PIXEL_EDITS)
-    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, version, req.revision))
+    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, version,
+                                                                                 req.revision, to_edit=True))
 
     # Apply platform preset if specified
     output_size, padding_pct, shadow = req.output_size, req.padding_pct, req.shadow
@@ -85,14 +87,17 @@ async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
 
     return await save_edit(worker.images, library, owner, req.image_id, "enhanced", marketplace_enhance, path,
                            output_size=output_size, padding_pct=padding_pct,
-                           bgcolor=bgcolor, shadow=shadow, held=held)
+                           bgcolor=bgcolor, shadow=shadow, held=held, picture=picture)
 
 
 @router.post("/crop")
 async def crop(req: CropRequest, owner: Owner, library: Lib):
-    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, req.version, req.revision))
+    picture = library.picture(req.image_id)
+    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, req.version,
+                                                                                 req.revision, to_edit=True))
     return await save_edit(worker.images, library, owner, req.image_id, "cropped", crop_and_resize, path,
-                           req.x, req.y, req.width, req.height, req.output_width, req.output_height, held=held)
+                           req.x, req.y, req.width, req.height, req.output_width, req.output_height, held=held,
+                           picture=picture)
 
 
 @router.post("/export")

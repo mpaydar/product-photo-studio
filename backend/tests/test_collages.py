@@ -164,7 +164,7 @@ def test_a_lower_version_never_replaces_a_higher_one(client, photos, lower, stor
     assert client.put(url, json={"state": SAVED[stored], "base_revision": 0}).status_code == 200
     for state in (SAVED[lower], {**SAVED[lower], "covers": []}):
         assert_error(client.put(url, json={"state": state, "base_revision": 1}), 409, "covers_would_be_lost")
-    assert client.get(url).json() == {"revision": 1, "state": SAVED[stored]}, "the covers are still there"
+    assert client.get(url).json() == {"revision": 1, "state": SAVED[stored], "picture": 0}, "the covers are still there"
 
 
 @pytest.mark.parametrize("stored,sent", [(1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (3, 3)])

@@ -1,4 +1,5 @@
 """Where retakes (pictures_gone, picture_changed) and moves between items (holds, the file journal) meet."""
+import base64
 import os
 import time
 
@@ -182,3 +183,19 @@ def test_an_edge_job_refused_after_a_retake_lets_go_of_its_photo(client, upload,
         time.sleep(0.01)
     assert held == [True] and not library._held({photo})
     assert cutout_of(client, photo) is None
+
+
+@pytest.mark.parametrize("url, body", [
+    ("/api/crop", CROP), ("/api/enhance", {}), ("/api/inpaint", {"mask": ""})])
+def test_an_edit_of_an_earlier_cutout_is_refused_and_lets_go(client, library, url, body):
+    """The three routes: refused while the path is looked up under the hold (to_edit), which is released."""
+    _, (photo,) = new_item(client, 1)
+    client.post(f"/api/images/{photo}/cutout")
+    run(library)
+    first = cutout_of(client, photo)
+    retake(client, photo)
+    if "mask" in body:
+        body = {"mask": base64.b64encode(png(product_photo())).decode()}
+    res = client.post(url, json={"image_id": photo, "version": "nobg", "revision": first, **body})
+    assert (res.status_code, res.json()["error"]["code"]) == (409, "picture_changed"), res.text
+    assert not library._held({photo})

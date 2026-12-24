@@ -9,13 +9,13 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from backend.errors import ApiError
 from backend.services.edit_state import Picture
 from backend.services import library as library_module
 from backend.services import rules
-from backend.services.library import Library, _iso, copy_file, drop_small_copies, not_found
+from backend.services.library import Library, _iso, copy_file, drop_small_copies, merge_layer_covers, not_found
 from backend.services.picture_state import PictureState, read_picture_state
 from backend.services.render import Sources
 
@@ -82,6 +82,7 @@ class Collages:
         now = time.time()
         collage_id = secrets.token_urlsafe(16)
         with self.lib._tx() as db:
+            self._check_pictures(owner, picture)
             db.execute("INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
                        " VALUES (?, ?, 'collage', 'manual', '', '[]', ?, ?)", (collage_id, owner, now, now))
             self._keep_copies(db, owner, collage_id, picture)
@@ -101,6 +102,7 @@ class Collages:
             row = self._collage(owner, collage_id)
             if row["revision"] != base_revision:
                 raise ApiError(409, "edit_conflict", "This collage was changed somewhere else. Load it again.")
+            self._check_pictures(owner, picture, json.loads(row["state"]))
             self._keep_copies(db, owner, collage_id, picture)
             files = []
             if purge:
@@ -158,6 +160,21 @@ class Collages:
             needed.add((picture.background.imageId, 0))
         return needed
 
+    def _check_pictures(self, owner: str, picture: PictureState, saved: Optional[dict] = None) -> None:
+        """A layer may not bring back a picture its photo no longer shows: another device had the collage open from
+        before a retake. What the saved collage draws already stays allowed: one made from a retaken photo whose
+        retake was undone later is still the seller's."""
+        def named(layers: list[tuple[str, Any]]) -> set[tuple[str, int]]:
+            return {(image, number) for image, source in layers
+                    for number in (source.get("originalRevision"), source.get("cutoutRevision")) if number}
+
+        had = named([(layer["photo"]["imageId"], (layer.get("edit") or {}).get("source") or {})
+                     for layer in (saved or {}).get("layers") or []])
+        now = named([(layer.photo.imageId, layer.edit.source.model_dump()) for layer in picture.layers])
+        for image_id, number in sorted(now - had):
+            if self._source_photo(owner, image_id) is not None:  # else _keep_copies answers
+                self.lib._check_picture(image_id, number, None)
+
     def _keep_copies(self, db: sqlite3.Connection, owner: str, collage_id: str, picture: PictureState) -> None:
         """Copy what is new, check every photo's owner, and mark copies no longer used."""
         have = {(r["image_id"], r["number"]) for r in
@@ -211,10 +228,36 @@ class Collages:
 
     # --- finished files, made as a queued job so a locked phone loses nothing
 
+    def with_finds(self, state: dict) -> dict:
+        """The state with each layer's photo's current text-read covers merged in (Library.find_covers), as the app
+        does: a layer's edit is its own copy, so a serial found after a retake would show otherwise. 409
+        text_pending while a photo's read is still to come; it is asked for first in line."""
+        state = json.loads(json.dumps(state))
+        pending = []
+        for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
+            if not image_id:
+                continue
+            covers = self.lib.find_covers(image_id)
+            if covers is None:
+                pending.append(image_id)
+            elif covers:
+                merge_layer_covers(state, image_id, covers)
+        if pending:
+            estimates = [5]
+            for image_id in pending:
+                self.lib.ask_text_soon(image_id)
+                row = self.lib._one("SELECT * FROM text_reads WHERE photo_id = ?", image_id)
+                if row is not None:
+                    estimates.append(self.lib._text_estimate(row))
+            wait = max(estimates)
+            raise ApiError(409, "text_pending", "Checking the photos for serial numbers first. Try again in a moment.",
+                           retry_after=min(wait, 30), extra={"photo_ids": pending, "estimate_seconds": wait})
+        return state
+
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
                     safe: bool) -> dict:
         row = self._collage(owner, collage_id)
-        state = json.loads(row["state"])
+        state = self.with_finds(json.loads(row["state"]))
         if safe:
             state = rules.ebay_safe(state, collage=True)
         self.lib._check_disk()

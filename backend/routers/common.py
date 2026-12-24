@@ -55,18 +55,23 @@ async def send_image(path: Path, size: Size = "full", cache: str = "private, max
 class SaveEdit(BaseModel):
     state: Optional[dict[str, Any]]  # null removes the edit
     base_revision: Annotated[int, Ge(0)]
+    picture: Optional[int] = None  # the picture the edit was made for; apps from before it don't send it
 
 
 class RenderEdit(BaseModel):
     state: dict[str, Any]
     format: Literal["png", "jpg", "webp"] = "jpg"
     quality: Annotated[int, Ge(1), Le(100)] = 92
+    picture: Optional[int] = None  # as in SaveEdit
 
 
 async def render_edit(library: Library, owner: str, req: RenderEdit, photo_id: str,
                       batch_id: Optional[str] = None) -> Response:
     state = read_edit_state(req.state)
+    # Before the files are chosen: a retake in between is noticed below
+    picture = library.picture(photo_id) if req.picture is None else req.picture
     sources = library.edit_sources(owner, photo_id, state, batch_id)
+    library.check_picture(photo_id, picture)
 
     def work() -> tuple[bytes, str]:
         try:
@@ -75,6 +80,7 @@ async def render_edit(library: Library, owner: str, req: RenderEdit, photo_id: s
             raise not_found("Image") from None
 
     data, media_type = await worker.images.run(work)
+    library.check_picture(photo_id, picture)  # retaken meanwhile: the old covers on the new photo
     return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
@@ -97,9 +103,10 @@ def held_lookup(library: Library, photo_ids: list[str], lookup: Callable[[], Any
 
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
                     fn: Callable[..., bytes], *args: Any, held: list[str], always_queue: bool = False,
-                    **kwargs: Any) -> dict:
+                    picture: Optional[int] = None, **kwargs: Any) -> dict:
     """Run an edit off the event loop, save the result, and return the response body. held: the holds taken by
-    held_lookup() before the paths in args were looked up; released here, whatever happens."""
+    held_lookup() before the paths in args were looked up; released here, whatever happens. Refused if the photo is
+    retaken meanwhile. `picture`: library.picture from before the input was chosen, when a retake could change that."""
     started: list[bool] = []
 
     def release() -> None:
@@ -114,8 +121,8 @@ async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: s
             release()
 
     try:
-        # The edit's input was chosen now: refused if the photo is retaken meanwhile
-        picture = library.picture(image_id)
+        if picture is None:
+            picture = library.picture(image_id)
         revision = await pool.run(work, always_queue=always_queue)
     except BaseException:
         if not started:  # refused (overloaded) or cancelled before it ran: work() never releases it

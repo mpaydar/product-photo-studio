@@ -19,6 +19,8 @@ class InpaintApiRequest(BaseModel):
 
 @router.post("/inpaint")
 async def inpaint(req: InpaintApiRequest, owner: Owner, library: Lib):
-    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, req.version, req.revision))
+    picture = library.picture(req.image_id)
+    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, req.version,
+                                                                                 req.revision, to_edit=True))
     return await save_edit(worker.models, library, owner, req.image_id, "inpainted",
-                           inpaint_image, path, req.mask, mode=req.mode, held=held)
+                           inpaint_image, path, req.mask, mode=req.mode, held=held, picture=picture)
