@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coversOnPhoto, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -93,10 +93,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   // Which of the server's covers are on the photo now: the chip names them
   const size = photo;
   const shown = text?.status === "done" && size ? (text.cover ?? []).filter((c) => memory.current.applied.has(c.id)) : [];
-  const onPhoto = size ? shown.filter((c) => {
-    const [cover] = autoCovers({ status: "done", cover: [c] }, size, new Set()).covers;
-    return (state.covers ?? []).some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
-  }) : [];
+  const onPhoto = size ? coversOnPhoto(shown, size, state) : [];
 
   const screenAsk = text?.status === "done" && screenHasText(text) && !memory.current.screenSeen;
   const label = text?.status === "done" && size && !memory.current.labelSeen ? unreadLabel(text, size) : undefined;
@@ -162,7 +159,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     /** Show what was covered again (after the seller confirms). */
     showCovered: () => {
       if (!size) return;
-      apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set()).covers));
+      apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set(), true).covers));
     },
     coveredKinds: onPhoto.map((c) => c.kind) as CoverFound["kind"][],
     /** The screen note, until answered. */
