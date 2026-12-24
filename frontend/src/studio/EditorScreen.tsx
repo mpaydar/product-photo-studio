@@ -13,7 +13,9 @@ import { dropEmptyText, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, RETAKEN, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
+import { EditSaver, RETAKEN, isPlainLook, loadLocalEdit, localEdit, meetSince, startState, type Versions, type Which } from "./edits";
+import { VersionChoice } from "./VersionChoice";
+import { showsHidden } from "./versions";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -302,6 +304,37 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [twoPlaces, setTwoPlaces] = useState<string>();
   const historyNow = useRef(history);
   historyNow.current = history;
+  // Two versions that can't be combined: Save waits until the seller keeps one. Undo of that asks again
+  const [versions, setVersions] = useState<Versions>();
+  const [choosing, setChoosing] = useState(false);
+  const [keptOne, setKeptOne] = useState<{ which: Which; versions: Versions; before: typeof history; state: EditState }>();
+  const askVersion = (both: Versions) => {
+    editsNow.current = "failed";
+    setEditsLoad("failed");
+    setKeptOne(undefined);
+    setVersions(both);
+    setChoosing(true);
+  };
+  const keepVersion = async (which: Which): Promise<boolean> => {
+    const before = historyNow.current;
+    // What's on screen is this version, also with a step made since it was asked
+    const both = { ...versions!, here: before.present };
+    const got = await saver.current!.keep(versions!, both[which]);
+    if (got.again) {
+      setVersions({ ...got.again, here: versions!.here });
+      return true;
+    }
+    opened.current = got.state;
+    if (got.state !== both.here) setHistory(startHistory(got.state));
+    editsNow.current = "loaded";
+    setEditsLoad("loaded");
+    setChoosing(false);
+    setVersions(undefined);
+    // Retaken elsewhere: the new photo shows, and there's nothing left to choose
+    if (got.note) setTwoPlaces(got.note);
+    else setKeptOne({ which, versions: both, before, state: both[which] });
+    return false;
+  };
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
@@ -313,9 +346,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       setHistory((h) => (whole ? startHistory(met) : change(h, met)));
     };
     let current = true;
+    next.onChoice = (both) => current && askVersion(both);
     setEditsLoad("loading");
-    void next.load(hadLocal.current).then(({ state: newer, server, note, failed }) => {
+    setVersions(undefined);
+    void next.load(hadLocal.current).then(({ state: newer, server, note, question, failed }) => {
       if (!current) return;
+      if (question) return askVersion(question);
       if (!newer) {
         editsNow.current = failed ? "failed" : "loaded";
         return setEditsLoad(editsNow.current);
@@ -326,7 +362,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         // Already editing here: what's on screen stays, with what was hidden on the other device too. Never saved
         // over the other device's hidden parts in silence
         const met = meetSince(opened.current, h.present, server ?? newer);
-        if (!met) return setEditsLoad("failed");
+        if (!met) return askVersion({ kind: "versions", here: h.present, there: newer });
         if (met.note) setTwoPlaces(met.note);
         if (met.state !== h.present) setHistory((now) => (now === h ? change(now, met.state) : now));
         opened.current = server ?? newer;
@@ -342,6 +378,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         // Started editing in the meantime: met as above, never replaced
         if (h.past.length !== 0 && !onlyAuto) {
           const met = meetSince(from, h.present, server ?? newer);
+          if (!met) queueMicrotask(() => current && askVersion({ kind: "versions", here: h.present, there: newer }));
           return met && met.state !== h.present ? change(h, met.state) : h;
         }
         if (!onlyAuto || !lightUntouched(newer)) return startHistory(newer);
@@ -713,7 +750,19 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <Button className="text-sm! shrink-0 px-3!" onClick={() => setTwoPlaces(undefined)}>OK</Button>
         </div>
       )}
-      {editsFailed && (
+      {versions && (
+        <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5 font-semibold text-warn">This photo was edited on two devices.</span>
+          <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setChoosing(true)}>Choose version</Button>
+        </div>
+      )}
+      {keptOne && !versions && state === keptOne.state && (
+        <div data-keep role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5">{keptOne.which === "here" ? "Kept this version." : "Kept the other version."}</span>
+          <Button className="text-sm! shrink-0 px-3!" onClick={() => { setHistory(keptOne.before); askVersion(keptOne.versions); }}>Undo</Button>
+        </div>
+      )}
+      {editsFailed && !versions && (
         <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
           <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
           <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setLoadTry((n) => n + 1)}>Try again</Button>
@@ -917,7 +966,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {versions && choosing && imageId && <VersionChoice imageId={imageId} versions={{ ...versions, here: state }} onKeep={keepVersion} onClose={() => setChoosing(false)} />}
+      {saving && imageId && !editsHeld && <SaveSheet otherHides={!!keptOne && showsHidden(state, keptOne.versions[keptOne.which === "here" ? "there" : "here"])} photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

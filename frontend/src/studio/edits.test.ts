@@ -372,7 +372,7 @@ describe("changed here and on another device", () => {
     const many = (y: number) => edit(bright(0.2), { covers: Array.from({ length: 20 }, (_, i) => ({ x: i / 40, y, width: 0.01, height: 0.01, color: "#14161a" as const })) });
     setSavedEdit("k", many(0.1), 3, true);
     server.getEdit.mockResolvedValue({ revision: 4, state: many(0.6) });
-    expect(await saver().load()).toEqual({ failed: true });
+    expect(await saver().load()).toEqual({ failed: true, question: { kind: "versions", here: many(0.1), there: many(0.6), revision: 4 } });
     await settle();
     expect(server.putEdit).not.toHaveBeenCalled();
   });
@@ -468,8 +468,8 @@ describe("hidden anywhere stays hidden (Moe's and Akil's cases)", () => {
     expect(met.state.adjust.brightness).toBe(0.3);
     // A new cutout here too, a different one: asked
     expect(meetSince(base, edit(lighter, { source: { ...base.source, cutoutRevision: 4 } }), tapped)).toBeUndefined();
-    // No record of the start: the newer version
-    expect(meetEdits(lighter, tapped)!.state.source.cutoutRevision).toBe(3);
+    // No record of the start: nobody knows whether one was made from the other, so it's asked
+    expect(meetEdits(lighter, tapped)).toBeUndefined();
   });
   it("two tabs: the other tab hid a part; this one changed nothing and leaves: nothing written over it", async () => {
     setSavedEdit("k", base, 3);
