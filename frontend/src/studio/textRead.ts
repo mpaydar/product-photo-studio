@@ -157,6 +157,8 @@ export function textMemory(key: string) {
     applied: new Set(saved.applied ?? []),
     expected: new Set(saved.expected ?? []),
     shown: new Set(saved.shown ?? []),
+    /** Back on the photo (an Undo of Show): expected again, so undoing it later is said. */
+    unmarkShown: (ids: string[]) => write({ ...saved, shown: (saved.shown ?? []).filter((id) => !ids.includes(id)) }),
     markShown: (ids: string[]) => write({ ...saved, shown: [...new Set([...(saved.shown ?? []), ...ids])] }),
     screenSeen: saved.screenSeen === true,
     labelSeen: saved.labelSeen === true,

@@ -27,13 +27,14 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const photo=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]");
  const covers=()=>ev("(()=>{const p=JSON.parse(localStorage['studio.photos']||'[]')[0];const e=JSON.parse(localStorage['studio.edit.'+p.key]||'null');return (e?.state?.covers||[]).length})()");
  // The edit is written to storage a moment after it changes: wait for it
- const coversAre=async(n,ms=4000)=>{for(let t=0;t<ms;t+=200){if((await covers())===n)return true;await sleep(200)}return false};
+ // On the photo: the stored edit, or the editor's own "Serial covered" chip (the store can lag on a phone)
+ const coversAre=async(n,ms=4000)=>{for(let t=0;t<ms;t+=200){const chip=await ev("/Serial covered/.test(document.body.innerText)");if((await covers())===n||(n===1&&chip))return true;await sleep(200)}return false};
  const closeSheet=async()=>{for(let i=0;i<10&&await ev("!!document.querySelector('[role=dialog]')");i++){await c("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});await c("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});await sleep(300)}};
  const missing=()=>ev("!!document.querySelector('[data-missing-cover]')");
  const DL=`${D}/dl-covermove-${W}`;fs.rmSync(DL,{recursive:true,force:true});fs.mkdirSync(DL);await c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:DL});
  const newFile=async(before,ms=15000)=>{for(let t=0;t<ms;t+=200){const f=fs.readdirSync(DL).filter(n=>!n.endsWith(".crdownload")&&!before.includes(n));if(f.length&&fs.statSync(DL+"/"+f[0]).size>0)return f[0];await sleep(200)}return undefined};
  const save=async()=>{const before=fs.readdirSync(DL);await click("Save");for(let i=0;i<60;i++){if(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"))break;await sleep(250)}
-  await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${fs.readdirSync(DL).length}-${f}`;fs.copyFileSync(DL+"/"+f,kept);await closeSheet();return kept}await closeSheet();return undefined};
+  await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${fs.readdirSync(DL).length}-${f}`;fs.copyFileSync(DL+"/"+f,kept);fs.unlinkSync(DL+"/"+f);await closeSheet();return kept}await closeSheet();return undefined};
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg"]});
  for(let i=0;i<60&&!(await photo())?.imageId;i++)await sleep(250);

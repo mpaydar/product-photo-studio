@@ -85,6 +85,14 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     return (state.covers ?? []).some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
   }) : [];
 
+  // A cover shown on purpose that is back on the photo (Undo of Show) is expected again
+  const backOn = onPhoto.filter((c) => memory.current.shown.has(c.id)).map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!backOn) return;
+    memory.current.unmarkShown(backOn.split(","));
+    memory.current = textMemory(photoKey);
+  }, [backOn, photoKey]);
+
   // Put on, not shown again by the seller, and gone (an Undo, or anything else): said, and Save asks first
   const missing = missingCovers(text, size, state, memory.current);
   const coversOf = (found: typeof missing) => (size ? autoCovers({ status: "done", cover: found }, size, new Set()).covers : []);
