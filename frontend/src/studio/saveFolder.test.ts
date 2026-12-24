@@ -24,12 +24,24 @@ describe("Save folder", () => {
   it("a name any computer takes", () => {
     expect(folderSafe('Dell 7490: 16/512 GB "mint"')).toBe("Dell 7490- 16-512 GB -mint-");
     expect(folderSafe(" ..")).toBe("Photos");
-    expect(folderSafe("x".repeat(150))).toHaveLength(100);
+    expect(folderSafe("x".repeat(150))).toHaveLength(60);
   });
   it("the ZIP is named after the folder and holds the photos at its root", async () => {
     const result = groupItems(one(3, "Test folder"), "ebay", false, "Test folder");
     const zip = await zipOf(result, `${folderSafe("Test folder")}.zip`);
     expect(zip.name).toBe("Test folder.zip");
     expect(zipped.at(-1)!.map((e) => e.name)).toEqual(["01-test-folder-ebay.jpg", "02-test-folder-ebay.jpg", "03-test-folder-ebay.jpg"]);
+  });
+});
+
+const { whereLine } = await import("../items/saveFolder");
+describe("Save folder: where the files go, said before the tap", () => {
+  const at = { phone: false, android: false, folders: false };
+  it("by where it runs", () => {
+    expect(whereLine("Dell 7490", { ...at, folders: true })).toBe("Saves a folder named Dell 7490 in a folder you pick in Downloads.");
+    expect(whereLine("Dell 7490", { ...at, folders: true, picked: "eBay photos" })).toBe("Saves a folder named Dell 7490 in eBay photos.");
+    expect(whereLine("Dell 7490", at)).toBe("Saves Dell 7490.zip to Downloads. Open it to get the folder.");
+    expect(whereLine("Dell 7490", { ...at, phone: true })).toBe("Then choose Save to Files › Downloads.");
+    expect(whereLine("Dell 7490", { ...at, phone: true, android: true })).toBe("Saves Dell 7490.zip to Downloads.");
   });
 });

@@ -92,6 +92,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("the folder again, for Save folder: "+again,typeof again==="string"&&!again.startsWith("ERR"));
  await ev(`location.hash='#/item/${again}'`);ok("the folder's screen",await has("Save folder",8000));
  await click("Save folder");await sleep(500);
+ const where=await ev("document.querySelector('[data-save-where]')?.textContent||''");
+ ok("says where it'll go: "+where,touch?where.includes("Save to Files › Downloads"):where.includes("Saves a folder named "+name));
  ok("no Delete on Save folder's bar",!(await ev("[...document.querySelectorAll('[aria-label=\"Selected photos\"] button')].some(b=>b.textContent.trim()==='Delete')")));
  ok("44 px targets on Save folder: "+await small(),!(await small()));ok("no sideways scroll on Save folder",!(await overflow()));await shot("5-save-folder");
  if(touch){

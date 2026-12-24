@@ -156,7 +156,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
 }
 
 /** A name a folder or ZIP can have on any computer: no / \\ : * ? " < > |, not empty, not too long. */
-export const folderSafe = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 100) || "Photos";
+export const folderSafe = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 60).trim() || "Photos";
 
 /** Save folder: one place for all of them, named after the folder. */
 function oneFolder(name: string, target: SaveAllTarget, listing: Listing | undefined) {

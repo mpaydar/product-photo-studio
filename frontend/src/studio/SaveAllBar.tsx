@@ -6,6 +6,7 @@ import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./s
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
 import { SavingCard } from "../items/SavingCard";
+import { whereLine } from "../items/saveFolder";
 import { download, extraNote, folderSafe, type LatePlan, hasDraft, leaveOut, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
@@ -387,6 +388,10 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, a
               {idle.problem.retry === "again" && <button type="button" className={link} onClick={() => void saveToFolder(false)}>Try again</button>}
               {zipInstead}
             </div>
+          )}
+          {/* Save folder: where the files will go, before the tap (UX folders) */}
+          {asFolder && !idle?.saved && !idle?.problem && (
+            <p data-save-where className="text-sm text-muted">{whereLine(asFolder, { phone, android, folders, picked: folder?.name })}</p>
           )}
           {phone ? (
             <div className="flex flex-wrap items-center gap-2 *:whitespace-nowrap max-sm:*:flex-1">
