@@ -140,7 +140,9 @@ it("New item on a sent photo: a shot taken while it still moves joins the new it
   finish({ item: { id: "item-B" }, from: [{ item_id: "item-A", emptied: false }] });
   expect(await target).toBe("item-B");
   await moving;
-  expect(g.useGrouping.getState().moving).toBe("New item started.");
+  // c's line says it, not a late "New item started."
+  expect(g.useGrouping.getState().moving).toBeUndefined();
+  expect(g.useGrouping.getState().line?.count).toBe(2);
   // And the next one too, now without waiting
   shoot(g, "d");
   expect(await g.itemIdFor("d", arrival, items("img-a"))).toBe("item-B");

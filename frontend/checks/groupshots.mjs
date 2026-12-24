@@ -113,8 +113,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("moving while the next shot is taken",await has("Moving…",2000));
  ok("shot 10 taken",(await camera(10))==="ok");await sleep(900);await home();
  const ten=await sent(before+3);const id10=ten.find(i=>!ids9.has(i));
- let with10,with9;for(let t=0;t<200;t++){const all=(await api("/api/items")).items||[];with10=all.find(i=>i.photo_ids.includes(id10));with9=with10?.photo_ids.includes(id9);if(with10&&with10.photo_ids.length===2&&(await text()).includes("New item started."))break;await sleep(700)}
- ok("New item started said",(await text()).includes("New item started."));
+ let with10,with9;for(let t=0;t<200;t++){const all=(await api("/api/items")).items||[];with10=all.find(i=>i.photo_ids.includes(id10));with9=with10?.photo_ids.includes(id9);if(with10&&with10.photo_ids.length===2)break;await sleep(700)}
+ const line10=await ev("document.querySelector('[data-joined]')?.textContent||''");
+ ok("shot 10's line says the new item: "+line10,/Added to .+ · 2 photos/.test(line10)&&!line10.includes("New item started."));
  ok("shot 10 is in the new item, with shot 9 only: "+JSON.stringify(with10?.photo_ids?.length)+" with 9 "+with9,!!with10&&with10.photo_ids.length===2&&!!with9);
  down.delay=undefined;await c("Fetch.disable");
  await shot("2-newitem-slow");

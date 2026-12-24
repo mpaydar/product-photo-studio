@@ -122,7 +122,8 @@ export function planGroups(photos: { key: string; name: string; file: File }[], 
       }
       group.forEach((p, i) => out.set(p.key, i === 0 || target.itemId || target.afterKey || target.made ? target : { afterKey: first.key }));
       if (target.joined && recent) useGrouping.setState({ line: { key: group.at(-1)!.key, name: recent.name, count: Math.min(recent.photoCount, MAX_PHOTOS) }, moving: undefined });
-      else if (useGrouping.getState().line) useGrouping.setState({ line: undefined }); // the next photo arrived
+      // The next photo arrived: the line and a done move's status go; a failed move's stays until dismissed
+      else if (useGrouping.getState().line || (useGrouping.getState().moving && useGrouping.getState().moving !== MOVE_FAILED)) useGrouping.setState({ line: undefined, moving: useGrouping.getState().moving === MOVE_FAILED ? MOVE_FAILED : undefined });
     }
     return out;
   });
@@ -193,6 +194,8 @@ export function newItemFrom(key: string, sent = false): boolean {
   return true;
 }
 
+const MOVE_FAILED = "Couldn't move the photo. Try again from its item.";
+
 /** How long a move waits while the photo is busy (its cutout right after upload, most often). */
 export const BUSY_WAIT_MS = 120_000;
 
@@ -229,11 +232,13 @@ export async function splitOff(key: string, imageId: string, startNew: boolean):
       recent.itemId = moved.item.id;
       recent.made = undefined;
     }
-    useGrouping.setState({ moving: startNew ? "New item started." : "Moved to its own item." });
+    // A shot that joined the new item meanwhile has its own line ("Added to this item · 2 photos"): that says it
+    if (useGrouping.getState().line) useGrouping.setState({ moving: undefined });
+    else useGrouping.setState({ moving: startNew ? "New item started." : "Moved to its own item." });
   } catch {
     // Not moved: the shots that waited for it each start their own item; the next ones start afresh
     if (mine && recent === mine) recent = undefined;
-    useGrouping.setState({ moving: "Couldn't move the photo. Try again from its item." });
+    useGrouping.setState({ moving: MOVE_FAILED });
   } finally {
     reloadItems();
   }
