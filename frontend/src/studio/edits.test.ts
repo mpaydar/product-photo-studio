@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { EditSaver, forgetEdit, loadLocalEdit, restartEdit, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
+import { COMBINED, EditSaver, forgetEdit, KEPT_HERE, loadLocalEdit, localEdit, meetEdits, restartEdit, RETAKEN, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
 import { useSaves, worstSave } from "./saves";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
@@ -329,6 +329,62 @@ describe("load: the server's edits couldn't be read", () => {
   it("Try again that works: the server's edit, not failed", async () => {
     server.getEdit.mockRejectedValueOnce(new ApiError("offline", 0)).mockResolvedValue({ revision: 2, state: bright(0.5) });
     expect((await saver().load()).failed).toBe(true);
-    expect(await saver().load()).toEqual({ state: bright(0.5), failed: false });
+    expect(await saver().load()).toEqual({ state: bright(0.5), server: bright(0.5), failed: false });
+  });
+});
+
+describe("changed here and on another device", () => {
+  const cover = (x: number) => ({ x, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" as const });
+  const hid = (state: EditState, ...xs: number[]) => edit(state, { covers: xs.map(cover) });
+
+  it("an unsent part hidden here is never lost to the server's newer edit: both sides' hidden parts stay", async () => {
+    // Saved at revision 3, then a part hidden here that couldn't be sent yet
+    setSavedEdit("k", hid(bright(0.2), 0.1), 3, true);
+    // Meanwhile the other device hid another part and changed the light
+    server.getEdit.mockResolvedValue({ revision: 4, state: hid(bright(0.6), 0.5) });
+    server.putEdit.mockResolvedValue(5);
+    const got = await saver().load();
+    expect(got.failed).toBe(false);
+    expect(got.note).toBe(COMBINED);
+    expect(got.state!.covers!.map((c) => c.x)).toEqual([0.1, 0.5]);
+    // The rest is as it is here
+    expect(got.state!.adjust.brightness).toBe(0.2);
+    await settle();
+    // Sent from the server's revision: no conflict, and nothing of the other device's hidden parts is lost
+    expect(server.putEdit).toHaveBeenCalledWith("id", got.state, 4);
+    expect(localEdit("k")).toMatchObject({ base: 5, unsent: false });
+  });
+  it("nothing hidden elsewhere: this device's version is kept, and the seller is told", async () => {
+    setSavedEdit("k", hid(bright(0.2), 0.1), 3, true);
+    server.getEdit.mockResolvedValue({ revision: 4, state: bright(0.6) });
+    server.putEdit.mockResolvedValue(5);
+    const got = await saver().load();
+    expect(got.note).toBe(KEPT_HERE);
+    expect(got.state).toEqual(hid(bright(0.2), 0.1));
+  });
+  it("nothing changed here: the server's edit, as before, with nothing to say", async () => {
+    setSavedEdit("k", bright(0.2), 3);
+    server.getEdit.mockResolvedValue({ revision: 4, state: hid(bright(0.6), 0.5) });
+    const got = await saver().load();
+    expect(got).toEqual({ state: hid(bright(0.6), 0.5), server: hid(bright(0.6), 0.5), failed: false });
+  });
+  it("too many hidden parts to keep both: failed, so nothing is saved over either", async () => {
+    const many = (y: number) => edit(bright(0.2), { covers: Array.from({ length: 20 }, (_, i) => ({ x: i / 40, y, width: 0.01, height: 0.01, color: "#14161a" as const })) });
+    setSavedEdit("k", many(0.1), 3, true);
+    server.getEdit.mockResolvedValue({ revision: 4, state: many(0.6) });
+    expect(await saver().load()).toEqual({ failed: true });
+    await settle();
+    expect(server.putEdit).not.toHaveBeenCalled();
+  });
+  it("an editor already changed on screen meets the server's edit the same way (meetEdits)", () => {
+    const screen = hid(bright(0.3), 0.1);
+    const met = meetEdits(screen, hid(bright(0.9), 0.5, 0.1));
+    expect(met!.state.covers!.map((c) => c.x)).toEqual([0.1, 0.5]);
+    expect(met!.state.adjust.brightness).toBe(0.3);
+    expect(meetEdits(screen, screen)).toEqual({ state: screen });
+  });
+  it("retaken on the other device: the new photo wins, as a retake does, and the seller is told", () => {
+    const retaken = edit(bright(0.5), { source: { ...bright(0.5).source, originalRevision: 2 } });
+    expect(meetEdits(hid(bright(0.3), 0.1), retaken)).toEqual({ state: retaken, note: RETAKEN });
   });
 });

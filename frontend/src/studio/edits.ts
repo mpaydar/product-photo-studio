@@ -4,6 +4,28 @@ import { ApiError } from "../lib/http";
 import { setSave } from "./saves";
 import { getEdit, putEdit } from "./server";
 import { pause } from "./wake";
+import { mergeCovers, sameCovers } from "./mergeCovers";
+
+/** Said once when the photo was also changed on another device or in another window. */
+export const COMBINED = "This photo was also changed on another device. What was hidden in either place stays hidden; the rest is as it is here.";
+export const KEPT_HERE = "This photo was also changed on another device. It is kept as it is here.";
+export const RETAKEN = "This photo was retaken on another device, so the new photo shows. Changes made here to the old one aren't kept.";
+
+/**
+ * This device's edit and a newer one from the server, both changed since they last met: what the photo becomes.
+ * What was hidden in either stays hidden (mergeCovers); everything else stays as it is here, and the seller is
+ * told. Across a retake the hidden parts don't fit the new pixels, so the server's photo wins, as a retake does.
+ * Undefined when the hidden parts don't fit in one edit: the caller must not save over either.
+ */
+export function meetEdits(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
+  if (JSON.stringify(here) === JSON.stringify(server)) return { state: server };
+  if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
+  const covers = mergeCovers(here.covers, server.covers);
+  if (!covers) return undefined;
+  const added = !sameCovers(covers, here.covers);
+  const state = added ? { ...here, covers } : here;
+  return { state, note: added ? COMBINED : KEPT_HERE };
+}
 
 /**
  * Edits are kept in this browser at once, and on the server shortly after. The server's copy survives
@@ -110,7 +132,11 @@ export class EditSaver {
    * As newer, and whether the server's edits couldn't be read with no copy here: then the editor shows a start
    * look that may lack the hidden parts saved on the server, so nothing is saved, shared or copied from it.
    */
-  async load(): Promise<{ state?: EditState; failed: boolean }> {
+  /**
+   * `state`: the edit to show, when the server's is newer than this browser's. `server`: the server's own, for an
+   * editor already changed on screen, to meet it there too. `note`: what to tell the seller.
+   */
+  async load(): Promise<{ state?: EditState; server?: EditState; note?: string; failed: boolean }> {
     try {
       const { revision, state } = await getEdit(this.imageId);
       const local = readLocal(this.key);
@@ -120,8 +146,17 @@ export class EditSaver {
       }
       if (state === null) return { failed: false };
       const newer = readEditState(state);
+      // Changed here too, and not sent yet: never one side dropped in silence
+      if (local?.unsent && JSON.stringify(local.state) !== JSON.stringify(newer)) {
+        const met = meetEdits(local.state, newer);
+        // Too many hidden parts to keep both: nothing is saved over either until the seller has looked
+        if (!met) return { failed: true };
+        writeLocal(this.key, { state: met.state, base: revision, unsent: true });
+        void this.send();
+        return { state: met.state, server: newer, note: met.note, failed: false };
+      }
       writeLocal(this.key, { state: newer, base: revision, unsent: false });
-      return { state: newer, failed: false };
+      return { state: newer, server: newer, failed: false };
     } catch (err) {
       // A server without saved edits (404) has none to miss; offline with this browser's copy: that copy is used
       if (err instanceof ApiError && err.status === 404) return { failed: false };

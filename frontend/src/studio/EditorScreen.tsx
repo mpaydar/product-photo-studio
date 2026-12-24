@@ -13,7 +13,7 @@ import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, loadLocalEdit, startState } from "./edits";
+import { EditSaver, loadLocalEdit, meetEdits, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -280,18 +280,39 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // The server's edits couldn't be read and none are kept here: what shows may lack its hidden parts, so Save waits
   const [editsFailed, setEditsFailed] = useState(false);
   const [loadTry, setLoadTry] = useState(0);
+  // Changed on another device too: said once, with what was kept
+  const [twoPlaces, setTwoPlaces] = useState<string>();
+  const historyNow = useRef(history);
+  historyNow.current = history;
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
     saver.current = next;
     let current = true;
-    void next.load().then(({ state: newer, failed }) => {
-      if (current) setEditsFailed(failed);
-      // Someone who has already started editing keeps what they see
+    void next.load().then(({ state: newer, server, note, failed }) => {
+      if (!current) return;
+      setEditsFailed(failed);
+      if (!newer) return;
+      const h = historyNow.current;
+      const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
+      if (h.past.length !== 0 && !onlyAuto) {
+        // Already editing here: what's on screen stays, with what was hidden on the other device too. Never saved
+        // over the other device's hidden parts in silence
+        const met = meetEdits(h.present, server ?? newer);
+        if (!met) return setEditsFailed(true);
+        if (met.note) setTwoPlaces(met.note);
+        if (met.state !== h.present) setHistory((now) => (now === h ? change(now, met.state) : now));
+        return;
+      }
+      if (note) setTwoPlaces(note);
       // Richer darks put on by itself doesn't count as starting: the newer edit comes in, and gets it if its Light is untouched
-      if (newer && current) setHistory((h) => {
+      setHistory((h) => {
         const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
-        if (h.past.length !== 0 && !onlyAuto) return h;
+        // Started editing in the meantime: met as above, never replaced
+        if (h.past.length !== 0 && !onlyAuto) {
+          const met = meetEdits(h.present, server ?? newer);
+          return met && met.state !== h.present ? change(h, met.state) : h;
+        }
         if (!onlyAuto || !lightUntouched(newer)) return startHistory(newer);
         const next = endGroup(change(startHistory(newer), withRicherDarks(newer, true), "richer-auto"));
         autoStep.current = next.present;
@@ -632,6 +653,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const messages = (
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
+      {twoPlaces && !editsFailed && (
+        <div data-keep role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5">{twoPlaces}</span>
+          <Button className="text-sm! shrink-0 px-3!" onClick={() => setTwoPlaces(undefined)}>OK</Button>
+        </div>
+      )}
       {editsFailed && (
         <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
           <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
