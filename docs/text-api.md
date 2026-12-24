@@ -58,14 +58,22 @@ text = {
   "screen": [{"box": [...], "conf": 0.93, "line_height": 21.4}],  // only after POST {"screen": true}
   "summary": {"lines": 7,          // lines read well (conf >= 0.5): 3 or more, "Buyers can read what's on the screen"
               "personal": true,          // an applied cover is a name, contact or address
-              "check_serials": true} | null,  // a serial-like line was offered, not applied: say "check for
-                                              // serial numbers", never "clear"
+              "check_serials": true} | null,  // say "check for serial numbers", never "clear": a serial-like
+                                              // line was offered, not applied; a serial key had no readable value
+                                              // (or part of it wasn't read); or a barcode was found
   "unread": [{"box": [...], "lines": 3}],  // text found but read badly (blurry, angled), largest first: "Label photo:
                                            // we couldn't check it for serials. Look before you post."
   "error": null | "processing_failed" | "model_unavailable"
 }
 ```
 
+- **A key's value** (S/N, Serial No., IMEI, Device name…) is every piece in the key's row, left to right while
+  close (the first may be 8 line heights away, 40 on a screen), up to another field (P/N, Model, REV…), or else
+  the row under it. On a label the cover holds the key too, and runs on over print the reader left out, never
+  off the label. Turned labels are followed along their text. A serial's value has at least 5 letters and digits;
+  a name or account is any text.
+- **Barcode covers** reach 25% of the found box's shorter side past it all round (the bars' ends), clipped to the
+  photo.
 - **Boxes** are padded already (screen boxes and unread regions by half a line, covers by 15% of the text
   height): use them as they are.
 - **Boxes** are in the photo's own pixels, upright (after EXIF rotation), the same space as the editor's boxes.

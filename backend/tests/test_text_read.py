@@ -423,3 +423,160 @@ def test_the_model_itself_is_never_offered_as_a_serial():
                         None, b"k" * 32)
     assert result["model"] and result["model"]["value"] == "AB 123456"
     assert result["cover"] == []
+
+
+# --- a key's value on part labels (the tester's made-up labels; serials made up)
+
+def _cover_of(result, kind="serial"):
+    return [c for c in result["cover"] if c["kind"] == kind and c["apply"]]
+
+
+def _inside(inner, outer):
+    return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
+
+
+def test_a_serial_read_in_pieces_is_covered_whole_and_a_far_scrap_is_not_its_value():
+    pieces = [line("SN", [100, 100, 130, 120]), line("31B7Z0", [136, 100, 220, 120]), line("Q88K24", [224, 100, 300, 120]),
+              line("C", [700, 102, 712, 118], conf=0.13)]  # a scrap far right, past the label
+    result, hashes = analyse(pieces, None, SECRET)
+    (cover,) = _cover_of(result)
+    assert _inside([100, 100, 300, 120], cover["box"]) and cover["box"][2] < 320, "the whole serial, not the scrap"
+    assert keyed_hash(SECRET, "31B7Z0 Q88K24") in hashes
+
+
+def test_the_key_and_the_start_of_the_serial_in_one_box():
+    result, _ = analyse([line("S/N 5CG1", [100, 100, 190, 120]), line("234XYZ", [196, 100, 280, 120])], None, SECRET)
+    (cover,) = _cover_of(result)
+    assert _inside([100, 100, 280, 120], cover["box"])
+
+
+@pytest.mark.parametrize("text", ["S/N5CG1234XYZ", "SN5CG1234XYZ"])
+def test_a_key_stuck_to_its_value(text):
+    result, _ = analyse([line(text, [100, 100, 300, 120])], None, SECRET)
+    assert _cover_of(result), text
+
+
+def test_a_chip_name_is_not_a_stuck_serial():
+    result, _ = analyse([line("SN74LS00N", [100, 100, 300, 120])], None, SECRET)
+    assert not _cover_of(result)
+
+
+def test_the_value_below_its_key_when_nothing_is_beside_it():
+    result, _ = analyse([line("Serial No.", [100, 100, 200, 120]), line("FS52X0193KQ7", [100, 128, 260, 148])], None, SECRET)
+    (cover,) = _cover_of(result)
+    assert _inside([100, 128, 260, 148], cover["box"])
+
+
+def test_a_part_number_after_the_serial_stays_readable():
+    label = [line("S/N: DG7A23K0041892", [100, 100, 330, 120]), line("P/N: DG-GX1660-6GD5", [360, 100, 600, 120]),
+             line("PN: TR4-8G26-A01", [100, 70, 300, 90])]
+    result, _ = analyse(label, None, SECRET)
+    (cover,) = _cover_of(result)
+    assert cover["box"][2] < 360 and cover["box"][1] > 85, "neither the part number beside it nor the one above"
+
+
+def test_a_sideways_label_is_followed_along_its_text():
+    # Read turned: the text runs up the photo. Key below, the serial above it on the same column
+    key = {**line("S/N", [100, 300, 120, 340]), "quad": [[100, 340], [100, 300], [120, 300], [120, 340]]}
+    value = {**line("7Q2K9X41M8", [100, 160, 120, 294]), "quad": [[100, 294], [100, 160], [120, 160], [120, 294]]}
+    elsewhere = {**line("BRD-0012-X7", [300, 160, 320, 300]), "quad": [[300, 300], [300, 160], [320, 160], [320, 300]]}
+    result, _ = analyse([key, value, elsewhere], None, SECRET)
+    (cover,) = _cover_of(result)
+    assert _inside([100, 160, 120, 340], cover["box"]) and cover["box"][2] < 300
+
+
+def test_a_key_with_nothing_like_a_serial_says_check():
+    result, _ = analyse([line("S/N", [100, 100, 130, 120])], None, SECRET)
+    assert not _cover_of(result) and result["summary"]["check_serials"] is True
+
+
+@pytest.mark.parametrize("key,value", [("Device name", "Moes laptop"), ("User name:", "John Smith"),
+                                       ("Gamertag", "SilverFox"), ("Apple ID", "someone@example.com"),
+                                       ("Account", "Jane Doe")])
+def test_names_and_accounts_are_covered_whatever_they_say(key, value):
+    for value_box in ([300, 100, 460, 120], [100, 128, 260, 148]):  # beside it, or below it
+        result, hashes = analyse([line(key, [100, 100, 220, 120]), line(value, value_box)], None, SECRET)
+        covers = [c for c in result["cover"] if c["apply"] and c["kind"] in ("name", "contact")]
+        assert covers and any(_inside(value_box, c["box"]) for c in covers), (key, value_box)
+
+
+def test_a_rating_is_not_a_serial_but_a_code_ending_in_a_letter_is():
+    assert not text_read.looks_like_serial("19.5V") and not text_read.looks_like_serial("5000mAh")
+    assert text_read.looks_like_serial("CN0RT8K71233A")
+
+
+def test_a_screen_covers_the_value_far_right_not_its_key():
+    screen = [line("Serial Number", [50, 880, 380, 930]), line("4X9QB2ZLM6", [730, 880, 1020, 930])]
+    result, _ = analyse(screen, None, SECRET, screen=True)
+    (cover,) = _cover_of(result)
+    assert cover["box"][0] > 700
+
+
+def _drawn_label(rows):
+    font = ImageFont.truetype(str(_font()), 20)
+    img = Image.new("RGB", (640, 220), (60, 60, 64))  # the photo around the label
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([40, 30, 420, 190], fill=(244, 244, 240))
+    for i, text in enumerate(rows):
+        draw.text((60, 50 + 40 * i), text, fill="black", font=font)
+    return np.asarray(img)
+
+
+def test_the_unread_end_of_a_serial_is_covered_as_far_as_the_print_goes_but_not_off_the_label():
+    rgb = _drawn_label(["P/N MX-16S32-B", "SN 31B7Z0Q88K24"])
+    # The reader saw only the start of the row (as RapidOCR did on the tester's lab02)
+    seen = [line("P/N MX-16S32-B", [58, 52, 230, 74]), line("SN 31B7Z0", [58, 92, 160, 114])]
+    result, _ = analyse(seen, rgb, SECRET)
+    (cover,) = _cover_of(result)
+    end = int(np.nonzero((rgb[92:114, 160:420].min(axis=(0, 2)) < 100))[0].max()) + 160  # the print's real end
+    assert cover["box"][2] >= end and cover["box"][2] <= 420 + 4, "the whole serial, and not past the label"
+    assert result["summary"]["check_serials"] is True, "part of it unread: the seller checks"
+    assert cover["box"][1] > 74, "the part number above stays readable"
+
+
+def test_a_key_whose_value_was_not_read_is_covered_along_its_print():
+    rgb = _drawn_label(["S/N: 7Q2K9X41M8"])
+    result, _ = analyse([line("S/N", [58, 52, 92, 74])], rgb, SECRET)
+    (cover,) = _cover_of(result)
+    end = int(np.nonzero((rgb[52:74, 92:420].min(axis=(0, 2)) < 100))[0].max()) + 92
+    assert cover["box"][2] >= end and result["summary"]["check_serials"] is True
+
+
+def test_a_barcode_cover_reaches_past_the_found_box_and_stays_in_the_photo(monkeypatch):
+    monkeypatch.setattr(text_read, "barcodes", lambda rgb: [[10, 20, 210, 60], [0, 0, 100, 30]])
+    rgb = np.full((100, 300, 3), 255, np.uint8)
+    result, _ = analyse([], rgb, SECRET)
+    first, second = [c["box"] for c in result["cover"] if c["kind"] == "barcode"]
+    assert first == [0, 10, 220, 70], "25% of the shorter side (40 px) all round"
+    assert second[:2] == [0, 0], "clipped at the photo's edge"
+    assert result["summary"]["check_serials"] is True, "a barcode may not be wholly covered: check"
+
+
+LABELS = os.environ.get("STUDIO_TEST_LABELS")  # the tester's 12 made-up part labels with truth.json and lines.json
+
+
+@pytest.mark.skipif(not LABELS, reason="the tester's labels are not on this computer")
+def test_the_testers_part_labels():
+    """Every keyed serial is covered (95% of its box), no part number is hidden, and a bare serial is offered."""
+    truth = json.load(open(os.path.join(LABELS, "truth.json")))
+    lines = json.load(open(os.path.join(LABELS, "lines.json")))
+
+    def share(a, b):
+        ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+        iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        return ix * iy / ((a[2] - a[0]) * (a[3] - a[1]))
+
+    for t in truth:
+        rgb = np.asarray(Image.open(os.path.join(LABELS, t["file"])).convert("RGB"))
+        result, _ = analyse(lines[t["file"]]["lines"], rgb, SECRET)
+        applied = [c["box"] for c in result["cover"] if c["apply"] and c["kind"] != "barcode"]
+        offered = [c["box"] for c in result["cover"] if not c["apply"]]
+        serial = next(ln for ln in t["lines"] if ln["role"] == "serial")
+        keyed = text_read._key_in(serial["text"]) is not None
+        if keyed:
+            assert max(share(serial["box"], c) for c in applied) >= 0.9, t["file"]
+        else:
+            assert max(share(serial["box"], c) for c in offered) >= 0.4 and result["summary"]["check_serials"]
+        for ln in t["lines"]:
+            if ln["role"] == "part" and keyed:
+                assert max([share(ln["box"], c) for c in applied] or [0]) < 0.3, (t["file"], ln["text"])

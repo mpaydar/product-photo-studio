@@ -88,7 +88,8 @@ def _once(rgb: np.ndarray) -> list[dict]:
         height = min(np.linalg.norm(q[1] - q[0]), np.linalg.norm(q[3] - q[0]))  # quads may be turned
         out.append({"text": text, "conf": round(float(score), 3), "line_height": round(float(height), 1),
                     "box": [int(q[:, 0].min()), int(q[:, 1].min()), int(np.ceil(q[:, 0].max())),
-                            int(np.ceil(q[:, 1].max()))]})
+                            int(np.ceil(q[:, 1].max()))],
+                    "quad": [[round(float(x), 1), round(float(y), 1)] for x, y in q]})  # the reader's corners
     return out
 
 
@@ -107,6 +108,8 @@ def run_lines(rgb: np.ndarray, turns: bool) -> list[dict]:
                 continue  # short: read upright already
             (a, b), (c, d) = back(x0, y0), back(x1, y1)
             line["box"] = [min(a, c), min(b, d), max(a, c), max(b, d)]
+            if "quad" in line:
+                line["quad"] = [list(back(x, y)) for x, y in line["quad"]]
             line["turned"] = True
             lines.append(line)
     return lines
@@ -132,6 +135,8 @@ def read_lines(rgb: np.ndarray, turns: bool, stop_when=None) -> list[dict]:
     lines = json.loads(raw.tobytes().decode())
     for line in lines:
         line["box"] = [round(v / scale) for v in line["box"]]
+        if "quad" in line:
+            line["quad"] = [[x / scale, y / scale] for x, y in line["quad"]]
         line["line_height"] = round(line["line_height"] / scale, 1)
     return lines
 
@@ -149,9 +154,22 @@ MODEL_KEY = re.compile(r"(?:\bMODEL(?:\s*(?:NO|NUMBER|NAME)(?![A-Za-z]))?|\bTYPE
                        r"([A-Z0-9][A-Z0-9\-]{1,15}(?:\s?[A-Z0-9]{1,6})?)", re.I)
 APPLE_MODEL = re.compile(r"\bA\d{4}\b")
 MODEL_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\- ]{1,19}")
-SECRET_KEY = re.compile(r"\b(?:S/?N|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|EID|DS/N|DEVICE\s*NAME|"
+# S/N needs no word end after it: "S/N5CG1234XYZ" is read as one piece
+SECRET_KEY = re.compile(r"(?:\bS/N|\b(?:SN|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|EID|DS/N|DEVICE\s*NAME|"
                         r"EXPRESS\s*SERVICE|ICCID|MAC(?:\s*ADDRESS)?|WI-?FI\s*ADDRESS|BLUETOOTH\s*ADDRESS|APPLE\s*ID|"
-                        r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME)\b", re.I)
+                        r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME)\b)", re.I)
+FLIPPED_KEY = re.compile(r"^\W*N/S\W*$", re.I)  # a sideways S/N read upside down
+# SN stuck to its value (SN5CG1234XYZ), with two digits in it; not a chip name (SN74LS00N)
+STUCK_KEY = re.compile(r"(?<![A-Za-z0-9])SN(?!(?:54|55|65|74|75)[A-Z0-9])(?=[A-Z0-9-]{7,})(?=[A-Z-]*\d[A-Z-]*\d)")
+# Another field starts here: a serial's value stops before it, so part numbers stay readable
+OTHER_KEY = re.compile(r"^\W*(?:P/?N\b|PART\b|MODEL\b|TYPE\b|CAPACITY\b|REV\b|FCC\b|IC\b|DATE\b|MADE\b|INPUT\b|"
+                       r"OUTPUT\b|REF\b)", re.I)
+OTHER_KEY_INSIDE = re.compile(r"\b(?:P/?N|MODEL|REV|CAPACITY)\b", re.I)
+# Finding a key's value, in line heights: the first piece may be this far to the right, the next ones this close;
+# pieces share a row when they overlap this share of the lower one; the row below starts within this
+FIRST_GAP, NEXT_GAP, SAME_ROW, BELOW = 8.0, 1.5, 0.5, 2.5
+SCREEN_FIRST_GAP = 40.0  # a settings screen puts the value at the far right of its row
+SERIAL_MIN = 5  # letters and digits a serial's value has at least
 NAME_KEYS = {"name", "device name", "phone name", "owner", "about name"}
 NOT_SECRET = re.compile(r"\b(?:FCC|IC|P/N|PN|CMII|REF|ICES|ETA|ANATEL|NOM|BLUETOOTH MODEL|MODEL|TYPE|RATING|INPUT|"
                         r"PAT|PATENT|LBL|REN|CE\d|E\d{6}|LR\d)\b", re.I)
@@ -194,7 +212,9 @@ def looks_like_serial(token: str) -> bool:
         return True  # 9412-389022, AJ10005957
     if re.fullmatch(r"[A-Z]{2,4}-\d{2,4}[A-Z]?", t):
         return False  # a model number: HAC-001, CUH-1215A
-    return letters >= 2 and digits >= 3 and t.upper() == t and not re.search(r"[VWAHZ]$", t)
+    if re.fullmatch(r"\d+(?:\.\d+)?(?:V|W|A|MA|MAH|WH|VA|HZ|KHZ|MHZ|GHZ)", t, re.I):
+        return False  # a rating: 65W, 19.5V, 5000mAh, 60Hz
+    return letters >= 2 and digits >= 3 and t.upper() == t
 
 
 def tidy_model(text: str) -> tuple[str, bool]:
@@ -217,6 +237,139 @@ def _value_of(key_line: dict, lines: list[dict]) -> Optional[dict]:
     return min(right, key=lambda v: v["box"][0], default=None) or min(below, key=lambda v: v["box"][1], default=None)
 
 
+def _key_in(text: str) -> Optional[re.Match]:
+    return SECRET_KEY.search(text) or FLIPPED_KEY.search(text) or STUCK_KEY.search(text)
+
+
+def _alnum(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", text)
+
+
+def _value_enough(kind: str, text: str) -> bool:
+    """A serial's value has 5 letters and digits and a digit (or 8 capitals); a name or account is any text."""
+    a = _alnum(text)
+    if kind in ("name", "contact"):
+        return bool(a) or "@" in text
+    return len(a) >= SERIAL_MIN and (any(c.isdigit() for c in a) or (len(a) >= 8 and text == text.upper()))
+
+
+def _quad(line: dict) -> np.ndarray:
+    if "quad" in line:
+        return np.asarray(line["quad"], np.float64)
+    x0, y0, x1, y1 = line["box"]
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float64)
+
+
+def _direction(line: dict) -> tuple[float, float]:
+    """The angle the text runs at (-90..90 degrees) and its length."""
+    q = _quad(line)
+    a, b = q[1] - q[0], q[2] - q[1]
+    e = a if np.linalg.norm(a) >= np.linalg.norm(b) else b
+    return ((np.degrees(np.arctan2(e[1], e[0])) + 90) % 180) - 90, float(np.linalg.norm(e))
+
+
+def _text_angle(key: dict, lines: list[dict]) -> float:
+    """The key's text direction, from the lines near its angle (weighted by length): a short key alone tilts."""
+    k = _direction(key)[0]
+    near = []
+    for line in lines:
+        if len(line["text"]) > 2:
+            a, length = _direction(line)
+            a = k + ((a - k + 90) % 180 - 90)
+            if abs(a - k) < 15:
+                near.append((a, length))
+    near = sorted(near) or [(k, 1.0)]
+    weights = np.cumsum([w for _, w in near])
+    return near[int(np.searchsorted(weights, weights[-1] / 2))][0]
+
+
+def _key_values(key: dict, lines: list[dict], first_gap: float = FIRST_GAP) -> list[dict]:
+    """The pieces that may hold a key's value: {"right": pieces in its row, "below": the row under it, "gap": the
+    first right piece's distance in line heights}. Measured along the text, so turned labels work; text running up
+    or down the photo is tried both ways."""
+    angle = np.radians(_text_angle(key, lines))
+    out = []
+    for sign in ((1, -1) if abs(np.degrees(angle)) > 45 else (1,)):
+        u = sign * np.array([np.cos(angle), np.sin(angle)])  # along the text
+        v = np.array([-u[1], u[0]])  # down the text
+
+        def span(line):
+            q = _quad(line)
+            a, b = q @ u, q @ v
+            return a.min(), a.max(), b.min(), b.max()
+
+        k = span(key)
+        h = k[3] - k[2]
+        others = [(span(line), line) for line in lines if line is not key]
+
+        def same_row(a, b):
+            return min(a[3], b[3]) - max(a[2], b[2]) >= SAME_ROW * min(a[3] - a[2], b[3] - b[2])
+
+        def other_field(line):
+            return OTHER_KEY.search(line["text"]) or SECRET_KEY.match(line["text"].strip())
+
+        def row_from(start, first_gap):
+            """Pieces to the right of start in its row, left to right, while close; never past another field."""
+            got: list[tuple] = []
+            cur, limit = start, first_gap
+            while True:
+                nexts = [(s, line) for s, line in others if same_row(cur, s) and s[1] > cur[1] + 0.1 * h
+                         and s[0] - cur[1] <= limit * h and s[0] >= cur[0] and all(line is not g for _, g in got)]
+                if not nexts:
+                    return got
+                s, line = min(nexts, key=lambda x: x[0][0])
+                if other_field(line):
+                    return got
+                got.append((s, line))
+                cur, limit = (cur[0], max(cur[1], s[1]), s[2], s[3]), NEXT_GAP
+
+        right = row_from(k, first_gap)
+        below: list[tuple] = []
+        under = [(s, line) for s, line in others
+                 if 0 < (s[2] + s[3] - k[2] - k[3]) / 2 <= BELOW * h and not same_row(k, s) and abs(s[0] - k[0]) < 3 * h
+                 and not other_field(line)
+                 and not (min(s[1], k[1]) - max(s[0], k[0]) > 0.6 * min(s[1] - s[0], k[1] - k[0]) and same_row(k, s))]
+        if under:
+            first = min(under, key=lambda x: x[0][2])
+            below = [first] + row_from(first[0], NEXT_GAP)
+        out.append({"right": [line for _, line in right], "below": [line for _, line in below],
+                    "gap": (right[0][0][0] - k[1]) / h if right else None})
+    return out
+
+
+INK_CONTRAST = 60  # grey levels between print and the label under it
+LABEL_CHANGE = 40  # the label's own grey changes this much where it ends
+
+
+def _ink_end(gray: np.ndarray, box: list[int], height: float, stops: list[int]) -> int:
+    """Where the print in a line's row ends, right of its box: the reader often leaves out the end of a serial
+    (SN 31B7Z0… on a clean label) or all of it. Follows the row while the label goes on and the gaps between
+    characters stay small; never past the next field (stops) or 40 line heights."""
+    x0, y0, x1, y1 = box
+    band = gray[max(0, y0):max(y0 + 1, y1)].astype(np.int16)
+    if band.size == 0 or x1 >= band.shape[1]:
+        return x1
+    label = int(np.percentile(band[:, max(0, x0):x1], 90))  # the label's grey, under the line
+    last, limit = x1, min(band.shape[1], int(x1 + 40 * height), *[s for s in stops if s > x1])
+    off = 0
+    for x in range(x1, limit):
+        column = band[:, x]
+        # off the label: its grey gone for half a line height (one column may be all ink: an l or a 1)
+        off = off + 1 if abs(int(np.percentile(column, 90)) - label) > LABEL_CHANGE else 0
+        if off > height / 2:
+            last = min(last, x - off + 1)
+            break
+        if (np.abs(column - label) > INK_CONTRAST).any():
+            last = x + 1
+        elif x - last > NEXT_GAP * height:
+            break
+    return last
+
+
+def _text_of(lines: list[dict]) -> str:
+    return "".join(_alnum(line["text"]) for line in lines)
+
+
 def barcodes(rgb: np.ndarray) -> list[list[int]]:
     """Regions of dense parallel bars, either way round: on labels these hold the serial."""
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -235,6 +388,15 @@ def barcodes(rgb: np.ndarray) -> list[list[int]]:
                     and _bars(gray[y:y + h, x:x + w], across_x=bool(gx)):
                 found.append([x, y, x + w, y + h])
     return found
+
+
+BARCODE_PAD = 0.25  # of a found barcode's shorter side, all round: the found box stops short of the bars' ends
+
+
+def _barcode_cover(box: list[int], size: tuple[int, int]) -> list[int]:
+    pad = BARCODE_PAD * min(box[2] - box[0], box[3] - box[1])
+    return [max(0, int(box[0] - pad)), max(0, int(box[1] - pad)), min(size[0], int(np.ceil(box[2] + pad))),
+            min(size[1], int(np.ceil(box[3] + pad)))]
 
 
 def _bars(patch: np.ndarray, across_x: bool) -> bool:
@@ -320,21 +482,71 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
         if value and normalised(value):
             hashes.append(keyed_hash(secret, value))
 
+    def add_union(kind: str, parts: list[dict], why: str, value: str) -> None:
+        """One cover over a key and its value's pieces (the key too: privacy first, a part number sharing the
+        key's box is hidden with it). Never outside those pieces' boxes, but for the padding."""
+        if any(id(p) in done for p in parts[1:]) and id(parts[0]) in done:
+            return
+        for p in parts:
+            done.add(id(p))
+        boxes = np.array([p["box"] for p in parts])
+        union = [int(v) for v in (*boxes[:, :2].min(0), *boxes[:, 2:].max(0))]
+        height = max(p["line_height"] for p in parts if len(p["text"]) > 2 or p is parts[0])
+        last = max(parts, key=lambda p: p["box"][2])
+        if gray is not None and abs(_direction(last)[0]) < 10:  # upright print: the unread end of the row too
+            row = [o for o in lines if o is not last and min(o["box"][3], last["box"][3]) - max(o["box"][1], last["box"][1])
+                   >= SAME_ROW * (last["box"][3] - last["box"][1])]
+            stops = [o["box"][0] for o in row if OTHER_KEY.search(o["text"]) or SECRET_KEY.match(o["text"].strip())]
+            end = _ink_end(gray, last["box"], last["line_height"], stops)
+            unread = end - last["box"][2] > height
+            union[2] = max(union[2], end)
+        else:
+            unread = False
+        pad_height = min(height, union[2] - union[0], union[3] - union[1])
+        cover.append({"id": f"c{len(cover) + 1}", "kind": kind, "conf": "high", "why": why,
+                      "box": _padded(union, pad_height, COVER_PAD, size), "line_height": height, "apply": True})
+        if value and normalised(value):
+            hashes.append(keyed_hash(secret, value))
+        return unread
+
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY) if rgb is not None else None
+    key_alone = False
     for line in lines:  # every line, however well read: for covering, recall counts
         if id(line) in done:
             continue
         text = line["text"]
         key = text.strip().rstrip(":").lower()
-        k = SECRET_KEY.search(text)
+        k = _key_in(text)
         if k or key in NAME_KEYS:
             kind = _kind_of_key(text)
-            rest = text[k.end():].strip(" :：#.") if k and k.start() == 0 else ("" if not k else text)
-            if rest and re.search(r"[A-Z0-9]{4}", rest, re.I):
-                add(kind, line, f"{kind} on a label", "high", rest)
-            else:  # the key alone: its value is next to it or under it
-                v = _value_of(line, lines)
-                if v:
-                    add(kind, v, f"{kind} next to its label", "high", v["text"])
+            after = text[k.end():] if k else ""
+            stop = OTHER_KEY_INSIDE.search(after)
+            own = after[:stop.start()] if stop else after  # the value read in the key's own box
+            took = []
+            for found in _key_values(line, lines, SCREEN_FIRST_GAP if screen else FIRST_GAP):
+                right = [] if stop else found["right"]
+                if _value_enough(kind, own + _text_of(right)):
+                    took.append(right)
+                if not _value_enough(kind, own) and _value_enough(kind, _text_of(found["below"])) and (
+                        not _value_enough(kind, own + _text_of(right)) or (found["gap"] or 0) > NEXT_GAP):
+                    took.append(found["below"])
+            if not took and _value_enough(kind, own):
+                took = [[]]
+            if not took and gray is not None and kind not in ("name", "contact"):
+                # Nothing read that is like its value: cover the key's row as far as its print goes, and say check
+                if add_union(kind, [line], f"{kind} next to its label (not read)", ""):
+                    key_alone = True
+                    continue
+                cover.pop()
+                done.discard(id(line))
+            if not took:
+                key_alone = True  # a key with nothing like its value: the seller is told to check
+            for pieces in took:
+                # On a screen the key's words ("Serial Number") aren't secret: only its value is covered
+                parts = pieces if screen and pieces else [line, *pieces]
+                if add_union(kind, parts, f"{kind} on a label" if not pieces else f"{kind} next to its label",
+                             own.strip(" :：#.") + " ".join(p["text"] for p in pieces)):
+                    key_alone = True  # part of it unread: covered as far as the print goes, and checked
             continue
         number = NUMBER_KEY.search(text)
         if number and len(re.sub(r"\D", "", number.group(1))) >= 5 and not NOT_SECRET.search(text) \
@@ -350,7 +562,8 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             add("name", line, "a user name in a file path", "high", USER_PATH.search(text).group(0))
         elif EMAIL.search(text) or PHONE.search(text):
             add("contact", line, "an email address or phone number", "high", text)
-        elif not NOT_SECRET.search(text) and any(looks_like_serial(t) for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]*", text)):
+        elif not NOT_SECRET.search(text) and any(looks_like_serial(t) for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]*", text)) \
+                and not (model and normalised(text) == normalised(model["value"])):
             add("serial-like", line, "looks like a serial number", "medium", text)
         elif not NOT_SECRET.search(text) and (spaced := SPACED_SERIAL.search(text)) and not (
                 model and normalised(spaced.group(0)) == normalised(model["value"])):
@@ -358,7 +571,7 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
     if rgb is not None:
         for b in barcodes(rgb):
             cover.append({"id": f"c{len(cover) + 1}", "kind": "barcode", "conf": "medium", "why": "a barcode",
-                          "box": b, "line_height": None, "apply": True})
+                          "box": _barcode_cover(b, size), "line_height": None, "apply": True})
     # Serials are never offered as a model: not one of the covered values, and a model's shape
     if model and (keyed_hash(secret, model["value"]) in hashes or not MODEL_SHAPE.fullmatch(model["value"])):
         model = None
@@ -372,7 +585,9 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
     summary = {"lines": len(readable),
                "personal": any(c["apply"] and c["kind"] in ("name", "contact", "address") for c in cover),
                # Something may be a serial that wasn't covered: the line says "check", never "clear"
-               "check_serials": any(c["kind"] == "serial-like" and not c["apply"] for c in cover)}
+               "check_serials": key_alone or any(c["kind"] == "serial-like" and not c["apply"] for c in cover)
+               # a barcode cover may leave part of the bars open, and a barcode often holds the serial
+               or any(c["kind"] == "barcode" for c in cover)}
     return {"brand": brand, "model": model, "cover": cover, "screen": screen_boxes, "summary": summary,
             "unread": unread_regions(lines, size)}, hashes
 
