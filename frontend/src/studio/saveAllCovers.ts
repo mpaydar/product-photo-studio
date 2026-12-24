@@ -23,9 +23,9 @@ export interface CoverDeps {
   ask: (imageId: string) => Promise<TextRead>;
   /** The covers already put on this photo once on this device: one the seller showed again stays shown. */
   applied: (key: string) => ReadonlySet<string>;
-  /** Put on and expected to stay, unless the seller chose to show them again (Show it anyway). */
-  expected: (key: string) => ReadonlySet<string>;
-  shown: (key: string) => ReadonlySet<string>;
+  /** Put on and expected to stay, unless the seller chose to show them again (Show it anyway). None given: none. */
+  expected?: (key: string) => ReadonlySet<string>;
+  shown?: (key: string) => ReadonlySet<string>;
   wait: (ms: number) => Promise<void>;
   now: () => number;
 }
@@ -76,7 +76,7 @@ export async function withSerialCovers(
   const applied = deps.applied(photo.key);
   const found = autoCovers(text, size, applied);
   const withFound = withCovers(state, found.covers);
-  const missing = missingCovers(text, size, state, { expected: deps.expected(photo.key), shown: deps.shown(photo.key) });
+  const missing = missingCovers(text, size, state, { expected: deps.expected?.(photo.key) ?? new Set(), shown: deps.shown?.(photo.key) ?? new Set() });
   if (missing.length > 0) {
     const back = autoCovers({ status: "done", cover: missing }, size, new Set()).covers;
     return { kind: "missing", state: withFound, covered: withCovers(withFound, back), count: found.covers.length + missing.length };

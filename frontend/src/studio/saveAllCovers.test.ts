@@ -8,14 +8,14 @@ vi.mock("../listing/listings", () => ({ getListing: vi.fn(async () => undefined)
 vi.mock("./SaveSheet", () => ({
   makeFile: vi.fn(async (state: { covers?: unknown[] }, _id: string, name: string) => (made.push({ state }), { file: new File(["x"], name), url: "blob:x" })),
 }));
-vi.mock("./server", () => ({ getEdit: vi.fn(async () => undefined) }));
+vi.mock("./server", () => ({ getEdit: vi.fn(async () => ({ revision: 0, state: null })) }));
 vi.mock("./richerAuto", () => ({ withAutoRicher: (_key: string, state: unknown) => state }));
 vi.mock("./edits", async () => {
   const { newEditState } = await import("../editor/editState");
-  return { loadLocalEdit: () => undefined, startState: () => ({ ...newEditState(), background: { kind: "color", color: "#ffffff" } }) };
+  return { localEdit: () => undefined, startState: () => ({ ...newEditState(), background: { kind: "color", color: "#ffffff" } }) };
 });
 const { withSerialCovers, checkingLine, uncheckedLine, coveredPart, saveCheckingLabel } = await import("./saveAllCovers");
-const { prepareSaveAll, groupItems, placeLate } = await import("./saveAllRun");
+const { prepareSaveAll, groupItems, leaveOut, placeLate } = await import("./saveAllRun");
 globalThis.URL.revokeObjectURL = () => undefined;
 
 const SERIAL = { id: "c1", kind: "serial" as const, conf: "high" as const, apply: true, box: [100, 200, 300, 240] as [number, number, number, number], line_height: 30 };
@@ -121,6 +121,28 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(second.items[0].folder).toBe(place!.folder);
     expect(second.covered).toBe(1);
     expect(second.checking).toEqual([]);
+  });
+  it("a failed read of the edit isn't no edit: the photo is left out, and Try again puts it in its place", async () => {
+    const { getEdit } = await import("./server");
+    const two = [PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }];
+    const run = { target: "ebay" as const, withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers: deps([{ status: "done", cover: [] }]) };
+    vi.mocked(getEdit).mockRejectedValueOnce(new ApiError("offline", 0));
+    const first = await prepareSaveAll(two, run);
+    expect(first.unread).toEqual(["k1"]);
+    expect(first.files.map((f) => f.name)).toEqual(["01-back-ebay.jpg"]);
+    expect(first.items[0].folder).toBe("02-back");
+    const second = await prepareSaveAll([two[0]], { ...run, late: first.late });
+    expect(second.unread).toEqual([]);
+    expect(second.items[0].folder).toBe("01-laptop");
+  });
+  it("a photo changed after its file was made stays behind, with its place; the others are saved", async () => {
+    const two = [PHOTO, { ...PHOTO, key: "k2", imageId: "img2", name: "back.jpg" }];
+    const all = await prepareSaveAll(two, { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers: deps([{ status: "done", cover: [] }]) });
+    const some = leaveOut(all, ["k1"]);
+    expect(some.items.map((i) => i.folder)).toEqual(["02-back"]);
+    expect(some.files).toHaveLength(1);
+    expect(some.changed).toEqual(["k1"]);
+    expect(some.late.get("k1")).toMatchObject({ folder: "01-laptop", name: "01-laptop-ebay.jpg" });
   });
   it("the lines, as UX worded them: one each per Save all, with a count", () => {
     expect(checkingLine(2)).toBe("2 photos are still being checked for serial numbers, so they weren't saved.");
