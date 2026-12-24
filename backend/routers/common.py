@@ -84,11 +84,23 @@ Lib = Annotated[Library, Depends(get_library)]
 
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
                     fn: Callable[..., bytes], *args: Any, always_queue: bool = False, **kwargs: Any) -> dict:
-    """Run an edit off the event loop, save the result, and return the response body."""
-    def work() -> int:
-        return library.save_revision(owner, image_id, name, fn(*args, **kwargs))
+    """Run an edit off the event loop, save the result, and return the response body. The photo is held meanwhile:
+    it isn't moved to another item while its files are read and the result written next to them."""
+    token, started = library.hold(image_id), []
 
-    revision = await pool.run(work, always_queue=always_queue)
+    def work() -> int:
+        started.append(True)
+        try:
+            return library.save_revision(owner, image_id, name, fn(*args, **kwargs))
+        finally:
+            library.release_hold(token)
+
+    try:
+        revision = await pool.run(work, always_queue=always_queue)
+    except BaseException:
+        if not started:  # refused (overloaded) or cancelled before it ran: work() never releases it
+            library.release_hold(token)
+        raise
     return edit_response(library, owner, image_id, name, revision)
 
 
