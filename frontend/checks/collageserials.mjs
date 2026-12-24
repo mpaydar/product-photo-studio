@@ -125,14 +125,18 @@ await shot("unchecked");
 
 // Closed and opened again before the answer: it's still checked
 delete answers[one.imageId]; delete answers[two.imageId];
+const thumb = () => ev("!!JSON.parse(localStorage['studio.collages'])[0].thumb");
 await collageOf([one.key, two.key]);
 await until(() => ev("!!document.querySelector('[data-collage]')"), 15000);
 await sleep(800);
 await c("Page.reload");
 await until(() => ev("!!document.querySelector('[data-collage]')"), 15000);
 ok("nothing covered yet", (await covers()) === "0,0", await covers());
+await sleep(1500);
+ok("no small picture for Home yet", !(await thumb()));
 answers[one.imageId] = serial(one); answers[two.imageId] = serial(two);
 ok("checked after a reload too", await until(async () => (await covers()) === "1,1"), await covers());
+ok("and Home gets its picture", await until(thumb, 5000));
 
 // Shown again in the editor: that holds
 await ev(`localStorage['studio.text.${one.key}']=JSON.stringify({applied:["c1"]})`);

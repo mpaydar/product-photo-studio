@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { MAX_COVERS, newEditState, type Cover } from "../editor/editState";
+import { ApiError } from "../lib/http";
 import { change, mapHistory, startHistory, undo } from "../lib/history";
 import { withCovers, type TextRead } from "../studio/textRead";
 import type { CoverDeps } from "../studio/saveAllCovers";
@@ -81,3 +82,7 @@ it("stops when the collage is closed", async () => {
   expect(await findSerials(asked, () => true, deps([{ status: "running" }]))).toBeUndefined();
 });
 
+it("a photo that's gone from the server is not 'nothing found'; a server without the check is", async () => {
+  expect(await findSerials(asked, () => false, deps([new ApiError("Photo not found", 404, { code: "not_found" })]))).toBeNull();
+  expect(await findSerials(asked, () => false, deps([new ApiError("Not Found", 404)]))).toEqual([]);
+});

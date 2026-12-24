@@ -1,4 +1,6 @@
 import { edit, newEditState, type Cover } from "../editor/editState";
+import { ApiError } from "../lib/http";
+import type { TextRead } from "../studio/textRead";
 import { COVER_WAIT_MS, coverDeps, withSerialCovers, type CoverDeps } from "../studio/saveAllCovers";
 import { mergeCovers, sameCovers } from "../studio/mergeCovers";
 import { designOf } from "./build";
@@ -46,8 +48,13 @@ export async function findSerials(
   photo: { key: string; imageId?: string; width?: number; height?: number }, gone: () => boolean, deps: CoverDeps = coverDeps,
 ): Promise<Cover[] | null | undefined> {
   const now = () => (gone() ? Infinity : deps.now());
+  // "Not found" from a server that has the check means the photo is gone, so it can't be read: not the same as clear
+  const known = (ask: (id: string) => Promise<TextRead>) => (id: string) => ask(id).catch((err: unknown) => {
+    if (err instanceof ApiError && err.status === 404 && err.code) throw new Error(err.message);
+    throw err;
+  });
   while (!gone()) {
-    const check = await withSerialCovers(photo, newEditState(), deps.now() + COVER_WAIT_MS, { ...deps, now });
+    const check = await withSerialCovers(photo, newEditState(), deps.now() + COVER_WAIT_MS, { ...deps, now, read: known(deps.read), ask: known(deps.ask) });
     if (check.kind === "unchecked") return null;
     if (check.kind !== "reading") return check.state.covers ?? [];
   }

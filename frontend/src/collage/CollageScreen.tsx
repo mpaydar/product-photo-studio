@@ -13,7 +13,8 @@ import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/u
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
-import { hiddenParts } from "./hiddenParts";
+import { asLeft } from "./asLeft";
+import { erasedLine, erasedOn, needsOriginal, showsErased } from "./erased";
 import { findSerials, namesOf, serialsOf, withFound } from "./serials";
 import { COVER_WAIT_MS, coveredPart } from "../studio/saveAllCovers";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
@@ -45,21 +46,21 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   /** The collage being made: reading its files takes a moment. */
   const making = useRef<string>(undefined);
   /** What was hidden on the photos couldn't be read, so there is no collage yet: it could show it. */
-  const [unread, setUnread] = useState<{ names: string[]; full: boolean }>();
+  const [unread, setUnread] = useState<{ why: "unread" | "full" | "two"; photos: StudioPhoto[] }>();
   useEffect(() => {
     if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2 || making.current === collageKey) return;
     making.current = collageKey;
     void Promise.all(ready.map(async (p) => ({
-      covers: await hiddenParts({ ...p, imageId: p.imageId! }),
-      key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, cutoutRevision: p.cutoutRevision ?? null, editRevision: 0,
+      key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, editRevision: 0,
+      left: await asLeft({ ...p, imageId: p.imageId! }),
       screenshot: looksLikeScreenshot({ name: p.name, type: p.file?.type, width: p.width, height: p.height, camera: p.file && await pngFromCamera(p.file) }),
     }))).then((made) => {
-      const known = made.flatMap(({ covers, ...p }) => (covers && covers !== "full" ? [{ ...p, covers }] : []));
+      const known = made.flatMap(({ left, ...p }) => (typeof left === "object" ? [{ ...p, ...left }] : []));
       if (known.length === made.length) return update(collageKey, newCollage(known));
-      const full = made.some((p) => p.covers === "full");
-      const names = made.filter((p) => (full ? p.covers === "full" : !p.covers)).map((p) => ready.find((r) => r.key === p.key)!.name);
-      setUnread({ names, full });
-    }, () => setUnread({ names: ready.map((p) => p.name), full: false }));
+      // One reason at a time, those the seller has to sort out first
+      const [first] = made.flatMap(({ left }) => (typeof left === "string" ? [left] : []));
+      setUnread({ why: first ?? "unread", photos: made.filter((p) => p.left === first).map((p) => ready.find((r) => r.key === p.key)!) });
+    }, () => setUnread({ why: "unread", photos: ready }));
   });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
@@ -70,9 +71,12 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
           <p role="status" className="font-semibold text-lg">{failed ? "Some photos couldn't be added." : unread ? "Not made yet" : "Adding your photos…"}</p>
           {unread && !failed ? (
             <>
-              <p className="text-muted max-w-sm">{unread.full
-                ? `Too many parts are hidden on ${namesOf(unread.names)}. Open the photo, take some away, then try again.`
-                : `We couldn't check what you hid on ${namesOf(unread.names)}, so the collage might show it.`}</p>
+              <p className="text-muted max-w-sm">{unread.why === "full"
+                ? `${namesOf([unread.photos[0].name])} has too many hidden parts (more than 20). Open it and hide larger areas with fewer boxes, then try again.`
+                : unread.why === "two"
+                  ? `${namesOf([unread.photos[0].name])} was changed on two devices. Open it, then try again.`
+                  : `We couldn't check what you hid on ${namesOf(unread.photos.map((p) => p.name))}, so the collage might show it.`}</p>
+              {unread.why !== "unread" && <a href={`#/photo/${unread.photos[0].key}`} className={`${buttonClass("plain")} w-fit mx-auto`}>Open {namesOf([unread.photos[0].name])}</a>}
               <Button kind="primary" onClick={() => { making.current = undefined; setUnread(undefined); }}>Try again</Button>
             </>
           ) : <p className="text-muted">{ready.length} of {pending?.length ?? 0} ready</p>}
@@ -174,12 +178,15 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const url = serverId && gone.has(l.photo.imageId)
       ? `/api/collages/${serverId}/files/${l.photo.imageId}/${cut ? l.edit.source.cutoutRevision : 0}${preview ? "?size=preview" : ""}`
       : photoUrl(l.photo.imageId, { revision: cut ? l.edit.source.cutoutRevision : null, preview });
-    return { id: l.id, imageId: l.photo.imageId, url, size: sizes[l.id] };
+    // What was brought back by hand is painted from the photo itself
+    const original = !needsOriginal(l) ? undefined
+      : serverId && gone.has(l.photo.imageId) ? `/api/collages/${serverId}/files/${l.photo.imageId}/0?size=preview` : photoUrl(l.photo.imageId, { preview });
+    return { id: l.id, imageId: l.photo.imageId, url, original, size: sizes[l.id] };
   });
-  const urlKey = urls.map((u) => u.url).join("|");
+  const urlKey = urls.map((u) => `${u.url} ${u.original ?? ""}`).join("|");
   const asked = useRef(new Set<string>());
   useEffect(() => {
-    for (const { url, size, imageId } of urls) {
+    for (const { url, size, imageId } of urls.flatMap((u) => (u.original ? [u, { ...u, url: u.original }] : [u]))) {
       if (loaded[url] || asked.current.has(url)) continue;
       asked.current.add(url);
       // Kept by address, so a picture that arrives after the collage moved on is still used later
@@ -198,13 +205,13 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const lastShown = useRef(new Map<string, Picture>());
   for (const u of urls) if (loaded[u.url]) lastShown.current.set(u.id, loaded[u.url]);
   // The same object while the same pictures are in use, so the canvas and the thumbnail are only made again for a change
-  const picturesKey = urls.map((u) => `${u.id}=${loaded[u.url] ? u.url : lastShown.current.has(u.id) ? "last" : "-"}`).join("|");
+  const picturesKey = urls.map((u) => `${u.id}=${loaded[u.url] ? u.url : lastShown.current.has(u.id) ? "last" : "-"}${u.original && loaded[u.original] ? "+" : ""}`).join("|");
   const pictures: CollagePictures = useMemo(() => ({ layers: Object.fromEntries(urls.flatMap((u) => {
     const p = loaded[u.url] ?? lastShown.current.get(u.id);
-    return p ? [[u.id, { photo: p }]] : [];
+    return p ? [[u.id, { photo: p, ...(u.original && loaded[u.original] && { original: loaded[u.original] }) }]] : [];
   })) }), [picturesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Every photo shows its own current picture, so a saved file is exactly what the seller asked for. */
-  const allLoaded = urls.every((u) => loaded[u.url]);
+  const allLoaded = urls.every((u) => loaded[u.url] && (!u.original || loaded[u.original]));
 
   // The canvas fits the space, at the screen's own pixel density
   useEffect(() => {
@@ -236,7 +243,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   // Small picture for the start screen
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (canvas.current && Object.keys(pictures.layers).length === picture.layers.length) setThumb(collageKey, canvas.current.toDataURL("image/webp", 0.6));
+      // Not while it's checked for serial numbers: Home would show one
+      if (canvas.current && Object.keys(pictures.layers).length === picture.layers.length && serialsOf(picture).waiting.length === 0) setThumb(collageKey, canvas.current.toDataURL("image/webp", 0.6));
     }, 800);
     return () => clearTimeout(timer);
   }, [picture, pictures, collageKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -832,6 +840,24 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     const covers = [...(l.edit.covers ?? []), cover];
     if (covers.length > OFFERED_COVERS) return setProblem(`A photo can have up to ${OFFERED_COVERS} covers.`);
     setLayer(l.id, (x) => ({ ...x, edit: edit(x.edit, { covers: covers.slice(0, MAX_COVERS) }) }));
+    setHidOn((s) => new Set(s).add(l.id));
+  };
+
+  // Shown whole, a photo shows what was erased on it. Said until the seller hides something there, or cuts it out again
+  const [hidOn, setHidOn] = useState<ReadonlySet<string>>(new Set());
+  const showing = picture.layers.filter((l) => showsErased(l) && !hidOn.has(l.id));
+  const sureOf = showing.filter((l) => showsErased(l) === "yes");
+  // Those known to have something erased first; the others when they're done
+  const erasedNow = sureOf.length ? sureOf : showing;
+  const erased = erasedNow.length === 0 ? undefined : {
+    line: erasedLine(erasedNow.map((l) => photoOf(l)?.name ?? ""), sureOf.length > 0),
+    onHide: () => { setSheet(false); setSelected(erasedNow[0].id); setMode("cover"); },
+    // One step for all of them
+    onCut: () => {
+      const ids = new Set(erasedNow.filter((l) => l.edit.source.cutoutRevision !== null).map((l) => l.id));
+      if (ids.size === 0) return setCut(erasedNow[0], true);
+      commit(placeLabels({ ...picture, layers: picture.layers.map((l) => (ids.has(l.id) ? { ...l, edit: edit(l.edit, { source: { ...l.edit.source, removeBackground: true } }) } : l)) }));
+    },
   };
 
   // Serial numbers, for photos the editor never opened: read once, and covered in every step, so no Undo shows them
@@ -841,20 +867,32 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   /** Photos covered while this page was open; said here for a moment, and in the Save sheet. */
   const [coveredOn, setCoveredOn] = useState(0);
   const [sayCovered, setSayCovered] = useState(false);
+  /** The very photo that's read: a retake changes its stamp, so an answer for the old one never lands on the new. */
+  const readOf = (id: string) => {
+    const l = picture.layers.find((x) => x.id === id)!;
+    return `${id} ${l.photo.imageId} ${photoOf(l)?.stamp ?? 0}`;
+  };
+  const checkKey = serials.waiting.map(readOf).join("|");
   useEffect(() => {
     let gone = false;
     for (const id of serials.waiting) {
       const l = picture.layers.find((x) => x.id === id)!;
       const p = photoOf(l);
+      const key = readOf(id);
       void findSerials({ key: design.photoKeys[id], imageId: l.photo.imageId, width: p?.width, height: p?.height }, () => gone)
-        .then((found) => { if (!gone && found !== undefined) setAnswers((a) => ({ ...a, [id]: found })); });
+        .then((found) => { if (!gone && found !== undefined) setAnswers((a) => ({ ...a, [key]: found })); });
     }
-    const timer = setTimeout(() => setSlowCheck(true), COVER_WAIT_MS);
-    return () => { gone = true; clearTimeout(timer); };
+    return () => { gone = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [checkKey]);
+  const checking = serials.waiting.length > 0;
   useEffect(() => {
-    const ready = Object.entries(answers).filter(([id, found]) => withFound(picture, id, found) !== picture);
+    if (!checking) return setSlowCheck(false);
+    const timer = setTimeout(() => setSlowCheck(true), COVER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [checking]);
+  useEffect(() => {
+    const ready = serials.waiting.flatMap((id): [string, Cover[] | null][] => (readOf(id) in answers ? [[id, answers[readOf(id)]]] : []));
     if (ready.length === 0) return;
     setHistory((h) => mapHistory(h, (p) => ready.reduce((q, [id, found]) => withFound(q, id, found), p)));
     setCoveredOn((n) => n + ready.filter(([, found]) => found?.length).length);
@@ -985,6 +1023,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
     ?? (saveWhenReady ? "Finishing the photos. Save opens again when they're ready." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
+    ?? erased?.line
     ?? removed
     ?? (removing.length > 0 ? `Removing backgrounds, ${wanting.length - removing.length} of ${wanting.length} done` : undefined)
     ?? (serials.waiting.length > 0 ? `Checking for serial numbers, ${picture.layers.length - serials.waiting.length} of ${picture.layers.length} done` : undefined)
@@ -1121,7 +1160,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                       <Chip className="shrink-0" active={false} onClick={() => commit(placeLabels({ ...picture, layers: [layer, ...picture.layers.filter((l) => l.id !== layer.id)] }))}>Send back</Chip>
                     </>
                   )}
-                  <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => switchScreenshot(layer)}>Screenshot</Chip>
+                  {/* A screenshot is shown whole and keeps no strokes, so what was erased would be back for good */}
+                  {erasedOn(layer.edit) !== "yes" && <Chip className="shrink-0" active={layer.kind === "screenshot"} onClick={() => switchScreenshot(layer)}>Screenshot</Chip>}
                   {picture.layers.length > 2 && <Chip className="shrink-0" active={false} onClick={() => {
                     commit(arrange({ ...picture, layers: picture.layers.filter((l) => l.id !== layer.id) }, sizes));
                     setSelected(undefined); setMore(false);
@@ -1272,10 +1312,11 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               {!wide && prompts}
             </div>
           </div>
-          <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem || message === STORAGE_FULL || message === STORAGE_FULL_DOWNLOADED ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
+          <p role="status" className={`px-4 min-h-6 pb-1 text-sm text-center ${problem || message === STORAGE_FULL || message === STORAGE_FULL_DOWNLOADED || (message && message === erased?.line) ? "text-warn" : "text-muted"} ${message ? "" : "max-lg:hidden"}`}>
             {message}
             {problem && <button type="button" className="ml-2 min-w-11 min-h-11 rounded-control underline outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => setProblem(undefined)}>OK</button>}
             {!problem && removed && message === removed && <button type="button" className="ml-2 min-w-11 min-h-11 rounded-control underline font-semibold text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => { setHistory(undo); setRemoved(undefined); }}>Undo</button>}
+            {!problem && erased && message === erased.line && <button type="button" className="ml-2 min-w-11 min-h-11 rounded-control underline font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={erased.onHide}>Hide part</button>}
             {!problem && message === STORAGE_FULL && <Button className="ml-2 my-1" onClick={() => void save()}>Download picture</Button>}
             {!problem && message === STORAGE_FULL_DOWNLOADED && <IconButton icon="close" label="Hide this message" className="ml-1 align-middle" onClick={() => setFullHidden(true)} />}
           </p>
@@ -1323,6 +1364,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           waiting={removing.filter((l) => !failedCut(l)).length + picture.layers.filter((l) => !removing.includes(l) && !loaded[urls.find((u) => u.id === l.id)?.url ?? ""]).length}
           onResize={(output) => setHistory((h) => mapHistory(h, (p) => ({ ...p, output })))}
           serials={{ waiting: serials.waiting.map((id) => photoOf(picture.layers.find((l) => l.id === id)!)?.name ?? ""), unchecked: serials.unchecked.length, covered: coveredOn, slow: slowCheck }}
+          erased={erased}
           onWait={() => { setSheet(false); setSaveWhenReady(true); }}
           onSaved={() => { if (storageFull) setFullDownloaded(true); }}
           onClose={() => setSheet(false)}

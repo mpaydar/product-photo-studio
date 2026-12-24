@@ -5,52 +5,53 @@ import { arrange, newCollage } from "./build";
 import { readPictureState } from "./pictureState";
 
 const here = new Map<string, LocalEdit>();
-const server = vi.hoisted(() => ({ getEdit: vi.fn() }));
+const server = vi.hoisted(() => ({ getEdit: vi.fn(), hasRevision: vi.fn() }));
 vi.mock("../studio/edits", () => ({ localEdit: (key: string) => here.get(key), startState: () => newEditState() }));
 vi.mock("../studio/server", () => server);
-const { hiddenParts } = await import("./hiddenParts");
+const { asLeft } = await import("./asLeft");
 
 const cover = (x: number, style: Cover["style"] = "mosaic"): Cover => ({ x, y: 0.1, width: 0.2, height: 0.05, color: "#14161a", style });
 const state = (...covers: Cover[]) => readEditState({ ...newEditState(1), covers });
 const photo = { key: "k", imageId: "i" };
-beforeEach(() => { here.clear(); server.getEdit.mockReset().mockResolvedValue({ revision: 0, state: null }); });
+const parts = async () => { const left = await asLeft(photo); return typeof left === "object" ? left.covers : left; };
+beforeEach(() => { here.clear(); server.getEdit.mockReset().mockResolvedValue({ revision: 0, state: null }); server.hasRevision.mockReset().mockResolvedValue(true); });
 
 it("takes the server's hidden parts, this browser's when they're newer, and none when there are none", async () => {
-  expect(await hiddenParts(photo)).toEqual([]);
+  expect(await parts()).toEqual([]);
   server.getEdit.mockResolvedValue({ revision: 3, state: state(cover(0.4)) });
-  expect(await hiddenParts(photo)).toEqual([cover(0.4)]);
+  expect(await parts()).toEqual([cover(0.4)]);
   // An older copy here
   here.set("k", { state: state(), base: 2, unsent: false });
-  expect(await hiddenParts(photo)).toEqual([cover(0.4)]);
+  expect(await parts()).toEqual([cover(0.4)]);
   // Changed here since, and not sent yet
   here.set("k", { state: state(cover(0.1, "solid")), base: 3, unsent: true });
-  expect(await hiddenParts(photo)).toEqual([cover(0.1, "solid")]);
+  expect(await parts()).toEqual([cover(0.1, "solid")]);
 });
 
 it("changed here and somewhere else: everything hidden in either stays hidden", async () => {
   server.getEdit.mockResolvedValue({ revision: 3, state: state(cover(0.4), cover(0.1)) });
   here.set("k", { state: state(cover(0.1), cover(0.7)), base: 2, unsent: true });
-  expect(await hiddenParts(photo)).toEqual([cover(0.1), cover(0.7), cover(0.4)]);
+  expect(await parts()).toEqual([cover(0.1), cover(0.7), cover(0.4)]);
 });
 
 it("a read that failed, or takes too long, is never 'nothing hidden'", async () => {
   here.set("k", { state: state(cover(0.1)), base: 2, unsent: false });
   server.getEdit.mockRejectedValue(new Error("offline"));
-  expect(await hiddenParts(photo)).toBeUndefined();
+  expect(await asLeft(photo)).toBeUndefined();
   server.getEdit.mockReturnValue(new Promise(() => {}));
-  expect(await hiddenParts(photo, 10)).toBeUndefined();
+  expect(await asLeft(photo, 10)).toBeUndefined();
 });
 
 it("more hidden in the two copies than a photo can have isn't a failed read: trying again won't help", async () => {
   const many = (y: number) => Array.from({ length: 12 }, (_, i) => ({ ...cover(i / 20), y }));
   server.getEdit.mockResolvedValue({ revision: 3, state: state(...many(0.1)) });
   here.set("k", { state: state(...many(0.5)), base: 2, unsent: true });
-  expect(await hiddenParts(photo)).toBe("full");
+  expect(await asLeft(photo)).toBe("full");
 });
 
 it("reads what was hidden here while the server was answering", async () => {
   server.getEdit.mockImplementation(async () => { here.set("k", { state: state(cover(0.2)), base: 0, unsent: true }); return { revision: 0, state: null }; });
-  expect(await hiddenParts(photo)).toEqual([cover(0.2)]);
+  expect(await parts()).toEqual([cover(0.2)]);
 });
 
 it("a new collage has them on every photo and screenshot, in every kind, shape and after storing", () => {
@@ -61,4 +62,36 @@ it("a new collage has them on every photo and screenshot, in every kind, shape a
   for (const q of [p, newCollage(photos, "group"), arrange(p, sizes, { kind: "group" }), arrange(p, sizes, { shape: "wide" }), readPictureState(JSON.parse(JSON.stringify(p)))]) {
     expect(q.layers.map((l) => l.edit.covers)).toEqual(photos.map((x) => x.covers));
   }
+});
+
+const erase = { mode: "erase" as const, size: 0.1, points: [0.5, 0.5, 0.6, 0.5] };
+const worked = readEditState({ ...newEditState(4), crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 }, orient: { rotate: 90, flip: true }, brush: [erase], covers: [cover(0.4)] });
+
+it("takes the crop, the turn, the strokes and the cutout version the edit uses", async () => {
+  server.getEdit.mockResolvedValue({ revision: 2, state: worked });
+  expect(await asLeft({ ...photo, cutoutRevision: 6 })).toEqual({ covers: [cover(0.4)], crop: worked.crop, orient: worked.orient, brush: [erase], cutoutRevision: 4 });
+  expect(server.hasRevision).toHaveBeenCalledWith("i", 4);
+});
+
+it("an edit from before the cutout uses the photo's; one never made asks for nothing", async () => {
+  server.getEdit.mockResolvedValue({ revision: 2, state: { ...worked, source: { ...worked.source, cutoutRevision: null }, brush: [] } });
+  expect(await asLeft({ ...photo, cutoutRevision: 6 })).toMatchObject({ cutoutRevision: 6 });
+  expect(server.hasRevision).not.toHaveBeenCalled();
+});
+
+it("a cutout version that's gone, or can't be asked about, is never swapped for another", async () => {
+  server.getEdit.mockResolvedValue({ revision: 2, state: worked });
+  server.hasRevision.mockResolvedValue(false);
+  expect(await asLeft(photo)).toBeUndefined();
+  server.hasRevision.mockRejectedValue(new Error("offline"));
+  expect(await asLeft(photo)).toBeUndefined();
+});
+
+it("cropped or erased differently in two places: neither is picked silently", async () => {
+  server.getEdit.mockResolvedValue({ revision: 3, state: worked });
+  here.set("k", { state: readEditState({ ...worked, brush: [] }), base: 2, unsent: true });
+  expect(await asLeft(photo)).toBe("two");
+  // Only the light differs: that isn't taken anyway
+  here.set("k", { state: readEditState({ ...worked, adjust: { brightness: 20, contrast: 0 } }), base: 2, unsent: true });
+  expect(await asLeft(photo)).toMatchObject({ covers: [cover(0.4)], brush: [erase] });
 });
