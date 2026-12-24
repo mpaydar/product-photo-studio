@@ -67,11 +67,15 @@ text = {
 }
 ```
 
-- **A key's value** (S/N, Serial No., IMEI, Device name…) is every piece in the key's row, left to right while
-  close (the first may be 8 line heights away, 40 on a screen), up to another field (P/N, Model, REV…), or else
-  the row under it. On a label the cover holds the key too, and runs on over print the reader left out, never
-  off the label. Turned labels are followed along their text. A serial's value has at least 5 letters and digits;
-  a name or account is any text.
+- **A key's value** (S/N, Serial No., IMEI, Device name, Password, SSID…) is every piece in the key's row, left to
+  right while close, up to another field (P/N, Model, REV…), or else the row under it. The first piece may be
+  far right (a settings screen) if it looks like a value by itself and, on a label, the label goes on up to it.
+  On a label the cover holds the key too and runs on over print the reader left out, never off the label; a
+  value in its own column (nothing printed between) and a name's value are covered without the key's words.
+  Turned labels are followed along their text. A serial's or IMEI's value has at least 5 letters and digits; a
+  name, account, password or address any text. The padding stops at a readable line above or below.
+- **check_serials** is true for every serial cover whose print wasn't followed to its end (turned labels,
+  without the photo), as well as the cases above.
 - **Barcode covers** reach 25% of the found box's shorter side past it all round (the bars' ends), clipped to the
   photo.
 - **Boxes** are padded already (screen boxes and unread regions by half a line, covers by 15% of the text

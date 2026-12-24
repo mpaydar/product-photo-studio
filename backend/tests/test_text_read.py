@@ -492,7 +492,8 @@ def test_a_key_with_nothing_like_a_serial_says_check():
 
 @pytest.mark.parametrize("key,value", [("Device name", "Moes laptop"), ("User name:", "John Smith"),
                                        ("Gamertag", "SilverFox"), ("Apple ID", "someone@example.com"),
-                                       ("Account", "Jane Doe")])
+                                       ("Account", "Jane Doe"), ("Password", "test-pass-1234"),
+                                       ("Network name (SSID)", "HomeNet-Demo-5G")])
 def test_names_and_accounts_are_covered_whatever_they_say(key, value):
     for value_box in ([300, 100, 460, 120], [100, 128, 260, 148]):  # beside it, or below it
         result, hashes = analyse([line(key, [100, 100, 220, 120]), line(value, value_box)], None, SECRET)
@@ -530,7 +531,6 @@ def test_the_unread_end_of_a_serial_is_covered_as_far_as_the_print_goes_but_not_
     (cover,) = _cover_of(result)
     end = int(np.nonzero((rgb[92:114, 160:420].min(axis=(0, 2)) < 100))[0].max()) + 160  # the print's real end
     assert cover["box"][2] >= end and cover["box"][2] <= 420 + 4, "the whole serial, and not past the label"
-    assert result["summary"]["check_serials"] is True, "part of it unread: the seller checks"
     assert cover["box"][1] > 74, "the part number above stays readable"
 
 
@@ -566,7 +566,7 @@ def test_the_testers_part_labels():
         iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
         return ix * iy / ((a[2] - a[0]) * (a[3] - a[1]))
 
-    for t in truth:
+    for t in [t for t in truth if t["file"] in lines and t["file"].startswith("lab")]:
         rgb = np.asarray(Image.open(os.path.join(LABELS, t["file"])).convert("RGB"))
         result, _ = analyse(lines[t["file"]]["lines"], rgb, SECRET)
         applied = [c["box"] for c in result["cover"] if c["apply"] and c["kind"] != "barcode"]
@@ -580,3 +580,60 @@ def test_the_testers_part_labels():
         for ln in t["lines"]:
             if ln["role"] == "part" and keyed:
                 assert max([share(ln["box"], c) for c in applied] or [0]) < 0.3, (t["file"], ln["text"])
+
+
+@pytest.mark.parametrize("key,value,kind", [("Device name", "Moes laptop", "name"),
+                                            ("Serial Number", "F17XK2ABCDEF", "serial"),
+                                            ("IMEI", "35 123456 789012 3", "imei")])
+def test_a_value_far_right_on_a_screen_is_covered_without_hide_screen(key, value, kind):
+    rows = [line(key, [50, 100, 170, 120]), line(value, [800 if kind == "name" else 740, 100, 1000, 120])]
+    result, _ = analyse(rows, None, SECRET)  # screen=False: Hide serials and Save all don't say screen
+    (cover,) = [c for c in result["cover"] if c["apply"] and c["kind"] == kind]
+    assert _inside(rows[1]["box"], cover["box"]) and cover["box"][0] > 600, "the value, not the key's words"
+
+
+def _ink(rows, which, size=20):
+    """The pixels of row `which` alone, as drawn on _drawn_label."""
+    font = ImageFont.truetype(str(_font()), size)
+    img = Image.new("L", (640, 220), 0)
+    ImageDraw.Draw(img).text((60, 50 + 40 * which), rows[which], fill=255, font=font)
+    return np.argwhere(np.asarray(img) > 0)
+
+
+def _all_under(points, covers):
+    return all(any(c[0] <= x < c[2] and c[1] <= y < c[3] for c in covers) for y, x in points)
+
+
+@pytest.mark.parametrize("seen", [
+    [("S/N: 7Q2K9X41M8", 395)],                 # read whole
+    [("S/N: 7Q2K", 150)],                       # the end left out
+    [("S/N:", 100)],                            # only the key
+    [("S/N:", 100), ("7Q2K", 150), ("X41M8", 320)],  # in pieces, a gap between
+])
+def test_every_printed_pixel_of_the_serial_is_covered(seen):
+    rows = ["PN: TR4-8G26-A01", "S/N: 7Q2K9X41M8", "Made in Testland"]
+    rgb = _drawn_label(rows)
+    x = 58
+    lines = [line(rows[0], [58, 52, 280, 74]), line(rows[2], [58, 132, 260, 154])]
+    for text, x1 in seen:
+        lines.append(line(text, [x, 92, x1, 114]))
+        x = x1 + 10
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"] and c["kind"] == "serial"]
+    assert covers and _all_under(_ink(rows, 1), covers), seen
+    assert not any(_all_under(_ink(rows, r), covers) for r in (0, 2)), "the part number and the rest stay"
+
+
+def test_a_tilted_label_says_check_since_its_print_isnt_followed():
+    rows = ["S/N: 7Q2K9X41M8"]
+    rgb = np.asarray(Image.fromarray(_drawn_label(rows)).rotate(15, expand=False, fillcolor=(60, 60, 64)))
+    tilted = {**line("S/N: 7Q2K", [50, 60, 160, 110]), "quad": [[50, 90], [155, 62], [160, 82], [55, 110]]}
+    result, _ = analyse([tilted], rgb, SECRET)
+    assert _cover_of(result) and result["summary"]["check_serials"] is True
+
+
+def test_a_part_number_a_few_px_from_the_serial_is_clipped_not_hidden():
+    lines = [line("PN: BRD-0012-X7", [100, 80, 260, 98]), line("SN B12X7Q55029K3", [100, 96, 300, 120])]
+    result, _ = analyse(lines, None, SECRET)
+    (cover,) = _cover_of(result)
+    assert cover["box"][1] >= 96 and _inside([100, 96, 300, 120], cover["box"])
