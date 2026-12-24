@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { blendOf, mayOffer, retakeText } from "./contrast";
 
 describe("Retake on paper (B3, §2.7)", () => {
-  it("dark or very light stretches only, when the check fires", () => {
+  it("dark stretches only, when the check fires", () => {
     expect(blendOf({ check: true, stretches: [{ luminance: 0.1 }] })).toBe("dark");
-    expect(blendOf({ check: true, stretches: [{ luminance: 0.9 }] })).toBe("light");
+    // White on white: no retake line in the walk (UX)
+    expect(blendOf({ check: true, stretches: [{ luminance: 0.9 }] })).toBeNull();
     expect(blendOf({ check: true, stretches: [{ luminance: 0.5 }] })).toBeNull();
     expect(blendOf({ check: false, stretches: [{ luminance: 0.1 }] })).toBeNull();
-    expect(blendOf({ check: true, stretches: [{ luminance: 0.1 }, { luminance: 0.9 }] })).toBeNull();
+    expect(blendOf({ check: true, stretches: [{ luminance: 0.1 }, { luminance: 0.9 }] })).toBe("dark");
     expect(blendOf(null)).toBeNull();
   });
   it("never on screens, once a shot, twice a walk", () => {
@@ -16,12 +17,9 @@ describe("Retake on paper (B3, §2.7)", () => {
     expect(mayOffer({ ...base, screenOn: true })).toBe(false);
     expect(mayOffer({ ...base, offered: ["laptop.lid"] })).toBe(false);
     expect(mayOffer({ ...base, offered: ["a", "b"] })).toBe(false);
-    // Both kinds in one walk, on different photos: each still gets its line
-    expect(mayOffer({ ...base, blend: "light", shotId: "laptop.charger", offered: ["laptop.lid"] })).toBe(true);
+    expect(mayOffer({ ...base, blend: null })).toBe(false);
   });
-  it("says paper for dark, a dark cloth for light", () => {
-    expect(retakeText("Lid closed", "dark").lead).toBe("Lid closed: dark edges blend into the surface.");
-    expect(retakeText("Lid closed", "dark").link).toBe("Retake on paper");
-    expect(retakeText("Lid closed", "light").link).toBe("Retake on a dark cloth");
+  it("says paper, for dark edges only", () => {
+    expect(retakeText("Lid closed")).toEqual({ lead: "Lid closed: dark edges blend into the surface.", link: "Retake on paper", tail: " for a cleaner edge." });
   });
 });

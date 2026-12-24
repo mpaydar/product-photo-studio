@@ -22,12 +22,12 @@ export function ScreenTextNote({ note, compact = false, wait, onRetake, onBlur, 
   });
   switch (note.kind) {
     case "ask":
-      // Too tall for the photo to keep 60%: one line, and Look now opens it whole
+      // Too tall for the photo to keep 60%: one line, and Show the text opens it whole
       if (compact && !looked) {
         return (
           <div data-keep data-full-height={fullHeight.current || undefined} role="status" className={line}>
             <span className="mr-auto py-1.5 font-semibold truncate">Buyers can read what's on the screen.</span>
-            <Button className={small} aria-label="Look now: what's on the screen" onClick={() => setLooked(true)}>Look now</Button>
+            <Button className={small} onClick={() => setLooked(true)}>Show the text</Button>
           </div>
         );
       }
@@ -74,8 +74,8 @@ export function CoveredChip({ text, onShow }: { text: string; onShow: () => void
     return (
       <div data-keep role="alertdialog" aria-label="Show what's covered?" className={line}>
         <span className="mr-auto py-1.5"><span className="font-semibold">Show it?</span> eBay doesn't allow personal information in photos, and buyers rarely need it.</span>
-        <Button kind="primary" className={small} onClick={() => setAsking(false)}>Keep covered</Button>
-        <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={() => { setAsking(false); onShow(); }}>Show it</Button>
+        <Button kind="primary" className={small} onClick={() => setAsking(false)}>Keep hidden</Button>
+        <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={() => { setAsking(false); onShow(); }}>Show it anyway</Button>
       </div>
     );
   }

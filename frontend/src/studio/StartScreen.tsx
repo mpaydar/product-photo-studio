@@ -331,7 +331,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       <Thumb photo={photo} />
                       {/* Applied by itself, so the card says so */}
                       {richer && (
-                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-toast text-ink text-xs font-medium px-2 py-0.5">Richer darks</span>
+                        <span className="absolute left-1.5 bottom-1.5 rounded-full bg-toast text-ink text-xs font-medium px-2 py-0.5">Deeper blacks</span>
                       )}
                     </span>
                     <span className="block pl-3 pr-12 py-2.5 text-sm">

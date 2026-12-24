@@ -62,16 +62,19 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const second=t.includes("This text has a phone number");ok("the contact note follows, one at a time",second);if(second){await shot("1b-contact");await click("Got it")}
  ok("marker stays",await markers()===1);await ev("document.querySelector('[data-rule-marker]').click()");await sleep(300);ok("marker shows the note",(await body()).includes("would break it"));await shot("2-marker");
  await click("Got it");await sleep(200);if((await body()).includes("would break it"))await click("Got it");
- await click("Save");await sleep(2500);t=await ev("document.querySelector('[role=dialog]')?.innerText||''");
+ await click("Save");await sleep(1000);
+ // The file is made when the sheet opens: wait for it (its button says "Save as it is"), not a fixed time
+ for(let i=0;i<40&&!(await ev("(document.querySelector('[role=dialog]')?.innerText||'').includes('Save as it is')"));i++)await sleep(250);
+ t=await ev("document.querySelector('[role=dialog]')?.innerText||''");
  ok("merged box: "+t.replace(/\n/g," | ").slice(0,400),t.includes("eBay's picture rules: this text breaks 2 of them.")&&t.includes("No added text: eBay's picture policy doesn't allow")&&t.includes("Buyers must contact you through eBay.")&&t.includes("No contact details: it has a phone number.")&&t.includes("Read the rules on ebay.com"));
  ok("no item question over the sheet",!(await body()).includes("Is this your item?"));
- const fit=await ev("(()=>{const b=[...document.querySelectorAll('[role=dialog] button, [role=dialog] a')].filter(e=>/Save as it is|Make an eBay-safe copy/.test(e.textContent));return b.map(e=>Math.round(e.getBoundingClientRect().bottom))})()");ok("both buttons visible "+JSON.stringify(fit)+" of "+H,fit.length===2&&fit.every(y=>y<=H));
+ const fit=await ev("(()=>{const b=[...document.querySelectorAll('[role=dialog] button, [role=dialog] a')].filter(e=>/Save as it is|Fix for eBay and save/.test(e.textContent));return b.map(e=>Math.round(e.getBoundingClientRect().bottom))})()");ok("both buttons visible "+JSON.stringify(fit)+" of "+H,fit.length===2&&fit.every(y=>y<=H));
  ok("no Good for eBay",!t.includes("Good for eBay"));ok("Save as it is",t.includes("Save as it is"));await shot("3-sheet");
  // Nothing on the page floats over the sheet. Radix takes pointer events off the page behind it, which would hide that from elementFromPoint
  const above=await ev(`(()=>{const d=document.querySelector('[role=dialog]'),r=d.getBoundingClientRect(),was=document.body.style.pointerEvents,on=new Set();document.body.style.pointerEvents='auto';
   for(let x=r.left+6;x<Math.min(r.right,innerWidth);x+=12)for(let y=Math.max(r.top,0)+6;y<Math.min(r.bottom,innerHeight);y+=12){const e=document.elementFromPoint(x,y);if(e&&document.getElementById('root').contains(e))on.add((e.closest('button,a')||e).textContent.trim().slice(0,30)||e.closest('[aria-label]')?.ariaLabel||e.tagName)}
   document.body.style.pointerEvents=was;return [...on].join(' | ')})()`);ok("the Save sheet is on top, not under: "+above,above==="");
- await click("Make an eBay-safe copy");await sleep(1500);const files=fs.readdirSync(DL);console.log(W,"downloads:",files.join(", "));
+ ok("the problem named over the fix",(await body()).includes("Not allowed on eBay: added text, contact details in pictures."));await click("Fix for eBay and save");await sleep(1500);const files=fs.readdirSync(DL);console.log(W,"downloads:",files.join(", "));
  ok("safe copy named laptop-ebay-safe.jpg",files.includes("laptop-ebay-safe.jpg"));ok("safe message",(await body()).includes("Saved a copy without the text."));
  await click("Save as it is");await sleep(1500);console.log(W,"downloads:",fs.readdirSync(DL).join(", "));await shot("4-saved");
  await click("Close");await sleep(300);

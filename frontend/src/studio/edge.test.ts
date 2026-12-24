@@ -248,13 +248,22 @@ describe("the edge card (UX smart camera §9.3)", () => {
     revision: 1, share: 0.3, check: true, stretches: stretches.map(([luminance, bright_inside]) => ({ points: [[0, 0]], luminance, bright_inside })),
   });
   const phone = { camera: true };
-  it("offers a retake on paper for a dark stretch, and on a dark cloth for a very light one, on phones", () => {
-    expect(edgeOffer(flagged([0.1]), phone)).toMatchObject({ retake: "Retake on paper", text: expect.stringContaining("sheet of paper") });
-    expect(edgeOffer(flagged([0.9]), phone)).toMatchObject({ retake: "Retake on a dark cloth", text: expect.stringContaining("dark cloth") });
+  it("dark: unchanged, with a retake on paper on phones", () => {
+    expect(edgeOffer(flagged([0.1]), phone)).toEqual({ text: "Dark edges blend into this surface. Check the edges, or retake it on a sheet of paper for a cleaner edge.", retake: "Retake on paper" });
+    // Any dark stretch, with mid ones beside it
+    expect(edgeOffer(flagged([0.5], [0.1]), phone).retake).toBe("Retake on paper");
   });
-  it("keeps the plain wording for a mid stretch, or both kinds at once", () => {
+  it("pale (every stretch very light): white on white, a quick look, no retake, on phones and computers", () => {
+    const pale = { text: "White on white: the edges are hard to see. Worth a quick look.", pale: true };
+    expect(edgeOffer(flagged([0.9]), phone)).toEqual(pale);
+    expect(edgeOffer(flagged([0.85], [0.95]), { camera: false })).toEqual(pale);
+  });
+  it("dark plus pale: dark wins, with the paper retake", () => {
+    expect(edgeOffer(flagged([0.9], [0.1]), phone)).toEqual({ text: "Dark edges blend into this surface. Check the edges, or retake it on a sheet of paper for a cleaner edge.", retake: "Retake on paper" });
+  });
+  it("mid, or pale with mid: today's line, no retake", () => {
     expect(edgeOffer(flagged([0.5]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5])) });
-    expect(edgeOffer(flagged([0.1], [0.9]), phone).retake).toBeUndefined();
+    expect(edgeOffer(flagged([0.5], [0.9]), phone)).toEqual({ text: edgeCheckLine(flagged([0.5], [0.9])) });
   });
   it("gives the computer a tip instead of a retake", () => {
     expect(edgeOffer(flagged([0.1]), { camera: false })).toEqual({ text: edgeCheckLine(flagged([0.1])), tip: "Tip: a retake on a contrasting surface fixes this best." });

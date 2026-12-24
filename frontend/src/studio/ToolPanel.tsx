@@ -245,8 +245,10 @@ function LightPanel({ state, pending, onEdit, onEnd }: PanelProps) {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {/* Not ready yet: still focusable, so a screen reader says why it's dimmed; a tap does nothing */}
           <Chip active={richer} aria-pressed={richer} className={`min-h-11 ${chip === "waiting" ? "opacity-40 cursor-default" : ""}`} aria-disabled={chip === "waiting" || undefined}
-            aria-describedby={chip === "waiting" ? "richer-waiting" : undefined} onClick={chip === "waiting" ? undefined : toggleRicher}>Richer darks</Chip>
-          {chip === "waiting" && <span id="richer-waiting" className="text-sm text-muted">Ready once the background is removed</span>}
+            aria-describedby={chip === "waiting" ? "richer-waiting" : "richer-hint"} onClick={chip === "waiting" ? undefined : toggleRicher}>Deeper blacks</Chip>
+          {chip === "waiting"
+            ? <span id="richer-waiting" className="text-sm text-muted">Ready once the background is removed</span>
+            : <span id="richer-hint" className="text-sm text-muted">Brings back dark parts that came out grey.</span>}
         </div>
       )}
       <Slider label="Brightness" min={-1} max={1} value={adjust.brightness} onChange={(brightness) => onEdit(edit(state, { adjust: { ...adjust, brightness } }), "brightness")} onEnd={onEnd} />

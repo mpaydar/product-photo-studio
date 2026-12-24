@@ -6,7 +6,7 @@ import { exportFile, exportSideLimit, type FileFormat } from "../editor/render";
 import { usePhotos } from "./photos";
 import { loadPicture } from "./pictures";
 import { photoUrl, renderOnServer } from "./server";
-import { fileName, fileState, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
+import { ebayFixLine, fileName, fileState, photoMarket, safeName, saveCheck, chooseSize, SIZES, sizeOf } from "./saving";
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
 import { RuleBox } from "../collage/RuleBox";
@@ -208,7 +208,12 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
-            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
+            {broken.length > 0 && (
+              <>
+                <p className="text-sm text-warn">{ebayFixLine(broken.map((b) => b.rule.rule), state.texts.map((t) => t.text))}</p>
+                <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Fix for eBay and save</Button>
+              </>
+            )}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
