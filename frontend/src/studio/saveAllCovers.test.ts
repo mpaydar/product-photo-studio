@@ -4,7 +4,7 @@ import { ApiError } from "../lib/http";
 import type { TextRead } from "./textRead";
 
 const made: { state: { covers?: unknown[] } }[] = [];
-vi.mock("../listing/listings", () => ({ getListing: vi.fn(async () => undefined), useListings: { getState: () => ({ entries: {} }) } }));
+vi.mock("../listing/listings", () => ({ getListing: vi.fn(async () => undefined), useListings: { getState: () => ({ entries: {}, items: {} }) }, entryFor: () => undefined }));
 vi.mock("./SaveSheet", () => ({
   makeFile: vi.fn(async (state: { covers?: unknown[] }, _id: string, name: string) => (made.push({ state }), { file: new File(["x"], name), url: "blob:x" })),
 }));

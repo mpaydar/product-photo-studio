@@ -21,7 +21,8 @@ import { usePictures } from "./usePictures";
 import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
-import { useListings } from "../listing/listings";
+import { entryFor, useListings } from "../listing/listings";
+import { itemOf, useItems } from "../items/useItems";
 import { emptyListing, itemName, nextStep, readiness } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
@@ -48,7 +49,7 @@ import { useEbayTipShowing } from "./EbaySizeTip";
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
   const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
-  const listingEntry = useListings((s) => s.entries[photo.key]);
+  const listingEntry = useListings((s) => entryFor(s, photo.key));
   // The small ring on Listing (Spotlight §4)
   const photoReady = photo.status === "ready" && !!photo.cutoutRevision;
   const ready = readiness(listingEntry?.listing ?? emptyListing(), photoReady);
@@ -105,6 +106,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [helpOpen, setHelpOpen] = useState(false);
   const helpFrom = useRef<HTMLElement | null>(null);
   const { key, imageId, file, cutoutRevision, width, height } = photo;
+  // The photo's listing is its item's, shared with the item's other photos; a move gives it the new item's
+  const itemId = itemOf(useItems(), imageId)?.id;
+  useEffect(() => {
+    if (itemId) useListings.getState().inItem(key, itemId);
+  }, [key, itemId]);
   // The quick listing cards use the wait for the first cutout; a photo opened when ready doesn't ask
   useEffect(() => {
     if (photo.status !== "ready") useListings.getState().start(key);
@@ -115,7 +121,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!imageId) return;
     void useListings.getState().load(key, imageId).then(() => useListings.getState().flush(key, imageId));
-  }, [key, imageId]);
+    // Again once its item is known: the item's listing, which another of its photos may have answered
+  }, [key, imageId, itemId]);
   const askStop = useListings((s) => s.askStopFor === key);
   // A listing answer met the password gate: said as for the edits
   const answersWait = useListings((s) => s.signedOut);
@@ -956,7 +963,7 @@ function StatusPill({ photo, problem, quietDone = false, over, slot, toolOpen = 
   const canLock = photo.safe && working && status !== "uploading" && !toolOpen && window.matchMedia("(pointer: coarse)").matches;
   const hint = !problem && working ? [photo.note, canLock && "You can lock your phone. We'll keep going."].filter(Boolean).join(" ") : "";
   const other = recent && finished.key !== key ? photos.find((p) => p.key === finished.key) : undefined;
-  const otherListing = useListings((s) => (other ? s.entries[other.key]?.listing : undefined));
+  const otherListing = useListings((s) => (other ? entryFor(s, other.key)?.listing : undefined));
   const otherName = otherListing && itemName(otherListing) !== "Untitled item" ? itemName(otherListing) : undefined;
   const base = "flex items-center gap-2 px-3 lg:px-4 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t";
   // One line at a time: this photo's own news first, then another photo that finished

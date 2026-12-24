@@ -3,7 +3,7 @@ import type { FileFormat } from "../editor/render";
 import { makeZip, type ZipEntry } from "../lib/zip";
 import type { Listing } from "../listing/listing";
 import { getListing } from "../listing/listings";
-import { useListings } from "../listing/listings";
+import { entryFor, useListings } from "../listing/listings";
 import { listingText } from "../listing/listingText";
 import { currentEdit, drawnFrom, type DrawnFrom } from "./currentEdit";
 import type { StudioPhoto } from "./photos";
@@ -75,10 +75,10 @@ export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploa
 export function hasDraft(photo: StudioPhoto): boolean {
   return isDraft(localDraft(photo));
 }
-export const localDraft = (photo: StudioPhoto) => useListings.getState().entries[photo.key]?.listing;
+export const localDraft = (photo: StudioPhoto) => entryFor(useListings.getState(), photo.key)?.listing;
 
 async function listingOf(photo: StudioPhoto): Promise<Listing | undefined> {
-  const kept = useListings.getState().entries[photo.key]?.listing;
+  const kept = entryFor(useListings.getState(), photo.key)?.listing;
   if (kept?.category || kept?.brand || kept?.model) return kept;
   return photo.imageId ? getListing(photo.imageId).catch(() => kept) : kept;
 }

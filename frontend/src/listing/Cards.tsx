@@ -9,7 +9,7 @@ import {
   type Category, type Listing,
 } from "./listing";
 import { FIELD } from "./field";
-import { useListings, type ListingChanges } from "./listings";
+import { entryFor, useListings, type ListingChanges } from "./listings";
 
 /**
  * Quick listing cards, while the first cutout runs: one question at a time, one tap each, never waiting for the
@@ -25,7 +25,7 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   onFinish: () => void;
 }) {
   const { answer, close, setAsking } = useListings();
-  const listing = useListings((s) => s.entries[photo.key]?.listing);
+  const listing = useListings((s) => entryFor(s, photo.key)?.listing);
   // The guess counts only if it is already there when the first card shows; a later one only tags a chip
   const [askGuess] = useState(() => (categoryOfGuess(photo.guess) && !listing?.category ? categoryOfGuess(photo.guess) : null));
   const [step, setStep] = useState(() => firstCard(listing));

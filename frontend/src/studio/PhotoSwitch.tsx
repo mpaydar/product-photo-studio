@@ -1,7 +1,7 @@
 import { carryTool } from "./tools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { categoryName, type Category } from "../listing/listing";
-import { useListings } from "../listing/listings";
+import { entryFor, useListings } from "../listing/listings";
 import { itemName, neighbour, placeLine } from "./photoOrder";
 import { usePhotos, type StudioPhoto } from "./photos";
 import type { StageSwipe } from "./Stage";
@@ -27,7 +27,8 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 export function usePhotoSwitch(photo: StudioPhoto, from: string | undefined, saveNow: () => void) {
   const photos = usePhotos((s) => s.photos);
   const entries = useListings((s) => s.entries);
-  const nameOf = (p: StudioPhoto | undefined) => p && itemName(entries[p.key]?.listing, p.name, (c) => categoryName(c as Category));
+  const owners = useListings((s) => s.items);
+  const nameOf = (p: StudioPhoto | undefined) => p && itemName(entryFor({ entries, items: owners }, p.key)?.listing, p.name, (c) => categoryName(c as Category));
   const prev = neighbour(photos, photo.key, -1);
   const next = neighbour(photos, photo.key, 1);
   const go = (step: -1 | 1) => {

@@ -14,8 +14,19 @@ export type ListingChanges = Partial<Omit<Listing, "revision" | "title" | "descr
   description?: Partial<Record<Market, string | null>>;
 };
 
-export async function getListing(imageId: string): Promise<Listing> {
-  return { ...emptyListing(), ...((await (await request(`/api/images/${imageId}/listing`)).json()) as Partial<Listing>) };
+/**
+ * Where a listing lives on the server. A photo in an item shares the item's one listing (key "item:<id>"), so
+ * every photo of it reads and answers the same draft; a photo with no item known yet uses its own key.
+ */
+export const ITEM_KEY = "item:";
+const itemOfKey = (key: string) => (key.startsWith(ITEM_KEY) ? key.slice(ITEM_KEY.length) : undefined);
+const listingUrl = (key: string, imageId: string) => {
+  const item = itemOfKey(key);
+  return item ? `/api/items/${encodeURIComponent(item)}/listing` : `/api/images/${imageId}/listing`;
+};
+
+export async function getListing(imageId: string, key = ""): Promise<Listing> {
+  return { ...emptyListing(), ...((await (await request(listingUrl(key, imageId))).json()) as Partial<Listing>) };
 }
 
 /** Serials and IMEIs in text the app shows or copies (POST .../listing/check). Nothing is stored; a failure finds nothing. */
@@ -50,8 +61,8 @@ export function useTextWarnings(imageId: string | undefined, text: string): List
   return found?.text === text ? found.warnings : [];
 }
 
-export async function patchListing(imageId: string, changes: ListingChanges): Promise<{ revision: number; listing: Listing }> {
-  const res = await request(`/api/images/${imageId}/listing`, {
+export async function patchListing(imageId: string, changes: ListingChanges, key = ""): Promise<{ revision: number; listing: Listing }> {
+  const res = await request(listingUrl(key, imageId), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(changes),
@@ -68,6 +79,8 @@ interface Entry {
 }
 
 const STORE = "studio.listings";
+/** Which item each photo's listing belongs to (photo key → item id), once the app knows it. */
+const ITEMS = "studio.listingItems";
 const ASK = "studio.askWhileProcessing";
 const NOT_NOW = "studio.notNowInARow";
 
@@ -96,7 +109,16 @@ function merge(into: ListingChanges, changes: ListingChanges): ListingChanges {
 const apply = (l: Listing, changes: ListingChanges): Listing => merge(l as ListingChanges, changes) as Listing;
 
 interface ListingsState {
+  /** By listing key: "item:<id>" for a photo in an item, else the photo's key. Read with entryFor. */
   entries: Record<string, Entry>;
+  /** Photo key → its item's id. */
+  items: Record<string, string>;
+  /**
+   * The photo is in this item now (undefined: none known). Its answers become the item's, shared with the item's
+   * other photos. Moved to another item: what it answered stays the old item's, and anything not yet sent goes
+   * to the old item (its own address), never to the new one.
+   */
+  inItem: (key: string, itemId: string | undefined) => void;
   /** The password gate refused an answer: all of them wait here until the seller has signed in again. */
   signedOut: boolean;
   /** How long the server keeps a photo after its last use, from /api/rules; unknown on older servers. */
@@ -130,7 +152,9 @@ const without = (unsent: ListingChanges, sent: ListingChanges) =>
 
 export const useListings = create<ListingsState>((set, get) => {
   const save = () => write(STORE, get().entries);
-  const put = (key: string, entry: Entry) => {
+  // Every method takes a photo key (or a listing key) and works on its listing's entry
+  const at = (key: string) => listingKey(get(), key);
+  const putAt = (key: string, entry: Entry) => {
     set({ entries: { ...get().entries, [key]: entry } });
     save();
   };
@@ -159,18 +183,51 @@ export const useListings = create<ListingsState>((set, get) => {
       }, () => { rulesAsked = false; });
     },
 
+    items: read<Record<string, string>>(ITEMS, {}),
+
+    inItem: (photoKey, itemId) => {
+      const was = get().items[photoKey];
+      if (was === itemId) return;
+      const items = { ...get().items };
+      if (itemId) items[photoKey] = itemId;
+      else delete items[photoKey];
+      const entries = { ...get().entries };
+      const mine = entries[photoKey];
+      if (itemId) {
+        const key = ITEM_KEY + itemId;
+        const shared = entries[key];
+        // Its own entry, from before the item was known, is the item's (the server keeps one per item).
+        // Another photo got there first: its answers stand, and this photo's cards don't ask again.
+        if (mine && !was) {
+          const answered = !!shared && (shared.listing.revision > 0 || Object.keys(shared.unsent).length > 0 || shared.listing.cards_dismissed);
+          entries[key] = shared
+            ? { listing: apply(shared.listing, mine.unsent), unsent: merge(shared.unsent, mine.unsent), open: shared.open || (mine.open && !answered) }
+            : mine;
+          delete entries[photoKey];
+        }
+      }
+      set({ items, entries });
+      write(ITEMS, items);
+      save();
+      // Moved: answers the old item still waits for go to it, at its own address
+      if (was && Object.keys(entries[ITEM_KEY + was]?.unsent ?? {}).length > 0) void get().flush(ITEM_KEY + was, "");
+    },
+
     start: (key) => {
-      if (!get().asking || get().entries[key]) return;
-      put(key, { listing: emptyListing(), unsent: {}, open: true });
+      if (!get().asking || get().entries[at(key)]) return;
+      putAt(at(key), { listing: emptyListing(), unsent: {}, open: true });
     },
 
-    answer: (key, imageId, changes) => {
+    answer: (photoKey, imageId, changes) => {
+      const key = at(photoKey);
       const entry = get().entries[key] ?? { listing: emptyListing(), unsent: {}, open: false };
-      put(key, { ...entry, listing: apply(entry.listing, changes), unsent: merge(entry.unsent, changes) });
-      if (imageId) void get().flush(key, imageId);
+      putAt(key, { ...entry, listing: apply(entry.listing, changes), unsent: merge(entry.unsent, changes) });
+      if (imageId || itemOfKey(key)) void get().flush(key, imageId ?? "");
     },
 
-    flush: async (key, imageId) => {
+    flush: async (photoKey, imageId) => {
+      const key = at(photoKey);
+      const put = putAt;
       const entry = get().entries[key];
       if (!entry || Object.keys(entry.unsent).length === 0) return;
       if (sending.has(key)) {
@@ -183,7 +240,7 @@ export const useListings = create<ListingsState>((set, get) => {
       const sent = entry.unsent;
       let failed = false;
       try {
-        const { revision } = await patchListing(imageId, sent);
+        const { revision } = await patchListing(imageId, sent, key);
         const now = get().entries[key];
         if (now) {
           // Answers changed meanwhile stay waiting
@@ -227,27 +284,30 @@ export const useListings = create<ListingsState>((set, get) => {
       }
     },
 
-    load: async (key, imageId) => {
-      if (get().entries[key]?.listing.revision) return;
+    load: async (photoKey, imageId) => {
+      const key = at(photoKey);
+      // An item's listing is read on every open: another of its photos may have answered meanwhile
+      if (!itemOfKey(key) && get().entries[key]?.listing.revision) return;
       try {
-        const server = await getListing(imageId);
+        const server = await getListing(imageId, key);
         const entry = get().entries[key];
         // Answers given here and not yet sent win over the server's copy
-        put(key, { listing: apply(server, entry?.unsent ?? {}), unsent: entry?.unsent ?? {}, open: entry?.open ?? false });
+        putAt(key, { listing: apply(server, entry?.unsent ?? {}), unsent: entry?.unsent ?? {}, open: entry?.open ?? false });
       } catch {
         // An older server, or offline: the local copy stays
       }
     },
 
-    close: (key, imageId, notNow) => {
+    close: (photoKey, imageId, notNow) => {
+      const key = at(photoKey);
       const entry = get().entries[key];
       if (!entry) return false;
-      put(key, { ...entry, open: false });
-      if (notNow) get().answer(key, imageId, { cards_dismissed: true });
+      putAt(key, { ...entry, open: false });
+      if (notNow) get().answer(photoKey, imageId, { cards_dismissed: true });
       const inARow = notNow ? read<number>(NOT_NOW, 0) + 1 : 0;
       write(NOT_NOW, inARow);
       const ask = notNow && inARow === 3;
-      if (ask) set({ askStopFor: key });
+      if (ask) set({ askStopFor: photoKey });
       return ask;
     },
 
@@ -257,15 +317,30 @@ export const useListings = create<ListingsState>((set, get) => {
       set({ asking: on, askStopFor: undefined });
     },
 
-    reopen: (key) => {
+    reopen: (photoKey) => {
+      const key = at(photoKey);
       const entry = get().entries[key] ?? { listing: emptyListing(), unsent: {}, open: false };
-      put(key, { ...entry, open: true });
+      putAt(key, { ...entry, open: true });
     },
 
-    forget: (key) => {
-      const { [key]: _gone, ...rest } = get().entries;
+    // A photo deleted: its own entry goes; an item's stays for the item's other photos
+    forget: (photoKey) => {
+      if (get().items[photoKey]) {
+        const { [photoKey]: _item, ...items } = get().items;
+        set({ items });
+        write(ITEMS, items);
+        return;
+      }
+      const { [photoKey]: _gone, ...rest } = get().entries;
       set({ entries: rest });
       save();
     },
   };
 });
+
+/** The listing key for a photo key: its item's when known. A listing key given is returned as it is. */
+export const listingKey = (state: Pick<ListingsState, "items">, key: string) =>
+  key.startsWith(ITEM_KEY) ? key : state.items[key] ? ITEM_KEY + state.items[key] : key;
+
+/** A photo's listing entry, wherever it's kept. Use in selectors: useListings((s) => entryFor(s, photo.key)). */
+export const entryFor = (state: Pick<ListingsState, "items" | "entries">, photoKey: string) => state.entries[listingKey(state, photoKey)];

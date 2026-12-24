@@ -1,6 +1,7 @@
 import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
 import { itemOf, useItems } from "../items/useItems";
+import { useListings } from "../listing/listings";
 import { GroupSwitch } from "../items/GroupSwitch";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
@@ -84,6 +85,14 @@ const Placeholders = () => (
 export function StartScreen({ missing }: { missing: boolean }) {
   const { photos, problem, add, remove, removeMany, clearProblem } = usePhotos();
   const items = useItems();
+  // Each photo's listing is its item's (shared by the item's photos); a moved photo gets its new item's
+  useEffect(() => {
+    if (!items) return;
+    for (const p of photos) {
+      const item = itemOf(items, p.imageId);
+      if (item) useListings.getState().inItem(p.key, item.id);
+    }
+  }, [items, photos]);
   // Each ready photo's cutout is checked once for lifted blacks; the cards then show the tag
   const [, recheck] = useState(0);
   useRicherCheck(photos, () => recheck((n) => n + 1));

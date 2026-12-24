@@ -8,7 +8,7 @@ import { Button, IconButton } from "../studio/ui";
 import {
   buildDescription, buildTitle, emptyListing, foundIn, keptLines, LIMITS, SERIAL_WARNING, marketCondition, marketsFor, needsReset, readiness, soldSearchUrl, type ListingWarning, type Market,
 } from "./listing";
-import { useListings, useTextWarnings } from "./listings";
+import { entryFor, useListings, useTextWarnings } from "./listings";
 
 const MARKET_NAMES: Record<Market, string> = { ebay: "eBay", facebook: "Facebook", mercari: "Mercari", swappa: "Swappa" };
 
@@ -28,7 +28,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk, ba
   /** Opens the quick questions. */
   onAsk: () => void;
 }) {
-  const listing = useListings((s) => s.entries[photo.key]?.listing) ?? emptyListing();
+  const listing = useListings((s) => entryFor(s, photo.key)?.listing) ?? emptyListing();
   const heading = useRef<HTMLHeadingElement>(null);
   const phone = window.matchMedia("(pointer: coarse)").matches;
   const inPanel = backTo !== undefined;

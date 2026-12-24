@@ -10,9 +10,10 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../studio/photos", () => ({ usePhotos: () => ({ photos: state.photos, loaded: true }) }));
 vi.mock("../listing/listings", () => {
-  const useListings = (pick: (s: { entries: typeof state.entries }) => unknown) => pick({ entries: state.entries });
+  const useListings = (pick: (s: { entries: typeof state.entries; items: Record<string, string> }) => unknown) => pick({ entries: state.entries, items: {} });
   useListings.getState = () => ({ load: async () => {} });
-  return { useListings };
+  const entryFor = (s: { entries: typeof state.entries }, key: string) => s.entries[key];
+  return { useListings, entryFor };
 });
 vi.mock("../studio/saveAllRun", () => ({
   stillProcessing: (p: StudioPhoto) => !p.imageId || ["uploading", "waiting", "removing"].includes(p.status),

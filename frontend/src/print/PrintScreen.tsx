@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./print.css";
 import { buildDescription, categoryName, type Listing } from "../listing/listing";
-import { useListings } from "../listing/listings";
+import { entryFor, useListings } from "../listing/listings";
 import { itemStem } from "../studio/saveAll";
 import { bothWhy, upToThree } from "../studio/saveAll";
 import { finishedPhoto, NotDrawn, stillProcessing } from "../studio/saveAllRun";
@@ -19,11 +19,11 @@ interface Entry extends CatalogItem {
 }
 
 /** The seller's photos as items: photos of one draft are one item, led by the first. In the seller's order. */
-function itemsOf(photos: StudioPhoto[], setup: PrintSetup, drafts: Record<string, { listing: Listing }>): Entry[] {
+function itemsOf(photos: StudioPhoto[], setup: PrintSetup, draftOf: (key: string) => { listing: Listing } | undefined): Entry[] {
   const seen = new Map<string, Entry>();
   for (const photo of photos) {
     if (stillProcessing(photo) || photo.status !== "ready") continue;
-    const listing = drafts[photo.key]?.listing;
+    const listing = draftOf(photo.key)?.listing;
     const stem = hasDraft(listing) ? itemStem(listing) : "";
     const id = stem ? `item:${stem}` : photo.key;
     if (seen.has(id)) continue;
@@ -101,10 +101,11 @@ export const TAP = "min-h-11 min-w-11";
 
 export function PrintScreen() {
   const { photos, loaded } = usePhotos();
-  const drafts = useListings((s) => s.entries);
+  const entries = useListings((s) => s.entries);
+  const owners = useListings((s) => s.items);
   const [setup, change] = useSetup();
   const [mode, setMode] = useState<"catalog" | "flyer">("catalog");
-  const all = useMemo(() => itemsOf(photos, setup, drafts), [photos, setup, drafts]);
+  const all = useMemo(() => itemsOf(photos, setup, (key) => entryFor({ entries, items: owners }, key)), [photos, setup, entries, owners]);
   // Drafts kept on the server (made on another device, or before this browser's storage was cleared) are
   // read once per photo, the way the editor reads them
   const asked = useRef(new Set<string>());
