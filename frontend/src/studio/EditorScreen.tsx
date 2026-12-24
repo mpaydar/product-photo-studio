@@ -1,9 +1,10 @@
 import { useTextRead } from "./useTextRead";
+import { getItem } from "../items/api";
 import { AnglesCard } from "../items/AnglesCard";
 import type { Item } from "../items/shots";
 import { itemOf, useItems } from "../items/useItems";
 import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
-import { postJson } from "../lib/http";
+import { postJson, request } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { requestFocus } from "./zoom";
 import { edgeResultHolds, type EdgeStep } from "./edgeResult";
@@ -66,7 +67,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const items = useItems();
   const [itemNow, setItemNow] = useState<Item>();
   const found = itemOf(items, photo.imageId);
-  const item = itemNow && itemNow.id === found?.id ? itemNow : found;
+  const item = itemNow && (itemNow.id === found?.id || (!found && photo.imageId && itemNow.photo_ids.includes(photo.imageId))) ? itemNow : found;
+  // A photo uploaded after Home read the items (with Items on, items is a list): its item is asked for once
+  const askedItem = useRef<string>(undefined);
+  useEffect(() => {
+    const id = photo.imageId;
+    if (!items || found || !id || askedItem.current === id) return;
+    askedItem.current = id;
+    void request(`/api/images/${id}/status`).then((r) => r.json()).then((st: { item_id?: string | null }) => (st.item_id ? getItem(st.item_id) : undefined))
+      .then((now) => now && setItemNow(now), () => undefined);
+  }, [items, found, photo.imageId]);
   const [anglesClosed, setAnglesClosed] = useState(false);
   const anglesFor = item && item.photo_ids[0] === photo.imageId && !anglesClosed;
   const angles = anglesFor ? <AnglesCard item={item} onItem={setItemNow} onClose={() => setAnglesClosed(true)} /> : null;

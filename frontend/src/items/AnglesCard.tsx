@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { request } from "../lib/http";
 import { photoUrl } from "../studio/server";
 import { Button } from "../studio/ui";
-import { deleteItemPhoto, getItem, uploadShot } from "./api";
+import { deleteItemPhoto, getItem, patchItemPhoto, uploadShot } from "./api";
 import { angleCard, nextLine, nextTitle } from "./angles";
 import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
 import { PRIVACY, PRIVACY_WORKS } from "./privacy";
@@ -90,6 +90,9 @@ export function AnglesCard({ item, onItem, onClose, summaryOnly = false }: {
     if (again) setTip(undefined);
     else setSending((s) => [...s, shot.id]);
     try {
+      // The main photo of an item with no shots placed is its first shot, so the card never asks for it again
+      const main = item.photo_ids[0];
+      if (main && !item.shots[main]?.shot_id) await patchItemPhoto(item.id, main, { shot_id: walkFor(item.category)[0].id }).catch(() => undefined);
       const { image_id: image } = await uploadShot(item.id, file, { id: shot.id, keepBackground: shot.keep_background });
       try {
         localStorage.setItem(startedKey(item.id), "1");

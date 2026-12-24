@@ -45,3 +45,8 @@ it("the server's newer categories: the general list and their label, before wear
   }
   expect(walkFor(null).map((s) => s.id)).not.toContain("general.label");
 });
+
+it("an item's main photo with no shot yet is its first shot: the card starts at shot 2", () => {
+  const loose: Item = { id: "i", title: "", category: null, guess: null, revision: 1, photo_ids: ["main"], shots: {} };
+  expect(angleCard(loose)).toMatchObject({ kind: "next", at: 2, shot: walkFor(null)[1] });
+});

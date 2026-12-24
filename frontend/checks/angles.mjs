@@ -41,7 +41,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
  const server=async()=>ev(`(async()=>{const id=JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId;if(!id)return null;return await (await fetch('/api/images/'+id+'/listing')).json()})()`);
  await c("Page.navigate",{url:U+"/"});await sleep(900);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
- await files(["laptop"]);
+ // A different stand-in at each size, so neither is taken for one uploaded before
+ const [mainPhoto,anglePhoto]=touch?["laptop","headphones"]:["console","watch"];
+ await files([mainPhoto]);
  // The card, above the listing's first question, at once
  const card=()=>ev("document.querySelector('[data-angles]')?.innerText||''");
  let t0="";for(let t=0;t<6000&&!t0;t+=100){t0=await card();if(!t0)await sleep(100)}
@@ -57,7 +59,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelector",{nodeId:doc.root.nodeId,selector:"[data-angles] input[type=file]"});
  ok("a camera input on the card",!!q.nodeId);
  const want=/Next: (.+)/.exec(t0)?.[1]?.split("\n")[0];
- if(q.nodeId){await c("DOM.setFileInputFiles",{nodeId:q.nodeId,files:[P+"headphones.jpg"]});await ev("document.querySelector('[data-angles] input[type=file]').dispatchEvent(new Event('change',{bubbles:true}))")}
+ if(q.nodeId){await c("DOM.setFileInputFiles",{nodeId:q.nodeId,files:[P+anglePhoto+".jpg"]});await ev("document.querySelector('[data-angles] input[type=file]').dispatchEvent(new Event('change',{bubbles:true}))")}
  let t1="";for(let t=0;t<15000;t+=200){t1=await card();if(/added\./.test(t1))break;await sleep(200)}
  ok("✓ added, with the count: "+JSON.stringify(t1),/✓ .+ added\. \d+ of \d+/.test(t1));
  ok("then the next shot: Shot 3",/Shot 3 of \d+/.test(t1));
@@ -69,7 +71,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await shot("2-next");
  // Skip: the next shot
  await click("Skip this one");await sleep(300);
- ok("Skip moves on: Shot 4",/Shot 4 of \d+/.test(await card()));
+ const t3=await card();ok("Skip moves on: Shot 4, or the summary after the last: "+JSON.stringify(t3.slice(0,80)),/Shot 4 of \d+/.test(t3)||/\d+ of \d+ shots/.test(t3));
  ok("no page overflow after",!(await overflow()));
  // Opened again: the card starts as the summary of done and missing
  const photoKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");

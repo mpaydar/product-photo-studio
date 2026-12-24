@@ -10,6 +10,9 @@ export type AngleCard =
 
 export function angleCard(item: Item, skipped: ReadonlySet<string> = new Set(), only?: readonly string[]): AngleCard {
   const walk = walkFor(item.category);
+  // The main photo, not on a shot yet, is the first shot
+  const main = item.photo_ids[0];
+  if (main && !item.shots[main]?.shot_id && walk[0]) item = { ...item, shots: { ...item.shots, [main]: { shot_id: walk[0].id, shot_index: null } } };
   const open = walk.filter((s) => !photoFor(item, s.id) && (!only || only.includes(s.id)));
   const shot = open.find((s) => !skipped.has(s.id));
   if (shot) return { kind: "next", shot, at: walk.indexOf(shot) + 1, total: walk.length, known: item.category !== null };
