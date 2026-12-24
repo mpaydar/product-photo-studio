@@ -1200,19 +1200,13 @@ class Library:
                  snapshot["needs_review"], snapshot["doubt"],
                  freed + (len(text) - len(snapshot["edit"]) if revision else 0), self._bump(folder), photo_id))
             db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (photo_id, row["number"]))
-            # The earlier picture's versions show again; the retaken picture's are gone: dropped, and hidden where
-            # a copy remains (in a collage, or planned for a ZIP)
+            # The earlier picture's versions show again; the retaken picture's are hidden, not deleted (they are
+            # the seller's work): kept until the photo's normal retention ends
             last = self._one("SELECT last_number FROM photos WHERE id = ?", photo_id)["last_number"]
             db.execute("DELETE FROM pictures_gone WHERE photo_id = ? AND last = ?", (photo_id, row["number"]))
             db.execute("INSERT INTO pictures_gone VALUES (?, ?, ?)", (photo_id, row["number"], last))
-            plans = "".join(r["plan"] for r in self._all(
-                "SELECT plan FROM exports WHERE status IN ('waiting', 'working') AND batch_id = ?", folder))
-            retaken = [r for r in self._all("SELECT * FROM revisions WHERE photo_id = ? AND number > ?", photo_id,
-                                            row["number"]) if r["file"] not in plans]
-            self._drop(db, retaken)
             collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
         self._path(folder, row["file"]).unlink(missing_ok=True)
-        self._delete_revision_files(folder, retaken)
         return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
                 "width": snapshot["width"], "height": snapshot["height"], "collages": collages}
 

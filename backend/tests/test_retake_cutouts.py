@@ -40,7 +40,7 @@ def test_the_earlier_pictures_cutout_is_not_the_new_photos(client, upload, libra
     assert _size(client.get(f"/api/images/{image}", params={"version": "nobg"})) == NEW
 
 
-def test_undo_brings_the_earlier_cutout_back_and_drops_the_new_ones(client, upload, library):
+def test_undo_brings_the_earlier_cutout_back_and_hides_the_new_ones(client, upload, library):
     image, first = _cut_out_photo(client, upload, library)
     retake = _replace(client, image, 0).json()
     client.post(f"/api/images/{image}/cutout")
@@ -52,7 +52,11 @@ def test_undo_brings_the_earlier_cutout_back_and_drops_the_new_ones(client, uplo
     body = _status(client, image)
     assert body["version_revisions"] == {"nobg": first}, "the earlier picture's cutout again, not the undone one's"
     assert _size(client.get(f"/api/images/{image}", params={"version": "nobg"})) == OLD
-    assert client.get(f"/api/images/{image}", params={"revision": new_cut}).status_code == 404
+    # Hidden, not deleted: the row and its file stay until the photo's normal retention ends
+    row = library._one("SELECT * FROM revisions WHERE photo_id = ? AND number = ?", image, new_cut)
+    assert row is not None and library._path(library._one("SELECT batch_id FROM photos WHERE id = ?", image)
+                                             ["batch_id"], row["file"]).is_file()
+    assert _size(client.get(f"/api/images/{image}", params={"revision": new_cut})) == NEW, "by exact number only"
     assert client.post(f"/api/images/{image}/cutout").status_code == 200, "it has its cutout"
     # A cutout made after the Undo is the photo's newest, as for any photo
     assert client.post("/api/remove-bg", json={"image_id": image}).status_code == 200
