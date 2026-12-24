@@ -534,3 +534,63 @@ describe("a retake in another tab (Arshia's case, the part #143 owns)", () => {
     expect(now.crop).toEqual(newPhoto.crop);
   });
 });
+
+describe("Undo of the first hidden part (the server refuses a lower version)", async () => {
+  const { atLeast, COVERS_LOST, meetEdits: meet } = await import("./edits");
+  const plain = newEditState(2);
+  const solid = { x: 0.2, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" as const };
+  const mosaic = { ...solid, x: 0.5, style: "mosaic" as const };
+  const brighter = (s: typeof plain) => edit(s, { adjust: { ...s.adjust, brightness: 0.4 } });
+  const sent = () => server.putEdit.mock.calls.map(([, state]) => ({ version: state.version, covers: state.covers, brightness: state.adjust.brightness }));
+  const steps = async (...states: (typeof plain)[]) => {
+    server.putEdit.mockImplementation(async () => server.putEdit.mock.calls.length);
+    const s = saver();
+    for (const state of states) {
+      s.save(state);
+      for (let i = 0; i < 5; i++) await settle();
+    }
+    return s;
+  };
+
+  it("of a solid cover: saved as version 2 with no covers, and a later change saves too", async () => {
+    const hidden = edit(plain, { covers: [solid] });
+    await steps(hidden, plain, brighter(plain));
+    expect(sent()).toEqual([
+      { version: 2, covers: [solid], brightness: 0 },
+      { version: 2, covers: [], brightness: 0 },
+      { version: 2, covers: [], brightness: 0.4 },
+    ]);
+    expect(problems).toEqual([]);
+  });
+  it("of the first mosaic: saved as version 3", async () => {
+    await steps(edit(plain, { covers: [mosaic] }), plain, brighter(plain));
+    expect(sent().map((s) => [s.version, s.covers?.length])).toEqual([[3, 1], [3, 0], [3, 0]]);
+  });
+  it("of a mosaic after a solid cover: version 3, the solid cover kept", async () => {
+    const one = edit(plain, { covers: [solid] });
+    await steps(one, edit(one, { covers: [solid, mosaic] }), one, brighter(one));
+    expect(sent().map((s) => [s.version, s.covers?.length])).toEqual([[2, 1], [3, 2], [3, 1], [3, 1]]);
+  });
+  it("a refusal that would lose hidden parts is said once and never tried again", async () => {
+    vi.useFakeTimers();
+    try {
+      server.putEdit.mockRejectedValue(new ApiError("covers would be lost", 409, { code: "covers_would_be_lost" }));
+      const s = saver();
+      s.save(brighter(plain));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(server.putEdit).toHaveBeenCalledTimes(1);
+      expect(problems).toEqual([COVERS_LOST]);
+      s.save(edit(plain, { adjust: { ...plain.adjust, brightness: 0.8 } }));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(server.putEdit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("meeting: a copy here at version 1 and the server's version 3 with no covers left sends version 3", () => {
+    const server3 = atLeast(plain, 3);
+    expect(server3.version).toBe(3);
+    const met = meet(brighter(plain), server3);
+    expect(met?.state.version).toBe(3);
+  });
+});

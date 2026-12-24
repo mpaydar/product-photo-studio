@@ -15,6 +15,22 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const FULL = { x: 0, y: 0, width: 1, height: 1 };
 
 /**
+ * Never a lower version than one already saved: the server refuses a save that goes down (it would let an older app
+ * drop hidden parts). Undo of the first cover, mosaic or Straight edge stroke goes back to a lower one, so it is
+ * raised again, with an empty covers list. The base revision still proves this device saw the latest edit.
+ */
+export function atLeast(state: EditState, version: number): EditState {
+  if (state.version >= version) return state;
+  return readEditState({ ...state, version, covers: state.covers ?? [] });
+}
+/** Two looks met: the result keeps the higher version of the two. The server's own look, taken whole, stays as it is. */
+const kept = (met: { state: EditState; note?: string } | undefined, here: EditState, server: EditState) =>
+  met && (same(met.state, server) ? met : { ...met, state: atLeast(met.state, Math.max(here.version, server.version)) });
+
+/** Said when the server refuses a save that would lose hidden parts: never tried again by itself. */
+export const COVERS_LOST = "Couldn't save this change. Reload the photo to continue.";
+
+/**
  * An edit with nothing in it that hides or shows part of the photo, or changes its light: the start look, as the
  * editor's old autosave left it in some browsers before the server's edit came in. Such a copy is never a change.
  */
@@ -43,6 +59,9 @@ function bothShow(a: EditState, b: EditState): EditState["crop"] | undefined {
  * on a differently turned photo, or two new cutout versions. The caller holds Save and asks.
  */
 export function meetSince(opened: EditState, here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
+  return kept(meetSinceAny(opened, here, server), here, server);
+}
+function meetSinceAny(opened: EditState, here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
   if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
   if (same(here, opened)) return { state: server };
   const covers = mergeCovers(here.covers, server.covers);
@@ -90,6 +109,9 @@ export function meetSince(opened: EditState, here: EditState, server: EditState)
  * that can't be done without showing something: the caller must not save over either.
  */
 export function meetEdits(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
+  return kept(meetAny(here, server), here, server);
+}
+function meetAny(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
   if (same(here, server)) return { state: server };
   if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
   // Today's start look, left unsent by the old autosave: never a change
@@ -292,9 +314,11 @@ export class EditSaver {
     setSave(this.key, undefined);
   }
 
-  save(state: EditState) {
+  save(shown: EditState) {
     if (this.blocked) return;
     const local = readLocal(this.key);
+    // What was already here (and so on the server, or about to be) sets the lowest version this save may have
+    const state = local ? atLeast(shown, local.state.version) : shown;
     if (local && same(local.state, state)) {
       this.seen = local.state;
       return;
@@ -302,12 +326,12 @@ export class EditSaver {
     // Another tab saved this photo since this editor's look came from storage: never written over in silence
     if (local && !same(local.state, this.seen ?? startState())) {
       const from = this.seen ?? startState();
-      if (same(state, from)) {
+      if (same(shown, from)) {
         this.seen = local.state;
         this.onMet?.(local.state, true);
         return;
       }
-      const met = meetSince(from, state, local.state);
+      const met = meetSince(from, shown, local.state);
       if (!met) {
         this.blocked = true;
         this.onProblem("This photo was changed in another tab. Reload the page to continue from there.");
@@ -359,8 +383,16 @@ export class EditSaver {
       } else if (err.status === 413 || err.status === 422) {
         this.blocked = true;
         this.onProblem(`These edits can't be saved on the server. ${err.message}`);
+      } else if (err.status === 409 || err.code === "covers_would_be_lost") {
+        // Sending it again would be refused again: said once, never in a loop
+        this.blocked = true;
+        this.onProblem(COVERS_LOST);
+      } else if (err.status === 408 || err.status === 429) this.retryLater();
+      else {
+        // Any other refusal would be refused again too
+        this.blocked = true;
+        this.onProblem(`These edits can't be saved on the server. ${err.message}`);
       }
-      else this.retryLater();
     } finally {
       sending.delete(this.key);
     }
