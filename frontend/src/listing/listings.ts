@@ -1,9 +1,12 @@
-import { onBack, PROBE_MS, useConnection } from "../lib/connection";
+import { onBack, useConnection } from "../lib/connection";
 import { setSave } from "../studio/saves";
 import { create } from "zustand";
 import { ApiError, request } from "../lib/http";
 import { useEffect, useState } from "react";
 import { emptyListing, type Listing, type ListingWarning, type Market } from "./listing";
+
+/** After a failure, as for edits and collages; at once when a lost connection is back. */
+const RETRY_MS = 10_000;
 
 /** What a PATCH may send: any answer, and per-marketplace title and description edits. */
 export type ListingChanges = Partial<Omit<Listing, "revision" | "title" | "description" | "warnings">> & {
@@ -180,7 +183,9 @@ export const useListings = create<ListingsState>((set, get) => {
           const unsent = Object.fromEntries(Object.entries(now.unsent).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(sent[field as keyof ListingChanges]))) as ListingChanges;
           put(key, { ...now, unsent, listing: { ...now.listing, revision } });
         }
-        waiting.delete(key);
+        // Answered while this was on its way: that goes next, below
+        if (Object.keys(get().entries[key]?.unsent ?? {}).length > 0) waiting.set(key, imageId);
+        else waiting.delete(key);
       } catch (err) {
         if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
           // Refused (422): kept here, never sent again in a loop
@@ -194,7 +199,7 @@ export const useListings = create<ListingsState>((set, get) => {
           clearTimeout(retries.get(key));
           retries.set(key, setTimeout(() => {
             if (waiting.has(key) && !useConnection.getState().down) void get().flush(key, waiting.get(key)!);
-          }, PROBE_MS));
+          }, RETRY_MS));
           setSave(`listing:${key}`, "unsaved");
         }
       } finally {
