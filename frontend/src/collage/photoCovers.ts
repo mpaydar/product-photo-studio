@@ -29,3 +29,29 @@ export function withPhotoCovers(picture: PictureState, editOf: (imageId: string)
   });
   return { picture: changed ? { ...picture, layers } : picture, tooMany };
 }
+
+/**
+ * Met with the server's copy after an edit conflict: what the seller sees here wins, except that a layer keeps every
+ * cover the server's copy has (the server hides serials in a collage's photos by itself). Hidden anywhere stays
+ * hidden; a layer too full for them is named in tooMany and kept as the server has it, never with some of them.
+ */
+export function withServerCovers(here: PictureState, server: PictureState | undefined): { picture: PictureState; tooMany: string[] } {
+  if (!server?.layers) return { picture: here, tooMany: [] };
+  const theirs = new Map(server.layers.map((l) => [l.id, l]));
+  let changed = false;
+  const tooMany: string[] = [];
+  const layers = here.layers.map((l) => {
+    const there = theirs.get(l.id);
+    if (!there?.edit.covers?.length || there.photo.imageId !== l.photo.imageId) return l;
+    const merged = mergeCovers(l.edit.covers, there.edit.covers);
+    if (!merged) {
+      tooMany.push(l.id);
+      changed = true;
+      return { ...l, edit: edit(l.edit, { covers: there.edit.covers }) };
+    }
+    if (sameCovers(merged, l.edit.covers ?? [])) return l;
+    changed = true;
+    return { ...l, edit: edit(l.edit, { covers: merged }) };
+  });
+  return { picture: changed ? { ...here, layers } : here, tooMany };
+}

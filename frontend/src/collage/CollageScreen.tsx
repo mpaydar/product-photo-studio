@@ -1,3 +1,4 @@
+import { coverChanges, reportCoverChanges } from "./shownSync";
 import { withPhotoCovers } from "./photoCovers";
 import { loadLocalEdit } from "../studio/edits";
 import { useMedia, WIDE } from "../lib/screen";
@@ -72,6 +73,19 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       return key ? loadLocalEdit(key) : undefined;
     });
     if (picture !== saved.picture) update(collageKey, picture);
+  });
+  // Covers taken off a layer (or put back) are told to the server, so its collage file agrees with the seller
+  const lastPicture = useRef(saved?.picture);
+  useEffect(() => {
+    const now = saved?.picture;
+    if (!now || now === lastPicture.current) return;
+    const changes = coverChanges(lastPicture.current, now);
+    lastPicture.current = now;
+    if (changes.size === 0) return;
+    void reportCoverChanges(changes, (imageId) => {
+      const p = photos.find((x) => x.imageId === imageId);
+      return p?.width && p?.height ? { width: p.width, height: p.height } : undefined;
+    });
   });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {

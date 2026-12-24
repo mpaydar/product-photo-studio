@@ -6,12 +6,15 @@ export class ApiError extends Error {
   code?: string;
   /** How long the server asked us to wait before trying again. */
   retryAfterMs?: number;
-  constructor(message: string, status: number, details: { code?: string; retryAfterMs?: number } = {}) {
+  /** The server's own estimate of the wait, when it gave one (error.estimate_seconds). */
+  estimateSeconds?: number;
+  constructor(message: string, status: number, details: { code?: string; retryAfterMs?: number; estimateSeconds?: number } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = details.code;
     this.retryAfterMs = details.retryAfterMs;
+    this.estimateSeconds = details.estimateSeconds;
   }
 }
 
@@ -55,10 +58,11 @@ export async function request(url: string, init?: RequestInit): Promise<Response
   else reachable();
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+    const { code, estimate_seconds: estimate } = (body as { error?: { code?: unknown; estimate_seconds?: unknown } } | null)?.error ?? {};
     throw new ApiError(errorMessage(res.status, body), res.status, {
       code: typeof code === "string" ? code : undefined,
       retryAfterMs: parseRetryAfter(res.headers.get("Retry-After")),
+      estimateSeconds: typeof estimate === "number" && Number.isFinite(estimate) && estimate >= 0 ? estimate : undefined,
     });
   }
   return res;
