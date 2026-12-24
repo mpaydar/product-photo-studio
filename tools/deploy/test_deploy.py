@@ -425,6 +425,49 @@ def test_service_trial_never_touches_data_it_did_not_put_there(service, tmp_path
         deploy.trial_service(root.parent / "trial", release)
 
 
+@pytest.mark.parametrize("line", [
+    "STUDIO_UPLOAD_DIR={top}/elsewhere", "STUDIO_UPLOAD_DIR={top}/link", "STUDIO_UPLOAD_DIR={root}/data/../../elsewhere",
+    'STUDIO_UPLOAD_DIR="{root}/data"', "STUDIO_UPLOAD_DIR={root}/data\nSTUDIO_UPLOAD_DIR={top}/elsewhere", "OTHER={root}"])
+def test_service_trial_refuses_data_outside_its_own_folder(service, tmp_path, line):
+    root, live = service
+    top = root.parent
+    (top / "elsewhere").mkdir()
+    (top / "link").symlink_to(root / "data")  # the live library by another name: the trial would open it
+    (root / "app.env").write_text(line.format(top=top, root=root) + f"\nSTUDIO_MODEL={top}/models\n")
+    with pytest.raises(deploy.DeployError, match="outside|without links|exactly one line"):
+        deploy.trial_service(root, make_release(tmp_path / "release", "b" * 40))
+    assert list((top / "trial/data").iterdir()) == [] and not (top / "trial/app").exists()
+    deploy.check(deploy.base_of(live), 2, "a" * 40)
+
+
+def test_service_trial_refuses_a_trial_folder_linked_to_the_live_data(service, tmp_path):
+    root, _ = service
+    data = root.parent / "trial/data"
+    data.rmdir()
+    data.symlink_to(root / "data")
+    with pytest.raises(deploy.DeployError):
+        deploy.trial_service(root, make_release(tmp_path / "release", "b" * 40))
+    assert (root / "data/library/one/photo.jpg").exists()
+
+
+def test_service_trial_deletes_its_photos_even_when_systemctl_fails(service, tmp_path, monkeypatch):
+    root, live = service
+    trial, show = deploy.Service(root.parent / "trial"), deploy.Service.show
+    copied = []
+
+    def broken(self):
+        if self.name == trial.name and list((trial.socket.parent.parent / "data").iterdir()):
+            copied.append(True)
+            raise deploy.DeployError("systemctl show failed")
+        return show(self)
+
+    monkeypatch.setattr(deploy.Service, "show", broken)
+    with pytest.raises(deploy.DeployError, match="show failed"):
+        deploy.trial_service(root, make_release(tmp_path / "release", "b" * 40))
+    assert copied and list((root.parent / "trial/data").iterdir()) == []
+    deploy.check(deploy.base_of(live), 2, "a" * 40)
+
+
 def test_service_changed_settings_go_live_and_come_back(service, tmp_path):
     root, live = service
     old = (root / "app.env").read_text()

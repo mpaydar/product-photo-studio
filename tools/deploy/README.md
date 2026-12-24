@@ -49,7 +49,8 @@ sudo python3 tools/deploy/deploy.py prune    --root /srv/studio/live
   write to what a rollback puts back. It refuses a root folder that belongs to root.
 - **trial** copies the data into the trial folder and empties that again. It stops if the folder already holds data, if the
   trial service is running, or if a photo is being processed. The trial's `app.env` is written from the live one, or
-  from the release's if it brings a changed one, with the paths changed.
+  from the release's if it brings a changed one, with the paths changed. It refuses settings whose `STUDIO_UPLOAD_DIR` is anything
+  but `data` in the root folder. Models may be elsewhere.
 - The Python environment is shared and not part of a release. If a release needs other packages, update it first, and
   only in a way the running version can live with.
 - The server's log is in `journalctl -u studio-app@live`. systemd ends a service that doesn't stop in time.

@@ -25,6 +25,7 @@ from pathlib import Path
 
 COMMIT_FILE = "frontend/dist/.build-commit"  # inside app/
 POINTER = "deploy-current.json"  # in the root: which backup belongs to the running release
+DATA_SETTING = "STUDIO_UPLOAD_DIR"  # in app.env: where the app keeps the library and the photos
 SPARE_BYTES = 5 * 1024**3  # the app refuses new photos below this
 QUIET_SECONDS = 90
 DB_FILES = "/library/library.db*"  # copied with SQLite's backup API, never as plain files
@@ -497,6 +498,28 @@ def passed_trial(root: Path, release: Path, info: dict, settings: Path, before: 
     say("trial passed")
 
 
+def data_in(text: str, name: Path) -> Path:
+    """The data folder in the text of an app.env, links followed. Models may be anywhere, the photos may not."""
+    lines = [line for line in text.splitlines() if DATA_SETTING in line and line.lstrip()[:1] not in ("#", ";")]
+    # Only the plain form: systemd also reads quotes, spaces and continued lines, and takes the last of several
+    found = re.fullmatch(DATA_SETTING + r"=(/[^\s\"'\\\\]*)", lines[0]) if len(lines) == 1 else None
+    if not found:
+        raise DeployError(f"{name} must hold exactly one line {DATA_SETTING}=/full/path, without quotes or spaces")
+    return Path(found.group(1)).resolve()
+
+
+def empty(folder: Path) -> None:
+    """Delete everything in it, even while something still writes there."""
+    for _ in range(5):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            break
+        time.sleep(0.2)
+    folder.mkdir(exist_ok=True)
+    if any(folder.iterdir()):
+        raise DeployError(f"{folder} still holds a copy of the photos: delete what is in it")
+
+
 def trial_service(root: Path, release: Path) -> None:
     """The same trial for a service: in <root>/../trial, whose own service runs under the same limits as the live one."""
     info = read_json(release / "release.json")
@@ -515,8 +538,12 @@ def trial_service(root: Path, release: Path) -> None:
         raise DeployError("a photo or export is being made: run the trial again when it is done")  # memory is short
     need_space(root, root / "data")
     text = settings.read_text()
-    if str(root) not in text:
-        raise DeployError(f"{settings} does not name {root}: the trial would not know where its data is")
+    # What is backed up and restored is <root>/data, so the app must use that, and the trial only its own copy
+    if data_in(text, settings) != (root / "data").resolve():
+        raise DeployError(f"{settings} puts the data outside {root}/data: nothing was started")
+    trial_text = re.sub(re.escape(str(root)) + r"(?![\w.-])", str(folder), text)
+    if data.is_symlink() or data_in(trial_text, settings) != folder.resolve() / "data":
+        raise DeployError(f"the trial would not use {data}: write the path in {settings} out in full, without links")
     try:
         count = image_count(base_of(live))
         say("copying the data for the trial")
@@ -525,7 +552,7 @@ def trial_service(root: Path, release: Path) -> None:
             raise DeployError("photos changed while they were being copied: run the trial again")
         shutil.rmtree(folder / "app", ignore_errors=True)
         shutil.copytree(app, folder / "app")
-        (folder / "app.env").write_text(re.sub(re.escape(str(root)) + r"(?![\w.-])", str(folder), text))
+        (folder / "app.env").write_text(trial_text)
         before = schema_of(data)
         try:
             tried.start(120)
@@ -534,12 +561,16 @@ def trial_service(root: Path, release: Path) -> None:
             tried.stop()
         after = schema_of(data)
     finally:
-        if tried.pid() is None:
-            if data.exists():
-                shutil.rmtree(data)  # a copy of the user's photos: never left lying around
-            data.mkdir()
-        else:
-            say(f"{tried} is still running: stop it, then empty {data}")
+        # A copy of the user's photos: deleted first, whatever else goes wrong
+        try:
+            empty(data)
+        finally:
+            try:
+                running = tried.pid() is not None
+            except (DeployError, OSError):
+                running = True
+            if running:
+                say(f"{tried} may still be running: stop it")
     passed_trial(root, release, info, settings, before, after)
 
 
