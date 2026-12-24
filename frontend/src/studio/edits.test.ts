@@ -642,3 +642,38 @@ describe("a save refused as out of date (edit_conflict)", async () => {
     }
   });
 });
+
+it("an editor whose photo was retaken saves nothing more when it closes, not even here", async () => {
+  server.putEdit.mockResolvedValue(3);
+  const old = saver();
+  old.save(bright(0.1));
+  await settle();
+  old.retire();
+  setSavedEdit("k", bright(0.2), 5);
+  // What it still has on screen is the old photo's: its hidden parts would land on the new one
+  old.save(bright(0.1));
+  await settle();
+  expect(loadLocalEdit("k")).toEqual(bright(0.2));
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  // The editor that opens on the new photo has its own
+  saver().save(bright(0.3));
+  await settle();
+  expect(server.putEdit).toHaveBeenLastCalledWith("id", bright(0.3), 5);
+});
+
+it("retired while its save is on the way: the retake's new copy is never written over", async () => {
+  let finish!: (n: number) => void;
+  server.putEdit.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+  const old = saver();
+  const covered = edit(newEditState(2), { covers: [{ x: 0.2, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" }] });
+  old.save(covered);
+  await settle();
+  // The retake: retire, then the new photo's copy
+  old.retire();
+  const fresh = newEditState(5);
+  setSavedEdit("k", fresh, 9);
+  finish(4);
+  for (let i = 0; i < 5; i++) await settle();
+  expect(localEdit("k")).toEqual({ state: fresh, base: 9, unsent: false });
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+});

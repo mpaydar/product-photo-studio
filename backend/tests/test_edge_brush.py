@@ -207,3 +207,28 @@ def finished_slowly(client, url, job_id):
             return body
         time.sleep(0.1)
     raise AssertionError(body)
+
+
+def test_an_edge_brush_cutout_names_the_cutout_it_was_made_on(client, photo, library):
+    url = f"/api/images/{photo}"
+    first = revision(client, photo)
+    a = finished(client, url, client.post(f"{url}/edge", json={"revision": first, "strokes": [TOP]}).json()["job_id"])
+    b = finished(client, url, client.post(f"{url}/edge", json={"revision": a["revision"],
+                                                                "strokes": [BOTTOM]}).json()["job_id"])
+    sources = client.get(f"{url}/status").json()["cutout_sources"]
+    assert sources[str(first)] == {"source": "model", "based_on": None}
+    assert sources[str(a["revision"])] == {"source": "edge_brush", "based_on": first}
+    assert sources[str(b["revision"])] == {"source": "edge_brush", "based_on": a["revision"]}, "a chain back to the model"
+    # Versions made before sources were kept say nothing
+    library._db.execute("DELETE FROM revision_sources WHERE number = ?", (first,))
+    assert client.get(f"{url}/status").json()["cutout_sources"][str(first)] == {"source": None, "based_on": None}
+
+
+def test_a_batch_photo_has_its_cutout_sources_too(client, library):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    res = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                      data={"client_key": "a"})
+    photo = res.json()["id"]
+    assert batch_work.process_next_photo(library)
+    body = next(p for p in client.get(f"/api/batches/{batch}").json()["photos"] if p["id"] == photo)
+    assert list(body["cutout_sources"].values()) == [{"source": "model", "based_on": None}]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { newEditState } from "../editor/editState";
-import { autoCovers, coveredLine, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { edit, newEditState } from "../editor/editState";
+import { autoCovers, coveredLine, coversOnPhoto, hideAgain, HIDE_SAID, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -21,6 +21,43 @@ describe("text found on a photo", () => {
     expect(autoCovers(read, photo, new Set(["c1", "c3"])).covers).toEqual([]);
     // Hide serials: what's only offered is covered too
     expect(autoCovers(read, photo, new Set(["c1", "c3"]), true).ids).toEqual(["c2"]);
+  });
+  it("a medium find covered by Hide serials is on the photo, with no crash (and Show can take it off)", () => {
+    const found = read.cover!;
+    const hidden = { covers: autoCovers(read, photo, new Set(["c1", "c3"]), true).covers };
+    // Saved like this, it opens again: the same state and memory, read back
+    expect(coversOnPhoto(found, photo, JSON.parse(JSON.stringify(hidden))).map((c) => c.id)).toEqual(["c2"]);
+    const all = { covers: autoCovers(read, photo, new Set(), true).covers };
+    expect(coversOnPhoto(found, photo, all).map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+    // What Show takes away: every cover on the photo, the medium one included
+    const back = withoutCovers(edit(newEditState(1), all), autoCovers({ status: "done", cover: coversOnPhoto(found, photo, all) }, photo, new Set(), true).covers);
+    expect(back.covers ?? []).toEqual([]);
+    expect(coversOnPhoto(found, photo, {})).toEqual([]);
+  });
+  it("Hide serials after Show covers it again, also after a reload, and always says something", () => {
+    // Applied automatically, then shown by the seller: nothing on the photo, but applied in memory
+    const covered = edit(newEditState(1), { covers: autoCovers(read, photo, new Set()).covers });
+    const shown = withoutCovers(covered, autoCovers(read, photo, new Set()).covers);
+    // A reload: the same state, read back
+    const reloaded = JSON.parse(JSON.stringify(shown));
+    for (const state of [shown, reloaded]) {
+      const again = hideAgain(read, photo, state);
+      expect(again.ids).toEqual(["c1", "c2", "c3"]);
+      expect(again.said).toBe("hidden");
+      expect(coversOnPhoto(read.cover!, photo, withCovers(state, again.covers)).map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+    }
+    // Everything already on: not twice, and it says so
+    const all = edit(newEditState(1), { covers: autoCovers(read, photo, new Set(), true).covers });
+    expect(hideAgain(read, photo, all)).toMatchObject({ ids: [], said: "already" });
+    // Only the one shown again comes back
+    const one = withoutCovers(all, autoCovers({ status: "done", cover: [read.cover![1]] }, photo, new Set(), true).covers);
+    expect(hideAgain(read, photo, one).ids).toEqual(["c2"]);
+    expect(hideAgain({ status: "done", cover: [] }, photo, {})).toMatchObject({ ids: [], said: "none" });
+    expect(HIDE_SAID.none).toBe("No serial numbers found.");
+  });
+  it("skips a find that makes no cover, rather than crashing", () => {
+    const odd = [{ id: "x", kind: "serial-like", conf: "medium", apply: false, box: [0, 0, 0, 0], line_height: 0 }] as never;
+    expect(() => coversOnPhoto(odd, photo, { covers: [{ x: 0, y: 0, width: 0 }] })).not.toThrow();
   });
   it("blurs each screen line as the server boxed it (already padded)", () => {
     const lines = screenCovers({ status: "done", screen: [{ box: [100, 100, 300, 120], conf: 0.9, line_height: 20 }] }, photo);

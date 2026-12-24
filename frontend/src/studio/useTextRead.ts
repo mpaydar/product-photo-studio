@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -30,6 +30,12 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   const [asking, setAsking] = useState(false);
   // Hide serials asked for, still reading: shown as a note with Cancel
   const [hiding, setHiding] = useState(false);
+  const [hideSaid, setHideSaid] = useState<HideSaid>();
+  useEffect(() => {
+    if (!hideSaid) return;
+    const timer = setTimeout(() => setHideSaid(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [hideSaid]);
   // The server's estimate and when it came, counted down here (its clock may differ from this device's)
   const [eta, setEta] = useState<{ seconds: number; at: number }>();
   const [now, setNow] = useState(() => Date.now());
@@ -93,10 +99,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   // Which of the server's covers are on the photo now: the chip names them
   const size = photo;
   const shown = text?.status === "done" && size ? (text.cover ?? []).filter((c) => memory.current.applied.has(c.id)) : [];
-  const onPhoto = size ? shown.filter((c) => {
-    const [cover] = autoCovers({ status: "done", cover: [c] }, size, new Set()).covers;
-    return (state.covers ?? []).some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
-  }) : [];
+  const onPhoto = size ? coversOnPhoto(shown, size, state) : [];
 
   const screenAsk = text?.status === "done" && screenHasText(text) && !memory.current.screenSeen;
   const label = text?.status === "done" && size && !memory.current.labelSeen ? unreadLabel(text, size) : undefined;
@@ -154,6 +157,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     wait,
     /** Hide serials is reading: the note with Cancel. */
     hiding,
+    /** What Hide serials found, said for a few seconds: it always says something. */
+    hideSaid: hideSaid && HIDE_SAID[hideSaid],
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,
@@ -162,7 +167,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     /** Show what was covered again (after the seller confirms). */
     showCovered: () => {
       if (!size) return;
-      apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set()).covers));
+      apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set(), true).covers));
     },
     coveredKinds: onPhoto.map((c) => c.kind) as CoverFound["kind"][],
     /** The screen note, until answered. */
@@ -204,8 +209,9 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
       setHiding(false);
       if (cancelled.current) return;
       const size = latest.current.photo;
-      if (t?.status !== "done" || !size) return;
-      const asked = autoCovers(t, size, memory.current.applied, true);
+      if (t?.status !== "done" || !size) return setHideSaid("failed");
+      const asked = hideAgain(t, size, latest.current.state);
+      setHideSaid(asked.said);
       if (asked.ids.length === 0) return;
       memory.current.markApplied(asked.ids);
       memory.current = textMemory(photoKey);

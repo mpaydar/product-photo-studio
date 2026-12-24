@@ -282,11 +282,11 @@ export class EditSaver {
   private conflicts = 0;
   /** A save refused as out of date: the server's copy and this one meet. False when they can't, or after 3 in a row. */
   private async meetConflict(): Promise<boolean> {
-    if (++this.conflicts > 3) return false;
+    if (++this.conflicts > 3 || this.retired) return false;
     try {
       const { revision, state } = await getEdit(this.imageId);
       const local = readLocal(this.key);
-      if (!local || !state) return false;
+      if (!local || !state || this.retired) return false;
       const server = readEditState(state);
       const met = meetEdits(local.state, server);
       if (!met) return false;
@@ -330,6 +330,15 @@ export class EditSaver {
     return local?.base ?? 0;
   }
 
+  private retired = false;
+  /**
+   * The photo was retaken, or that was undone: this editor still shows the other picture and saves once more as it
+   * closes, which would put that picture's hidden parts and strokes on this one.
+   */
+  retire() {
+    this.retired = true;
+  }
+
   /** The photo is being deleted: nothing more is sent, also not a save that was waiting or due again. */
   stop() {
     this.blocked = true;
@@ -337,7 +346,8 @@ export class EditSaver {
   }
 
   save(shown: EditState) {
-    if (this.blocked) return;
+    // Retired first (a retake or its Undo wrote the new copy here): nothing of the old picture is saved over it
+    if (this.retired || this.blocked) return;
     const local = readLocal(this.key);
     // What was already here (and so on the server, or about to be) sets the lowest version this save may have
     const state = local ? atLeast(shown, local.state.version) : shown;
@@ -374,7 +384,7 @@ export class EditSaver {
   /** Sends what is waiting, if anything. */
   async send() {
     // Whoever is sending goes on until nothing is left, so this change goes too
-    if (sending.has(this.key) || this.blocked || !readLocal(this.key)?.unsent) return;
+    if (sending.has(this.key) || this.blocked || this.retired || !readLocal(this.key)?.unsent) return;
     sending.add(this.key);
     let again = false;
     // A save that failed stays "not saved yet" until it is
@@ -383,6 +393,8 @@ export class EditSaver {
       for (let local = readLocal(this.key); local?.unsent; local = readLocal(this.key)) {
         const sent = JSON.stringify(local.state);
         const base = await putEdit(this.imageId, local.state, local.base);
+        // Retaken meanwhile: the new photo's copy is the retake's, never touched from here
+        if (this.retired) return;
         const now = readLocal(this.key);
         if (!now) return; // Deleted meanwhile
         writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== sent });
