@@ -13,6 +13,7 @@ import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/u
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
+import { hiddenParts } from "./hiddenParts";
 import { dividersOf, frameAt, keepInside, MIN_FRAME, MIN_ITEM, moveDivider, moveWithSnap, resizeCorner, turnAt, unturn, type Guide } from "./handles";
 import { normalRotate, OFFERED_COVERS, type Layer, type PictureState } from "./pictureState";
 import { CollageRenderer, type CollagePictures } from "./render";
@@ -41,13 +42,20 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   const ready = chosen.filter((p) => p.imageId && p.width && p.height);
   /** The collage being made: reading its files takes a moment. */
   const making = useRef<string>(undefined);
+  /** What was hidden on the photos couldn't be read, so there is no collage yet: it could show it. */
+  const [unread, setUnread] = useState(false);
   useEffect(() => {
     if (!pending || saved?.picture || ready.length !== chosen.length || ready.length < 2 || making.current === collageKey) return;
     making.current = collageKey;
     void Promise.all(ready.map(async (p) => ({
+      covers: await hiddenParts({ ...p, imageId: p.imageId! }),
       key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, cutoutRevision: p.cutoutRevision ?? null, editRevision: 0,
       screenshot: looksLikeScreenshot({ name: p.name, type: p.file?.type, width: p.width, height: p.height, camera: p.file && await pngFromCamera(p.file) }),
-    }))).then((made) => update(collageKey, newCollage(made)));
+    }))).then((made) => {
+      const known = made.flatMap(({ covers, ...p }) => (covers ? [{ ...p, covers }] : []));
+      if (known.length < made.length) setUnread(true);
+      else update(collageKey, newCollage(known));
+    }, () => setUnread(true));
   });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
@@ -55,8 +63,13 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
     return (
       <div className="h-dvh grid place-items-center p-6 text-center">
         <div className="space-y-3">
-          <p className="font-semibold text-lg">{failed ? "Some photos couldn't be added." : "Adding your photos…"}</p>
-          <p className="text-muted">{ready.length} of {pending?.length ?? 0} ready</p>
+          <p role="status" className="font-semibold text-lg">{failed ? "Some photos couldn't be added." : unread ? "We couldn't check what you hid on these photos." : "Adding your photos…"}</p>
+          {unread && !failed ? (
+            <>
+              <p className="text-muted">The collage could show it, so it isn't made yet.</p>
+              <Button kind="primary" onClick={() => { making.current = undefined; setUnread(false); }}>Try again</Button>
+            </>
+          ) : <p className="text-muted">{ready.length} of {pending?.length ?? 0} ready</p>}
           <a href="#/" className="inline-block underline min-h-11 py-3">All photos</a>
         </div>
       </div>

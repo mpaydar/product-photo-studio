@@ -1,6 +1,6 @@
 /** Making a collage from photos, and laying it out again when its kind, shape or template changes. */
 import { footprint } from "./handles";
-import { edit, newEditState, type EditState } from "../editor/editState";
+import { edit, newEditState, type Cover, type EditState } from "../editor/editState";
 import { arrangeGroup, bestShape, framesFor, GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import type { Layer, PictureState } from "./pictureState";
 
@@ -14,6 +14,8 @@ export interface CollagePhoto {
   editRevision: number;
   /** A PNG without camera details or transparency: probably a screenshot. */
   screenshot?: boolean;
+  /** What is hidden on it (hiddenParts): it stays hidden here. */
+  covers: Cover[];
 }
 
 /** What the app keeps about the choice, inside the collage's design. */
@@ -43,7 +45,7 @@ export function newCollage(photos: CollagePhoto[], kind: PictureState["kind"] = 
   const layers: Layer[] = photos.map((p, i) => {
     const screenshot = p.screenshot === true;
     const cut = (kind === "group" || allCut) && !screenshot && p.cutoutRevision !== null;
-    const state: EditState = edit(newEditState(p.cutoutRevision), { source: { removeBackground: cut, originalRevision: null, cutoutRevision: p.cutoutRevision } });
+    const state: EditState = edit(newEditState(p.cutoutRevision), { source: { removeBackground: cut, originalRevision: null, cutoutRevision: p.cutoutRevision }, ...(p.covers.length > 0 && { covers: p.covers }) });
     return {
       id: `layer-${i + 1}`, photo: { imageId: p.imageId, batchId: null }, kind: screenshot ? "screenshot" : "photo",
       frame: { x: 0, y: 0, width: 1, height: 1 }, clip: kind === "layout", edit: state, copiedFrom: p.editRevision, label: null,
