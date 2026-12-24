@@ -13,7 +13,7 @@ import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, loadLocalEdit, startState } from "./edits";
+import { EditSaver, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -29,7 +29,7 @@ import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
-import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
+import { retakeBlocked, retakePhoto, retakeText, undoRetake, undoTarget, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName } from "./tools";
 import { readRules } from "../collage/SaveCollageSheet";
@@ -68,11 +68,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   };
   const retentionHours = useListings((s) => s.retentionHours);
   useEffect(() => useListings.getState().readRules(), []);
-  const [history, setHistory] = useState(() =>
-    startHistory<EditState>(
-      loadLocalEdit(photo.key) ?? startState(),
-    ),
-  );
+  // Whether this browser had its own copy when the editor opened: without one, Save waits for the server's
+  const hadLocal = useRef<boolean>(undefined);
+  const [history, setHistory] = useState(() => {
+    const local = localEdit(photo.key);
+    // A start look the old autosave left unsent is not this browser's copy of anything
+    hadLocal.current = !!local && !(local.unsent && isPlainLook(local.state));
+    return startHistory<EditState>(loadLocalEdit(photo.key) ?? startState());
+  });
+  /** What the editor opened with: a change since then is the seller's, anything else is the server's to give. */
+  const opened = useRef(history.present);
   const state = history.present;
   const [original, setOriginal] = useState<Picture>();
   const [cutout, setCutout] = useState<Picture>();
@@ -277,21 +282,60 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   );
 
   const saver = useRef<EditSaver>(null);
-  // The server's edits couldn't be read and none are kept here: what shows may lack its hidden parts, so Save waits
-  const [editsFailed, setEditsFailed] = useState(false);
+  // The server's edits: until they're in, nothing is saved, sent or shared, so the start look never goes over them.
+  // Failed with no copy here: what shows may lack its hidden parts, so Save waits
+  const [editsLoad, setEditsLoad] = useState<"loading" | "loaded" | "failed">("loading");
+  const editsNow = useRef(editsLoad);
+  editsNow.current = editsLoad;
+  const editsFailed = editsLoad === "failed";
+  const editsHeld = editsLoad !== "loaded";
   const [loadTry, setLoadTry] = useState(0);
+  // Changed on another device too: said once, with what was kept
+  const [twoPlaces, setTwoPlaces] = useState<string>();
+  const historyNow = useRef(history);
+  historyNow.current = history;
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
     saver.current = next;
+    // Another tab saved this photo: taken whole when nothing changed here, else met; hidden anywhere stays hidden
+    next.onMet = (met, whole, note) => {
+      opened.current = met;
+      if (note) setTwoPlaces(note);
+      setHistory((h) => (whole ? startHistory(met) : change(h, met)));
+    };
     let current = true;
-    void next.load().then(({ state: newer, failed }) => {
-      if (current) setEditsFailed(failed);
-      // Someone who has already started editing keeps what they see
+    setEditsLoad("loading");
+    void next.load(hadLocal.current).then(({ state: newer, server, note, failed }) => {
+      if (!current) return;
+      if (!newer) {
+        editsNow.current = failed ? "failed" : "loaded";
+        return setEditsLoad(editsNow.current);
+      }
+      const h = historyNow.current;
+      const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
+      if (h.past.length !== 0 && !onlyAuto) {
+        // Already editing here: what's on screen stays, with what was hidden on the other device too. Never saved
+        // over the other device's hidden parts in silence
+        const met = meetSince(opened.current, h.present, server ?? newer);
+        if (!met) return setEditsLoad("failed");
+        if (met.note) setTwoPlaces(met.note);
+        if (met.state !== h.present) setHistory((now) => (now === h ? change(now, met.state) : now));
+        opened.current = server ?? newer;
+        return setEditsLoad("loaded");
+      }
+      const from = opened.current;
+      opened.current = newer;
+      setEditsLoad("loaded");
+      if (note) setTwoPlaces(note);
       // Richer darks put on by itself doesn't count as starting: the newer edit comes in, and gets it if its Light is untouched
-      if (newer && current) setHistory((h) => {
+      setHistory((h) => {
         const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
-        if (h.past.length !== 0 && !onlyAuto) return h;
+        // Started editing in the meantime: met as above, never replaced
+        if (h.past.length !== 0 && !onlyAuto) {
+          const met = meetSince(from, h.present, server ?? newer);
+          return met && met.state !== h.present ? change(h, met.state) : h;
+        }
         if (!onlyAuto || !lightUntouched(newer)) return startHistory(newer);
         const next = endGroup(change(startHistory(newer), withRicherDarks(newer, true), "richer-auto"));
         autoStep.current = next.present;
@@ -307,7 +351,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const thumbRenderer = useRef<Renderer>(null);
   const saveNow = useRef(() => {});
   saveNow.current = () => {
-    if (!imageId) return;
+    // Opening is never a change: nothing goes out before the server's edits are in (also on hide, leaving or a switch)
+    if (!imageId || editsNow.current !== "loaded") return;
     saver.current?.save(state);
     if (!pictures) return;
     thumbRenderer.current ??= new Renderer();
@@ -341,13 +386,15 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (!shortcut) return;
     switch (shortcut.kind) {
       case "undo":
+        undoNow();
+        break;
       case "redo":
         // As the header buttons: a waiting "Add 2 parts?" goes with the step
         taps.dropQuestion();
-        setHistory(shortcut.kind === "undo" ? undo : redo);
+        setHistory(redo);
         break;
       case "save":
-        if (pictures && imageId && !editsFailed) setSaving(true);
+        if (pictures && imageId && !editsHeld) setSaving(true);
         break;
       case "compare":
         if (!original || !usesCutout || tool === "crop") return;
@@ -414,7 +461,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
-  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd });
+  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
+    // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them
+    onStart: (next) => {
+      if (editsNow.current !== "loaded" || historyNow.current.past.length > 0) return false;
+      setHistory(startHistory(next));
+      return true;
+    } });
+  // Nothing to undo here, just after a retake: Undo is the retake's (the photo and its hidden parts come back whole)
+  const retakeUndo = undoTarget(history.past.length, photo.undoUntil) === "retake";
+  const undoNow = () => {
+    taps.dropQuestion();
+    const what = undoTarget(history.past.length, photo.undoUntil);
+    if (what === "step") setHistory(undo);
+    else if (what === "retake") void undoRetake(key, saver.current);
+  };
   // Edge in Fix cutout: bands refined on the server, one undo step each
   // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
   const stretchLight = photo.edgeCheck?.revision === state.source.cutoutRevision ? photo.edgeCheck.stretches[0]?.luminance : undefined;
@@ -632,6 +693,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const messages = (
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
+      {twoPlaces && !editsFailed && (
+        <div data-keep role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5">{twoPlaces}</span>
+          <Button className="text-sm! shrink-0 px-3!" onClick={() => setTwoPlaces(undefined)}>OK</Button>
+        </div>
+      )}
       {editsFailed && (
         <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
           <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
@@ -651,7 +718,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <span ref={setStatusSlot} className={`min-w-0 self-center empty:hidden ${folded ? "hidden" : ""}`} />
           <span className="flex-1" />
           {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
-          {history.past.length > 0 && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />}
+          {(history.past.length > 0 || retakeUndo) && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={undoNow} />}
         </div>,
         stageEl,
       )}
@@ -712,14 +779,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </span>
         {/* With their words on the computer (Spotlight §4, decision 10) */}
         {wide && <>
-        <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }}>
+        <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0 && !retakeUndo} onClick={undoNow}>
           <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
         </Button>
         <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
         </>}
-        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId || editsFailed} aria-describedby={editsFailed ? "edits-failed" : undefined} onClick={() => setSaving(true)}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId || editsHeld} aria-describedby={editsFailed ? "edits-failed" : undefined} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
       {cardsShown && !wide ? (
@@ -823,7 +890,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

@@ -10,6 +10,9 @@ import { MAX_COVERS, type Cover } from "../editor/editState";
  * - a box wholly inside another, at least as strong, adds nothing and is left out;
  * - everything else is kept.
  * Undefined when the parts don't fit in one edit (MAX_COVERS): what to do then is the caller's, never a silent cut.
+ *
+ * Shared (the editor's saves and collage layers): only for two lists of the same photo (same image id) and the same
+ * picture (same original revision; after a retake, don't meet, take the newer). Keep these rules stable.
  */
 export function mergeCovers(local: readonly Cover[] | undefined, server: readonly Cover[] | undefined): Cover[] | undefined {
   const all = [...(local ?? []), ...(server ?? [])];
