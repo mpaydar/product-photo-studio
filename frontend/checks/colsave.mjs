@@ -36,8 +36,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
 
  const DL=`${D}/dl-${W}`;fs.rmSync(DL,{recursive:true,force:true});fs.mkdirSync(DL);await c("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:DL}).catch(()=>{});await c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:DL});
  const text=()=>ev("document.querySelector('[role=dialog]')?.innerText||''");
- const waitFile=async(name,ms=8000)=>{for(let t=0;t<ms;t+=200){if(fs.existsSync(DL+"/"+name)&&fs.statSync(DL+"/"+name).size>0)return true;await sleep(200)}return false};
- // Each size starts with no collages on the server, so its file is collage_01
+ const waitFile=async(name,ms=8000)=>{for(let t=0;t<ms;t+=200){const f=typeof name==="string"?(fs.existsSync(DL+"/"+name)?name:undefined):fs.readdirSync(DL).find(n=>name.test(n));if(f&&fs.statSync(DL+"/"+f).size>0)return true;await sleep(200)}return false};
+ // Files are named by the collage's first photo and the marketplace: collage-laptop-ebay.jpg
  for(const x of (await (await fetch(U+"/api/collages")).json()).collages)await fetch(U+"/api/collages/"+x.id,{method:"DELETE"});
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
@@ -74,8 +74,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await shot("2-ebay");
  const there=t.includes("Made on our server");console.log(W,"ebay line:",t.match(/\d+ × \d+[^\n]*/)?.[0]);
  const ready=async()=>{for(let i=0;i<60;i++){if((await text()).includes("Your collage is ready")&&await ev("[...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.trim()==='Download'&&!b.disabled)"))return true;await sleep(500)}return false};
- await click("Save as it is");if(there){ok("computer made it",await ready());await shot("2b-ready");console.log(W,"SAVE BUTTONS",await ev("JSON.stringify([...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)==='Download').map(b=>[b.tagName,!!b.closest('[role=dialog]'),b.disabled,!!b.offsetParent]))"));await click("Download")}ok("collage_01.jpg",await waitFile("collage_01.jpg"));
- await click("Make an eBay-safe copy");if(there){ok("computer made the copy",await ready());await click("Download")}ok("collage_01-ebay-safe.jpg",await waitFile("collage_01-ebay-safe.jpg"));await sleep(300);t=await text();
+ await click("Save as it is");if(there){ok("computer made it",await ready());await shot("2b-ready");console.log(W,"SAVE BUTTONS",await ev("JSON.stringify([...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)==='Download').map(b=>[b.tagName,!!b.closest('[role=dialog]'),b.disabled,!!b.offsetParent]))"));await click("Download")}ok("collage-…-ebay.jpg",await waitFile(/^collage-[a-z]+-ebay\.jpg$/));
+ await click("Make an eBay-safe copy");if(there){ok("computer made the copy",await ready());await click("Download")}ok("collage-…-ebay-safe.jpg",await waitFile(/^collage-[a-z]+-ebay-safe\.jpg$/));await sleep(300);t=await text();
  ok("safe note: "+t,t.includes("Saved a copy without labels and frames.")&&t.includes("Text that is part of the photo stays."));await shot("3-safe");
  p=await picture();ok("collage keeps its label",!!p.layers.some(l=>l.label));ok("collage output 1600",p.output.width===1600);
  await click("Close");await sleep(300);
