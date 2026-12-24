@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
 import { MAX_COVERS, newEditState, type Cover } from "../editor/editState";
+import { ApiError } from "../lib/http";
 import { change, mapHistory, startHistory, undo } from "../lib/history";
 import { withCovers, type TextRead } from "../studio/textRead";
 import type { CoverDeps } from "../studio/saveAllCovers";
 import { arrange, newCollage } from "./build";
-import { findSerials, namesOf, serialsOf, withFound } from "./serials";
+import { findSerials, nameFirst, namesOf, serialsOf, withFound } from "./serials";
 import { readPictureState, type PictureState } from "./pictureState";
 
 const cover = (x: number, style: Cover["style"] = "mosaic"): Cover => ({ x, y: 0.1, width: 0.2, height: 0.05, color: "#14161a", style });
@@ -53,6 +54,10 @@ it("names photos as they're read out: without the file's ending, three at most",
   expect(namesOf(["Front.jpg", "Back.HEIC", "v1.2 box.png"])).toBe("Front, Back, v1.2 box");
   expect(namesOf(["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"])).toBe("a, b, c and 2 more");
   expect(namesOf([""])).toBe("a photo");
+  // At the start of a sentence
+  expect(nameFirst("")).toBe("A photo");
+  expect(nameFirst("iPhone box.jpg")).toBe("iPhone box");
+  expect(nameFirst(`${"x".repeat(60)}.jpg`)).toBe(`${"x".repeat(39)}…`);
 });
 
 const done = (over: Partial<TextRead> = {}): TextRead => ({ status: "done", cover: [{ id: "c1", kind: "serial", conf: "high", apply: true, box: [100, 200, 300, 250], line_height: 30 }], ...over });
@@ -70,7 +75,7 @@ it("reads on past the first minute, and finds the serial", async () => {
 });
 
 it("a serial the seller showed again stays shown, and a failed read is never 'none found'", async () => {
-  expect(await findSerials(asked, () => false, deps([done()], ["c1"]))).toEqual([]);
+  expect(await findSerials(asked, () => false, deps([done()], ["c1"]), async () => [])).toEqual([]);
   expect(await findSerials(asked, () => false, deps([{ status: "failed" }]))).toBeNull();
   expect(await findSerials(asked, () => false, deps([new Error("offline")]))).toBeNull();
   // Its size isn't known, so a cover could land in the wrong place
@@ -81,3 +86,15 @@ it("stops when the collage is closed", async () => {
   expect(await findSerials(asked, () => true, deps([{ status: "running" }]))).toBeUndefined();
 });
 
+it("a photo that's gone from the server is not 'nothing found'; a server without the check is", async () => {
+  expect(await findSerials(asked, () => false, deps([new ApiError("Photo not found", 404, { code: "not_found" })]))).toBeNull();
+  expect(await findSerials(asked, () => false, deps([new ApiError("Not Found", 404)]))).toEqual([]);
+});
+
+it("one the editor hid already is hidden here too, from the photo's edit; not known is never 'shown again'", async () => {
+  // After a retake the editor opens first: it hides the serial and notes it as done, and the collage has nothing yet
+  expect(await findSerials(asked, () => false, deps([done()], ["c1"]), async () => [cover(0.1)])).toEqual([cover(0.1)]);
+  expect(await findSerials(asked, () => false, deps([done()], ["c1"]), async () => undefined)).toBeNull();
+  // Nothing noted: the photo's edit has nothing to add, so it isn't asked
+  expect(await findSerials(asked, () => false, deps([done()]), async () => { throw new Error("asked"); })).toHaveLength(1);
+});
