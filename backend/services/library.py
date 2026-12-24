@@ -52,6 +52,7 @@ SCHEMA_VERSION = 9
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
+CUTOUT_SOURCES = ("model", "tap", "edge_brush")  # what made a cutout version (revision_sources)
 REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file describes it, for Undo
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
@@ -121,6 +122,12 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+-- What made each cutout version: model, tap (Tap to erase) or edge_brush, and the version it was made on. A table
+-- of its own, so older code doesn't see it; versions from before it have none (null)
+CREATE TABLE IF NOT EXISTS revision_sources (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, source TEXT NOT NULL,
+    based_on INTEGER, PRIMARY KEY (photo_id, number)
+);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 -- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
 -- source stamps the original it was read from (size and time), so a retake reads again.
@@ -398,16 +405,19 @@ class Library:
             removed = [] if full else self._all(
                 "SELECT photo_id FROM removed_photos WHERE batch_id = ? AND revision > ?", batch_id, after)
             ahead = self._batch_queue(batch_id) if photos else {}
+            sources = self._batch_cutout_sources(batch_id) if photos else {}
         return {
             **batch, "items": items, "full": full,
-            "photos": [_photo_json(p, ahead.get(p["id"]), batch["status"] == "active") for p in photos],
+            "photos": [{**_photo_json(p, ahead.get(p["id"]), batch["status"] == "active"),
+                        "cutout_sources": sources.get(p["id"], {})} for p in photos],
             "removed_ids": [r["photo_id"] for r in removed],
         }
 
     def _photo_out(self, row: sqlite3.Row) -> dict:
         """One batch photo in API responses, with its place in the queue."""
         active = self._one("SELECT mode FROM batches WHERE id = ?", row["batch_id"])["mode"] == "active"
-        return _photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active)
+        return {**_photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active),
+                "cutout_sources": self.cutout_sources(row["id"])}
 
     def _batch_queue(self, batch_id: str) -> dict[str, int]:
         """How many photos the worker takes before each waiting photo of this batch: those running, single
@@ -823,13 +833,32 @@ class Library:
                    (json.dumps(review.codes) if review else None, review.doubt if review else None, photo_id))
 
     def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int,
-                      edges: Optional[str] = None) -> int:
+                      edges: Optional[str] = None, source: str = "model", based_on: Optional[int] = None) -> int:
         number = db.execute(
             "UPDATE photos SET last_number = last_number + 1, stored_bytes = stored_bytes + ? WHERE id = ?"
             " RETURNING last_number", (size, photo_id)).fetchone()[0]
         db.execute("INSERT INTO revisions (photo_id, number, name, file, bytes, edge_check) VALUES (?, ?, ?, ?, ?, ?)",
                    (photo_id, number, name, file, size, edges))
+        if name == "nobg":
+            assert source in CUTOUT_SOURCES
+            db.execute("INSERT OR REPLACE INTO revision_sources VALUES (?, ?, ?, ?)", (photo_id, number, source, based_on))
         return number
+
+    def _batch_cutout_sources(self, batch_id: str) -> dict[str, dict[str, dict]]:
+        """cutout_sources for every photo of a batch, in one query."""
+        out: dict[str, dict[str, dict]] = {}
+        for r in self._all("SELECT r.photo_id, r.number, s.source, s.based_on FROM revisions r JOIN photos p ON"
+                           " p.id = r.photo_id LEFT JOIN revision_sources s ON s.photo_id = r.photo_id AND"
+                           " s.number = r.number WHERE p.batch_id = ? AND r.name = 'nobg' ORDER BY r.number", batch_id):
+            out.setdefault(r["photo_id"], {})[str(r["number"])] = {"source": r["source"], "based_on": r["based_on"]}
+        return out
+
+    def cutout_sources(self, photo_id: str) -> dict[str, dict]:
+        """Each kept cutout version: what made it and the version it was made on (both null from before)."""
+        rows = self._all("SELECT r.number, s.source, s.based_on FROM revisions r LEFT JOIN revision_sources s"
+                         " ON s.photo_id = r.photo_id AND s.number = r.number WHERE r.photo_id = ? AND r.name = 'nobg'"
+                         " ORDER BY r.number", photo_id)
+        return {str(r["number"]): {"source": r["source"], "based_on": r["based_on"]} for r in rows}
 
     def release(self, job: Job) -> None:
         """Put a claimed photo back, without counting it as an attempt."""
@@ -1020,7 +1049,8 @@ class Library:
         return self._path(image["batch_id"], row["file"])
 
     def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
-                      thumb: Optional[bytes] = None, review: Optional[Review] = None) -> int:
+                      thumb: Optional[bytes] = None, review: Optional[Review] = None, source: str = "model",
+                      based_on: Optional[int] = None) -> int:
         """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
         assert batch is None or (name == "nobg" and thumb is not None)
         photo = self._editable(owner, image_id, batch)
@@ -1038,7 +1068,7 @@ class Library:
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 dropped = self._make_room(batch_id, image_id, size)
                 self._drop(db, dropped)
-                number = self._add_revision(db, image_id, name, file, size, edges)
+                number = self._add_revision(db, image_id, name, file, size, edges, source, based_on)
                 if name == "nobg":
                     self._share_cutout(db, image_id, number, self._path(batch_id, file))
                 revision = self._bump(batch_id)
@@ -1329,7 +1359,8 @@ class Library:
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image), "edge_check": self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
-                "shot_id": image["shot_id"], "shot_index": image["shot_index"]}
+                "shot_id": image["shot_id"], "shot_index": image["shot_index"],
+                "cutout_sources": self.cutout_sources(image_id)}
 
     def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""

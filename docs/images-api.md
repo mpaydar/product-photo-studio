@@ -23,6 +23,9 @@ being listed is not. A photo that is queued or running is never deleted.
 {
   "image_id": "...", "filename": "mug.jpg", "url": "/api/images/...",
   "versions": ["nobg"], "version_revisions": {"nobg": 1},
+  "cutout_sources": {"1": {"source": "model", "based_on": null}, "4": {"source": "tap", "based_on": 1}},
+    // every kept cutout version: "model", "tap" (Tap to erase) or "edge_brush", and the version it was made on
+    // (follow based_on to see whether a chain began with a model cutout); both null for versions made before
   "width": 3840, "height": 5120,   // full size, whichever size is downloaded
   "processing": false,             // true while the background is being removed
   "waiting_reason": null, "ahead": 0, "started_at": null,  // see "Removing the background"
