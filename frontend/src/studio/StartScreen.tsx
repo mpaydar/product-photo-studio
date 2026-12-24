@@ -1,6 +1,7 @@
 import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
 import { itemOf, useItems } from "../items/useItems";
+import { GroupSwitch } from "../items/GroupSwitch";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
@@ -25,6 +26,7 @@ const ACCEPT = "image/jpeg,image/png,image/webp";
 function tileStatus(photo: StudioPhoto): string {
   switch (photo.status) {
     case "uploading":
+      if (photo.note === "Adding…") return "Adding…";
       if (photo.note) return "Waiting";
       return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
     case "waiting":
@@ -312,6 +314,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                 }}>Select…</Button>
               )}
             </div>
+            {items !== undefined && !selecting && <GroupSwitch />}
             <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
               {photos.map((photo) => {
                 const richer = richerTagged(photo.key, loadLocalEdit(photo.key));

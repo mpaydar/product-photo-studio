@@ -12,6 +12,8 @@ import { itemsOnOnce } from "./useItems";
 /** What a photo's upload sends: an item to join, the photo whose item it joins, or nothing (its own item). */
 type Plan = { itemId?: string; afterKey?: string; joined?: boolean };
 
+// TODO(closed): an item marked done or listed must take no more photos (groupFor's RecentItem.closed). Items have
+// no such field yet; until the listing flow adds one, "recent" means started on this page, within 90 s.
 interface Recent {
   /** Known once its first photo is on the server. */
   itemId?: string;
