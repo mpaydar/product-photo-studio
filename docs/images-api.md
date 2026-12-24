@@ -140,7 +140,8 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 
 ```
 { "revision", "updated_at",
-  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"other"|null,
+  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"ram"|"ssd"|
+              "graphics_card"|"desktop"|"charger"|"other"|null,
   "category_other": ≤40, "guess_label": ≤40, "guess_confirmed": true|false|null,
   "brand": ≤40, "model": ≤80,
   "condition": "new_sealed"|"open_box"|"used_like_new"|"used_good"|"used_fair"|"for_parts"|null,
