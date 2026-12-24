@@ -44,6 +44,8 @@ export interface SaveAllResult {
   checking: string[];
   /** Saved, but their serial-number check failed or can't run here: the seller looks before posting (photo keys). */
   unchecked: string[];
+  /** Not saved: more parts found than one photo can hide, so none were (photo keys). */
+  tooMany: string[];
   /** Left out because their edits couldn't be read, so a hidden part might have shown (photo keys). */
   unread: string[];
   /** Left out because they were changed in two places that haven't been brought together (photo keys). */
@@ -98,6 +100,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   let leftOut = 0;
   const checking: string[] = [];
   const unchecked: string[] = [];
+  const tooMany: string[] = [];
   const unread: string[] = [];
   const both: string[] = [];
   const unasked: string[] = [];
@@ -135,6 +138,14 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
         onProgress(i + 1, photos.length);
         continue;
       }
+      if (check.kind === "tooMany") {
+        // Never saved with only some parts hidden: left out, and the seller is told which
+        tooMany.push(photo.key);
+        drawn.delete(photo.key);
+        if (now.unasked) unasked.pop();
+        onProgress(i + 1, photos.length);
+        continue;
+      }
       if (check.kind === "unchecked") unchecked.push(photo.key);
       if (check.kind === "covered") covered++;
       const saved = check.state;
@@ -148,7 +159,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     }
     onProgress(i + 1, photos.length);
   }
-  const rest = { leftOut, checking, unchecked, unread, both, unasked, changed: [], drawn, covered };
+  const rest = { leftOut, checking, unchecked, unread, both, unasked, changed: [], drawn, tooMany, covered };
   if (late) return { ...placeLate(made, late), ...rest, late: new Map([...late].filter(([k]) => [...checking, ...unread, ...both].includes(k))) };
   return { ...groupItems(made, target, withText), ...rest };
 }

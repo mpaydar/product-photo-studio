@@ -66,7 +66,7 @@ const asked = { key: "k", imageId: "i", width: 1000, height: 1000 };
 it("reads on past the first minute, and finds the serial", async () => {
   const slow = Array.from({ length: 90 }, (): TextRead => ({ status: "running" }));
   const found = await findSerials(asked, () => false, deps([...slow, done()]));
-  expect(found).toEqual(withCovers(newEditState(), [{ x: 0.1, y: 0.2, width: 0.2, height: 0.05, color: "#14161a", style: "mosaic", line: 0.03 }]).covers);
+  expect(found).toEqual(withCovers(newEditState(), [{ x: 0.1, y: 0.2, width: 0.2, height: 0.05, color: "#14161a", style: "mosaic", line: 0.03 }])!.covers);
 });
 
 it("a serial the seller showed again stays shown, and a failed read is never 'none found'", async () => {
