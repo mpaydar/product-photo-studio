@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE,
+  askText, autoCovers, coversOnPhoto, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -88,9 +88,10 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     if (text?.status !== "done" || !size) return;
     const auto = autoCovers(text, size, memory.current.applied);
     if (auto.ids.length === 0) return;
-    memory.current.markApplied(auto.ids);
+    // Marked as done only once hidden: too many to add stay to do, so Save all holds the photo too
+    const next = hideFound(latest.current.state, auto, memory.current.markApplied);
     memory.current = textMemory(photoKey);
-    apply(withCovers(latest.current.state, auto.covers));
+    apply(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, photoKey]);
 
@@ -210,9 +211,9 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
       if (t?.status !== "done" || !size) return;
       const asked = autoCovers(t, size, memory.current.applied, true);
       if (asked.ids.length === 0) return;
-      memory.current.markApplied(asked.ids);
+      const next = hideFound(latest.current.state, asked, memory.current.markApplied);
       memory.current = textMemory(photoKey);
-      apply(withCovers(latest.current.state, asked.covers));
+      apply(next);
     },
   };
 }

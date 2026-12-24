@@ -149,6 +149,16 @@ export function withCovers(state: EditState, covers: Cover[]): EditState | undef
   return all.length > MAX_COVERS ? undefined : edit(state, { covers: all });
 }
 
+/**
+ * The editor hides what the read found: the edit with every cover added, and those finds marked done on this
+ * device. Undefined when they don't all fit, and then nothing is marked, so Save all still holds the photo.
+ */
+export function hideFound(state: EditState, found: { ids: string[]; covers: Cover[] }, markApplied: (ids: string[]) => void): EditState | undefined {
+  const next = withCovers(state, found.covers);
+  if (next) markApplied(found.ids);
+  return next;
+}
+
 /** Said when the parts found don't fit in one photo's edit. */
 export const TOO_MANY_LINE = "Too many parts to hide automatically; check this photo.";
 

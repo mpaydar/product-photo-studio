@@ -121,6 +121,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   const [settled, setSettled] = useState(false);
   const downloadLink = useRef<HTMLAnchorElement>(null);
   const holding = (checking || !!tooMany) && !skipCheck;
+  // Too many parts to hide: nothing is being checked, so no "when checked" button and no Share; only the note
+  const held = !!tooMany && !checking && !skipCheck;
   useEffect(() => {
     if (!waiting || checking || (tooMany && !skipCheck)) return setSettled(false);
     // A moment for the covers it found to reach the edit, and the file to be made again
@@ -186,8 +188,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {/* The save buttons stay in view at the sheet's bottom, however long the notes above are */}
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
-              {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
-              {holding ? (
+              {shareable && !held && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+              {holding && !held ? (
                 <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
                   {waiting ? "Saving when the check is done…" : "Download when checked"}
                 </Button>
