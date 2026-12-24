@@ -713,3 +713,97 @@ def test_a_part_number_whose_box_touches_the_serials_stays_readable():
     result, _ = analyse(lines, rgb, SECRET)
     (cover,) = _cover_of(result)
     assert serial_end <= cover["box"][2] <= serial_end + 4
+
+
+# --- the Mac tester's drawn cases (Akil, real reader): light print on dark screens and labels, spaced serials
+
+def _drawn(pieces, size=(1400, 300), bg=(24, 24, 28), ink=(235, 235, 235), label=None):
+    """pieces: (text, x, y), drawn at 20 px; label: a rectangle of its own colour under them. Returns the picture,
+    the reader's lines (boxes as drawn) and each piece's printed pixels."""
+    font = ImageFont.truetype(str(_font()), 20)
+    img = Image.new("RGB", size, bg)
+    draw = ImageDraw.Draw(img)
+    if label:
+        draw.rectangle(label[0], fill=label[1])
+    lines, inks = [], []
+    for text, x, y in pieces:
+        draw.text((x, y), text, fill=ink, font=font)
+        box = list(draw.textbbox((x, y), text, font=font))
+        lines.append(line(text, box))
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).text((x, y), text, fill=255, font=font)
+        inks.append(np.argwhere(np.asarray(mask) > 0))
+    return np.asarray(img), lines, inks
+
+
+@pytest.mark.parametrize("key, value, kind", [("Serial Number", "F17XK2ABCDEF", "serial"),
+                                              ("Device name", "Moes Tablet", "name"),
+                                              ("Wi-Fi name", "HomeNet-Demo", "name")])
+def test_light_print_on_a_dark_screen_far_right_is_covered(key, value, kind):
+    """The label grey is the screen's around each line, not the print's: white on black works like black on white."""
+    rgb, lines, inks = _drawn([(key, 60, 100), (value, 1100, 100), ("Model name", 60, 150), ("Demo Tablet", 1100, 150)])
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"] and c["kind"] == kind]
+    assert covers and _all_under(inks[1], covers), (key, result["cover"])
+    assert not any(_all_under(inks[i], covers) for i in (0, 2, 3)), "the key and the row below stay readable"
+
+
+def test_a_name_whose_far_value_isnt_on_its_screen_says_check_and_never_takes_the_row_below():
+    """Far right past another panel: not the key's value, and the row below isn't either."""
+    rgb, lines, inks = _drawn([("Device name", 60, 100), ("Moes Tablet", 1100, 100), ("Demo Tablet", 60, 125)],
+                              label=([500, 0, 800, 300], (240, 240, 240)))
+    assert text_read._key_values(lines[0], lines)[0]["below"], "the row below is below"
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert not covers or not _all_under(inks[2], covers), "the row below stays readable"
+    assert result["summary"]["check_serials"] is True
+
+
+@pytest.mark.parametrize("key", ["Wi-Fi name", "WiFi name", "Wi-Fi network", "WIFI NETWORK"])
+def test_a_wifi_name_is_covered(key):
+    rows = [line(key, [50, 100, 170, 120]), line("HomeNet-Demo-5G", [190, 100, 360, 120])]
+    result, _ = analyse(rows, None, SECRET)
+    assert [(c["kind"], c["apply"]) for c in result["cover"]] == [("name", True)], key
+
+
+@pytest.mark.parametrize("read", [3, 2])
+def test_a_serial_in_widely_spaced_pieces_is_covered_to_its_last_piece_and_says_check(read):
+    """Key, then the serial in pieces about 1.9 line heights apart (past NEXT_GAP): the last piece is covered too,
+    read or not, and the seller checks."""
+    font = ImageFont.truetype(str(_font()), 20)
+    x1 = 60 + int(font.getlength("S/N: "))
+    top, bottom = font.getbbox("S/N: 7Q2K9X41M8")[1::2]
+    x2 = x1 + int(font.getlength("7Q2K9X")) + int(1.9 * (bottom - top))
+    pieces = [("S/N:", 60, 100), ("7Q2K9X", x1, 100), ("41M8", x2, 100)]
+    rgb, lines, inks = _drawn(pieces, size=(640, 220), bg=(60, 60, 64), ink=(10, 10, 10),
+                              label=([40, 70, 600, 160], (244, 244, 240)))
+    result, _ = analyse(lines[:read], rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"] and c["kind"] == "serial"]
+    assert covers and all(_all_under(ink, covers) for ink in inks[1:]), result["cover"]
+    assert result["summary"]["check_serials"] is True
+
+
+def test_sn_joined_to_the_first_of_spaced_pieces_white_on_black():
+    rgb, lines, inks = _drawn([("SN47QJT 3KRW P2V6", 60, 100)], size=(640, 220), bg=(60, 60, 64),
+                              label=([40, 70, 420, 160], (12, 12, 14)))
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"] and c["kind"] == "serial"]
+    assert covers and _all_under(inks[0], covers), result["cover"]
+    without, _ = analyse(lines, None, SECRET)
+    assert [c["kind"] for c in without["cover"] if c["apply"]] == ["serial"]
+
+
+@pytest.mark.parametrize("text", ["SN74LS00N", "SN75176", "SN74HC595N 16-DIP", "SN65HVD230"])
+def test_chip_names_starting_sn_stay_readable(text):
+    result, _ = analyse([line(text, [10, 10, 200, 30])], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], text
+
+
+@pytest.mark.parametrize("text, hidden", [("Part No. 4471-22", False), ("Item No. 55821", False),
+                                          ("Cat. No. 12345", False), ("Catalog No. 778812", False),
+                                          ("Lot No. 88213", False), ("Model No. 004732", False),
+                                          ("No. 004732", True), ("№ 12345", True), ("Nr. 4711-22", True),
+                                          ("Serial No. 004732", True), ("Order No. 5512345", True)])
+def test_a_number_after_part_model_item_cat_or_lot_is_not_a_serial(text, hidden):
+    result, _ = analyse([line(text, [10, 10, 260, 30])], None, SECRET)
+    assert bool([c for c in result["cover"] if c["apply"]]) is hidden, (text, result["cover"])

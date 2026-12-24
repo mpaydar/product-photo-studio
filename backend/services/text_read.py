@@ -157,11 +157,14 @@ MODEL_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\- ]{1,19}")
 # S/N needs no word end after it: "S/N5CG1234XYZ" is read as one piece
 SECRET_KEY = re.compile(r"(?:\bS/N|\b(?:SN|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|EID|DS/N|DEVICE\s*NAME|"
                         r"EXPRESS\s*SERVICE|ICCID|MAC(?:\s*ADDRESS)?|WI-?FI\s*ADDRESS|BLUETOOTH\s*ADDRESS|APPLE\s*ID|"
-                        r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME|PASS(?:WORD|CODE|PHRASE|KEY)|WPA2?\s*KEY|SSID|NETWORK\s*NAME)\b)",
+                        r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME|PASS(?:WORD|CODE|PHRASE|KEY)|WPA2?\s*KEY|SSID|NETWORK\s*NAME|"
+                        r"WI-?FI\s*(?:NAME|NETWORK))\b)",
                         re.I)
 FLIPPED_KEY = re.compile(r"^\W*N/S\W*$", re.I)  # a sideways S/N read upside down
-# SN stuck to its value (SN5CG1234XYZ), with two digits in it; not a chip name (SN74LS00N)
-STUCK_KEY = re.compile(r"(?<![A-Za-z0-9])SN(?!(?:54|55|65|74|75)[A-Z0-9])(?=[A-Z0-9-]{7,})(?=[A-Z-]*\d[A-Z-]*\d)")
+# SN stuck to its value (SN5CG1234XYZ, or SN47QJT 3KRW P2V6 in spaced pieces: 7 letters and digits in all), with
+# two digits in its first piece; not a chip name (SN74LS00N, SN75176)
+STUCK_KEY = re.compile(r"(?<![A-Za-z0-9])SN(?!(?:54|55|65|74|75)[A-Z0-9])(?=[A-Z0-9-]{3,}(?: ?[A-Z0-9-]){4,})"
+                       r"(?=[A-Z-]*\d[A-Z-]*\d)")
 # Another field starts here: a serial's value stops before it, so part numbers stay readable
 OTHER_KEY = re.compile(r"^\W*(?:P/?N\b|PART\b|MODEL\b|TYPE\b|CAPACITY\b|REV\b|FCC\b|IC\b|DATE\b|MADE\b|INPUT\b|"
                        r"OUTPUT\b|REF\b)", re.I)
@@ -176,6 +179,8 @@ NAME_KEYS = {"name", "device name", "phone name", "owner", "about name"}
 NOT_SECRET = re.compile(r"\b(?:FCC|IC|P/N|PN|CMII|REF|ICES|ETA|ANATEL|NOM|BLUETOOTH MODEL|MODEL|TYPE|RATING|INPUT|"
                         r"PAT|PATENT|LBL|REN|CE\d|E\d{6}|LR\d)\b", re.I)
 # A number after "No." on a plate is its serial: No. 004732, № 12345, Nr. 4711-22, N 51836 27 (5+ digits)
+# ...but not a part's, model's, item's, catalogue's or lot's number: Part No. 4471-22
+NOT_NUMBER_KEY = re.compile(r"\b(?:PART|MODEL|ITEM|CAT(?:ALOG(?:UE)?)?|LOT)\.?\s*$", re.I)
 NUMBER_KEY = re.compile(r"(?<![A-Za-z0-9])(?:No\.?|NO\.?|№|Nr\.?|NR\.?|N(?=\s))\s*[:#]?\s*(\d[\d \-]{3,}\d)(?![\dA-Za-z])")
 # Capital letters, a space, then a long run of digits (Y 0274519): often a serial, not sure enough to cover
 SPACED_SERIAL = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,3} \d{6,12}(?![\dA-Za-z])")
@@ -194,7 +199,7 @@ def _kind_of_key(text: str) -> str:
     t = text.upper()
     if re.search(r"IMEI|MEID|ESN|ICCID|\bEID\b", t):
         return "imei"
-    if re.search(r"NAME|APPLE\s*ID|GAMERTAG|ACCOUNT|OWNER|PASS|WPA|SSID", t):
+    if re.search(r"NAME|APPLE\s*ID|GAMERTAG|ACCOUNT|OWNER|PASS|WPA|SSID|WI-?FI\s*NETWORK", t):
         return "name"
     if re.search(r"MAC|ADDRESS", t):
         return "address"
@@ -355,18 +360,42 @@ INK_CONTRAST = 60  # grey levels between print and the label under it
 LABEL_CHANGE = 40  # the label's own grey changes this much where it ends
 
 
-def _label_grey(band: np.ndarray, x0: int, x1: int) -> int:
-    return int(np.percentile(band[:, max(0, x0):max(x0 + 1, x1)], 90))
+WIDE_GAP = 2.5  # line heights: print this far on after a gap may still be the serial's (spaced pieces): covered, check
+
+
+def _label_grey(gray: np.ndarray, box: list[int]) -> tuple[int, bool]:
+    """The grey of the label (or screen) under a line, and whether it is lighter than the print: the median of a
+    thin ring just around the line's box, which is label whatever colour the print is (white on a dark screen too)."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    m = max(2, (y1 - y0) // 6)
+    H, W = gray.shape
+    outer = gray[max(0, y0 - m):min(H, y1 + m), max(0, x0 - m):min(W, x1 + m)].astype(np.int16)
+    inner = np.zeros(outer.shape, bool)
+    inner[y0 - max(0, y0 - m):y0 - max(0, y0 - m) + max(0, y1 - y0), x0 - max(0, x0 - m):x0 - max(0, x0 - m) + max(0, x1 - x0)] = True
+    ring = outer[~inner]
+    if ring.size == 0:
+        ring = outer.ravel()
+    if ring.size == 0:
+        return 255, True
+    label = int(np.median(ring))
+    ink = outer[inner][np.abs(outer[inner] - label) > INK_CONTRAST // 2]
+    light = bool(ink.mean() < label) if ink.size else label >= 128
+    return label, light
+
+
+def _column_grey(column: np.ndarray, light: bool) -> int:
+    """A column's label grey: its lightest part on a light label, its darkest on a dark one (print is the rest)."""
+    return int(np.percentile(column, 90 if light else 10))
 
 
 def _same_label(gray: np.ndarray, box: list[int], height: float, x_end: int) -> bool:
     """The label under a line goes on, right of it, to x_end: its grey never gone for a line height."""
     x0, y0, x1, y1 = box
     band = gray[max(0, y0):max(y0 + 1, y1)].astype(np.int16)
-    label = _label_grey(band, x0, x1)
+    label, light = _label_grey(gray, box)
     off = 0
     for x in range(x1, min(x_end, band.shape[1])):
-        off = off + 1 if abs(int(np.percentile(band[:, x], 90)) - label) > LABEL_CHANGE else 0
+        off = off + 1 if abs(_column_grey(band[:, x], light) - label) > LABEL_CHANGE else 0
         if off > height:
             return False
     return True
@@ -376,7 +405,7 @@ def _print_between(gray: np.ndarray, box: list[int], x_end: int) -> bool:
     """Print on the label in a line's row between its box and x_end: the middle of a serial the reader missed."""
     x0, y0, x1, y1 = box
     band = gray[max(0, y0):max(y0 + 1, y1)].astype(np.int16)
-    label = _label_grey(band, x0, x1)
+    label, _ = _label_grey(gray, box)
     between = band[:, x1:max(x1, min(x_end, band.shape[1]))]
     return bool(between.size) and bool((np.abs(between - label) > INK_CONTRAST).any(axis=0).sum() >= 2)
 
@@ -390,28 +419,32 @@ def _ink_end(gray: np.ndarray, box: list[int], height: float, stops: list[int]) 
     band = gray[max(0, y0):max(y0 + 1, y1)].astype(np.int16)
     if band.size == 0 or x1 >= band.shape[1]:
         return x1, False
-    label = _label_grey(band, x0, x1)  # the label's grey, under the line
+    label, light = _label_grey(gray, box)  # the label's grey, around the line
     own = int(np.abs(band[:, max(0, x0):x1] - label).max(initial=0))  # how far the print read stands out
     contrast = max(12, min(INK_CONTRAST, own // 2))  # faint print on a grey label is followed too...
     sure = own >= INK_CONTRAST  # ...but its end is never "found": the seller checks
     last, limit = x1, min(band.shape[1], int(x1 + 40 * height), *[s for s in stops if s > x1])
-    off = 0
+    off, gap, wide = 0, NEXT_GAP, False
     x = x1
     while x < limit:
         column = band[:, x]
         # off the label: its grey gone for half a line height (one column may be all ink: an l or a 1)
-        off = off + 1 if abs(int(np.percentile(column, 90)) - label) > LABEL_CHANGE else 0
+        off = off + 1 if abs(_column_grey(column, light) - label) > LABEL_CHANGE else 0
         if off > height / 2:
             after = band[:, x - off + 1:min(band.shape[1], int(x + 2 * height))]
-            new = int(np.percentile(after, 90))
+            new = int(np.percentile(after, 90 if light else 10))
             if (np.abs(after - new) > contrast).any(axis=0).sum() >= 2:
                 label, off = new, 0  # a shadow or glare edge: print goes on against the new grey
             else:
-                return min(last, x - off + 1), sure
+                return min(last, x - off + 1), sure and not wide
         elif (np.abs(column - label) > contrast).any():
-            last = x + 1
-        elif x - last > NEXT_GAP * height:
-            return last, sure
+            last, gap = x + 1, NEXT_GAP
+        elif x - last > gap * height:
+            ahead = band[:, x:min(limit, int(last + WIDE_GAP * height))]
+            if gap == NEXT_GAP and ahead.size and (np.abs(ahead - label) > contrast).any(axis=0).sum() >= 2:
+                gap, wide = WIDE_GAP, True  # more print a little further on: a piece of it, spaced wide
+            else:
+                return last, sure and not wide
         x += 1
     return last, False
 
@@ -594,6 +627,7 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             own = SECRET_KEY.sub("", own).strip(" ()[]:：#.")  # not a second key word: "Network name (SSID)"
             # A name or account in the key's own line: the whole line, as before
             took = [[]] if not shaped and len(_alnum(own)) >= 4 else []
+            rejected = False  # a far-right value that wasn't one: a name's row below is never taken instead
             for found in _key_values(line, lines):
                 if took and not shaped:
                     break
@@ -601,10 +635,11 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
                 far = (found["gap"] or 0) > FIRST_GAP
                 if far and not (_value_enough(kind, _text_of(right)) and (
                         gray is None or _same_label(gray, line["box"], line["line_height"], right[0]["box"][0]))):
-                    right = []  # far, and not a value by itself or not on the same label: a scrap
+                    right, rejected = [], True  # far, and not a value by itself or not on the same label: a scrap
                 if _value_enough(kind, own + _text_of(right)):
                     took.append(right)
-                if not _value_enough(kind, own) and _value_enough(kind, _text_of(found["below"])) and (
+                if not (rejected and not shaped) and not _value_enough(kind, own) and _value_enough(
+                        kind, _text_of(found["below"])) and (
                         not _value_enough(kind, own + _text_of(right)) or (shaped and (found["gap"] or 0) > NEXT_GAP)):
                     took.append(found["below"])
             if not took and _value_enough(kind, own):
@@ -632,7 +667,7 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             continue
         number = NUMBER_KEY.search(text)
         if number and len(re.sub(r"\D", "", number.group(1))) >= 5 and not NOT_SECRET.search(text) \
-                and not MODEL_KEY.search(text):
+                and not MODEL_KEY.search(text) and not NOT_NUMBER_KEY.search(text[:number.start()]):
             add("serial", line, "a number after No.", "high", number.group(1))
             continue
         digits = re.sub(r"[\s-]", "", text)
