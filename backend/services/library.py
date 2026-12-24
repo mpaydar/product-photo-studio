@@ -160,6 +160,9 @@ CREATE TABLE IF NOT EXISTS exports (
 -- files are renamed, deleted in the transaction that records the move. Rows left by a crash mean the move was not
 -- recorded: on start the files go back (_undo_file_moves). A table of its own, so no schema change
 CREATE TABLE IF NOT EXISTS file_moves (n INTEGER PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL);
+-- Items whose seller arranged the photos (custom_order): the order is theirs, not the shot list's. A side table,
+-- so no schema version: made on open by CREATE TABLE IF NOT EXISTS, and an older app ignores it.
+CREATE TABLE IF NOT EXISTS arranged (batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE);
 """
 
 # Changes that bring a database from this version to the next
@@ -1709,6 +1712,7 @@ class Library:
                 "photo_ids": [p["id"] for p in photos],
                 "shots": {p["id"]: {"shot_id": p["shot_id"], "shot_index": p["shot_index"]} for p in photos if p["shot_id"]},
                 "real_background": [p["id"] for p in photos if p["real_background"]],
+                "custom_order": self._one("SELECT 1 FROM arranged WHERE batch_id = ?", item_id) is not None,
                 "cutouts": self._cutout_counts(photos),
                 "created_at": _iso(item["created"]), "last_used_at": _iso(_last_use(item, used)),
                 "expires_at": _iso(max(_last_use(item, used) + SINGLE_RETENTION, self.held_until(item_id))),
@@ -1742,8 +1746,10 @@ class Library:
 
     def patch_item(self, owner: str, item_id: str, base_revision: int, title: Optional[str] = None,
                    category: Optional[str] = None, photo_ids: Optional[list[str]] = None,
-                   no_wear: Optional[bool] = None) -> dict:
-        """photo_ids is the whole new order (reorder, make main). A new main photo gets its cutout."""
+                   no_wear: Optional[bool] = None, custom_order: Optional[bool] = None) -> dict:
+        """photo_ids is the whole new order (reorder, make main). A new main photo gets its cutout. custom_order:
+        true when the seller arranged the photos themselves (their order then stands over the shot list's), false
+        to go back to the shot list's order. photo_ids alone leaves it as it is."""
         with self._tx() as db:
             item = self._item(owner, item_id)
             if item["item_revision"] != base_revision:
@@ -1763,6 +1769,9 @@ class Library:
                 db.execute("UPDATE batches SET category = ? WHERE id = ?", (category.strip()[:64] or None, item_id))
             if no_wear is not None:  # "No visible wear": the seller says there's no flaw to photograph
                 db.execute("UPDATE batches SET no_wear = ? WHERE id = ?", (int(no_wear), item_id))
+            if custom_order is not None:
+                db.execute("INSERT OR IGNORE INTO arranged (batch_id) VALUES (?)" if custom_order
+                           else "DELETE FROM arranged WHERE batch_id = ?", (item_id,))
             self._bump(item_id, seller=True)
         if photo_ids and photo_ids[0] != main:
             self._cut_main(owner, item_id)

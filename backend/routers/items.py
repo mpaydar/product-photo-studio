@@ -33,6 +33,7 @@ class ItemPatch(BaseModel):
     category: Optional[Annotated[str, Field(max_length=64)]] = None
     photo_ids: Optional[Annotated[list[str], Field(min_length=1, max_length=100)]] = None
     no_wear: Optional[bool] = None
+    custom_order: Optional[bool] = None
 
 
 PhotoIds = Annotated[list[str], Field(min_length=1, max_length=100)]
@@ -100,7 +101,7 @@ async def get_item(item_id: str, owner: Owner, library: Lib):
 async def patch_item(item_id: str, req: ItemPatch, owner: Owner, library: Lib):
     """photo_ids: the whole new order; the first is the main photo, which gets its cutout if it has none."""
     return library.patch_item(owner, item_id, req.base_revision, req.title, req.category, req.photo_ids,
-                              req.no_wear)
+                              req.no_wear, req.custom_order)
 
 
 @router.patch("/{item_id}/photos/{photo_id}")

@@ -25,7 +25,7 @@ An **item** is one thing for sale: its photos in order (the first is the main ph
 | `POST /api/upload` with `item_id` | The files join that item at the end. 404 if it's gone |
 | `POST /api/upload` with `shot_id` (and `shot_index`) | Which shot of the shot list the files are |
 | `POST /api/upload` with `real_background` or `screenshot` | The photo keeps its real background (a size shot with a coin; a screen grab): never cut out, even with `remove_bg` |
-| `PATCH /api/items/{id}` `{"base_revision", "title"?, "category"?, "photo_ids"?, "no_wear"?}` | `item`. `no_wear`: "No visible wear". `photo_ids` is the whole new order: each photo once (422 `invalid_items`). A new main photo is cut out if it has no cutout. 409 `edit_conflict` on an old revision |
+| `PATCH /api/items/{id}` `{"base_revision", "title"?, "category"?, "photo_ids"?, "no_wear"?, "custom_order"?}` | `item`. `no_wear`: "No visible wear". `photo_ids` is the whole new order: each photo once (422 `invalid_items`). A new main photo is cut out if it has no cutout. `custom_order`: `true` when the seller arranged the photos themselves (send it with `photo_ids`): their order then stands over the shot list's; `false` goes back to the shot list's order. `photo_ids` alone (making a photo main) leaves it as it is. 409 `edit_conflict` on an old revision |
 | `PATCH /api/items/{id}/photos/{photo}` `{"shot_id"?: "laptop.flaw" \| null, "shot_index"?: 2, "real_background"?: bool}` | `item`. Shot ids as in shot-lists-2026-12-22.json; repeated shots share an id, told apart by `shot_index`. 422 `invalid_shot`. `real_background: true` takes the photo out of the queue and keeps it out of "Clean them" (its cutout, if any, stays; the app shows the photo whole); `false` cuts it out if it has no cutout |
 | `POST /api/items/{id}/clean` | `item`. "Clean them": queues every photo without a cutout, except those kept with their real background |
 | `DELETE /api/items/{id}/photos/{photo}` (`?collages=keep\|delete` as for photos) | `{"status", "undo_until", "item"}`. Hidden at once, gone after 8 s. The next photo becomes main and is cut out. 409 `last_photo` for the last photo: delete the item |
@@ -37,7 +37,7 @@ An **item** is one thing for sale: its photos in order (the first is the main ph
 
 ```jsonc
 item = {
-  "id": "...", "title": "", "category": null | "laptop", "no_wear": false, "guess": null | {...},  // the main photo's guess
+  "id": "...", "title": "", "category": null | "laptop", "no_wear": false, "custom_order": false, "guess": null | {...},  // the main photo's guess
   "photo_ids": ["main", "..."],
   "shots": {"<photo id>": {"shot_id": "laptop.underside-label", "shot_index": null}},
   "real_background": ["<photo id>"],  // kept whole by the seller

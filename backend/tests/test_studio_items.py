@@ -95,6 +95,39 @@ def test_reorder_and_make_main(client, library):
     assert cutouts(client, ids) == [False, False, True], "the new main photo is cut out, nothing else"
 
 
+def test_the_sellers_own_order_is_kept_until_they_go_back_to_the_shot_lists(client):
+    item_id, ids = new_item(client, 3)
+    now = item(client, item_id)
+    assert now["custom_order"] is False
+    # Making a photo main also sends photo_ids: that alone isn't the seller arranging them
+    now = client.patch(f"/api/items/{item_id}", json={"base_revision": now["revision"], "photo_ids": [ids[1], ids[0], ids[2]]}).json()
+    assert now["custom_order"] is False
+    # Dragging into an order: theirs stands, and is still theirs after another change
+    now = client.patch(f"/api/items/{item_id}", json={"base_revision": now["revision"], "photo_ids": [ids[1], ids[2], ids[0]],
+                                                      "custom_order": True}).json()
+    assert now["custom_order"] is True and now["photo_ids"] == [ids[1], ids[2], ids[0]]
+    now = client.patch(f"/api/items/{item_id}", json={"base_revision": now["revision"], "title": "Dell"}).json()
+    assert now["custom_order"] is True and item(client, item_id)["custom_order"] is True
+    # Twice is the same as once
+    now = client.patch(f"/api/items/{item_id}", json={"base_revision": now["revision"], "custom_order": True}).json()
+    assert now["custom_order"] is True
+    # Back to the shot list's order: the photos stay where they are, the app orders them by shot again
+    now = client.patch(f"/api/items/{item_id}", json={"base_revision": now["revision"], "custom_order": False}).json()
+    assert now["custom_order"] is False and now["photo_ids"] == [ids[1], ids[2], ids[0]]
+    assert_error(client.patch(f"/api/items/{item_id}", json={"base_revision": now["revision"], "custom_order": "maybe"}),
+                 422, "invalid_request")
+
+
+def test_an_arranged_item_deleted_leaves_nothing_behind(client, library):
+    item_id, ids = new_item(client, 2)
+    rev = item(client, item_id)["revision"]
+    client.patch(f"/api/items/{item_id}", json={"base_revision": rev, "custom_order": True})
+    assert library._one("SELECT COUNT(*) FROM arranged")[0] == 1
+    with library._tx() as db:
+        db.execute("DELETE FROM batches WHERE id = ?", (item_id,))
+    assert library._one("SELECT COUNT(*) FROM arranged")[0] == 0
+
+
 def test_the_listing_is_the_items(client):
     item_id, ids = new_item(client, 2)
     client.patch(f"/api/items/{item_id}/listing", json={"brand": "Lenovo"})
@@ -197,6 +230,7 @@ def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_pat
     for _ in range(2):  # the second time there is nothing left to do
         lib = Library(tmp_path)
         assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 9
+        assert lib._one("SELECT COUNT(*) FROM arranged")[0] == 0, "made on open, no schema change"
         assert [i["photo_ids"] for i in lib.single_items("me")] == [[photo]] and lib.single_items("me")[0]["id"] == batch
         assert lib.listing("me", image_id=photo)["brand"] == "Mug Co" == lib.listing("me", single=batch)["brand"]
         lib.close()
