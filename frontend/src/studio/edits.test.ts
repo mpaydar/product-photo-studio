@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { COMBINED, EditSaver, forgetEdit, KEPT_HERE, loadLocalEdit, localEdit, meetEdits, restartEdit, RETAKEN, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
+import { COMBINED, EditSaver, forgetEdit, KEPT_HERE, loadLocalEdit, localEdit, meetEdits, meetSince, restartEdit, RETAKEN, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
 import { useSaves, worstSave } from "./saves";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
@@ -386,5 +386,47 @@ describe("changed here and on another device", () => {
   it("retaken on the other device: the new photo wins, as a retake does, and the seller is told", () => {
     const retaken = edit(bright(0.5), { source: { ...bright(0.5).source, originalRevision: 2 } });
     expect(meetEdits(hid(bright(0.3), 0.1), retaken)).toEqual({ state: retaken, note: RETAKEN });
+  });
+});
+
+describe("opening is never a change (a slow or failed load)", () => {
+  const cover = (x: number) => ({ x, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" as const });
+  const crop = (x: number, width: number) => ({ x, y: 0, width, height: 1 });
+  const stroke = (x: number) => ({ mode: "erase" as const, size: 0.05, points: [x, 0.5] });
+  const theirs = edit(newEditState(1), { crop: crop(0.2, 0.6), brush: [stroke(0.1)], covers: [cover(0.5)] });
+
+  it("no copy here when opened, and the load fails: failed, so Save waits", async () => {
+    // Even if something wrote a copy meanwhile, it isn't the seller's
+    setSavedEdit("k", newEditState(1), 0, true);
+    server.getEdit.mockRejectedValue(new ApiError("offline", 0));
+    expect((await saver().load(false)).failed).toBe(true);
+    expect((await saver().load(true)).failed).toBe(false);
+  });
+  it("nothing changed since opening: the server's edit whole", () => {
+    const opened = newEditState(1);
+    expect(meetSince(opened, opened, theirs)).toEqual({ state: theirs });
+  });
+  it("light changed while loading: kept, and the server's crop, erased parts and hidden parts come in", () => {
+    const opened = newEditState(1);
+    const here = edit(opened, { adjust: { ...opened.adjust, brightness: 0.4 } });
+    const met = meetSince(opened, here, theirs)!;
+    expect(met.state.adjust.brightness).toBe(0.4);
+    expect(met.state.crop).toEqual(theirs.crop);
+    expect(met.state.brush).toEqual(theirs.brush);
+    expect(met.state.covers).toEqual(theirs.covers);
+    expect(met.note).toBe(COMBINED);
+  });
+  it("both erased and both cropped: every stroke, and only what both crops show", () => {
+    const opened = newEditState(1);
+    const here = edit(opened, { crop: crop(0.1, 0.6), brush: [stroke(0.9)] });
+    const met = meetSince(opened, here, theirs)!;
+    expect(met.state.brush.map((s) => s.points[0])).toEqual([0.1, 0.9]);
+    expect(met.state.crop.x).toBeCloseTo(0.2);
+    expect(met.state.crop.width).toBeCloseTo(0.5);
+  });
+  it("too many hidden parts together: undefined, nothing is saved over either", () => {
+    const many = (y: number) => Array.from({ length: 20 }, (_, i) => ({ x: i / 40, y, width: 0.01, height: 0.01, color: "#14161a" as const }));
+    const opened = newEditState(1);
+    expect(meetSince(opened, edit(opened, { covers: many(0.1) }), edit(opened, { covers: many(0.6) }))).toBeUndefined();
   });
 });

@@ -12,6 +12,38 @@ export const KEPT_HERE = "This photo was also changed on another device. It is k
 export const RETAKEN = "This photo was retaken on another device, so the new photo shows. Changes made here to the old one aren't kept.";
 
 /**
+ * An editor changed on screen while the server's edit came in: `opened` is what it opened with. What the seller
+ * changed since then is kept; everything else is the server's. Neither side's hidden parts or erased strokes are lost,
+ * and where both cropped, only what both crops show is shown. Undefined when the hidden parts don't fit in one edit.
+ */
+export function meetSince(opened: EditState, here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
+  if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const covers = mergeCovers(here.covers, server.covers);
+  if (!covers) return undefined;
+  const changed = (k: keyof EditState) => !same(here[k], opened[k]);
+  const out = { ...server } as Record<string, unknown>;
+  for (const k of Object.keys({ ...here, ...server }) as (keyof EditState)[]) {
+    if (k === "covers" || k === "brush" || k === "crop" || k === "version") continue;
+    if (changed(k)) out[k] = here[k];
+  }
+  // Strokes painted here since opening go on top of the server's
+  const added = here.brush.length >= opened.brush.length && same(here.brush.slice(0, opened.brush.length), opened.brush)
+    ? here.brush.slice(opened.brush.length) : here.brush;
+  const brush = changed("brush") ? [...server.brush, ...added] : server.brush;
+  // Both cropped: what both show, so nothing cropped away on either comes back
+  let crop = changed("crop") ? here.crop : server.crop;
+  if (changed("crop") && !same(server.crop, opened.crop)) {
+    const x = Math.max(here.crop.x, server.crop.x), y = Math.max(here.crop.y, server.crop.y);
+    const r = Math.min(here.crop.x + here.crop.width, server.crop.x + server.crop.width), b = Math.min(here.crop.y + here.crop.height, server.crop.y + server.crop.height);
+    crop = r > x && b > y ? { x, y, width: r - x, height: b - y } : server.crop;
+  }
+  const state = readEditState({ ...out, brush, crop, covers, version: Math.max(here.version, server.version) });
+  if (same(state, server)) return { state: server };
+  return { state, note: same(state, here) ? KEPT_HERE : COMBINED };
+}
+
+/**
  * This device's edit and a newer one from the server, both changed since they last met: what the photo becomes.
  * What was hidden in either stays hidden (mergeCovers); everything else stays as it is here, and the seller is
  * told. Across a retake the hidden parts don't fit the new pixels, so the server's photo wins, as a retake does.
@@ -136,7 +168,8 @@ export class EditSaver {
    * `state`: the edit to show, when the server's is newer than this browser's. `server`: the server's own, for an
    * editor already changed on screen, to meet it there too. `note`: what to tell the seller.
    */
-  async load(): Promise<{ state?: EditState; server?: EditState; note?: string; failed: boolean }> {
+  /** `hadLocal`: whether this browser had its own copy when the editor opened; without one a failed load holds Save. */
+  async load(hadLocal = true): Promise<{ state?: EditState; server?: EditState; note?: string; failed: boolean }> {
     try {
       const { revision, state } = await getEdit(this.imageId);
       const local = readLocal(this.key);
@@ -160,7 +193,7 @@ export class EditSaver {
     } catch (err) {
       // A server without saved edits (404) has none to miss; offline with this browser's copy: that copy is used
       if (err instanceof ApiError && err.status === 404) return { failed: false };
-      return { failed: !readLocal(this.key) };
+      return { failed: !hadLocal || !readLocal(this.key) };
     }
   }
 
