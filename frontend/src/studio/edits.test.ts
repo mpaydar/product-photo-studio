@@ -468,8 +468,8 @@ describe("hidden anywhere stays hidden (Moe's and Akil's cases)", () => {
     expect(met.state.adjust.brightness).toBe(0.3);
     // A new cutout here too, a different one: asked
     expect(meetSince(base, edit(lighter, { source: { ...base.source, cutoutRevision: 4 } }), tapped)).toBeUndefined();
-    // No record of the start: the newer version
-    expect(meetEdits(lighter, tapped)!.state.source.cutoutRevision).toBe(3);
+    // No record of the start: nobody knows whether one was made from the other, so it's asked
+    expect(meetEdits(lighter, tapped)).toBeUndefined();
   });
   it("two tabs: the other tab hid a part; this one changed nothing and leaves: nothing written over it", async () => {
     setSavedEdit("k", base, 3);

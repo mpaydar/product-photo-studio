@@ -46,16 +46,34 @@ export function isPlainLook(s: EditState): boolean {
     && s.adjust.brightness === 0 && s.adjust.contrast === 0;
 }
 
+/** A plain look that also has no cutout version the server's edit doesn't: one made by Tap is a change. */
+const isStartLook = (here: EditState, server: EditState) =>
+  isPlainLook(here) && (here.source.cutoutRevision === null || here.source.cutoutRevision === server.source.cutoutRevision);
+
 /**
  * Two crops of the same photo: what both show. Undefined when that's empty, or when the photo is turned differently
  * (crops are of the turned photo, so they don't compare): only the seller can choose then.
  */
 function bothShow(a: EditState, b: EditState): EditState["crop"] | undefined {
+  if (!same(a.orient, b.orient)) return same(a.crop, FULL) && same(b.crop, FULL) ? a.crop : undefined;
   if (same(a.crop, b.crop)) return a.crop;
-  if (!same(a.orient, b.orient)) return undefined;
   const x = Math.max(a.crop.x, b.crop.x), y = Math.max(a.crop.y, b.crop.y);
   const r = Math.min(a.crop.x + a.crop.width, b.crop.x + b.crop.width), bottom = Math.min(a.crop.y + a.crop.height, b.crop.y + b.crop.height);
   return r - x > 0.01 && bottom - y > 0.01 ? { x, y, width: r - x, height: bottom - y } : undefined;
+}
+
+const restores = (strokes: EditState["brush"]) => strokes.some((s) => s.mode === "restore");
+
+/**
+ * The strokes of both: what they share first, then what each erased. Undefined when either brought a part back that
+ * the other didn't: painted over the other's it could show what was erased there, or it was undone there.
+ */
+function bothStrokes(here: EditState["brush"], server: EditState["brush"]): EditState["brush"] | undefined {
+  let n = 0;
+  while (n < here.length && n < server.length && same(here[n], server[n])) n++;
+  const [mine, theirs] = [here.slice(n), server.slice(n)];
+  if (restores(mine) || restores(theirs)) return undefined;
+  return [...server, ...mine.filter((s) => !theirs.some((t) => same(t, s)))];
 }
 
 /**
@@ -63,7 +81,8 @@ function bothShow(a: EditState, b: EditState): EditState["crop"] | undefined {
  * changed since then is kept; everything else is the server's. Neither side's hidden parts, erased strokes or Tap
  * erases (they live in the cutout version) are lost, and where both cropped, only what both crops show is shown.
  * Undefined when it can't be done without showing something: too many hidden parts, crops with nothing in common or
- * on a differently turned photo, or two new cutout versions. The caller holds Save and asks.
+ * on a differently turned photo, two new cutout versions, or a part brought back on one that could show what was
+ * erased on the other. The caller holds Save and asks.
  */
 export function meetSince(opened: EditState, here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
   return kept(meetSinceAny(opened, here, server), here, server);
@@ -87,6 +106,10 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
   const cutHere = here.source.cutoutRevision !== opened.source.cutoutRevision;
   const cutThere = server.source.cutoutRevision !== opened.source.cutoutRevision;
   if (cutHere && cutThere && here.source.cutoutRevision !== server.source.cutoutRevision) return undefined;
+  // A part brought back on one is never painted over what was erased on the other since
+  const theirs = same(server.brush.slice(0, opened.brush.length), opened.brush) ? server.brush.slice(opened.brush.length) : server.brush;
+  if (changed("brush") && restores(added) && (cutThere || !same(server.brush, opened.brush))) return undefined;
+  if (cutHere && !same(server.brush, opened.brush) && restores(theirs)) return undefined;
   const source = {
     ...(cutHere ? here.source : server.source),
     removeBackground: here.source.removeBackground !== opened.source.removeBackground ? here.source.removeBackground : server.source.removeBackground,
@@ -98,22 +121,25 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
     const theirsMoved = !same(server.crop, opened.crop) || !same(server.orient, opened.orient);
     if (!theirsMoved) crop = here.crop;
     else {
-      const both = bothShow({ ...here, orient }, server);
+      const both = bothShow(here, server);
       if (!both) return undefined;
       crop = both;
     }
   }
   const state = readEditState({ ...out, source, orient, brush, crop, covers, version: Math.max(here.version, server.version) });
+  // More strokes than an edit can hold: the last ones would be left out, and what they erased would show
+  if (state.brush.length < brush.length) return undefined;
   if (same(state, server)) return { state: server };
   return { state, note: same(state, here) ? KEPT_HERE : COMBINED };
 }
 
 /**
  * This device's unsent edit and a newer one from the server, with no record of what they both started from. What was
- * hidden in either stays hidden (mergeCovers), strokes from both are kept, the newer cutout version (with its Tap
- * erases) is used, and only what both crops show; everything else stays as it is here, and the seller is told. Across
- * a retake the hidden parts don't fit the new pixels, so the server's photo wins, as a retake does. Undefined when
- * that can't be done without showing something: the caller must not save over either.
+ * hidden in either stays hidden (mergeCovers), what either erased stays erased, and only what both crops show is
+ * shown; everything else stays as it is here, and the seller is told. Across a retake the hidden parts don't fit the
+ * new pixels, so the server's photo wins, as a retake does. Undefined when that can't be done without showing
+ * something: the caller must not save over either. That includes two different cutout versions: Tap erases live in
+ * them, and the numbers don't tell whether one was made from the other.
  */
 export function meetEdits(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
   return kept(meetAny(here, server), here, server);
@@ -121,15 +147,18 @@ export function meetEdits(here: EditState, server: EditState): { state: EditStat
 function meetAny(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
   if (same(here, server)) return { state: server };
   if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
+  const cuts = [here.source.cutoutRevision, server.source.cutoutRevision];
   // Today's start look, left unsent by the old autosave: never a change
-  if (isPlainLook(here)) return { state: server };
+  if (isStartLook(here, server)) return { state: server };
+  if (cuts[0] !== cuts[1] && (cuts.every((c) => c !== null) || restores([...here.brush, ...server.brush]))) return undefined;
   const covers = mergeCovers(here.covers, server.covers);
   if (!covers) return undefined;
   const crop = bothShow(here, server);
   if (!crop) return undefined;
-  const brush = [...server.brush.filter((s) => !here.brush.some((h) => same(h, s))), ...here.brush];
-  const newer = (here.source.cutoutRevision ?? 0) >= (server.source.cutoutRevision ?? 0) ? here.source.cutoutRevision : server.source.cutoutRevision;
-  const state = readEditState({ ...here, covers, crop, brush, source: { ...here.source, cutoutRevision: newer } });
+  const brush = bothStrokes(here.brush, server.brush);
+  if (!brush) return undefined;
+  const state = readEditState({ ...here, covers, crop, brush, source: { ...here.source, cutoutRevision: cuts[0] ?? cuts[1] } });
+  if (state.brush.length < brush.length) return undefined;
   if (same(state, here)) return { state: here, note: KEPT_HERE };
   return { state, note: COMBINED };
 }
@@ -264,7 +293,7 @@ export class EditSaver {
       if (state === null) return { failed: false };
       const newer = readEditState(state);
       // Changed here too, and not sent yet: never one side dropped in silence
-      if (local?.unsent && !isPlainLook(local.state) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
+      if (local?.unsent && !isStartLook(local.state, newer) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
         const met = meetEdits(local.state, newer);
         // Too many hidden parts to keep both: nothing is saved over either until the seller has looked
         if (!met) return { failed: true };
