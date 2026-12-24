@@ -56,6 +56,10 @@ const GRADIENTS = [
   ["Dusk", "#5b5f97", "#1f2041"],
 ] as const;
 
+/** Erase only makes the cutout transparent: with the whole photo shown, the erased parts are back. */
+export const erasedShowsAgain = (state: EditState) =>
+  !state.source.removeBackground && state.source.cutoutRevision !== null && state.brush.some((s) => s.mode === "erase");
+
 export function ToolPanel({ tool, ...props }: PanelProps & { tool: ToolName }) {
   switch (tool) {
     case "looks":
@@ -106,6 +110,13 @@ function BackgroundPanel(props: PanelProps) {
         else onKeepBackground();
       }} />
       {pending && <p className="text-sm text-muted">Choose now. It appears when the background is gone.</p>}
+      {erasedShowsAgain(state) && (
+        <div role="status" data-erased-whole className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-sm font-semibold text-warn">This photo is shown whole now, so what you erased shows again.</p>
+          <button type="button" className="min-h-11 text-sm font-semibold underline underline-offset-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            onClick={() => onEdit(edit(state, { source: { ...source, removeBackground: true } }))}>Remove background</button>
+        </div>
+      )}
       {(source.removeBackground || pending) && (
         <>
           {/* One row that scrolls, showing part of the next colour */}
