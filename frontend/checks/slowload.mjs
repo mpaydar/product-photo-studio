@@ -86,9 +86,13 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await c("Fetch.disable");hold="none";
  // D and E, Akil's: two tabs of this browser. Tab 2 hides a part (as its saver does: server, then the shared copy)
  const tab2=await open2();
- const hideIn2=async(x)=>{const g=await tab2.ev(`fetch("/api/images/${iid}/edit").then(r=>r.json())`);const st={...g.state,version:Math.max(2,g.state.version||1),covers:[...(g.state.covers||[]),{x,y:0.6,width:0.08,height:0.05,color:"#14161a"}]};
-  const r=await tab2.ev(`fetch("/api/images/${iid}/edit",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:${"STATE"},base_revision:${"BASE"}})}).then(r=>r.json())`.replace('${"STATE"}',JSON.stringify(st)).replace('${"BASE"}',String(g.revision)));
-  await tab2.ev(`localStorage['studio.edit.${key}']=JSON.stringify({state:${JSON.stringify(st)},base:${"R"},unsent:false})`.replace('${"R"}',String(r.revision)));return st.covers.length};
+ // The server part from here (tab 2's page only writes the shared copy): what tab 2's saver sends, without its page timing
+ const hideIn2=async(x)=>{const g=await serverNow();if(!g?.state)throw new Error("no edit on the server: "+JSON.stringify(g).slice(0,200));
+  const st={...g.state,version:Math.max(2,g.state.version||1),covers:[...(g.state.covers||[]),{x,y:0.6,width:0.08,height:0.05,color:"#14161a"}]};
+  const r=await (await fetch(U+"/api/images/"+iid+"/edit",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:st,base_revision:g.revision})})).json();
+  if(typeof r?.revision!=="number")throw new Error("tab 2's save refused: "+JSON.stringify(r).slice(0,200));
+  const w=await tab2.ev(`(localStorage['studio.edit.${key}']=JSON.stringify(${JSON.stringify({state:st,base:r.revision,unsent:false})}),"ok")`);
+  if(w!=="ok")throw new Error("tab 2 could not write its copy");return st.covers.length};
  // D: tab 1 open and changed nothing; tab 2 hides; tab 1 goes Home
  await c("Page.navigate",{url:U+"/"+route});await sleep(2500);
  const n1=await hideIn2(0.1);
