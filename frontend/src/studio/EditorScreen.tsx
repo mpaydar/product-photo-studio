@@ -823,7 +823,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} foundNothing={privacy.foundNothing} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

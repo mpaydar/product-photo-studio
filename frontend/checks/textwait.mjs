@@ -42,12 +42,12 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const markers=()=>ev("document.querySelectorAll('[data-rule-marker]').length");
  const id=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]?.imageId");
  // The text API, answered here: idle "none" at first; after Hide serials, queued then running with an estimate
- let phase="none",asks=0,cancels=0,gets=0;
+ let phase="none",asks=0,cancels=0,gets=0,finishEmpty=false;
  await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/*/text*",requestStage:"Request"}]});
  const answer=(o)=>Buffer.from(JSON.stringify(o)).toString("base64");
  const onPaused=async m=>{const{requestId,request}=m.params;const meth=request.method;
-  if(meth==="POST"){asks++;phase="queued"}else if(meth==="DELETE"){cancels++;phase="none"}else gets++;
-  const body=phase==="queued"?{status:"queued",estimate_seconds:32,started_at:null}:phase==="running"?{status:"running",estimate_seconds:20,started_at:new Date().toISOString()}:{status:"none"};
+  if(meth==="POST"){asks++;phase=finishEmpty?"done":"queued"}else if(meth==="DELETE"){cancels++;phase="none"}else gets++;
+  const body=phase==="done"?{status:"done",cover:[]}:phase==="queued"?{status:"queued",estimate_seconds:32,started_at:null}:phase==="running"?{status:"running",estimate_seconds:20,started_at:new Date().toISOString()}:{status:"none"};
   if(phase==="queued"&&meth==="GET")phase="running";
   await c("Fetch.fulfillRequest",{requestId,responseCode:meth==="POST"?202:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:answer(body)})};
  hooks.push(m=>{if(m.method==="Fetch.requestPaused")void onPaused(m)});
@@ -80,6 +80,14 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const getsAfter=gets;await sleep(2500);ok("stopped asking after Cancel: "+(gets-getsAfter),gets-getsAfter<=1);
  ok("no overflow",!(await overflow()));
  await shot("2-cancelled");
+ // Asked again, and it finds nothing: never a promise. "Small labels can be missed", and the Save sheet says to check
+ finishEmpty=true;
+ await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Hide serials");
+ ok("nothing found: small labels can be missed",await has("No serial numbers found. Small labels can be missed, so zoom in and check.",8000));
+ ok("no tick on it",!(await ev("document.querySelector('[data-hide-said]')?.textContent.includes('✓')")));
+ await shot("3-none-found");
+ await click("Save");ok("Save sheet: check small labels",await has("Check small labels yourself.",5000));
+ ok("no sideways scroll on the sheet",!(await overflow()));await shot("4-save-sheet");
  ok("no page errors: "+bad.join("|"),bad.length===0);
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);

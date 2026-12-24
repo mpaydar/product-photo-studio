@@ -3,8 +3,7 @@ import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
   askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
-  type CoverFound, type TextRead,
-} from "./textRead";
+  type CoverFound, type TextRead, foundNothing } from "./textRead";
 
 /** How often to look again while the server hasn't read the photo yet: reads run when it's idle. */
 const POLL_MS = 4000;
@@ -33,7 +32,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   const [hideSaid, setHideSaid] = useState<HideSaid>();
   useEffect(() => {
     if (!hideSaid) return;
-    const timer = setTimeout(() => setHideSaid(undefined), 5000);
+    // The longer "nothing found" line gets time to be read
+    const timer = setTimeout(() => setHideSaid(undefined), hideSaid === "none" ? 8000 : 5000);
     return () => clearTimeout(timer);
   }, [hideSaid]);
   // The server's estimate and when it came, counted down here (its clock may differ from this device's)
@@ -162,6 +162,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,
+    /** The read is done and found nothing: the Save sheet says to check small labels. */
+    foundNothing: foundNothing(text),
     /** "Serial and device name covered", while any of them is on the photo. */
     covered: onPhoto.length > 0 ? coveredLine(onPhoto.map((c) => c.kind)) : undefined,
     /** Show what was covered again (after the seller confirms). */
