@@ -1,8 +1,13 @@
 // node richer.mjs <base url> <WxH...>: Richer darks by itself (rule B), its chip with Undo, the card tag, the Light chip
-import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
+import fs from "node:fs";import os from "node:os"; import {spawn,execFileSync} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
+// two-handhelds is always the drawn one (standins.py): the public photo has no grey blacks, so rule B can't fire on it
+const DRAWN=D+"/richer-drawn/";fs.mkdirSync(DRAWN,{recursive:true});
+{const py=`import sys;sys.path.insert(0,"frontend/checks");import standins as s;n,f,b,z=next(p for p in s.PHOTOS if p[0]=="two-handhelds.jpg");s.draw(f,b,z).save(sys.argv[1]+n,quality=88)`;
+ const ran=[process.env.PYTHON,"python","python3"].filter(Boolean).some(x=>{try{execFileSync(x,["-c",py,DRAWN],{stdio:"pipe"});return true}catch{return false}});
+ if(!ran){console.log("ERROR: couldn't draw two-handhelds (Python with Pillow and NumPy)");process.exit(1)}}
 fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-rd",{recursive:true,force:true});
 const CDP=process.env.CDP||"9352";const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+CDP,"--user-data-dir="+D+"/prof-rd","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
 const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
@@ -26,7 +31,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
  const api=async p=>ev(`fetch(${JSON.stringify(p)}).then(r=>r.json())`);
  const photos=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')");
- const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>P+f+".jpg")})};
+ const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>(f==="two-handhelds"?DRAWN:P)+f+".jpg")})};
  const names=["two-handhelds","handheld","console","laptop","headphones","watch"];
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  await files(names);
