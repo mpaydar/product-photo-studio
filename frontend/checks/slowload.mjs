@@ -49,7 +49,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const mine={...(got.state||{}),version:2,crop:{x:0.2,y:0.1,width:0.6,height:0.8},covers:[{x:0.4,y:0.4,width:0.1,height:0.05,color:"#14161a"}],adjust:{...(got.state?.adjust||{}),brightness:0.3}};
  const put=await ev(`fetch("/api/images/${iid}/edit",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:${JSON.stringify(mine)},base_revision:${got.revision??0}})}).then(r=>r.json())`);
  const rev=put?.revision;ok("first device's edit saved: "+JSON.stringify(put).slice(0,120),typeof rev==="number");
- const serverNow=async()=>(await api("/api/images/"+iid+"/edit"));
+ // Straight from the server, not through the page: the page's edit reads are held back on purpose
+ const serverNow=async()=>(await fetch(U+"/api/images/"+iid+"/edit")).json();
  const localNow=()=>ev(`localStorage['studio.edit.${key}']||''`);
  const saveDisabled=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Save'&&b.offsetParent).every(b=>b.disabled)");
  // Each time: this browser as a second device (no copy of the edit), and the edit's GET answered late or not at all
