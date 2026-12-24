@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
 import { bothLine, changedLine, findDrafts, leftOutNote, phoneExtraNote, shortName, unaskedLine, unreadLine } from "./saveAll";
 import { changedSince } from "./currentEdit";
-import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
+import { checkingLine, coveredPart, saveCheckingLabel, tooManyLine, uncheckedLine } from "./saveAllCovers";
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
 import { download, extraNote, type LatePlan, hasDraft, leaveOut, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
@@ -13,7 +13,7 @@ import { Button, Chip } from "./ui";
 type Problem = { text: string; retry?: "pick" | "again" };
 /** After a save: photos still being checked for serial numbers (not saved), and ones that couldn't be checked. */
 type Checks = {
-  checking: StudioPhoto[]; unchecked: string[]; unread: StudioPhoto[]; again?: boolean; both: StudioPhoto[]; changed: StudioPhoto[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean;
+  checking: StudioPhoto[]; unchecked: string[]; unread: StudioPhoto[]; again?: boolean; both: StudioPhoto[]; changed: StudioPhoto[]; tooMany: string[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean;
   /** Where the first Save all placed them, and (in a folder) the item folders as written on disk. */
   late: LatePlan; dirs?: Map<string, string>;
 };
@@ -120,8 +120,9 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       late: late?.plan,
     });
     if (result.files.length === 0) {
+      // Nothing made: still being checked, too many parts to hide, or left out; each said with its own line
       const checks = checksOf(result, photos, to, via, late);
-      const onlyChecking = !result.leftOut && !result.unread.length && !result.both.length;
+      const onlyChecking = !result.leftOut && !result.unread.length && !result.both.length && !result.tooMany.length;
       if (checks) setStep({ kind: "idle", checks: { ...checks, all: onlyChecking }, note: leftOutNote(result.leftOut, via === "files") });
       else setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
       return undefined;
@@ -137,10 +138,11 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       unread: [...(rest?.unread ?? []), ...those(result.unread)],
       both: [...(rest?.both ?? []), ...those(result.both)],
       changed: [...(rest?.changed ?? []), ...those(result.changed)],
+      tooMany: [...(rest?.tooMany ?? []), ...result.tooMany],
       again: late?.again, to, via, dirs,
       late: new Map([...(rest?.late ?? []), ...result.late]),
     };
-    return checks.checking.length || checks.unchecked.length || checks.unread.length || checks.both.length || checks.changed.length ? checks : undefined;
+    return checks.checking.length || checks.unchecked.length || checks.unread.length || checks.both.length || checks.changed.length || checks.tooMany.length ? checks : undefined;
   };
   const failed = (err: unknown) =>
     setStep({ kind: "idle", note: err instanceof DOMException && err.name === "AbortError" ? undefined : "Couldn't prepare the photos. Please try again." });
@@ -351,6 +353,12 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
           {idle?.checks && idle.checks.both.length > 0 && (
             <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">
               <span>{bothLine(idle.checks.both.map(nameOf))}</span>
+            </div>
+          )}
+          {idle?.checks && idle.checks.tooMany.length > 0 && (
+            <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">
+              <span>{tooManyLine(idle.checks.tooMany.length)}</span>
+              <button type="button" className={link} onClick={() => showUnchecked(idle.checks!.tooMany)}>Show</button>
             </div>
           )}
           {idle?.checks && idle.checks.unchecked.length > 0 && (

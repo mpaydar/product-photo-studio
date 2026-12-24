@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -35,6 +35,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
   const [asking, setAsking] = useState(false);
   // Hide serials asked for, still reading: shown as a note with Cancel
   const [hiding, setHiding] = useState(false);
+  // Found more parts than one photo can hide: none added, Save held until the seller looks
+  const [tooMany, setTooMany] = useState(false);
   const [hideSaid, setHideSaid] = useState<HideSaid>();
   useEffect(() => {
     if (!hideSaid) return;
@@ -54,7 +56,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     setEta(reading(t) && typeof t.estimate_seconds === "number" ? { seconds: t.estimate_seconds, at: Date.now() } : undefined);
   };
 
-  const apply = (next: EditState) => {
+  const apply = (next: EditState | undefined) => {
+    if (!next) return setTooMany(true);
     if (next === latest.current.state) return;
     latest.current.onEnd();
     latest.current.onEdit(next);
@@ -68,6 +71,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     setEta(undefined);
     setScreen(undefined);
     setHiding(false);
+    setTooMany(false);
     if (!imageId) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -95,9 +99,9 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     if (text?.status !== "done" || !size) return;
     const auto = autoCovers(text, size, memory.current.applied);
     if (auto.ids.length === 0) return;
-    memory.current.markApplied(auto.ids);
+    // Marked as done only once hidden: too many to add stay to do, so Save all holds the photo too
+    const next = hideFound(latest.current.state, auto, memory.current.markApplied);
     memory.current = textMemory(photoKey);
-    const next = withCovers(latest.current.state, auto.covers);
     if (next && latest.current.onStart?.(next)) return;
     apply(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -143,7 +147,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     return () => clearInterval(timer);
   }, [counting]);
   // The clock only ticks while counting: never older than the estimate, or a fresh one would read as more time
-  const wait = counting && eta ? waitText(eta.seconds - (Math.max(now, eta.at) - eta.at) / 1000) : undefined;
+  // A server estimate of 0 s (a busy queue it can't size yet) isn't slow: a minute stands in until that's past
+  const wait = counting && eta ? waitText((eta.seconds > 0 ? eta.seconds : 60) - (Math.max(now, eta.at) - eta.at) / 1000) : undefined;
 
   /** Cancel a read the seller asked for (Hide serials, Blur the text): nothing is covered, nothing else changes. */
   const cancel = async () => {
@@ -164,6 +169,15 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     wait,
     /** Hide serials is reading: the note with Cancel. */
     hiding,
+    /** The line when the parts found didn't fit (none were added), until the photo changes. */
+    tooMany: tooMany ? TOO_MANY_LINE : undefined,
+    /** Not read yet (the server reads on its own only when idle): a single Save waits for it, and asks for it. */
+    unread: !!imageId && (text === undefined || text.status === "none"),
+    /** Save opened: the read is asked for now if it hasn't started, so Save never offers a file before it. */
+    readForSave: () => {
+      if (!imageId || asking || (text !== undefined && text.status !== "none")) return;
+      void askNow(false);
+    },
     /** What Hide serials found, said for a few seconds: it always says something. */
     hideSaid: hideSaid && HIDE_SAID[hideSaid],
     cancel,
@@ -218,11 +232,12 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
       const size = latest.current.photo;
       if (t?.status !== "done" || !size) return setHideSaid("failed");
       const asked = hideAgain(t, size, latest.current.state);
-      setHideSaid(asked.said);
-      if (asked.ids.length === 0) return;
-      memory.current.markApplied(asked.ids);
+      if (asked.ids.length === 0) return setHideSaid(asked.said);
+      const next = hideFound(latest.current.state, asked, memory.current.markApplied);
+      // Too many to add: the too-many line says so, not "Serial hidden."
+      if (next) setHideSaid(asked.said);
       memory.current = textMemory(photoKey);
-      apply(withCovers(latest.current.state, asked.covers));
+      apply(next);
     },
   };
 }

@@ -52,7 +52,7 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, checkingWait, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, tooMany, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
@@ -60,6 +60,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   checking?: boolean;
   /** "about 30 s", when the server said how long the check has left. */
   checkingWait?: string;
+  /** The parts found didn't fit, so none were hidden: held until the seller chooses to save as it is. */
+  tooMany?: string;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -148,9 +150,11 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   const [skipCheck, setSkipCheck] = useState(false);
   const [settled, setSettled] = useState(false);
   const downloadLink = useRef<HTMLAnchorElement>(null);
-  const holding = checking && !skipCheck;
+  const holding = (checking || !!tooMany) && !skipCheck;
+  // Too many parts to hide: nothing is being checked, so no "when checked" button and no Share; only the note
+  const held = !!tooMany && !checking && !skipCheck;
   useEffect(() => {
-    if (!waiting || checking) return setSettled(false);
+    if (!waiting || checking || (tooMany && !skipCheck)) return setSettled(false);
     // A moment for the covers it found to reach the edit, and the file to be made again
     if (!settled) {
       const t = setTimeout(() => setSettled(true), 800);
@@ -160,7 +164,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
       setWaiting(false);
       downloadLink.current?.click();
     }
-  }, [waiting, checking, settled, finished]);
+  }, [waiting, checking, tooMany, skipCheck, settled, finished]);
 
   // Browsers only offer sharing on secure (https) addresses
   const shareable = finished && navigator.canShare?.({ files: [finished.file] });
@@ -222,14 +226,14 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {/* The save buttons stay in view at the sheet's bottom, however long the notes above are */}
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
-              {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void unlessHidden(() => void share())}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
-              {holding ? (
+              {shareable && !holding && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void unlessHidden(() => void share())}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+              {holding && !held ? (
                 <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
                   {waiting ? "Saving when the check is done…" : "Download when checked"}
                 </Button>
               ) : null}
               {finished ? (
-                <a ref={downloadLink} hidden={holding} href={finished.url} download={finished.file.name} onClick={(e) => {
+                <a ref={downloadLink} hidden={holding} style={holding ? { display: "none" } : undefined} href={finished.url} download={finished.file.name} onClick={(e) => {
                   if (!knows.current) {
                     e.preventDefault();
                     void unlessHidden(() => downloadLink.current?.click());
@@ -243,11 +247,17 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                   <Icon name="download" className="size-5" />
                   {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
-              ) : (
+              ) : holding ? null : (
                 <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
               )}
             </div>
-            {holding && (
+            {holding && tooMany && !checking && (
+              <p role="alert" className="text-sm text-warn text-center">
+                {tooMany}{" "}
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save as it is</button>
+              </p>
+            )}
+            {holding && checking && (
               <p role="status" className="text-sm text-muted text-center">
                 Still checking this photo for serials…{checkingWait && <span aria-hidden> {checkingWait}.</span>}{" "}
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
