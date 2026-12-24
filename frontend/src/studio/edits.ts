@@ -9,7 +9,7 @@ import { pause } from "./wake";
  * Edits are kept in this browser at once, and on the server shortly after. The server's copy survives
  * a cleared browser and is what batches are drawn from.
  */
-interface LocalEdit {
+export interface LocalEdit {
   state: EditState;
   /** The server's revision these edits started from. */
   base: number;
@@ -49,6 +49,8 @@ export function startState(): EditState {
   return edit(state, withSize(state, lastSize()));
 }
 
+/** This browser's copy, the server's revision it started from, and whether it still has to be sent. */
+export const localEdit = (key: string): LocalEdit | undefined => readLocal(key);
 export const loadLocalEdit = (key: string): EditState | undefined => readLocal(key)?.state;
 
 export function forgetEdit(key: string) {
