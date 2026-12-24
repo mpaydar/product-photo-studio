@@ -342,7 +342,7 @@ jobs:
           check models-smoke "$MODELS_SMOKE" "$MODELS_RULE"
           # Said in every run, so nobody takes a green run for a test of the models.
           case $MODELS_SMOKE in
-            success) said="Real models: tested, passed" ;;
+            success) said="Real models (cutout, text): tested, passed" ;;
             skipped) said="Real models: NOT RUN. This run says nothing about them" ;;
             *) said="Real models: $MODELS_SMOKE" ;;
           esac

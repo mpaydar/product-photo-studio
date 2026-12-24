@@ -18,14 +18,17 @@ memory, so it runs only:
   the weekly run; on the other days it runs alone. GitHub can start a timed run late.
   **CI/CD checks this run each morning** and reports any failure to the supervisor.
 - **on merges that touch the models:** `bg_removal.py`, `model_*.py` and `text_read.py` in
-  `backend/services`, `backend/requirements-server*`, or `ci.yml`.
+  `backend/services`, `backend/requirements-server*`, or `ci.yml`. A push to main that isn't exactly
+  one merge runs them too, as the change can't be told. Don't cancel such a run: the next merge
+  won't repeat it. If one was cancelled, start a run with `models=true`.
 - **in runs started by hand with `models=true`.** Do this before merging such a change, as every merge
   goes live at once and the run on the merge comes after that:
   `gh workflow run ci.yml --ref <branch> -f models=true`. It tests the branch as it is, with the
   branch's own `ci.yml`, so merge the current main into the branch first.
 
-Every run's summary says "Real models: tested, passed" or "Real models: NOT RUN". A green run that says
-NOT RUN, such as a batch started without `models=true`, is no test of the models.
+Every run's summary says "Real models (cutout, text): tested, passed" or "Real models: NOT RUN". A green
+run that says NOT RUN, such as a batch started without `models=true`, is no test of the models. Tap to
+choose and the inpainting model (LaMa) have no such test in CI; the clutter detector has its own job.
 
 Nothing starts the run by hand for you: whoever merges checks that it was done. If another change breaks
 the models by accident, the next daily run shows it, which can be after it went live. The model files
