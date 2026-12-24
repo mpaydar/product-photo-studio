@@ -197,7 +197,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  // Not uploaded: a link to another shot keeps it; Back asks before leaving it behind
  await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.system-info")}`);await has("Take photo: Specs screen",8000);
  down.on=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
- const lostOk=async()=>{for(let i=0;i<40;i++){if((await chipOf("Specs")||"").endsWith("not uploaded"))return true;await sleep(200)}return false};
+ const lostOk=async()=>{for(let i=0;i<40;i++){if((await chipOf("Specs")||"").endsWith("not sent"))return true;await sleep(200)}return false};
  ok("5. an upload fails: marked",await lostOk());down.on=undefined;
  await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);await sleep(800);ok("5. after a link to another shot it's still marked: "+await chipOf("Specs"),await lostOk());
  await ev("history.back()");ok("5. Back asks first",await has("didn't upload. Leave without",4000));
