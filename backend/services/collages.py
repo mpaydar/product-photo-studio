@@ -263,7 +263,7 @@ class Collages:
         state = json.loads(json.dumps(state))
         pending = []
         for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
-            if not image_id or not self.lib.copy_is_current(collage_id, image_id):
+            if not image_id or not self.lib.finds_fit(collage_id, image_id):
                 continue
             covers = self.lib.find_covers(image_id)
             if covers is None:
@@ -292,6 +292,7 @@ class Collages:
         export_id = secrets.token_urlsafe(16)
         plan = {"kind": "collage", "owner": owner, "revision": row["revision"], "state": state, "format": fmt,
                 "quality": quality, "marketplace": marketplace, "safe": safe, "files": [],
+                "covered": self.lib.copy_layers_covered(collage_id),
                 "warnings": rules.warnings(state, marketplace, collage=True) if marketplace else []}
         with self.lib._tx() as db:
             db.execute("INSERT INTO exports (id, batch_id, plan, skipped, total, created) VALUES (?, ?, ?, '[]', 1, ?)",
@@ -310,7 +311,7 @@ class Collages:
         plan = json.loads(row["plan"])
         ready = row["status"] == "done"
         return {"id": export_id, "status": row["status"], "revision": plan["revision"], "safe": plan["safe"],
-                "warnings": plan["warnings"], "expires_at": _iso(row["created"] + library_module.EXPORT_RETENTION),
+                "warnings": plan["warnings"], "unchecked": plan.get("unchecked", []), "expires_at": _iso(row["created"] + library_module.EXPORT_RETENTION),
                 "download_url": f"/api/collages/{collage_id}/exports/{export_id}/download" if ready else None}
 
     def file_path(self, owner: str, collage_id: str, export_id: str) -> tuple[Path, str]:

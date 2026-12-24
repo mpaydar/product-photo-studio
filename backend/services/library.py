@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Container, Iterator, Optional
 
 from backend.errors import ApiError
 from backend.services import rules
@@ -144,6 +144,13 @@ CREATE TABLE IF NOT EXISTS pictures_gone (
 CREATE TABLE IF NOT EXISTS collage_pictures (
     collage_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, image_id TEXT NOT NULL, picture INTEGER,
     PRIMARY KEY (collage_id, image_id)
+);
+-- The text read of a collage's own copy, when it shows another picture than its photo (made between a retake and its
+-- Undo): the photo's read doesn't fit it. source: the copy's file; covers: what to hide; layers: those that got them
+-- already, so one the seller took off stays off; look: the seller should look too (print it couldn't read well)
+CREATE TABLE IF NOT EXISTS collage_reads (
+    collage_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, image_id TEXT NOT NULL, source TEXT NOT NULL,
+    covers TEXT NOT NULL, layers TEXT NOT NULL, look INTEGER NOT NULL, PRIMARY KEY (collage_id, image_id)
 );
 -- What made each cutout version: model, tap (Tap to erase) or edge_brush, and the version it was made on. A table
 -- of its own, so older code doesn't see it; versions from before it have none (null)
@@ -1010,10 +1017,74 @@ class Library:
                    (json.dumps(review.codes) if review else None, review.doubt if review else None, photo_id))
 
     def copy_is_current(self, collage_id: str, image_id: str) -> bool:
-        """The collage's copy shows the photo's present picture, so its new cutouts and finds fit; also true if that
-        isn't known, or the photo is gone. False for a collage made between a retake and its Undo."""
+        """The collage's copy shows the photo's present picture, so its new cutouts fit; also true if that isn't
+        known, or the photo is gone. False for a collage made between a retake and its Undo."""
+        return self.finds_fit(collage_id, image_id) or self.copy_picture(collage_id, image_id) is None
+
+    def finds_fit(self, collage_id: str, image_id: str) -> bool:
+        """The photo's text read is of the picture the collage's copy shows. Not if that isn't known: covers would
+        hide the wrong place, so such a copy is read itself (copy_read). A photo that is gone has no read."""
         gone = self._one("SELECT 1 FROM photos WHERE id = ?", image_id) is None
-        return gone or self.copy_picture(collage_id, image_id) in (None, self.picture(image_id))
+        return gone or self.copy_picture(collage_id, image_id) == self.picture(image_id)
+
+    # --- the text on a collage's own copy, when the photo's read isn't of it (finds_fit)
+
+    def _copy_source(self, collage_id: str, image_id: str) -> tuple[Path, str]:
+        row = self._one("SELECT file FROM collage_files WHERE collage_id = ? AND image_id = ? AND number = 0",
+                        collage_id, image_id)
+        if row is None:
+            raise FileNotFoundError(image_id)
+        path = self._path(collage_id, row["file"])
+        st = path.stat()
+        return path, f"{st.st_size}:{st.st_mtime_ns}"
+
+    def copy_read(self, collage_id: str, image_id: str) -> tuple[Path, str, Optional[sqlite3.Row]]:
+        """The copy, its source stamp, and its read if there is one of this very file."""
+        path, source = self._copy_source(collage_id, image_id)
+        return path, source, self._one("SELECT * FROM collage_reads WHERE collage_id = ? AND image_id = ? AND source = ?",
+                                       collage_id, image_id, source)
+
+    def save_copy_read(self, collage_id: str, image_id: str, source: str, covers: list[dict], look: bool) -> None:
+        with self._tx() as db:
+            if self._one("SELECT 1 FROM collages WHERE id = ?", collage_id) is not None:  # not deleted meanwhile
+                db.execute("REPLACE INTO collage_reads VALUES (?, ?, ?, ?, '[]', ?)",
+                           (collage_id, image_id, source, json.dumps(covers), int(look)))
+
+    def copy_layers_covered(self, collage_id: str) -> dict[str, list[str]]:
+        """Per photo, the layers that got the covers of their copy's read already."""
+        return {r["image_id"]: json.loads(r["layers"]) for r in self._all(
+            "SELECT image_id, layers FROM collage_reads WHERE collage_id = ?", collage_id)}
+
+    def cover_from_copy_read(self, collage_id: str, image_id: str, source: str) -> None:
+        """The covers join the saved collage's layers, once each: the seller sees them, and can take one off. The
+        collage's revision is bumped so open devices load it."""
+        with self._tx() as db:
+            read = self.copy_read(collage_id, image_id)[2]
+            row = self._one("SELECT state FROM collages WHERE id = ?", collage_id)
+            if read is None or read["source"] != source or row is None:
+                return  # retaken or deleted since
+            state, done = json.loads(row["state"]), json.loads(read["layers"])
+            if merge_layer_covers(state, image_id, json.loads(read["covers"]), done):
+                db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
+                           (json.dumps(state, separators=(",", ":")), time.time(), collage_id))
+            layers = [y["id"] for y in state.get("layers") or [] if (y.get("photo") or {}).get("imageId") == image_id]
+            db.execute("UPDATE collage_reads SET layers = ? WHERE collage_id = ? AND image_id = ?",
+                       (json.dumps(sorted({*done, *layers})), collage_id, image_id))
+
+    def _keep_read_for_copies(self, photo_id: str) -> None:
+        """Before an Undo: collages made since the retake go on showing the retaken picture. If it was read, that
+        read (less what the seller showed) is kept for their copies."""
+        read = self._one("SELECT state FROM text_reads WHERE photo_id = ?", photo_id)
+        covers = self.find_covers(photo_id) if read is not None and read["state"] == "done" else None
+        if covers is None:
+            return
+        for row in self._all("SELECT collage_id FROM collage_pictures WHERE image_id = ? AND picture = ?",
+                             photo_id, self.picture(photo_id)):
+            try:
+                source = self._copy_source(row["collage_id"], photo_id)[1]
+            except FileNotFoundError:
+                continue
+            self.save_copy_read(row["collage_id"], photo_id, source, covers, look=False)
 
     def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int,
                       edges: Optional[str] = None, source: str = "model", based_on: Optional[int] = None) -> int:
@@ -1395,6 +1466,7 @@ class Library:
             revision, text = self._edit(photo_id)
             if revision != base_revision:
                 raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            self._keep_read_for_copies(photo_id)
             current = [self._path(folder, self._file_name(photo, kind)) for kind in ("original", "thumb")]
             freed = sum(p.stat().st_size for p in current if p.is_file()) + self._path(folder, row["file"]).stat().st_size
             for path in current:
@@ -2309,20 +2381,7 @@ class Library:
             return []
         shown = {r["find_id"] for r in self._all("SELECT find_id FROM text_shown WHERE photo_id = ?", photo_id)}
         result = self._public_finds(photo_id, json.loads(row["result"]))
-        width, height = photo["width"], photo["height"]
-        covers = []
-        for c in result.get("cover") or []:
-            if not c.get("apply") or c["id"] in shown:
-                continue
-            x0, y0, x1, y1 = c["box"]
-            x, y = max(0, x0) / width, max(0, y0) / height
-            cover = {"x": x, "y": y, "width": min(1 - x, (x1 - x0) / width), "height": min(1 - y, (y1 - y0) / height),
-                     "color": "#14161a", "style": "mosaic"}
-            if c.get("line_height"):
-                cover["line"] = min(1, c["line_height"] / height)
-            if cover["width"] > 0 and cover["height"] > 0:
-                covers.append(cover)
-        return covers
+        return default_covers(result, photo["width"], photo["height"], shown)
 
     def ask_text_soon(self, photo_id: str) -> None:
         """A collage waits for this photo's read: first in line, as if the seller asked, unless it's queued already."""
@@ -2341,13 +2400,13 @@ class Library:
 
     def _cover_collage_layers(self, db: sqlite3.Connection, photo_id: str) -> None:
         """A read finished: its covers join every collage layer of the photo (whose copy shows its current picture:
-        copy_is_current), each collage's revision bumped so open devices load it."""
+        finds_fit), each collage's revision bumped so open devices load it."""
         covers = self.find_covers(photo_id)
         if not covers:
             return
         for row in db.execute("SELECT c.id, c.state FROM collages c JOIN collage_files f ON f.collage_id = c.id"
                               " WHERE f.image_id = ? AND f.number = 0", (photo_id,)).fetchall():
-            if not self.copy_is_current(row["id"], photo_id):
+            if not self.finds_fit(row["id"], photo_id):
                 continue  # made between a retake and its Undo: these covers would hide the wrong place
             state = json.loads(row["state"])
             if merge_layer_covers(state, photo_id, covers):
@@ -2545,6 +2604,13 @@ class Library:
         with self._tx() as db:
             return db.execute("UPDATE exports SET done = ? WHERE id = ?", (done, export_id)).rowcount == 1
 
+    def note_unchecked(self, export_id: str, photo_ids: list[str]) -> None:
+        with self._tx() as db:
+            row = self._one("SELECT plan FROM exports WHERE id = ?", export_id)
+            if row is not None:
+                db.execute("UPDATE exports SET plan = ? WHERE id = ?",
+                           (json.dumps({**json.loads(row["plan"]), "unchecked": photo_ids}), export_id))
+
     def add_skipped(self, export_id: str, photo_id: str, reason: str) -> None:
         with self._tx() as db:
             row = self._one("SELECT skipped FROM exports WHERE id = ?", export_id)
@@ -2681,19 +2747,36 @@ def _inside(inner: dict, outer: dict) -> bool:
             and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + COVER_SAME)
 
 
-def merge_layer_covers(state: dict, photo_id: str, covers: list[dict]) -> bool:
+def default_covers(result: dict, width: int, height: int, shown: Container[str] = ()) -> list[dict]:
+    """The covers of a text read that apply by default, less those shown, as Library.find_covers gives them."""
+    covers = []
+    for c in result.get("cover") or []:
+        if not c.get("apply") or c["id"] in shown:
+            continue
+        x0, y0, x1, y1 = c["box"]
+        x, y = max(0, x0) / width, max(0, y0) / height
+        cover = {"x": x, "y": y, "width": min(1 - x, (x1 - x0) / width), "height": min(1 - y, (y1 - y0) / height),
+                 "color": "#14161a", "style": "mosaic"}
+        if c.get("line_height"):
+            cover["line"] = min(1, c["line_height"] / height)
+        if cover["width"] > 0 and cover["height"] > 0:
+            covers.append(cover)
+    return covers
+
+
+def merge_layer_covers(state: dict, photo_id: str, covers: list[dict], skip: Container[str] = ()) -> bool:
     """The covers join each layer of this photo in a collage's state (mergeCovers' rules: one already there, or
     inside one, isn't added again; nothing is ever taken away). Its edit becomes version 3 at least, for mosaic
-    covers. True if anything changed."""
+    covers. skip: layers left as they are. True if anything changed."""
     changed = False
     for layer in state.get("layers") or []:
-        if (layer.get("photo") or {}).get("imageId") != photo_id:
+        if (layer.get("photo") or {}).get("imageId") != photo_id or layer.get("id") in skip:
             continue
         edit = layer.setdefault("edit", {})
-        own = edit.setdefault("covers", [])
+        own = edit.get("covers") or []
         added = [c for c in covers if not any(_inside(c, o) for o in own)]
-        if added:
-            own.extend(dict(c) for c in added)
+        if added:  # else left as it is: a version 1 edit may not even have an empty list
+            edit["covers"] = own + [dict(c) for c in added]
             edit["version"] = max(3, edit.get("version") or 1)
             changed = True
     return changed

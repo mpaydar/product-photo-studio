@@ -1,14 +1,19 @@
 """Which picture a collage layer's edit was made for (`photo.picture`), against the picture the collage's own copy
 shows (`layers[id].picture`): covers made for one picture never land on another."""
-import pytest
+import io
+import time
 
+import numpy as np
+import pytest
+from PIL import Image
+
+from backend.services import batch_work, model_process, text_read
 from backend.services import collages as collages_module
 from backend.services import library as library_module
-from backend.services import text_read
 from backend.services.library import Library
 
 from .conftest import png, product_photo
-from .test_collage_finds import collage_file, inked, label, layout, read_all
+from .test_collage_finds import blank, collage_file, inked, label, layout, read_all
 from .test_collages import cut, state
 from .test_replace import _replace
 from .test_safety import assert_error
@@ -229,25 +234,162 @@ def test_undo_of_a_retake_made_before_the_update(client, library, photos, monkey
     assert put(client, collage, covered(a, b, picture=0), 3).status_code == 200, "not known: only revisions are checked"
 
 
-@pytest.mark.usefixtures("ocr")
-def test_the_photos_finds_are_not_put_on_another_picture(client, library, upload, monkeypatch):
-    """Made between a retake and its Undo: the earlier picture's serial is somewhere else than in this copy."""
-    monkeypatch.setattr(text_read, "read_lines",
-                        lambda rgb, turns, stop_when=None: LABEL if inked(rgb) > 200 else [])
+# --- the text read of a copy that shows another picture than its photo
+
+
+@pytest.fixture
+def reads(ocr, monkeypatch):  # noqa: F811
+    """The reader finds the serial only where it is drawn. Each read's size and turned reads are noted."""
+    made = []
+
+    def read_lines(rgb, turns, stop_when=None):
+        made.append(turns)
+        return [LABEL[2]] if inked(rgb) > 200 else []  # the serial alone, read well: nothing to check
+    monkeypatch.setattr(text_read, "read_lines", read_lines)
+    return made
+
+
+def retake_as(client, image, picture):
+    res = client.post(f"/api/images/{image}/replace", files={"file": ("new.png", png(picture))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+
+
+def between(client, upload, first, second):
+    """A collage made between a retake and its Undo: it goes on showing `second`, its photo shows `first`."""
+    image = upload(png(first))
+    retake_as(client, image, second)
+    collage = make(client, layout(image))
+    undo(client, image)
+    return image, collage
+
+
+def the_file(client, library, collage):
+    """The finished file's pixels, and what its status says to check."""
+    pixels = collage_file(client, library, collage)
+    row = library._one("SELECT id FROM exports WHERE batch_id = ? ORDER BY created DESC LIMIT 1", collage)
+    return pixels, client.get(f"/api/collages/{collage}/exports/{row['id']}").json()["unchecked"]
+
+
+def covers(client, collage):
+    return get(client, collage)["state"]["layers"][0]["edit"].get("covers", [])
+
+
+def test_the_photos_finds_are_not_put_on_another_picture(client, library, upload, reads):
+    """The earlier picture's serial is somewhere else than in this copy."""
     image = upload(png(label()))
     before = make(client, layout(image))
-    assert _replace(client, image, 0).status_code == 200
-    between = make(client, layout(image))
+    retake_as(client, image, blank())
+    other = make(client, layout(image))
     undo(client, image)
-    revision = get(client, between)["revision"]
     read_all(library)
-    assert get(client, before)["state"]["layers"][0]["edit"]["covers"], "its copy is the picture that was read"
-    now = get(client, between)
-    assert now["revision"] == revision and "covers" not in now["state"]["layers"][0]["edit"]
-    collage_file(client, library, between)
-    assert "covers" not in get(client, between)["state"]["layers"][0]["edit"]
-    plan = collages_module.Collages(library).with_finds(between, now["state"])
-    assert plan == now["state"], "nor in its file"
+    assert covers(client, before), "its copy is the picture that was read"
+    assert covers(client, other) == [] and get(client, other)["revision"] == 1
+    assert the_file(client, library, other)[1] == []
+    assert covers(client, other) == [] and get(client, other)["revision"] == 1
+
+
+def test_a_picture_never_read_is_read_from_the_collages_copy(client, library, upload, reads):
+    """Retake, a collage at once, Undo before the read ran, then the file: its serial was readable."""
+    image, collage = between(client, upload, blank(), label())
+    read_all(library)
+    reads.clear()
+    pixels, unchecked = the_file(client, library, collage)
+    assert inked(pixels) == 0 and unchecked == [] and reads == [True], "with the turned reads"
+    assert covers(client, collage) and get(client, collage)["revision"] == 2, "in the saved collage too"
+    pixels, _ = the_file(client, library, collage)
+    assert inked(pixels) == 0 and reads == [True] and get(client, collage)["revision"] == 2, "read once"
+    assert client.get(f"/api/images/{image}/text").json()["cover"] == [], "never on the photo itself"
+
+
+def test_a_cover_taken_off_stays_off_and_a_new_layer_gets_it(client, library, upload, reads):
+    _, collage = between(client, upload, blank(), label())
+    the_file(client, library, collage)
+    now = get(client, collage)
+    bare = now["state"]
+    bare["layers"][0]["edit"]["covers"] = []
+    assert put(client, collage, bare, now["revision"]).status_code == 200
+    assert inked(the_file(client, library, collage)[0]) > 0 and covers(client, collage) == []
+    bare["layers"].append({**bare["layers"][0], "id": "l9"})
+    assert put(client, collage, bare, now["revision"] + 1).status_code == 200
+    the_file(client, library, collage)
+    first, second = get(client, collage)["state"]["layers"]
+    assert first["edit"]["covers"] == [] and second["edit"]["covers"]
+
+
+def test_two_files_asked_for_before_the_read_are_both_covered(client, library, upload, reads):
+    _, collage = between(client, upload, blank(), label())
+    ids = [client.post(f"/api/collages/{collage}/exports", json={"format": "png"}).json()["id"] for _ in range(2)]
+    for _ in ids:
+        assert batch_work.build_next_export(library)
+    for file in ids:
+        body = client.get(f"/api/collages/{collage}/exports/{file}/download").content
+        assert inked(np.array(Image.open(io.BytesIO(body)).convert("RGB"))) == 0
+    assert reads == [True]
+
+
+@pytest.mark.parametrize("fails", ["error", "slow", "memory"])
+def test_a_read_that_fails_makes_the_file_and_says_please_check(client, library, upload, reads, monkeypatch, fails):
+    image, collage = between(client, upload, blank(), label())
+    works = text_read.read_lines
+
+    def read_lines(rgb, turns, stop_when=None):
+        if fails == "slow":
+            stops.append(stop_when())
+            clock[0] += 1000
+            stops.append(stop_when())
+            raise model_process.Stopped
+        raise model_process.LowMemory() if fails == "memory" else RuntimeError("broken")
+    clock, stops = [time.monotonic()], []
+    with monkeypatch.context() as m:
+        m.setattr(text_read, "read_lines", read_lines)
+        m.setattr(batch_work.time, "monotonic", lambda: clock[0])
+        assert the_file(client, library, collage)[1] == [image]
+    assert stops == ([False, True] if fails == "slow" else [])
+    assert covers(client, collage) == []
+    monkeypatch.setattr(text_read, "read_lines", works)
+    pixels, unchecked = the_file(client, library, collage)
+    assert inked(pixels) == 0 and unchecked == [], "read with the next file"
+
+
+def test_print_it_could_not_read_well_says_please_check_each_time(client, library, upload, reads, monkeypatch):
+    image, collage = between(client, upload, blank(), label())
+    real = text_read.analyse
+    monkeypatch.setattr(text_read, "analyse", lambda *args: (
+        {**real(*args)[0], "unread": [{"box": [0, 0, 9, 9], "lines": 3}]}, []))
+    assert the_file(client, library, collage)[1] == [image]
+    assert the_file(client, library, collage)[1] == [image] and reads == [True]
+
+
+def test_a_read_made_before_the_undo_is_kept_for_the_copy(client, library, upload, reads):
+    """Also what the seller showed on the photo then: it isn't covered again."""
+    for shown in (False, True):
+        image = upload(png(blank()))
+        retake_as(client, image, label())
+        read_all(library)
+        if shown:
+            ids = [c["id"] for c in client.get(f"/api/images/{image}/text").json()["cover"]]
+            client.post(f"/api/images/{image}/text/shown", json={"ids": ids})
+        collage = make(client, layout(image))
+        undo(client, image)
+        read_all(library)
+        reads.clear()
+        pixels, unchecked = the_file(client, library, collage)
+        assert (inked(pixels) > 0) == shown and unchecked == [] and reads == []
+
+
+def test_a_copy_nobody_knows_the_picture_of_is_read_itself(client, library, upload, reads):
+    """Made between a retake and its Undo before the server kept that number."""
+    _, collage = between(client, upload, blank(), label())
+    with library._tx() as db:
+        db.execute("UPDATE collage_pictures SET picture = NULL WHERE collage_id = ?", (collage,))
+    read_all(library)
+    assert inked(the_file(client, library, collage)[0]) == 0
+
+
+def test_without_ocr_such_a_file_is_made_as_before(client, library, upload):
+    _, collage = between(client, upload, blank(), label())
+    assert the_file(client, library, collage)[1] == []
 
 
 @pytest.mark.parametrize("kind", ["layout", "group"])

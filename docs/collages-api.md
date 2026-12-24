@@ -73,7 +73,7 @@ collages' revisions (images API).
 
 | Request | Response |
 |---|---|
-| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?}` | 202 `{id, status, revision, safe, warnings, expires_at, download_url}` |
+| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?}` | 202 `{id, status, revision, safe, warnings, unchecked, expires_at, download_url}` |
 | `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed` |
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 
@@ -81,6 +81,13 @@ collages' revisions (images API).
   picture (a retake, say): the read goes first in line; try again in a moment. The error carries `photo_ids` (the
   photos still being read) and `estimate_seconds`; `Retry-After` is set (at most 30 s). What it covers is merged into the
   layers (text-api.md "Collages").
+- **`unchecked`:** photo ids the seller should look at before posting ("please check for serial numbers"), normally
+  `[]`. Read it when `status` is `done`. A collage made between a retake and its Undo shows a picture that its photo's
+  text read isn't of. If that picture was never read, the server reads the collage's own copy before it makes this
+  file, for at most twice the time a read usually takes there (`status` stays `working`), and puts what it finds into the file and the saved
+  collage (`revision` goes up). A photo is in `unchecked` if that read failed or took too long (tried again with the
+  next file), or found print it couldn't read well. The file is made either way. Each copy is read once; a cover the
+  seller takes off afterwards stays off. Only files made by the server are checked like this.
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or
   a dropped connection loses nothing. It is kept for 24 hours.
 - **It waits while a photo is in the AI model,** as memory is short then (`STUDIO_FILES_WAIT_FOR_MODEL=0`
