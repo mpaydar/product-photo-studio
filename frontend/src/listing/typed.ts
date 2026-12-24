@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { CardId } from "./listing";
+import { categoryOfGuess, type CardId, type Category, type Listing } from "./listing";
 import type { ListingChanges } from "./listings";
 
 /** The question cards' own words: what a seller types before Use or Next. */
@@ -22,6 +22,9 @@ export const cardWithWords = (photoKey: string): CardId | undefined => {
   const field = FIELDS.find((f) => waitingWords(photoKey, f)?.trim());
   return field && CARD_OF[field];
 };
+/** The guess to ask about ("Is this a laptop?"), or null: what the seller chose, or began to type, wins over it. */
+export const guessToAsk = (photoKey: string, guess: string | null | undefined, listing: Listing | undefined): Category | null =>
+  listing?.category || waitingWords(photoKey, "category_other")?.trim() ? null : categoryOfGuess(guess);
 /** The seller went on from this card, with Next or Skip. */
 export const leftCard = (photoKey: string, card: CardId) => FIELDS.forEach((f) => CARD_OF[f] === card && typed.delete(at(photoKey, f)));
 

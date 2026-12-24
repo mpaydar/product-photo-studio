@@ -5,12 +5,12 @@ import { ProgressBar } from "../studio/ProgressBar";
 import { photoUrl } from "../studio/server";
 import { Button, Chip } from "../studio/ui";
 import {
-  BRANDS, CARDS, categoryName, categoryOfGuess, CONDITIONS, firstCard, INCLUDED, nextCard, MAIN_CATEGORIES, MORE_CATEGORIES, ONLY_ITEM, readiness, TESTED,
+  BRANDS, CARDS, categoryName, categoryOfGuess, CONDITIONS, doneAfter, firstCard, INCLUDED, nextCard, MAIN_CATEGORIES, MORE_CATEGORIES, ONLY_ITEM, readiness, TESTED,
   type Category, type Listing,
 } from "./listing";
 import { FIELD } from "./field";
 import { useListings, type ListingChanges } from "./listings";
-import { cardWithWords, leftCard, useTyped } from "./typed";
+import { cardWithWords, guessToAsk, leftCard, useTyped } from "./typed";
 
 /**
  * Quick listing cards, while the first cutout runs: one question at a time, one tap each, never waiting for the
@@ -28,7 +28,7 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   const { answer, close, setAsking } = useListings();
   const listing = useListings((s) => s.entries[photo.key]?.listing);
   // The guess counts only if it is already there when the first card shows; a later one only tags a chip
-  const [askGuess] = useState(() => (categoryOfGuess(photo.guess) && !listing?.category ? categoryOfGuess(photo.guess) : null));
+  const [askGuess] = useState(() => guessToAsk(photo.key, photo.guess, listing));
   const [step, setStep] = useState(() => {
     const waiting = cardWithWords(photo.key);
     return waiting ? CARDS.indexOf(waiting) : firstCard(listing);
@@ -40,7 +40,7 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   const percent = readiness(listing, photo.status === "ready" && !!photo.cutoutRevision);
 
   const save = (changes: ListingChanges, done = true) => {
-    const cards_done = done && card && !listing.cards_done.includes(card) ? [...listing.cards_done, card] : listing.cards_done;
+    const cards_done = card ? doneAfter(listing.cards_done, card, done) : listing.cards_done;
     answer(photo.key, photo.imageId, { ...changes, cards_done });
     if (done && card) leftCard(photo.key, card);
     if (done) next({ ...listing, ...changes, cards_done });

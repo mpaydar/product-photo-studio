@@ -53,6 +53,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("no page overflow",!(await overflow()));
  await shot("1-what-guess");
  const tiny=await small();ok("small targets: "+tiny,!tiny.split("|").some(x=>/^(Laptop|Phone|Skip|Not now|‹ Back)/.test(x)));
+ // What the seller began to type wins over the guess, which is in by now
+ if((!touch||W>H)&&!/Is this an? \w+\?/.test(await text())){const crop="[...document.querySelectorAll('nav button')].find(b=>b.textContent.trim()==='Crop')";await click("Other…");await type('[aria-label="Something else, in your words"]',"Retro radio");
+  for(let i=0;i<40&&await ev(`${crop}?.disabled!==false`);i++)await sleep(200);await ev(`${crop}.click()`);await sleep(400);await clickStart("Finish the listing");
+  ok("typed words win over the guess",await ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`)==="Retro radio"&&!/Is this an? \w+\?/.test(await text()));await shot("1-typed-over-guess")}
  if(/Is this a laptop\?/.test(await text()))await click("Yes");else await clickStart("Laptop");
  ok("brand card",await has("What brand?"));
  await click("Lenovo");
@@ -136,9 +140,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
    const away=async()=>{await ev(`${rail("Crop")}.click()`);await sleep(400);ok("Crop took the panel",!(await asking()));await clickStart("Finish the listing")},value=s=>ev(`document.querySelector(${JSON.stringify(s)})?.value`);
    if(/Is this an? \w+\?/.test(await text()))await click("Yes");else await clickStart("Laptop");await has("What brand?");await click("Other…");await type('[aria-label="Brand, in your words"]',"Framew");await away();
    ok("a typed brand is kept: "+await value('[aria-label="Brand, in your words"]'),await value('[aria-label="Brand, in your words"]')==="Framew");await sleep(600);ok("but not saved as the answer",!(await server())?.listing?.brand&&!JSON.stringify(await server()).includes("Framew"));
-   await click("Lenovo");await type("#listing-model","T48");await away();ok("a typed model is kept",await value("#listing-model")==="T48");ok("the picked brand replaces the typed one",!(await value('[aria-label="Brand, in your words"]')));
+   await click("Lenovo");await away();ok("a brand without its model is asked again",await ev("!!document.querySelector('#listing-model')"));await type("#listing-model","T48");await away();ok("a typed model is kept",await value("#listing-model")==="T48");ok("the picked brand replaces the typed one",!(await value('[aria-label="Brand, in your words"]')));
    // The same on Tested, whose first part is answered already; Skip lets the words go
-   await click("Next");await has("What condition?");await click("New, sealed");await has("Tested and working?");await click("Works, with an issue…");await type("#listing-issue","battery la");await away();
+   await click("Next");await has("What condition?");await click("New, sealed");await has("Tested and working?");await click("Works, with an issue…");await away();ok("an issue nobody named is asked again",await ev("!!document.querySelector('#listing-issue')"));await type("#listing-issue","battery la");await away();
    ok("a typed issue is kept",await value("#listing-issue")==="battery la");await click("Skip ›");await away();ok("after Skip, the next question",(await text()).includes("What's included?")&&!(await value("#listing-issue")));
    // A text label on the stage: on a computer it opens Text; on a phone on its side the questions stay, as it's easy to touch by accident
    await ev(`${rail("Text")}.click()`);await sleep(300);await click("Add text");await type("textarea[aria-label=Text]","Label");await sleep(400);

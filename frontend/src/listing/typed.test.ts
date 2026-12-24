@@ -5,7 +5,7 @@ vi.stubGlobal("window", { addEventListener: () => {} });
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 const { useListings } = await import("./listings");
 const { emptyListing } = await import("./listing");
-const { cardWithWords, keepWords, leftCard, waitingWords } = await import("./typed");
+const { cardWithWords, guessToAsk, keepWords, leftCard, waitingWords } = await import("./typed");
 
 it("an answer from anywhere, such as the draft, replaces the words waiting for that field only", () => {
   keepWords("a", "brand", "Framew");
@@ -27,6 +27,16 @@ it("the questions come back on the card with waiting words, until the seller goe
   expect(cardWithWords("d")).toBeUndefined();
   keepWords("d", "model", " ");
   expect(cardWithWords("d")).toBeUndefined();
+});
+
+it("the guess is asked about only when the seller hasn't said, or begun to type, what it is", () => {
+  expect(guessToAsk("g", "laptop", emptyListing())).toBe("laptop");
+  expect(guessToAsk("g", "other", emptyListing())).toBeNull();
+  expect(guessToAsk("g", "laptop", { ...emptyListing(), category: "phone" })).toBeNull();
+  keepWords("g", "category_other", " ");
+  expect(guessToAsk("g", "laptop", emptyListing())).toBe("laptop");
+  keepWords("g", "category_other", "Retro radio");
+  expect(guessToAsk("g", "laptop", emptyListing())).toBeNull();
 });
 
 it("an answer from another tab does too, and an unanswered field on the server doesn't", async () => {

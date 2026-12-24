@@ -6,7 +6,7 @@ import { listingText, specificsOf } from "./listingText";
 import type { StudioPhoto } from "../studio/photos";
 import { Button, IconButton } from "../studio/ui";
 import {
-  buildDescription, buildTitle, emptyListing, foundIn, keptLines, LIMITS, SERIAL_WARNING, marketCondition, marketsFor, needsReset, readiness, soldSearchUrl, type ListingWarning, type Market,
+  buildDescription, buildTitle, cardsLeft, emptyListing, foundIn, keptLines, LIMITS, SERIAL_WARNING, marketCondition, marketsFor, needsReset, readiness, soldSearchUrl, type ListingWarning, type Market,
 } from "./listing";
 import { useListings, useTextWarnings } from "./listings";
 
@@ -93,7 +93,7 @@ export function DraftSheet({ photo, retentionHours, onClose, onDelete, onAsk, ba
     return () => window.removeEventListener("keydown", press);
   }, []);
 
-  const missing = readiness(listing, true) < 100;
+  const missing = readiness(listing, true) < 100 || cardsLeft(listing) > 0;
   // Arrow keys move between the marketplaces, as in any row of tabs
   const onTabKey = (e: KeyPress<HTMLDivElement>) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
