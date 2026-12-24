@@ -57,6 +57,12 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  if((!touch||W>H)&&!/Is this an? \w+\?/.test(await text())){const crop="[...document.querySelectorAll('nav button')].find(b=>b.textContent.trim()==='Crop')";await click("Other…");await type('[aria-label="Something else, in your words"]',"Retro radio");
   for(let i=0;i<40&&await ev(`${crop}?.disabled!==false`);i++)await sleep(200);await ev(`${crop}.click()`);await sleep(400);await clickStart("Finish the listing");
   ok("typed words win over the guess",await ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`)==="Retro radio"&&!/Is this an? \w+\?/.test(await text()));await shot("1-typed-over-guess")}
+ // Half-typed here, answered in another tab since: Home and back shows the newer answer, not the half
+ if(!/Is this an? \w+\?/.test(await text())){const field=()=>ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`);if(await field()===undefined)await click("Other…");await type('[aria-label="Something else, in your words"]',"Radio ol");
+  const here=await ev("location.hash"),id=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId");
+  ok("answered in another tab",(await fetch(U+"/api/images/"+id+"/listing",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({category:"other",category_other:"Desk radio"})})).ok);
+  await ev("location.hash='#/'");await sleep(1000);await ev(`location.hash=${JSON.stringify(here)}`);await has("What are you selling?",4000);let now;for(let i=0;i<20&&(now=await field())!=="Desk radio";i++)await sleep(200);
+  ok("the newer answer shows, not the half-typed one: "+now,now==="Desk radio");await shot("1-newer-answer")}
  if(/Is this a laptop\?/.test(await text()))await click("Yes");else await clickStart("Laptop");
  ok("brand card",await has("What brand?"));
  await click("Lenovo");

@@ -5,7 +5,7 @@ vi.stubGlobal("window", { addEventListener: () => {} });
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 const { useListings } = await import("./listings");
 const { emptyListing } = await import("./listing");
-const { cardWithWords, guessToAsk, keepWords, leftCard, waitingWords } = await import("./typed");
+const { cardWithWords, guessToAsk, keepWords, leftCard, waitingWords, watchWords } = await import("./typed");
 
 it("an answer from anywhere, such as the draft, replaces the words waiting for that field only", () => {
   keepWords("a", "brand", "Framew");
@@ -47,6 +47,17 @@ it("an answer from another tab does too, and an unanswered field on the server d
   expect(useListings.getState().entries.c.listing.model).toBe("ThinkPad T480");
   expect(waitingWords("c", "model")).toBeUndefined();
   expect(waitingWords("c", "category_other")).toBe("Lamp");
+});
+
+it("a card that's open is told when another tab's answer lets its half-typed words go", async () => {
+  keepWords("h", "category_other", "Radio ol");
+  const seen: (string | undefined)[] = [];
+  const stop = watchWords(() => seen.push(waitingWords("h", "category_other")));
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ...emptyListing(), revision: 2, category: "other", category_other: "Desk radio" })));
+  await useListings.getState().load("h", "id");
+  stop();
+  expect(seen).toEqual([undefined]);
+  expect(useListings.getState().entries.h.listing.category_other).toBe("Desk radio");
 });
 
 it("loading the listing keeps words typed over an answer that didn't change, and drops them when it did", async () => {
