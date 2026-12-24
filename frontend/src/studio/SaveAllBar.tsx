@@ -115,7 +115,8 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       late: late?.plan,
     });
     if (result.files.length === 0) {
-      if (result.checking.length && !result.leftOut) setStep({ kind: "idle", checks: { ...checksOf(result, photos, to, via, late?.dirs)!, all: true } });
+      // Nothing made: still being checked, or too many parts to hide, each said with its own line
+      if ((result.checking.length || result.tooMany.length) && !result.leftOut) setStep({ kind: "idle", checks: { ...checksOf(result, photos, to, via, late?.dirs)!, all: result.tooMany.length === 0 } });
       else setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
       return undefined;
     }

@@ -70,6 +70,8 @@ try {
   answer = finds(p.width, p.height, 21);
   await ev(`location.hash=${JSON.stringify("/photo/" + p.key)}`);
   ok("the editor says so, without tapping Save", await says("Too many parts to hide automatically; check this photo.", 20000));
+  fs.writeFileSync(`${OUT}/toomany-${W}-editor.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
+  fs.writeFileSync(`${OUT}/toomany-${W}-editor.txt`, String(await ev("document.body.innerText")).slice(0, 3000));
   await sleep(1500);
   ok("none hidden, never 20 of 21", (await covers()).length === 0, String((await covers()).length));
   if (await shown("Not now ×")) await click("Not now ×");
@@ -85,8 +87,10 @@ try {
   await ev("location.hash='/'"); await sleep(1500);
   await click("Select…"); await click("Select all"); await sleep(400);
   await click((await shown("Save all for eBay")) ? "Save all for eBay" : "Download a ZIP instead");
+  await sleep(0);
   ok("Save all leaves it out and says so", await says("1 photo has too many parts to hide automatically, so it wasn't saved. Check it.", 40000));
   ok("with Show", await shown("Show"));
+  fs.writeFileSync(`${OUT}/toomany-${W}-saveall.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
   ok("not saved", !(await ev("document.body.innerText.includes('1 photo is ready')")));
   ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
 } finally {
