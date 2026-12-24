@@ -60,7 +60,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const open2=async()=>{const t=await(await fetch("http://127.0.0.1:9365/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={};ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m)};
   const c2=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});await c2("Page.enable");await c2("Page.navigate",{url:U+"/"});await sleep(1500);
   return{ev:async x=>{const r=await c2("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true});return r.result?.value},close2:async()=>{await c2("Page.close").catch(()=>{});ws.close()}}};
- const open=async()=>{await ev("Object.keys(localStorage).filter(k=>k.startsWith('studio.edit.')).forEach(k=>localStorage.removeItem(k))");await c("Page.navigate",{url:U+"/"+route});await sleep(1800)};
+ // Home first, so the editor really closes (the same address again would keep the old editor open), then no copy here
+ const open=async()=>{await ev("location.hash='#/'");await sleep(1500);await ev("Object.keys(localStorage).filter(k=>k.startsWith('studio.edit.')).forEach(k=>localStorage.removeItem(k))");await ev(`location.hash=${JSON.stringify(route)}`);await sleep(1800)};
  // A. Slow, then in: nothing written or sent while loading, Save waits; then the server's edit whole
  await open();
  ok("A: Save waits while loading",await saveDisabled());
