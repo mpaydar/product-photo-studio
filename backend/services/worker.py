@@ -15,16 +15,28 @@ class Pool:
         self._capacity = workers + max_waiting
         self._retry_after = retry_after
         self._pending = 0
+        self._running: set = set()  # futures of work started here, until it ends
 
     async def run(self, fn: Callable, *args: Any, always_queue: bool = False, **kwargs: Any) -> Any:
         if self._pending >= self._capacity and not always_queue:
             raise ApiError(503, "overloaded", "The server is busy. Try again shortly.", self._retry_after)
         self._pending += 1
         future = self._executor.submit(fn, *args, **kwargs)
+        self._running.add(future)
+        future.add_done_callback(self._running.discard)
         # Count until the work really ends, even if the client disconnects first
         loop = asyncio.get_running_loop()
         future.add_done_callback(lambda _: self._notify(loop))
         return await asyncio.wrap_future(future)
+
+    async def drain(self, timeout: float) -> bool:
+        """At shutdown: wait for work already running in threads, which cancelling its task does not stop.
+        Returns whether it all ended in time."""
+        running = [asyncio.wrap_future(f) for f in list(self._running)]
+        if not running:
+            return True
+        _, pending = await asyncio.wait(running, timeout=timeout)
+        return not pending
 
     def _notify(self, loop: asyncio.AbstractEventLoop) -> None:
         try:

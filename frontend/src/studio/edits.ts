@@ -103,19 +103,29 @@ export class EditSaver {
 
   /** Edits saved from another window or device since this browser last saved, if any. */
   async newer(): Promise<EditState | undefined> {
+    return (await this.load()).state;
+  }
+
+  /**
+   * As newer, and whether the server's edits couldn't be read with no copy here: then the editor shows a start
+   * look that may lack the hidden parts saved on the server, so nothing is saved, shared or copied from it.
+   */
+  async load(): Promise<{ state?: EditState; failed: boolean }> {
     try {
       const { revision, state } = await getEdit(this.imageId);
       const local = readLocal(this.key);
       if (revision === (local?.base ?? 0)) {
         void this.send();
-        return undefined;
+        return { failed: false };
       }
-      if (state === null) return undefined;
+      if (state === null) return { failed: false };
       const newer = readEditState(state);
       writeLocal(this.key, { state: newer, base: revision, unsent: false });
-      return newer;
-    } catch {
-      return undefined; // Offline, or a server without saved edits: this browser's copy is used
+      return { state: newer, failed: false };
+    } catch (err) {
+      // A server without saved edits (404) has none to miss; offline with this browser's copy: that copy is used
+      if (err instanceof ApiError && err.status === 404) return { failed: false };
+      return { failed: !readLocal(this.key) };
     }
   }
 

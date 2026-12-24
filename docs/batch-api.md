@@ -33,6 +33,9 @@ Photo = {
   "thumb_url", "cutout_thumb_url": null | "...",
   "original_url", "cutout_url": null | "...",
   "version_revisions": {"nobg": 1},
+  "cutout_sources": {"1": {"source": "model", "based_on": null}, "4": {"source": "tap", "based_on": 1}},
+    // every kept cutout version: "model", "tap" (Tap to erase) or "edge_brush", and the version it was made on
+    // (follow based_on to see whether a chain began with a model cutout); both null for versions made before
   "edit_revision": 0,              // see "Saved edits" in images-api.md
   "needs_review": null | ["..."],  // reasons to look at the cutout; null = not checked. Always null for now
   "doubt": null | 0.4,             // 0 to 1, for showing doubtful photos first

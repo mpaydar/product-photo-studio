@@ -155,6 +155,10 @@ SECRET_KEY = re.compile(r"\b(?:S/?N|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IM
 NAME_KEYS = {"name", "device name", "phone name", "owner", "about name"}
 NOT_SECRET = re.compile(r"\b(?:FCC|IC|P/N|PN|CMII|REF|ICES|ETA|ANATEL|NOM|BLUETOOTH MODEL|MODEL|TYPE|RATING|INPUT|"
                         r"PAT|PATENT|LBL|REN|CE\d|E\d{6}|LR\d)\b", re.I)
+# A number after "No." on a plate is its serial: No. 004732, № 12345, Nr. 4711-22, N 51836 27 (5+ digits)
+NUMBER_KEY = re.compile(r"(?<![A-Za-z0-9])(?:No\.?|NO\.?|№|Nr\.?|NR\.?|N(?=\s))\s*[:#]?\s*(\d[\d \-]{3,}\d)(?![\dA-Za-z])")
+# Capital letters, a space, then a long run of digits (Y 0274519): often a serial, not sure enough to cover
+SPACED_SERIAL = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,3} \d{6,12}(?![\dA-Za-z])")
 USER_PATH = re.compile(r"[A-Z]:\\{1,2}Users\\{1,2}[^\\\s]+", re.I)  # C:\Users\alex\battery-report.html
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 PHONE = re.compile(r"(?<![\d])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)")
@@ -188,6 +192,8 @@ def looks_like_serial(token: str) -> bool:
         return True  # 34-065-827-47 (an express service code)
     if re.fullmatch(r"\d{2,6}-\d{4,10}", t) or re.fullmatch(r"[A-Z]{1,3}\d{7,12}", t):
         return True  # 9412-389022, AJ10005957
+    if re.fullmatch(r"[A-Z]{2,4}-\d{2,4}[A-Z]?", t):
+        return False  # a model number: HAC-001, CUH-1215A
     return letters >= 2 and digits >= 3 and t.upper() == t and not re.search(r"[VWAHZ]$", t)
 
 
@@ -330,6 +336,11 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
                 if v:
                     add(kind, v, f"{kind} next to its label", "high", v["text"])
             continue
+        number = NUMBER_KEY.search(text)
+        if number and len(re.sub(r"\D", "", number.group(1))) >= 5 and not NOT_SECRET.search(text) \
+                and not MODEL_KEY.search(text):
+            add("serial", line, "a number after No.", "high", number.group(1))
+            continue
         digits = re.sub(r"[\s-]", "", text)
         if re.fullmatch(r"\d{15}", digits) and luhn_ok(digits):
             add("imei", line, "15 digits with an IMEI check digit", "high", digits)
@@ -341,6 +352,9 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             add("contact", line, "an email address or phone number", "high", text)
         elif not NOT_SECRET.search(text) and any(looks_like_serial(t) for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]*", text)):
             add("serial-like", line, "looks like a serial number", "medium", text)
+        elif not NOT_SECRET.search(text) and (spaced := SPACED_SERIAL.search(text)) and not (
+                model and normalised(spaced.group(0)) == normalised(model["value"])):
+            add("serial-like", line, "check for serial numbers", "medium", spaced.group(0))
     if rgb is not None:
         for b in barcodes(rgb):
             cover.append({"id": f"c{len(cover) + 1}", "kind": "barcode", "conf": "medium", "why": "a barcode",
@@ -356,7 +370,9 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
         screen_boxes = [{"box": _padded(line["box"], line["line_height"], 0.5, size), "conf": line["conf"],
                          "line_height": line["line_height"]} for line in lines]
     summary = {"lines": len(readable),
-               "personal": any(c["apply"] and c["kind"] in ("name", "contact", "address") for c in cover)}
+               "personal": any(c["apply"] and c["kind"] in ("name", "contact", "address") for c in cover),
+               # Something may be a serial that wasn't covered: the line says "check", never "clear"
+               "check_serials": any(c["kind"] == "serial-like" and not c["apply"] for c in cover)}
     return {"brand": brand, "model": model, "cover": cover, "screen": screen_boxes, "summary": summary,
             "unread": unread_regions(lines, size)}, hashes
 
