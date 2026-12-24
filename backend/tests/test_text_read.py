@@ -847,3 +847,24 @@ def test_an_order_number_split_from_its_key_and_read_in_pieces_is_hidden():
     result, _ = analyse(rows, None, SECRET)
     covers = [c["box"] for c in result["cover"] if c["apply"]]
     assert any(_inside([174, 100, 290, 124], c) for c in covers), result["cover"]
+
+
+@pytest.mark.parametrize("key, value", [("Order No. (web)", "4471009"), ("Order No. Customer", "91AB3C001K7"),
+                                        ("ORDER NO. (APP)", "AB-20931177")])
+def test_an_order_numbers_label_word_or_bracket_doesnt_end_the_search(key, value):
+    """Moe's cases (made up): the value in the next piece after a label's own word."""
+    rows = [line(key, [50, 100, 230, 124]), line(value, [244, 100, 380, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    assert any(_inside(rows[1]["box"], c["box"]) for c in result["cover"] if c["apply"]), (key, result["cover"])
+
+
+def test_a_letters_only_order_number_in_its_keys_piece_is_hidden():
+    result, _ = analyse([line("Order No. ABCQWE", [50, 100, 300, 124])], None, SECRET)
+    assert [c["apply"] for c in result["cover"]] == [True], result["cover"]
+
+
+@pytest.mark.parametrize("text", ["Money order no Fee", "Order no fee", "in order no (sic) parts", "Money order no FEES"])
+def test_ordinary_words_after_order_no_still_stay_readable(text):
+    result, _ = analyse([line(text, [50, 100, 400, 124])], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (text, result["cover"])
+    assert result["summary"]["check_serials"] is False, text

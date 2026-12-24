@@ -155,15 +155,19 @@ MODEL_KEY = re.compile(r"(?:\bMODEL(?:\s*(?:NO|NUMBER|NAME)(?![A-Za-z]))?|\bTYPE
 APPLE_MODEL = re.compile(r"\bA\d{4}\b")
 MODEL_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\- ]{1,19}")
 # An order number's key: not after a hyphen (Re-order No. is a part number, Pre-order a word), and words after it in
-# the same piece only with a digit ("Order No. 48213377", but not "In order no parts are missing"). Alone, its value
-# may be the next piece or the row below
+# the same piece only with a digit ("Order No. 48213377", but not "In order no parts are missing"), or a label's own
+# bracket or capitalised word ("Order No. (web)", "Order No. Customer"), or a value in capitals ("Order No. ABCQWE").
+# With nothing more, its value may be the next piece or the row below
 _ORDER_AFTER = r"[\s.:#]*$|.*\d"
+_ORDER_LABEL = (r"(?<![-\w])(?-i:Order|ORDER)\s*(?-i:No\.?|NO\.?|Number|NUMBER|ID|#)(?=[\s.:#]*"
+                r"(?-i:\([^()]{1,15}\)|[A-Z][a-z]{1,11}|[A-Z]{4,24})[\s.:#]*$)")  # as a label writes it
+ORDER_VALUE = re.compile(r"[A-Z0-9-]{4,24}")  # an order number read in its key's own piece, letters only too
 # S/N needs no word end after it: "S/N5CG1234XYZ" is read as one piece
 SECRET_KEY = re.compile(r"(?:\bS/N|\b(?:SN|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|EID|DS/N|DEVICE\s*NAME|"
                         r"EXPRESS\s*SERVICE|ICCID|MAC(?:\s*ADDRESS)?|WI-?FI\s*ADDRESS|BLUETOOTH\s*ADDRESS|APPLE\s*ID|"
                         r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME|PASS(?:WORD|CODE|PHRASE|KEY)|WPA2?\s*KEY|SSID|NETWORK\s*NAME|"
                         r"WI-?FI\s*(?:NAME|NETWORK)|(?<!-)ORDER\s*(?:NO|NUMBER|ID)\b(?=" + _ORDER_AFTER + r"))\b|(?<![-\w])ORDER\s*#(?="
-                        + _ORDER_AFTER + r"))",
+                        + _ORDER_AFTER + r")|" + _ORDER_LABEL + ")",
                         re.I)
 FLIPPED_KEY = re.compile(r"^\W*N/S\W*$", re.I)  # a sideways S/N read upside down
 # SN stuck to its value (SN5CG1234XYZ, or SN47QJT 3KRW P2V6 in spaced pieces: 7 letters and digits in all), with
@@ -630,6 +634,7 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             stop = OTHER_KEY_INSIDE.search(after) if shaped else None  # a part number in the box stays apart
             own = after[:stop.start()] if stop else after  # the value read in the key's own box
             own = SECRET_KEY.sub("", own).strip(" ()[]:：#.")  # not a second key word: "Network name (SSID)"
+            order_value = bool(k and re.search(r"ORDER", k.group(0), re.I) and ORDER_VALUE.fullmatch(own))
             # A name or account in the key's own line: the whole line, as before
             took = [[]] if not shaped and len(_alnum(own)) >= 4 else []
             rejected = False  # a far-right value that wasn't one: a name's row below is never taken instead
@@ -647,7 +652,7 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
                         kind, _text_of(found["below"])) and (
                         not _value_enough(kind, own + _text_of(right)) or (shaped and (found["gap"] or 0) > NEXT_GAP)):
                     took.append(found["below"])
-            if not took and _value_enough(kind, own):
+            if not took and (_value_enough(kind, own) or order_value):
                 took = [[]]
             if not took and gray is not None and shaped:
                 # Nothing read that is like its value: cover the key's row as far as its print goes, and say check
