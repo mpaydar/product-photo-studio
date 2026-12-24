@@ -45,11 +45,15 @@ type Card = { kind: "shot"; shot: Shot } | { kind: "wear" } | { kind: "skipped";
  * The walk with the phone's own camera (UX guided angles §2, §4): one shot card between photos. The photo is
  * taken with the system camera; the next card shows at once while it uploads.
  */
-export function ShotWalk({ item, start, onItem, onClose }: {
+export function ShotWalk({ item, start, onItem, onClose, onUnsent, leaving }: {
   item: Item;
   start?: string;
   onItem: (item: Item) => void;
   onClose: () => void;
+  /** How many photos didn't upload, so the item page can hold the walk open when Back would lose them. */
+  onUnsent?: (count: number) => void;
+  /** Back was pressed with photos not uploaded: asked first, never dropped silently. */
+  leaving?: { onStay: () => void; onLeave: () => void };
 }) {
   const walk = walkFor(item.category);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
@@ -57,6 +61,9 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   const [pending, setPending] = useState<Pending[]>([]);
   const [problem, setProblem] = useState<string>();
   const [unsent, setUnsent] = useState<Unsent[]>([]);
+  const toldUnsent = useRef(onUnsent);
+  toldUnsent.current = onUnsent;
+  useEffect(() => toldUnsent.current?.(unsent.length), [unsent.length]);
   /** An upload worked, so the message goes; the shots that didn't upload stay marked, with Try again. */
   const sentOne = () => {
     setProblem(undefined);
@@ -93,6 +100,12 @@ export function ShotWalk({ item, start, onItem, onClose }: {
     return next?.kind === "shot" ? next : { kind: "wear" };
   };
   const [card, setCard] = useState<Card>(firstCard);
+  // A link to another shot while the walk is open moves the card there; the walk itself (and what it holds) stays
+  const [shownStart, setShownStart] = useState(start);
+  if (start !== shownStart) {
+    setShownStart(start);
+    setCard(firstCard());
+  }
 
   // Retake on paper (§2.7): this walk's photos are watched until their edge check is in
   const watching = useRef(new Map<string, Shot>());
@@ -154,6 +167,15 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   const sendAgain = (photo: Unsent) => {
     setUnsent((u) => u.filter((x) => x !== photo));
     void send(photo, true);
+  };
+  // Every way out (×, Done for now, That's all, No visible wear, and Back from the item page) asks first while
+  // photos didn't upload: never dropped silently
+  const [asking, setAsking] = useState<() => void>();
+  const exit = (go: () => void) => (unsent.length ? setAsking(() => go) : go());
+  const leaveAsk = leaving ?? (asking && { onStay: () => setAsking(undefined), onLeave: () => { const go = asking; setAsking(undefined); go(); } });
+  const stayAndSend = () => {
+    unsent.forEach(sendAgain);
+    leaveAsk?.onStay();
   };
   const send = async (photo: Photo, again = false) => {
     const { shot, file, asScreenshot, index } = photo;
@@ -296,9 +318,21 @@ export function ShotWalk({ item, start, onItem, onClose }: {
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-paper">
+      {leaveAsk && (
+        <div role="alertdialog" aria-modal="true" aria-labelledby="walk-leaving" className="fixed inset-0 z-50 grid place-items-end desk:place-items-center bg-black/50 p-3"
+          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); leaveAsk.onStay(); } }}>
+          <div className="w-full max-w-md rounded-sheet bg-panel p-4 space-y-3 shadow-float">
+            <p id="walk-leaving" className="font-semibold">{unsent.length === 1 ? "1 photo didn't upload." : `${unsent.length} photos didn't upload.`} Leave without {unsent.length === 1 ? "it" : "them"}?</p>
+            <div className="flex gap-2">
+              <Button kind="primary" className="flex-1 min-h-11" autoFocus onClick={stayAndSend}>Stay and try again</Button>
+              <Button className="flex-1 min-h-11" onClick={leaveAsk.onLeave}>Leave</Button>
+            </div>
+          </div>
+        </div>
+      )}
       <header className="bg-panel border-b px-2 pt-[env(safe-area-inset-top)]">
         <div className="flex items-center gap-2 min-h-14">
-          <button type="button" aria-label="Close" onClick={onClose} className="size-11 grid place-items-center rounded-control text-2xl leading-none outline-none focus-visible:ring-2 ring-accent">×</button>
+          <button type="button" aria-label="Close" onClick={() => exit(onClose)} className="size-11 grid place-items-center rounded-control text-2xl leading-none outline-none focus-visible:ring-2 ring-accent">×</button>
           <div className="flex-1 min-w-0">
             <p className="truncate font-semibold">{item.title || categoryLabel(item.category)}</p>
             <div className="flex items-center gap-2">
@@ -401,14 +435,14 @@ export function ShotWalk({ item, start, onItem, onClose }: {
               <Button kind={unsentHere ? undefined : "primary"} icon="camera" className="w-full min-h-14 text-[17px]" aria-label={`Take photo: ${card.shot.title}`} onClick={shoot}>Take photo: {card.shot.title}</Button>
               <div className="flex gap-2">
                 <Button className="flex-1 min-h-11" onClick={() => skip(card.shot)}>{card.shot.required ? "Skip shot" : "Skip, it's optional"}</Button>
-                <Button className="flex-1 min-h-11" onClick={onClose}>Done for now</Button>
+                <Button className="flex-1 min-h-11" onClick={() => exit(onClose)}>Done for now</Button>
               </div>
             </>
           )}
           {card.kind === "wear" && (
             <>
               <Button kind="primary" icon="camera" className="w-full min-h-14 text-[17px]" onClick={shoot}>{closeUps ? "Another" : "Take a close-up"}</Button>
-              <Button className="w-full min-h-11" onClick={async () => {
+              <Button className="w-full min-h-11" onClick={() => exit(async () => {
                 if (!closeUps) {
                   try {
                     onItem(await setNoWear(latest.current, true));
@@ -417,7 +451,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
                   }
                 }
                 onClose();
-              }}>{closeUps ? "That's all" : "No visible wear"}</Button>
+              })}>{closeUps ? "That's all" : "No visible wear"}</Button>
             </>
           )}
           {card.kind === "skipped" && (

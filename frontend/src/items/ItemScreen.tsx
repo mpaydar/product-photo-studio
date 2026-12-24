@@ -10,6 +10,7 @@ import { MatchPhotos } from "./MatchPhotos";
 import { isGone } from "./problems";
 import { PhoneDialog } from "./PhoneDialog";
 import { ShotWalk } from "./ShotWalk";
+import { closeBy, itemHash, itemRoute, walkHash } from "./walkLink";
 
 const TIP_SEEN = (id: string) => `studio.item.tip.${id}`;
 
@@ -17,7 +18,29 @@ const TIP_SEEN = (id: string) => `studio.item.tip.${id}`;
 export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: string }) {
   const [served, setServed] = useState<Item>();
   const [problem, setProblem] = useState<string>();
-  const [walk, setWalk] = useState<{ start?: string } | undefined>(walkFrom !== undefined ? { start: walkFrom || undefined } : undefined);
+  // The walk is what the address says (walkLink.ts): Back, links and reloads all agree with it
+  const walk = walkFrom !== undefined ? { start: walkFrom || undefined } : undefined;
+  // The walk address this page's own Take pushed: Close steps back only from that very address
+  const pushed = useRef<string>(undefined);
+  const setWalk = (open: { start?: string }) => {
+    pushed.current = walkHash(itemId, open.start);
+    location.hash = pushed.current;
+  };
+  // Photos the walk couldn't upload: Back that would close it asks first (the walk is held open meanwhile)
+  const [unsent, setUnsent] = useState(0);
+  const lastWalk = useRef<{ start?: string }>(undefined);
+  if (walk) lastWalk.current = walk;
+  const held = !walk && unsent > 0 ? lastWalk.current : undefined;
+  const closeWalk = () => {
+    // Already off the walk's address (Back, then Leave): nothing to step
+    if (itemRoute(location.hash.slice(1))?.walkFrom === undefined) return void (pushed.current = undefined);
+    if (closeBy(location.hash === pushed.current) === "back") history.back();
+    else {
+      history.replaceState(history.state, "", itemHash(itemId));
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+    pushed.current = undefined;
+  };
   const [matched, setMatched] = useState(false);
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
   const matching = useRef(false);
@@ -189,10 +212,15 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
         {onComputer && <Button className="w-full min-h-11" onClick={() => setPhone(true)}>Take the missing shots on your phone</Button>}
       </aside>
       {phone && <PhoneDialog item={item} onItem={setServed} onClose={() => setPhone(false)} />}
-      {walk && settledNow && <ShotWalk item={item} start={walk.start} onItem={setServed} onClose={() => {
-        setWalk(undefined);
-        void load();
-      }} />}
+      {/* One walk while it's open: a link to another shot moves its card, never rebuilds it (photos still uploading, or not sent, stay) */}
+      {(walk ?? held) && settledNow && <ShotWalk item={item} start={(walk ?? held)!.start} onItem={setServed} onUnsent={setUnsent}
+        leaving={held && { onStay: () => setWalk({ start: held.start }), onLeave: () => { setUnsent(0); lastWalk.current = undefined; void load(); } }}
+        onClose={() => {
+          setUnsent(0);
+          lastWalk.current = undefined;
+          closeWalk();
+          void load();
+        }} />}
     </div>
   );
 }

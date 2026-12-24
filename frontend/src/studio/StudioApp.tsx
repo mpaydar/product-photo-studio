@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { itemRoute } from "../items/walkLink";
 import { CollageRoute, EditorScreen, ItemScreen, SplitRoute, preloadAll, preloadFor } from "./screens";
 import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
@@ -53,11 +54,8 @@ export function StudioApp() {
     );
   }
   // Items (server STUDIO_ITEMS=1): "#/item/<id>", or "#/item/<id>/walk?shot=<id>" straight into the walk
-  if (route.startsWith("/item/")) {
-    const [itemPath, itemQuery = ""] = route.slice("/item/".length).split("?");
-    const [itemId, mode] = itemPath.split("/");
-    return <ItemScreen key={itemId} itemId={itemId} walkFrom={mode === "walk" ? (new URLSearchParams(itemQuery).get("shot") ?? "") : undefined} />;
-  }
+  const item = itemRoute(route);
+  if (item) return <ItemScreen key={item.itemId} itemId={item.itemId} walkFrom={item.walkFrom} />;
   // Split into items (frontend flag, see docs/split-api.md): "#/split/demo" or "#/split/<photo key>"
   if (route.startsWith("/split/") && splitReviewOn()) return <SplitRoute key={route} target={route.slice("/split/".length)} />;
   if (route.startsWith("/collage/")) {
