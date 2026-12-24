@@ -160,30 +160,32 @@ MODEL_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\- ]{1,19}")
 # bracket or capitalised word ("Order No. (web)", "Order No. Customer"), or a value in capitals ("Order No. ABCQWE").
 # With nothing more, its value may be the next piece or the row below
 _ORDER_AFTER = r"[\s.:#]*$|.*\d"
-_ORDER_LABEL = (r"(?<![-\w])(?-i:Order|ORDER)\s*(?-i:(?:No|NO|Number|NUMBER|ID)\s*[.:#]|#)(?=[\s.:#]*"
+_NOT_REORDER = r"(?<!pre-)(?<!\bre-)"  # Pre-order, Re-order No. (a part number); Sales-Order No. is a key
+_ORDER_LABEL = (_NOT_REORDER + r"(?<!\w)(?-i:Order|ORDER)\s*(?-i:(?:No|NO|Number|NUMBER|ID)\s*[.:#]|#)(?=[\s.:#]*"
                 r"(?-i:\([^()]{1,15}\)|[A-Z][a-z]{1,11}|[A-Z]{4,24})[\s.:#]*$)")  # as a label writes it
 ORDER_VALUE = re.compile(r"[A-Z0-9-]{4,24}")  # an order number read in its key's own piece, letters only too
 
 
 def _order_like(pieces: list[dict], model: Optional[dict], brand: Optional[dict]) -> bool:
-    """An order number read apart from its key: no space in any piece, 4 digits or letters mixed with digits, and
-    not a product's name (a brand, or the model read on this photo): "Bose QC45" next to ORDER NO MINIMUM isn't one."""
+    """An order number read apart from a key with a word after it ("Order No. Customer"): 4 digits in all, spaces
+    and all, or letters mixed with digits without a space; never a product's name (a brand, or the model read on
+    this photo): "Sony" or "Bose QC45" isn't one."""
     texts = [p["text"].strip(" :#.") for p in pieces]
-    if not texts or any(" " in s for s in texts):
+    if not texts:
         return False
-    joined = "".join(texts)
+    joined = " ".join(texts)
     a = _alnum(joined)
     if any(b.lower() in joined.lower() for b in BRANDS if len(b) >= 3) or (brand and brand["value"].lower() in joined.lower()):
         return False
     if model and normalised(model["value"]) in normalised(joined):
         return False
     digits = sum(c.isdigit() for c in a)
-    return digits >= 4 or (0 < digits < len(a))
+    return digits >= 4 or (0 < digits < len(a) and not any(" " in s for s in texts))
 # S/N needs no word end after it: "S/N5CG1234XYZ" is read as one piece
 SECRET_KEY = re.compile(r"(?:\bS/N|\b(?:SN|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|EID|DS/N|DEVICE\s*NAME|"
                         r"EXPRESS\s*SERVICE|ICCID|MAC(?:\s*ADDRESS)?|WI-?FI\s*ADDRESS|BLUETOOTH\s*ADDRESS|APPLE\s*ID|"
                         r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME|PASS(?:WORD|CODE|PHRASE|KEY)|WPA2?\s*KEY|SSID|NETWORK\s*NAME|"
-                        r"WI-?FI\s*(?:NAME|NETWORK)|(?<!-)ORDER\s*(?:NO|NUMBER|ID)\b(?=" + _ORDER_AFTER + r"))\b|(?<![-\w])ORDER\s*#(?="
+                        r"WI-?FI\s*(?:NAME|NETWORK)|" + _NOT_REORDER + r"ORDER\s*(?:NO|NUMBER|ID)\b(?=" + _ORDER_AFTER + r"))\b|" + _NOT_REORDER + r"(?<!\w)ORDER\s*#(?="
                         + _ORDER_AFTER + r")|" + _ORDER_LABEL + ")",
                         re.I)
 FLIPPED_KEY = re.compile(r"^\W*N/S\W*$", re.I)  # a sideways S/N read upside down
@@ -714,10 +716,11 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             own = after[:stop.start()] if stop else after  # the value read in the key's own box
             own = SECRET_KEY.sub("", own).strip(" ()[]:：#.")  # not a second key word: "Network name (SSID)"
             order_value = bool(k and re.search(r"ORDER", k.group(0), re.I) and ORDER_VALUE.fullmatch(own))
-            if k and re.search(r"ORDER", k.group(0), re.I):
-                # An order number: in the key's own piece, or the next pieces or the row below if they're like one;
-                # a label's own word after the key ("Customer", "(web)") is no value. Nothing like one: check, and
-                # never the print followed on (it may be a product's name)
+            if k and re.search(r"ORDER", k.group(0), re.I) and own and (order_value or not re.search(r"\d", own)):
+                # A word, bracket or letters-only value after an order key: in its own piece (ABCQWE), or the next
+                # pieces or the row below if they're like one; the word ("Customer", "(web)") is no value. Nothing
+                # like one: check, and never the print followed on (it may be a product's name). A plain key (only
+                # dots or colons after it) is any other key's
                 own_value = order_value or (bool(re.search(r"\d", own)) and _value_enough(kind, own))
                 took = []
                 for found in _key_values(line, lines):
