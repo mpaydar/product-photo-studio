@@ -67,22 +67,16 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   // Opened from the server's newest copy, with each photo's newest edit: a photo retaken on another device shows as
   // the new one, read for serial numbers before anything is saved, and never with the old one's covers or cutout
   const [opened, setOpened] = useState<string>();
+  const openedAt = useRef(0);
   const hasPicture = !!saved?.picture;
   useEffect(() => {
     if (!hasPicture || opened === collageKey) return;
     let gone = false;
-    void (async () => {
-      const { retaken } = await useCollages.getState().refresh(collageKey);
-      const now = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
-      const all = usePhotos.getState().photos;
-      const keyed = [...new Set(now?.layers.map((l) => l.photo.imageId) ?? [])].flatMap((id) => {
-        const p = all.find((x) => x.imageId === id);
-        return p ? [{ key: p.key, imageId: id }] : [];
-      });
-      const edited = await freshenEdits(keyed);
-      const keys = new Set([...edited, ...keyed.filter((p) => retaken.includes(p.imageId)).map((p) => p.key)]);
-      await Promise.all([...keys].map((k) => usePhotos.getState().retakenElsewhere(k)));
-    })().catch(() => undefined).finally(() => { if (!gone) setOpened(collageKey); });
+    void upToDate(collageKey).finally(() => {
+      if (gone) return;
+      openedAt.current = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed ?? 0;
+      setOpened(collageKey);
+    });
     return () => { gone = true; };
   }, [collageKey, hasPicture, opened]);
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
@@ -106,10 +100,36 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
     );
   }
   if (opened !== collageKey) return <div className="h-dvh grid place-items-center p-6"><p role="status" className="text-muted">Opening the collage…</p></div>;
-  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} />;
+  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} />;
 }
 
-function CollageScreen({ collageKey, start }: { collageKey: string; start: PictureState }) {
+/**
+ * Brings the collage and its photos up to date with the server: its newer copy (changed on another device, or a
+ * photo retaken there), each photo's newest edit, and a retaken photo's new size and cutout. True when this
+ * browser's collage was replaced by the server's: an open collage then starts again from it.
+ */
+async function upToDate(collageKey: string): Promise<boolean> {
+  const was = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed;
+  try {
+    const { retaken } = await useCollages.getState().refresh(collageKey);
+    const now = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
+    const all = usePhotos.getState().photos;
+    const keyed = [...new Set(now?.layers.map((l) => l.photo.imageId) ?? [])].flatMap((id) => {
+      const p = all.find((x) => x.imageId === id);
+      return p ? [{ key: p.key, imageId: id }] : [];
+    });
+    const edited = await freshenEdits(keyed);
+    const keys = new Set([...edited, ...keyed.filter((p) => retaken.includes(p.imageId)).map((p) => p.key)]);
+    await Promise.all([...keys].map((k) => usePhotos.getState().retakenElsewhere(k)));
+  } catch {
+    // The server couldn't be asked: what's here stays
+  }
+  return useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed !== was;
+}
+
+const CHANGED_ELSEWHERE = "This collage was changed on another device, so it shows the newest copy. Check it, then save.";
+
+function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: string; start: PictureState; changedElsewhere?: boolean }) {
   const { update, setThumb } = useCollages();
   const { photos, retry } = usePhotos();
   const [history, setHistory] = useState<History<PictureState>>(() => startHistory(start));
@@ -137,7 +157,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const [problem, setProblem] = useState<string | undefined>(() => {
     const note = sessionStorage.getItem("studio.collageNote") ?? undefined;
     sessionStorage.removeItem("studio.collageNote");
-    return note;
+    return note ?? (changedElsewhere ? CHANGED_ELSEWHERE : undefined);
   });
   // "Photo 3 removed." with Undo, for a few seconds or until the next change
   const [removed, setRemoved] = useState<string>();
@@ -1016,11 +1036,18 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const note: Broken | undefined = breaks.find((b) => b.rule.id === open);
   const wide = useWide();
   /** Opens the Save sheet; after Wait, it opens again by itself once the photos are in (or after 2 minutes). */
+  // Save first looks at the server: a photo retaken on another device while this was open is read before saving
   const save = (_force = false) => {
     setSaveWhenReady(false);
     savingSince.current = undefined;
-    setSheet(true);
+    void upToDate(collageKey).then((replaced) => { if (!replaced) setSheet(true); });
   };
+  // Back to this tab or app: the same look, so what's on screen is the newest copy
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === "visible") void upToDate(collageKey); };
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [collageKey]);
 
   const shapes = picture.layers.map((l) => (sizes[l.id].width / sizes[l.id].height));
   const offered = picture.kind === "layout" ? suggest(shapes, design.shape, { inset: true }) : [];

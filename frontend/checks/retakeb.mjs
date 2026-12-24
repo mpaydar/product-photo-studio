@@ -73,8 +73,8 @@ const near = (k, box, photo) => Math.abs(k.x + k.width / 2 - (box[0] + box[2]) /
 const pixels = (d) => d.ev("(()=>{const c=document.querySelector('[data-collage]');if(!c)return null;const g=c.getContext('2d').getImageData(0,0,c.width,c.height).data;const h=[];for(let i=0;i<g.length;i+=4)h.push(g[i]);return{w:c.width,h:c.height,px:h}})()");
 const differ = (a, b) => { let n = 0; for (let i = 0; i < Math.min(a.px.length, b.px.length); i++) if (Math.abs(a.px[i] - b.px[i]) > 8) n++; return n; };
 
-const CUT = process.env.CUT === "1";
-const modeName = CUT ? "backgrounds removed" : "backgrounds kept";
+const CUT = process.env.CUT === "1", OPEN = process.env.OPEN === "1";
+const modeName = (CUT ? "backgrounds removed" : "backgrounds kept") + (OPEN ? ", open during the retake" : "");
 let A, B, contextB;
 try {
   A = await device();
@@ -125,10 +125,17 @@ try {
   await bc("Target.disposeBrowserContext", { browserContextId: contextB });
   contextB = undefined;
 
-  // A opens the collage again, as the seller would later: a new visit
-  await A.c("Page.navigate", { url: "about:blank" }); await sleep(500);
-  await A.c("Page.navigate", { url: U + "/" + collageHash });
-  ok("A: the collage opens again", await until(() => A.ev("!!document.querySelector('[data-collage]')"), 30000));
+  if (OPEN) {
+    // A had the collage open all along: Save looks at the server first, and shows the newest copy instead of saving
+    await A.click("Save");
+    ok("A: Save shows the newest copy first", await A.says("changed on another device", 10000), String(await A.ev("document.body.innerText.slice(0,300)")));
+    ok("A: and no Save sheet yet", !(await A.ev("!!document.querySelector('[role=dialog]')")));
+  } else {
+    // A opens the collage again, as the seller would later: a new visit
+    await A.c("Page.navigate", { url: "about:blank" }); await sleep(500);
+    await A.c("Page.navigate", { url: U + "/" + collageHash });
+    ok("A: the collage opens again", await until(() => A.ev("!!document.querySelector('[data-collage]')"), 30000));
+  }
   await sleep(1500);
   ok("A: the old cover is gone from the layer", !((await lap()).edit.covers ?? []).some((k) => near(k, oldBox, laptop)), JSON.stringify((await lap()).edit.covers));
   if (CUT) {
