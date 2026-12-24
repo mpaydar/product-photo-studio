@@ -1,9 +1,11 @@
-// node collageserials.mjs <base url> <WxH> : a new collage is checked for serial numbers before it is saved.
+// node collageserials.mjs <base url> <WxH...> : a new collage is checked for serial numbers before it is saved.
 // Only stand-in photos; needs the app served with fake models.
 import fs from "node:fs";
 import os from "node:os";
 import { spawn } from "node:child_process";
-const [U, size = "390x844"] = process.argv.slice(2), sleep = (t) => new Promise((r) => setTimeout(r, t));
+import { eachSize } from "./sizes.mjs";
+await eachSize(import.meta.url);
+const [U, size] = process.argv.slice(2), sleep = (t) => new Promise((r) => setTimeout(r, t));
 const OUT = process.env.OUT || (process.env.TMPDIR || "/tmp") + "/checks", P = (process.env.STANDINS || os.homedir() + "/photo-studio/standins") + "/";
 const PORT = +(process.env.CDP || 9348), prof = `${OUT}/prof-cut-${process.pid}`, [W, H] = size.split("x").map(Number), touch = W < 1024;
 if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false)) { console.log(`Port ${PORT} is in use`); process.exit(1); }
