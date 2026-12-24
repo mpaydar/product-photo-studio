@@ -46,6 +46,8 @@ export interface SaveAllResult {
   checking: string[];
   /** Saved, but their serial-number check failed or can't run here: the seller looks before posting (photo keys). */
   unchecked: string[];
+  /** Not saved: more parts found than one photo can hide, so none were (photo keys). */
+  tooMany: string[];
   /** Photos saved with serial-number covers Save all added. */
   covered: number;
   /** Where each photo still being checked belongs, kept from this Save all, so Save it / Save them fills the gaps. */
@@ -106,6 +108,7 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   let leftOut = 0;
   const checking: string[] = [];
   const unchecked: string[] = [];
+  const tooMany: string[] = [];
   let covered = 0;
   // Serial numbers are covered as the editor would on opening the photo; reads still running get one wait in all
   const until = covers.now() + COVER_WAIT_MS;
@@ -126,6 +129,12 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
         onProgress(i + 1, photos.length);
         continue;
       }
+      if (check.kind === "tooMany") {
+        // Never saved with only some parts hidden: left out, and the seller is told which
+        tooMany.push(photo.key);
+        onProgress(i + 1, photos.length);
+        continue;
+      }
       if (check.kind === "unchecked") unchecked.push(photo.key);
       if (check.kind === "covered") covered++;
       const saved = check.state;
@@ -139,8 +148,8 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     }
     onProgress(i + 1, photos.length);
   }
-  if (late) return { ...placeLate(made, late), leftOut, checking, unchecked, covered, late: new Map([...late].filter(([k]) => checking.includes(k))) };
-  return { ...groupItems(made, target, withText), leftOut, checking, unchecked, covered };
+  if (late) return { ...placeLate(made, late), leftOut, checking, unchecked, tooMany, covered, late: new Map([...late].filter(([k]) => checking.includes(k))) };
+  return { ...groupItems(made, target, withText), leftOut, checking, unchecked, tooMany, covered };
 }
 
 /** By the item when there is a draft, else by the photo's own name, as Save does. */
@@ -172,7 +181,7 @@ export interface MadeFile { key?: string; /** None while its serial check runs: 
  * One folder per item, in the grid's order; photos numbered inside it, main photo first. The marketplace's photos per
  * listing (Facebook 7, eBay 24) are the item's files; the rest are its extra, never dropped.
  */
-export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut" | "checking" | "unchecked" | "covered"> {
+export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut" | "checking" | "unchecked" | "tooMany" | "covered"> {
   const late: LatePlan = new Map();
   const groups = [...new Set(made.map((m) => m.group))];
   const used = new Map<string, number>();

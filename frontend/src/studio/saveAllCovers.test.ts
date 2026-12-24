@@ -129,3 +129,18 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(coveredPart(0)).toBeUndefined();
   });
 });
+
+describe("Save all with more parts found than a photo can hide", () => {
+  it("21 finds: the photo isn't saved, and the seller is told which", async () => {
+    made.length = 0;
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...SERIAL, id: `c${i}`, box: [10 + (i % 5) * 150, 10 + Math.floor(i / 5) * 150, 100 + (i % 5) * 150, 40 + Math.floor(i / 5) * 150] as [number, number, number, number] }));
+    const check = await withSerialCovers(PHOTO, newEditState(), 60_000, deps([{ status: "done", cover: many }]));
+    expect(check.kind).toBe("tooMany");
+    const covers = { read: async () => ({ status: "done", cover: many }) as TextRead, ask: async () => ({ status: "done", cover: many }) as TextRead, applied: () => new Set<string>(), wait: async () => undefined, now: () => 0 };
+    const result = await prepareSaveAll([PHOTO], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers });
+    expect(made).toHaveLength(0);
+    expect(result.tooMany).toEqual(["k1"]);
+    const { tooManyLine } = await import("./saveAllCovers");
+    expect(tooManyLine(1)).toBe("1 photo has too many parts to hide automatically, so it wasn't saved. Check it.");
+  });
+});

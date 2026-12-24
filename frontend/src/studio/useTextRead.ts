@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coversOnPhoto, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -30,6 +30,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   const [asking, setAsking] = useState(false);
   // Hide serials asked for, still reading: shown as a note with Cancel
   const [hiding, setHiding] = useState(false);
+  // Found more parts than one photo can hide: none added, Save held until the seller looks
+  const [tooMany, setTooMany] = useState(false);
   // The server's estimate and when it came, counted down here (its clock may differ from this device's)
   const [eta, setEta] = useState<{ seconds: number; at: number }>();
   const [now, setNow] = useState(() => Date.now());
@@ -43,7 +45,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     setEta(reading(t) && typeof t.estimate_seconds === "number" ? { seconds: t.estimate_seconds, at: Date.now() } : undefined);
   };
 
-  const apply = (next: EditState) => {
+  const apply = (next: EditState | undefined) => {
+    if (!next) return setTooMany(true);
     if (next === latest.current.state) return;
     latest.current.onEnd();
     latest.current.onEdit(next);
@@ -57,6 +60,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     setEta(undefined);
     setScreen(undefined);
     setHiding(false);
+    setTooMany(false);
     if (!imageId) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -151,6 +155,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     wait,
     /** Hide serials is reading: the note with Cancel. */
     hiding,
+    /** The line when the parts found didn't fit (none were added), until the photo changes. */
+    tooMany: tooMany ? TOO_MANY_LINE : undefined,
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,

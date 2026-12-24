@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
 import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
-import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
+import { checkingLine, coveredPart, saveCheckingLabel, tooManyLine, uncheckedLine } from "./saveAllCovers";
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
 import { download, extraNote, type LatePlan, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
@@ -12,7 +12,7 @@ import { Button, Chip } from "./ui";
 type Problem = { text: string; retry?: "pick" | "again" };
 /** After a save: photos still being checked for serial numbers (not saved), and ones that couldn't be checked. */
 type Checks = {
-  checking: StudioPhoto[]; unchecked: string[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean;
+  checking: StudioPhoto[]; unchecked: string[]; tooMany: string[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean;
   /** Where the first Save all placed them, and (in a folder) the item folders as written on disk. */
   late: LatePlan; dirs?: Map<string, string>;
 };
@@ -122,8 +122,8 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     return result;
   };
   const checksOf = (result: SaveAllResult, photos: StudioPhoto[], to: SaveAllTarget, via: Checks["via"], dirs?: Map<string, string>): Checks | undefined =>
-    result.checking.length || result.unchecked.length
-      ? { checking: photos.filter((p) => result.checking.includes(p.key)), unchecked: result.unchecked, to, via, late: result.late, dirs }
+    result.checking.length || result.unchecked.length || result.tooMany.length
+      ? { checking: photos.filter((p) => result.checking.includes(p.key)), unchecked: result.unchecked, tooMany: result.tooMany, to, via, late: result.late, dirs }
       : undefined;
   const failed = (err: unknown) =>
     setStep({ kind: "idle", note: err instanceof DOMException && err.name === "AbortError" ? undefined : "Couldn't prepare the photos. Please try again." });
@@ -297,6 +297,12 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
               {/* Dimmed, still focusable, until every one of them has been read; then it saves only those */}
               <Button className={`min-h-11 ${checksDone ? "" : "opacity-40 cursor-default"}`} aria-disabled={!checksDone || undefined} aria-describedby="serial-checking"
                 onClick={checksDone ? () => void saveChecking(idle.checks!) : undefined}>{saveCheckingLabel(idle.checks.checking.length)}</Button>
+            </div>
+          )}
+          {idle?.checks && idle.checks.tooMany.length > 0 && (
+            <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">
+              <span>{tooManyLine(idle.checks.tooMany.length)}</span>
+              <button type="button" className={link} onClick={() => showUnchecked(idle.checks!.tooMany)}>Show</button>
             </div>
           )}
           {idle?.checks && idle.checks.unchecked.length > 0 && (
