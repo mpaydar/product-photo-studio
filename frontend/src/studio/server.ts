@@ -1,7 +1,7 @@
 import type { EdgeCheck } from "./edge";
 import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
-import { postFormWithProgress, postJson, request } from "../lib/http";
+import { ApiError, postFormWithProgress, postJson, request } from "../lib/http";
 import type { ImageEntry } from "../lib/types";
 
 /** A photo as the newer server describes it. Older servers leave out the optional fields. */
@@ -45,6 +45,17 @@ export function photoUrl(imageId: string, options: { revision?: number | null; p
   else if (options.preview) params.set("size", "preview");
   const query = params.toString();
   return `/api/images/${imageId}${query && `?${query}`}`;
+}
+
+/** Whether this exact version of a photo is still kept. Throws when the server can't say. */
+export async function hasRevision(imageId: string, revision: number): Promise<boolean> {
+  try {
+    await request(photoUrl(imageId, { revision, thumb: true }));
+    return true;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return false;
+    throw err;
+  }
 }
 
 /** Puts the photo in the server's queue. Asking again is harmless. Older servers answer 404 or 405. */
