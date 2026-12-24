@@ -1,5 +1,6 @@
 import { edit, type EditState } from "../editor/editState";
 import { mergeCovers, sameCovers } from "../studio/mergeCovers";
+import type { History } from "../lib/history";
 import type { PictureState } from "./pictureState";
 
 /**
@@ -28,4 +29,15 @@ export function withPhotoCovers(picture: PictureState, editOf: (imageId: string)
     return { ...l, edit: edit(l.edit, { covers: merged }) };
   });
   return { picture: changed ? { ...picture, layers } : picture, tooMany };
+}
+
+/**
+ * The open collage's own steps (what it draws and saves), each hiding what its photos hide now: the present and
+ * every Undo and Redo step, so no Undo brings a serial back. The same history when nothing changes.
+ */
+export function historyWithPhotoCovers(h: History<PictureState>, editOf: (imageId: string) => EditState | undefined): History<PictureState> {
+  const meet = (p: PictureState) => withPhotoCovers(p, editOf).picture;
+  const present = meet(h.present), past = h.past.map(meet), future = h.future.map(meet);
+  const same = present === h.present && past.every((p, i) => p === h.past[i]) && future.every((p, i) => p === h.future[i]);
+  return same ? h : { ...h, past, present, future };
 }
