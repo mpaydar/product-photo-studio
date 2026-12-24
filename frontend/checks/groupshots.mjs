@@ -44,13 +44,15 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  const id=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]?.imageId");
  const upFile=async(sel,path)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelector",{nodeId:doc.root.nodeId,selector:sel});await c("DOM.setFileInputFiles",{nodeId:q.nodeId,files:[path]});await ev(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new Event('change',{bubbles:true}))`)};
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(1200);
+ // Photos already on the server (an earlier size's) aren't this size's
+ const old=((await api("/api/images")).images||[]).map(i=>i.image_id);
  // Drawn here, a different picture per size and shot (the server keeps one copy of identical files); no EXIF, so the time of the shot counts
  const camera=async(n)=>ev(`(async()=>{const cv=document.createElement('canvas');cv.width=640;cv.height=480;const x=cv.getContext('2d');
   x.fillStyle='hsl(${(n*47+W)%360} 60% 60%)';x.fillRect(0,0,640,480);x.fillStyle='#222';x.fillRect(160+${n}*20,140,320,200);x.font='40px sans-serif';x.fillText('${W} ${n} '+Math.random(),40,440);
   const b=await new Promise(r=>cv.toBlob(r,'image/jpeg',.9));const f=new File([b],'shot${n}.jpg',{type:'image/jpeg'});
   const i=document.querySelector('input[type=file][capture]');if(!i)return 'no camera input';const d=new DataTransfer();d.items.add(f);i.files=d.files;i.dispatchEvent(new Event('change',{bubbles:true}));return 'ok'})()`);
  const home=async()=>{await ev("location.hash=''");for(let t=0;t<40;t++){if(await ev("!!document.querySelector('input[type=file][capture]')"))return;await sleep(100)}};
- const imageIds=()=>ev("JSON.stringify(JSON.parse(localStorage['studio.photos']||'[]').map(p=>p.imageId).filter(Boolean))").then(s=>JSON.parse(s||"[]"));
+ const imageIds=()=>ev("JSON.stringify(JSON.parse(localStorage['studio.photos']||'[]').map(p=>p.imageId).filter(Boolean))").then(s=>JSON.parse(s||"[]").filter(i=>!old.includes(i)));
  const itemsOf=async(ids)=>{const all=(await api("/api/items")).items||[];return all.filter(i=>i.photo_ids.some(p=>ids.includes(p)))};
  const waitSent=async(n,ms=20000)=>{for(let t=0;t<ms;t+=250){const ids=await imageIds();if(ids.length>=n)return ids;await sleep(250)}return imageIds()};
  await home();
