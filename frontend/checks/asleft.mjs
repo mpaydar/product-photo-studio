@@ -249,14 +249,15 @@ ok("with the way back, and no button that can't help there", (await ev("[...docu
 await shot("two");
 await ev("localStorage.removeItem('studio.edit.'+" + JSON.stringify(brushed.key) + ")");
 
-// More hidden on the two together than one photo can have: only leaving it out helps
+// More hidden on the two together than one photo can have. The page's own save of it is refused first, and the choice
+// between the two is remembered: the same line as for any other two versions (the unit test has the other line)
 const many = (y) => Array.from({ length: 12 }, (_, i) => ({ x: i / 14, y, width: 0.04, height: 0.04, color: "#14161a", style: "solid" }));
 const both = (y) => ({ version: 3, source: source(tapped.revision), brush: [], covers: many(y) });
 await put(tapped, both(0.1));
 await ev(`localStorage['studio.edit.${tapped.key}']=JSON.stringify({state:${JSON.stringify(both(0.8))},base:1,unsent:true})`);
 await ev("Object.keys(localStorage).filter(k=>k.startsWith('studio.edit.')).length");
 await collageOf([brushed.key, tapped.key]);
-ok("too many on two devices: says to leave it out", await says("headphones has too many hidden parts from two devices to use in a collage. Choose your photos again without it.", 12000));
+ok("too many on two devices: says to leave it out", await says("headphones was edited in two places, so it can't be used in a collage. Choose your photos again without it.", 12000) && !(await picture()));
 ok("with the way back, and no button that can't help", (await ev("[...document.querySelectorAll('a')].some(a=>a.textContent==='All photos'&&a.offsetParent)")) && !(await visible("Try again")));
 await shot("full");
 
