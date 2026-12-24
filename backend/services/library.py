@@ -1075,9 +1075,12 @@ class Library:
         return row
 
     def image_path(self, owner: str, image_id: str, version: Optional[str] = None,
-                   revision: Optional[int] = None) -> Path:
-        """The original, the latest revision of a version, or one exact revision."""
+                   revision: Optional[int] = None, to_edit: bool = False) -> Path:
+        """The original, the latest revision of a version, or one exact revision. to_edit: a revision of a picture
+        the photo no longer shows is refused; it can still be looked at, for the retake's Undo."""
         image = self._image(owner, image_id, ("single", "background"))
+        if to_edit:
+            self._check_picture(image_id, revision, None)
         if revision is not None or not version:
             return self._revision_file(image, revision)
         row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? AND " + _shown()

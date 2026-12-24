@@ -73,7 +73,7 @@ class EnhanceRequest(BaseModel):
 async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
     # Default to the latest product edit, never an already framed image
     version = req.version or library.latest_version(owner, req.image_id, among=PIXEL_EDITS)
-    path = library.image_path(owner, req.image_id, version, req.revision)
+    path = library.image_path(owner, req.image_id, version, req.revision, to_edit=True)
 
     # Apply platform preset if specified
     output_size, padding_pct, shadow = req.output_size, req.padding_pct, req.shadow
@@ -90,7 +90,7 @@ async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
 
 @router.post("/crop")
 async def crop(req: CropRequest, owner: Owner, library: Lib):
-    path = library.image_path(owner, req.image_id, req.version, req.revision)
+    path = library.image_path(owner, req.image_id, req.version, req.revision, to_edit=True)
     return await save_edit(worker.images, library, owner, req.image_id, "cropped", crop_and_resize, path,
                            req.x, req.y, req.width, req.height, req.output_width, req.output_height)
 
