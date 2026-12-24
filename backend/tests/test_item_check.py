@@ -203,6 +203,33 @@ def test_after_a_retakes_undo_the_picture_shown_again_can_be_answered(client, up
     assert res.status_code == 200, res.text
 
 
+def test_after_a_retakes_undo_a_late_answer_about_the_undone_picture_is_refused(client, upload, library):
+    image, first = _cut_out_photo(client, upload, library)
+    retake = _replace(client, image, 0).json()
+    client.post("/api/remove-bg", json={"image_id": image})
+    undone = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    assert undone > first
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": retake["edit"]["revision"]})
+    assert undo.status_code == 200, undo.text
+    before = status(client, image)
+    late = client.put(f"/api/images/{image}/item-check", json={"answer": "no_tapped", "cutout_revision": undone})
+    assert_error(late, 409, "cutout_changed")
+    assert late.json()["error"]["cutout_revision"] == first, "the newest cutout of the picture shown, not the undone one's"
+    assert status(client, image) == before
+
+
+def test_a_late_answer_about_the_old_picture_is_refused_after_undo_has_ended(client, upload, library, monkeypatch):
+    image, first = _cut_out_photo(client, upload, library)
+    _replace(client, image, 0)
+    now = time.time()
+    monkeypatch.setattr(library_module.time, "time", lambda: now + library_module.REPLACED_KEPT + 60)
+    library.cleanup_expired()
+    assert library._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = ?", image, library_module.REPLACED) is None
+    late = client.put(f"/api/images/{image}/item-check", json={"answer": "yes", "cutout_revision": first})
+    assert_error(late, 409, "cutout_changed")
+    assert late.json()["error"]["cutout_revision"] is None and status(client, image) == "pending"
+
+
 def test_an_answer_never_makes_the_sellers_own_item_edit_conflict(client, upload, monkeypatch):
     monkeypatch.setenv("STUDIO_ITEMS", "1")
     image = upload(png(product_photo()))
