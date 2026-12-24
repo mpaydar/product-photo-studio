@@ -50,3 +50,15 @@ it("Undo goes back one photo only: an older photo's note never comes back", () =
   bringBackMemory("k");
   expect(applied()).toEqual([]);
 });
+
+it("keep-covers' expected and shown go aside with the retake and come back with its Undo", () => {
+  textMemory("k").markApplied(["c1", "c2"]);
+  textMemory("k").markShown(["c2"]);
+  putMemoryAside("k");
+  expect([...textMemory("k").expected]).toEqual([]);
+  expect([...textMemory("k").shown]).toEqual([]);
+  textMemory("k").markApplied(["n1"]);
+  bringBackMemory("k");
+  expect([...textMemory("k").expected].sort()).toEqual(["c1", "c2"]);
+  expect([...textMemory("k").shown]).toEqual(["c2"]);
+});

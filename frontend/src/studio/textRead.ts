@@ -168,10 +168,28 @@ export function withoutCovers(state: EditState, covers: Cover[]): EditState {
   return edit(state, { covers: (state.covers ?? []).filter((c) => !covers.some((d) => same(c, d))) });
 }
 
-/** What was applied or answered on this device, per photo: auto-covered ids, and whether the screen note was seen. */
+/**
+ * The server's covers that were put on this photo, not shown again by the seller, and aren't on it now: undone,
+ * or lost. Nothing exports without them unless the seller says so.
+ */
+export function missingCovers(text: TextRead | undefined, photo: { width: number; height: number } | undefined, state: EditState,
+  memory: { expected: ReadonlySet<string>; shown: ReadonlySet<string> }): CoverFound[] {
+  if (text?.status !== "done" || !photo) return [];
+  const on = (state.covers ?? []);
+  return (text.cover ?? []).filter((c) => memory.expected.has(c.id) && !memory.shown.has(c.id)).filter((c) => {
+    const cover = mosaic(c.box, c.line_height, photo);
+    return !on.some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
+  });
+}
+
+/**
+ * What was applied or answered on this device, per photo: auto-covered ids, the ones the seller chose to show
+ * again (Show it anyway, or a retake: no longer expected), and whether the screen note was seen.
+ */
 export function textMemory(key: string) {
   const name = memoryName(key);
-  let saved: { applied?: string[]; screenSeen?: boolean; labelSeen?: boolean } = {};
+  // expected: applied since this app tracks Show (older applied ids may have been shown, so aren't called missing)
+  let saved: { applied?: string[]; expected?: string[]; shown?: string[]; screenSeen?: boolean; labelSeen?: boolean } = {};
   try {
     saved = JSON.parse(localStorage.getItem(name) ?? "{}") as typeof saved;
   } catch {
@@ -187,10 +205,15 @@ export function textMemory(key: string) {
   };
   return {
     applied: new Set(saved.applied ?? []),
+    expected: new Set(saved.expected ?? []),
+    shown: new Set(saved.shown ?? []),
+    /** Back on the photo (an Undo of Show): expected again, so undoing it later is said. */
+    unmarkShown: (ids: string[]) => write({ ...saved, shown: (saved.shown ?? []).filter((id) => !ids.includes(id)) }),
+    markShown: (ids: string[]) => write({ ...saved, shown: [...new Set([...(saved.shown ?? []), ...ids])] }),
     screenSeen: saved.screenSeen === true,
     labelSeen: saved.labelSeen === true,
     markLabelSeen: () => write({ ...saved, labelSeen: true }),
-    markApplied: (ids: string[]) => write({ ...saved, applied: [...new Set([...(saved.applied ?? []), ...ids])] }),
+    markApplied: (ids: string[]) => write({ ...saved, applied: [...new Set([...(saved.applied ?? []), ...ids])], expected: [...new Set([...(saved.expected ?? []), ...ids])] }),
     markScreenSeen: () => write({ ...saved, screenSeen: true }),
   };
 }

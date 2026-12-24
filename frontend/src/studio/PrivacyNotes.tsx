@@ -97,3 +97,13 @@ export function LabelNote({ onLook, onDone }: { onLook: () => void; onDone: () =
     </div>
   );
 }
+
+/** A serial number cover that was put on is gone (an Undo, or lost): said in warning colour until it's back or shown on purpose. */
+export function MissingCoverNote({ onCover }: { onCover: () => void }) {
+  return (
+    <div data-keep role="alert" data-missing-cover className={line}>
+      <span className="mr-auto py-1.5 font-semibold text-warn">A hidden serial number was shown again by Undo.</span>
+      <Button kind="primary" className={small} onClick={onCover}>Hide it again</Button>
+    </div>
+  );
+}

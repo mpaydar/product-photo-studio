@@ -1,5 +1,5 @@
 import { useTextRead } from "./useTextRead";
-import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
+import { CoveredChip, LabelNote, MissingCoverNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { requestFocus } from "./zoom";
@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, keepCovers, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -224,6 +224,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       setHistory((h) => change(h, fontsReady && original ? layOutTexts(next, original) : next, group)),
     [fontsReady, original],
   );
+  /** The stage's edits: worked out from the state at pointer-down, so they keep the newest covers (keepCovers). */
+  const onStageEdit = useCallback(
+    (next: EditState, group?: string) =>
+      setHistory((h) => change(h, keepCovers(fontsReady && original ? layOutTexts(next, original) : next, h.present), group)),
+    [fontsReady, original],
+  );
   const onEnd = useCallback(() => setHistory(endGroup), []);
   // A text left empty goes when it is no longer chosen (Done, another tool, another text): no layer, no step
   const chosenText = useRef<string>(undefined);
@@ -389,9 +395,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         undoNow();
         break;
       case "redo":
-        // As the header buttons: a waiting "Add 2 parts?" goes with the step
-        taps.dropQuestion();
-        setHistory(redo);
+        redoNow();
         break;
       case "save":
         if (pictures && imageId && !editsHeld) setSaving(true);
@@ -459,7 +463,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, []);
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
-  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => (privacy.clearSaid(), setHistory(undo)), active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
   const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
     // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them
@@ -472,9 +476,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const retakeUndo = undoTarget(history.past.length, photo.undoUntil) === "retake";
   const undoNow = () => {
     taps.dropQuestion();
+    privacy.clearSaid();
     const what = undoTarget(history.past.length, photo.undoUntil);
     if (what === "step") setHistory(undo);
     else if (what === "retake") void undoRetake(key, saver.current);
+  };
+  // As the header buttons: a waiting "Add 2 parts?" goes with the step
+  const redoNow = () => {
+    taps.dropQuestion();
+    privacy.clearSaid();
+    setHistory(redo);
   };
   // Edge in Fix cutout: bands refined on the server, one undo step each
   // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
@@ -707,6 +718,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} wait={privacy.wait} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} onCancel={() => void privacy.cancel()} />}
       {privacy.hiding && <ReadingNote what="Reading the photo for serials" wait={privacy.wait} onCancel={() => void privacy.cancel()} />}
+      {privacy.missing && <MissingCoverNote onCover={privacy.coverAgain} />}
       {!privacy.hiding && privacy.hideSaid && <div data-keep data-hide-said className="flex items-center px-3 lg:px-4 py-1 text-sm w-full bg-panel lg:bg-panel/95 border-t min-h-11"><span role="status" className="py-1.5">{privacy.hideSaid}</span></div>}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
@@ -717,7 +729,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           {canCompare && <span className="pointer-events-auto shrink-0">{compareButton("min-h-11 gap-1.5 pl-3 pr-4 rounded-full bg-panel/85 shadow-float text-[13px] font-semibold flex!", <span>Compare</span>)}</span>}
           <span ref={setStatusSlot} className={`min-w-0 self-center empty:hidden ${folded ? "hidden" : ""}`} />
           <span className="flex-1" />
-          {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
+          {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={redoNow} />}
           {(history.past.length > 0 || retakeUndo) && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={undoNow} />}
         </div>,
         stageEl,
@@ -730,7 +742,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
-      <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
+      <EdgeMessage edge={edge} onUndo={() => (privacy.clearSaid(), setHistory(undo))} onMode={onFixMode} />
       {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
         <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />
       )}
@@ -782,7 +794,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0 && !retakeUndo} onClick={undoNow}>
           <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
         </Button>
-        <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>
+        <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={redoNow}>
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
         </>}
@@ -847,7 +859,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               onSelectText={(id) => {
               setSelectedText(id);
               if (id) setTool("text");
-            }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
+            }} onEdit={(next, group) => onStageEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}</SwitchingStage>
@@ -890,7 +902,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} missingCover={privacy.missing} onCoverAgain={privacy.coverAgain} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

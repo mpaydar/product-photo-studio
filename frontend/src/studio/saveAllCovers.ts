@@ -1,25 +1,31 @@
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { askText, autoCovers, readText, reading, textMemory, withCovers, type TextRead } from "./textRead";
+import { askText, autoCovers, missingCovers, readText, reading, textMemory, withCovers, type TextRead } from "./textRead";
 
 /**
  * What Save all found on a photo before writing it, as the editor's covers would on opening it:
  * - covered: the server's serials, IMEIs and names it's sure of are covered (count of them);
  * - clear: read, nothing to cover (or a server without the text check);
  * - reading: still being read when the wait ran out, so it isn't saved: it's never saved silently uncovered;
- * - unchecked: the read failed or can't run here, so it's saved with "check for serial numbers".
+ * - unchecked: the read failed or can't run here, so it's saved with "check for serial numbers";
+ * - missing: a cover put on in the editor was undone (and not shown on purpose): Save all asks before saving it.
+ *   `state` is without it, `covered` with it back.
  */
 export type CoverCheck =
   | { kind: "covered"; state: EditState; count: number }
   | { kind: "clear"; state: EditState }
   | { kind: "reading" }
-  | { kind: "unchecked"; state: EditState };
+  | { kind: "unchecked"; state: EditState }
+  | { kind: "missing"; state: EditState; covered: EditState; count: number };
 
 export interface CoverDeps {
   read: (imageId: string) => Promise<TextRead>;
   ask: (imageId: string) => Promise<TextRead>;
   /** The covers already put on this photo once on this device: one the seller showed again stays shown. */
   applied: (key: string) => ReadonlySet<string>;
+  /** Put on and expected to stay, unless the seller chose to show them again (Show it anyway). None given: none. */
+  expected?: (key: string) => ReadonlySet<string>;
+  shown?: (key: string) => ReadonlySet<string>;
   wait: (ms: number) => Promise<void>;
   now: () => number;
 }
@@ -28,6 +34,8 @@ export const coverDeps: CoverDeps = {
   read: readText,
   ask: (id) => askText(id),
   applied: (key) => textMemory(key).applied,
+  expected: (key) => textMemory(key).expected,
+  shown: (key) => textMemory(key).shown,
   wait: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now(),
 };
@@ -64,9 +72,17 @@ export async function withSerialCovers(
   }
   if (reading(text)) return { kind: "reading" };
   if (text.status !== "done") return { kind: "unchecked", state };
-  const found = autoCovers(text, { width, height }, deps.applied(photo.key));
+  const size = { width, height };
+  const applied = deps.applied(photo.key);
+  const found = autoCovers(text, size, applied);
+  const withFound = withCovers(state, found.covers);
+  const missing = missingCovers(text, size, state, { expected: deps.expected?.(photo.key) ?? new Set(), shown: deps.shown?.(photo.key) ?? new Set() });
+  if (missing.length > 0) {
+    const back = autoCovers({ status: "done", cover: missing }, size, new Set()).covers;
+    return { kind: "missing", state: withFound, covered: withCovers(withFound, back), count: found.covers.length + missing.length };
+  }
   if (found.covers.length === 0) return { kind: "clear", state };
-  return { kind: "covered", state: withCovers(state, found.covers), count: found.covers.length };
+  return { kind: "covered", state: withFound, count: found.covers.length };
 }
 
 /** Still being checked, so not saved (normal note style); a Save it / Save them button follows. */

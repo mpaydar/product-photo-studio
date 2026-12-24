@@ -85,7 +85,7 @@ async function listingOf(photo: StudioPhoto): Promise<Listing | undefined> {
  * Draws each chosen photo with the same exporter as Save, one at a time. Photos still processing, or never
  * given a look, are left out and counted.
  */
-export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, onProgress, signal, covers = coverDeps, late }: {
+export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, onProgress, signal, covers = coverDeps, late, coverAgain }: {
   target: SaveAllTarget;
   withText: boolean;
   onProgress: (done: number, total: number) => void;
@@ -93,6 +93,11 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   covers?: CoverDeps;
   /** Save it / Save them: these photos go where the first Save all placed them, not numbered afresh. */
   late?: LatePlan;
+  /**
+   * A photo whose serial number cover was undone: asks the seller, one question a photo, and goes on. true: Cover
+   * it again; false: Save without it. Without a way to ask, it's covered again: never saved uncovered unasked.
+   */
+  coverAgain?: (photo: StudioPhoto) => Promise<boolean>;
 }): Promise<SaveAllResult> {
   const made: MadeFile[] = [];
   let leftOut = 0;
@@ -137,7 +142,15 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
       }
       if (check.kind === "unchecked") unchecked.push(photo.key);
       if (check.kind === "covered") covered++;
-      const saved = check.state;
+      let saved = check.state;
+      if (check.kind === "missing") {
+        const again = coverAgain ? await coverAgain(photo) : true;
+        if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+        if (again) {
+          saved = check.covered;
+          covered++;
+        }
+      }
       const size = SIZES.find((s) => s.slug === target)!;
       const state = sizeOf(saved)?.slug === target ? saved : edit(saved, withSize(saved, size.output));
       const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";

@@ -10,6 +10,9 @@ from PIL import Image
 
 
 def picture(zip_path, suffix):
+    # A single saved file (the editor's Save) is read as it is
+    if not zip_path.endswith(".zip"):
+        return np.asarray(Image.open(zip_path).convert("L"), dtype=np.float32)
     z = zipfile.ZipFile(zip_path)
     name = next(n for n in z.namelist() if n.endswith(suffix))
     return np.asarray(Image.open(io.BytesIO(z.read(name))).convert("L"), dtype=np.float32)

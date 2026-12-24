@@ -193,3 +193,22 @@ describe("an empty text", () => {
     expect(dropEmptyText(typed, text.id)).toBe(typed);
   });
 });
+
+describe("keepCovers: a drag never drops a serial cover that landed mid-drag", () => {
+  it("the read lands mid-drag: the drag's next move keeps the cover", async () => {
+    const { keepCovers, editText, newText } = await import("./editState");
+    const label = newText("Like new");
+    const atPointerDown = edit(newEditState(), { texts: [label] });
+    // The text read lands while the finger is still down
+    const covered = edit(atPointerDown, { covers: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.05, color: "#14161a" }] });
+    // The drag works from the state at pointer-down
+    const moved = editText(atPointerDown, label.id, { x: 0.6, y: 0.7 });
+    expect(moved.covers ?? []).toHaveLength(0);
+    const kept = keepCovers(moved, covered);
+    expect(kept.covers).toEqual(covered.covers);
+    expect(kept.version).toBe(covered.version);
+    expect(kept.texts[0]).toMatchObject({ x: 0.6, y: 0.7 });
+    // Nothing to keep: the same edit back
+    expect(keepCovers(moved, moved)).toBe(moved);
+  });
+});

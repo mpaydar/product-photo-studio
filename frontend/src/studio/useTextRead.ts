@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, missingCovers, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -108,6 +108,18 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
   const shown = text?.status === "done" && size ? (text.cover ?? []).filter((c) => memory.current.applied.has(c.id)) : [];
   const onPhoto = size ? coversOnPhoto(shown, size, state) : [];
 
+  // A cover shown on purpose that is back on the photo (Undo of Show) is expected again
+  const backOn = onPhoto.filter((c) => memory.current.shown.has(c.id)).map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!backOn) return;
+    memory.current.unmarkShown(backOn.split(","));
+    memory.current = textMemory(photoKey);
+  }, [backOn, photoKey]);
+
+  // Put on, not shown again by the seller, and gone (an Undo, or anything else): said, and Save asks first
+  const missing = missingCovers(text, size, state, memory.current);
+  const coversOf = (found: typeof missing) => (size ? autoCovers({ status: "done", cover: found }, size, new Set()).covers : []);
+
   const screenAsk = text?.status === "done" && screenHasText(text) && !memory.current.screenSeen;
   const label = text?.status === "done" && size && !memory.current.labelSeen ? unreadLabel(text, size) : undefined;
 
@@ -166,6 +178,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     hiding,
     /** What Hide serials found, said for a few seconds: it always says something. */
     hideSaid: hideSaid && HIDE_SAID[hideSaid],
+    /** Undo or Redo: what Hide serials said may no longer be so ("Serial hidden." beside "shown again by Undo"). */
+    clearSaid: () => setHideSaid(undefined),
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,
@@ -174,8 +188,15 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     /** Show what was covered again (after the seller confirms). */
     showCovered: () => {
       if (!size) return;
+      // Chosen: no longer expected, so it's never called missing
+      memory.current.markShown(onPhoto.map((c) => c.id));
+      memory.current = textMemory(photoKey);
       apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set(), true).covers));
     },
+    /** Serial covers that were undone or lost, not shown on purpose: the photo mustn't save without them unasked. */
+    missing: missing.length > 0,
+    /** Cover it again: the missing ones back on, one undo step. */
+    coverAgain: () => apply(withCovers(latest.current.state, coversOf(missingCovers(text, size, latest.current.state, memory.current)))),
     coveredKinds: onPhoto.map((c) => c.kind) as CoverFound["kind"][],
     /** The screen note, until answered. */
     screen: screen ?? (screenAsk ? { kind: "ask" as const } : undefined),

@@ -8,7 +8,7 @@ import { getListing } from "../listing/listings";
 import { download, extraNote, type LatePlan, hasDraft, leaveOut, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
-import { Button, Chip } from "./ui";
+import { Button, Chip, Icon } from "./ui";
 
 type Problem = { text: string; retry?: "pick" | "again" };
 /** After a save: photos still being checked for serial numbers (not saved), and ones that couldn't be checked. */
@@ -32,6 +32,8 @@ const unaskedOf = (result: SaveAllResult) => unaskedLine(result.unasked.length, 
 type Step =
   | { kind: "idle"; /** Saved without knowing about changes made on another device. */ unasked?: string; note?: string; problem?: Problem; saved?: string; checks?: Checks; inFolder?: boolean }
   | { kind: "preparing"; done: number; total: number }
+  /** A photo whose serial number cover was undone: one question for it, then Save all carries on. */
+  | { kind: "cover"; name: string; answer: (again: boolean) => void }
   | { kind: "writing"; total: number }
   | { kind: "share"; result: SaveAllResult; to: SaveAllTarget; photos: StudioPhoto[]; late?: Late };
 
@@ -112,12 +114,17 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   const prepare = async (to: SaveAllTarget, photos: StudioPhoto[], via: Checks["via"], late?: Late) => {
     const controller = new AbortController();
     stop.current = controller;
+    let progress = { done: 0, total: photos.length };
     const result = await prepareSaveAll(photos, {
       target: to,
       withText: withText && drafts && !phone,
       signal: controller.signal,
-      onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
+      onProgress: (done, total) => { progress = { done, total }; setStep({ kind: "preparing", done, total }); },
       late: late?.plan,
+      coverAgain: (photo) => new Promise<boolean>((resolve) => setStep({ kind: "cover", name: photo.name, answer: (again) => {
+        setStep({ kind: "preparing", ...progress });
+        resolve(again);
+      } })),
     });
     if (result.files.length === 0) {
       const checks = checksOf(result, photos, to, via, late);
@@ -303,7 +310,15 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   return (
     <div ref={bar} role="region" aria-label="Selected photos"
       className="fixed z-30 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto max-w-3xl rounded-sheet bg-panel shadow-float border p-3 space-y-2">
-      {step.kind === "preparing" ? (
+      {step.kind === "cover" ? (
+        <div role="alertdialog" aria-label="A hidden serial number was shown again by Undo" data-missing-cover className="space-y-2">
+          <p className="text-sm font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{step.name}: a hidden serial number was shown again by Undo.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button kind="primary" className="min-h-11" onClick={() => step.answer(true)}>Hide it again</Button>
+            <Button className="min-h-11" onClick={() => step.answer(false)}>Save without it</Button>
+          </div>
+        </div>
+      ) : step.kind === "preparing" ? (
         <div className="flex items-center gap-3">
           <p role="status" className="flex-1 text-sm">Preparing {step.total} photo{step.total === 1 ? "" : "s"}… {step.done} of {step.total}</p>
           <Button className="min-h-11" onClick={() => { stop.current?.abort(); setStep({ kind: "idle" }); }}>Cancel</Button>
