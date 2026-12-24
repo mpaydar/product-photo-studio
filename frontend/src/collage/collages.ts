@@ -7,6 +7,7 @@ import { readPictureState, type PictureState } from "./pictureState";
 import { arrange } from "./build";
 import { fromServer, retakenOnServer } from "./retaken";
 import { readAgain } from "./serials";
+import { withServerCovers } from "./photoCovers";
 
 export interface SavedCollage {
   key: string;
@@ -184,11 +185,13 @@ export const useCollages = create<CollagesState>((set, get) => {
           saved = await api.put(c.serverId, c.picture, c.revision ?? 0, c.purge);
         } catch (err) {
           // Changed on another device meanwhile: what the seller sees here wins, as for listings, except a layer whose
-          // photo was retaken there: the old one's covers would hide the wrong place, so it's the server's, read again
+          // photo was retaken there (the old one's covers would hide the wrong place: it's the server's, read again),
+          // and the covers there, which the server may have added itself: hidden anywhere stays hidden
           if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
           const there = await api.get(c.serverId);
           const server = readPictureState(there.state);
-          const met = server ? fromServer(c.picture, server, retakenOnServer(there.state), true).picture : c.picture;
+          const taken = server ? fromServer(c.picture, server, retakenOnServer(there.state), true).picture : c.picture;
+          const met = withServerCovers(taken, server ?? undefined).picture;
           if (met !== c.picture) {
             patch(key, { picture: met, thumb: undefined });
             sent = JSON.stringify(met);
