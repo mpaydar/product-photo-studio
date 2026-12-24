@@ -1,3 +1,4 @@
+import { ErasedWholeNote } from "./ToolPanel";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
@@ -165,6 +166,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
               {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh] sm:max-h-[26dvh]" : "max-h-[30dvh] sm:max-h-[38dvh]"} checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
+            <ErasedWholeNote state={state} onEdit={onEdit} />
             <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
               {SIZES.filter((s) => s.common || s === sizeOf(state)).map((size) => (
                 <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>{size.name}</Chip>
