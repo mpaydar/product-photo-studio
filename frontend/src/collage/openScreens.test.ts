@@ -131,7 +131,17 @@ it("FINDING 5: refused twice in a row, it reloads, meets and sends again; refuse
   busy = 99;
   a.change("#222222"); await a.save();
   expect(puts.length).toBe(1);
-  expect(store.useCollages.getState().collages[0].serverProblem).toBe(store.KEPT_CHANGING);
+  // Never a final refusal: this device's change stays unsent (no refresh replaces it), and the screen says why
+  const c = store.useCollages.getState().collages[0];
+  expect(c.keptChanging).toBe(true);
+  expect(c.unsent).toBe(true);
+  expect(c.serverProblem).toBeUndefined();
+  // The other device stops: the next change here is saved, with what was hidden there, and the note goes
+  busy = 0;
+  a.change("#333333"); await a.save();
+  expect(puts.length).toBe(2);
+  expect(covers(server.state)).toBe(1);
+  expect(store.useCollages.getState().collages[0].keptChanging).toBeUndefined();
 });
 
 it("retaken on another device, met here, then undone there while this one has changes of its own: the earlier cutout comes back", async () => {
