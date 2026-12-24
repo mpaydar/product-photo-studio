@@ -48,8 +48,8 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const p=await photo();for(let i=0;i<160;i++){const st=await (await fetch(U+"/api/images/"+p.imageId+"/status")).json();if(st?.version_revisions?.nobg)break;await sleep(250)}
  const st=await (await fetch(U+"/api/images/"+p.imageId+"/status")).json();const [w,h]=[st.width,st.height];
  // The text read: still running until the drag has started, then a serial in the middle of the photo
- let hold=true,served=0;
- globalThis.onPaused=async(r)=>{served++;const body=hold?{status:"running",error:null}:{status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.35*w),Math.round(.47*h),Math.round(.65*w),Math.round(.53*h)],line_height:.04*h}]};
+ let hold=true,served=0,asked=0;
+ globalThis.onPaused=async(r)=>{served++;if(r.request.method==="POST")asked++;const body=hold?{status:"running",error:null}:{status:"done",brand:null,model:null,error:null,summary:{lines:2,personal:false},cover:[{id:"s1",kind:"serial",conf:"high",apply:true,why:"serial on a label",box:[Math.round(.35*w),Math.round(.47*h),Math.round(.65*w),Math.round(.53*h)],line_height:.04*h}]};
   return c("Fetch.fulfillRequest",{requestId:r.requestId,responseCode:200,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from(JSON.stringify(body)).toString("base64")})};
  await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+p.imageId+"/text*",requestStage:"Request"}]});
  await ev(`location.hash='#/photo/${p.key}'`);await sleep(3000);for(const s of["Not now ×","Got it"])if(await has(s.replace(" ×",""),300))await click(s);
@@ -99,8 +99,11 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  await closeSheet();await sleep(400);
  await click("Show");await sleep(300);if(await has("Show it",300))await click(await has("Show it anyway",100)?"Show it anyway":"Show it");
  ok("Show again: cover off",await coversAre(0));
+ const askedBefore=asked;
  await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Hide serials");
- ok("the seller's Hide serials covers it",await coversAre(1,8000));ok("no note yet",!(await missing()));
+ // From the read it has: at once, said, no new read (a real one reads three ways and takes a while)
+ ok("the seller's Hide serials covers it at once",await coversAre(1,1000));ok("no note yet",!(await missing()));
+ ok("and says \"Serial hidden.\"",await has("Serial hidden.",1000));ok("without reading again: "+asked,asked===askedBefore);
  await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600);
  ok("Undo of the seller's Hide serials takes it off",await coversAre(0));
  ok("and says so",await has("A hidden serial number was shown again by Undo.",2000));await shot("4-own-hide-undone");

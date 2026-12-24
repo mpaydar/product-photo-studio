@@ -179,7 +179,11 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     /** What Hide serials found, said for a few seconds: it always says something. */
     hideSaid: hideSaid && HIDE_SAID[hideSaid],
     /** Undo or Redo: what Hide serials said may no longer be so ("Serial hidden." beside "shown again by Undo"). */
-    clearSaid: () => setHideSaid(undefined),
+    clearSaid: () => {
+      setHideSaid(undefined);
+      // Undo while Hide serials still reads: it's dropped, so no cover lands after the Undo
+      if (hiding) void cancel();
+    },
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,
@@ -230,8 +234,22 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
       memory.current = textMemory(photoKey);
       setText((t) => (t ? { ...t } : t));
     },
-    /** ⋯ Hide serials: read now and cover what's found. */
+    /**
+     * ⋯ Hide serials: what the photo's read already found and isn't covered now (shown, or undone) goes back on at
+     * once, one undo step. Only when that's nothing does it read again (three ways, so a real read takes a while).
+     */
     hideSerials: async () => {
+      const known = latest.current.photo;
+      if (text?.status === "done" && known) {
+        const again = hideAgain(text, known, latest.current.state);
+        if (again.ids.length > 0) {
+          setHideSaid(again.said);
+          memory.current.markApplied(again.ids);
+          memory.current = textMemory(photoKey);
+          apply(withCovers(latest.current.state, again.covers));
+          return;
+        }
+      }
       setHiding(true);
       const t = await askNow(false);
       setHiding(false);
