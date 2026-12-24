@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from backend.errors import ApiError
 
 Short = Annotated[str, Len(0, 40)]
-Category = Literal["laptop", "phone", "tablet", "console", "camera", "headphones", "watch", "monitor", "other"]
+# Older clients send only the first nine; "desktop" is soldSearch.json's name. A word not here is refused as before
+Category = Literal["laptop", "phone", "tablet", "console", "camera", "headphones", "watch", "monitor", "other",
+                   "ram", "ssd", "graphics_card", "desktop", "charger"]
 Condition = Literal["new_sealed", "open_box", "used_like_new", "used_good", "used_fair", "for_parts"]
 Tested = Literal["yes", "issue", "untested", "no"]
 # Poshmark was dropped from the product (UX Spotlight §5); kept so older drafts still load and save
