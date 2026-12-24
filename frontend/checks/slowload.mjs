@@ -77,7 +77,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await shot("a-loaded");
  // B. The load fails, with no copy here: Save stays held, with the reason
  hold="fail";await open();await sleep(2500);
- ok("B: says the edits couldn't be loaded",await has("Couldn't load this photo's edits.",2000));
+ const screen=async()=>JSON.stringify(String(await ev("document.body.innerText")).replace(/\s+/g," ").slice(0,600));
+ const bSays=await has("Couldn't load this photo's edits.",2000);ok("B: says the edits couldn't be loaded"+(bSays?"":" "+await screen()+" in DOM "+await ev("document.body.textContent.includes(\"Couldn't load this photo\")")),bSays);
  ok("B: Save held",await saveDisabled());
  ok("B: nothing written",(await localNow())==="");
  await shot("b-failed");
@@ -105,7 +106,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  // E: tab 1 open; tab 2 hides another; tab 1 only turns the photo
  await ev(`location.hash=${JSON.stringify(route)}`);await sleep(2500);
  const n2=await hideIn2(0.3);
- await click("Crop");await has("Turn",4000);await sleep(300);await click("Turn");await sleep(400);if(touch&&await has("Done",300))await click("Done");
+ await click("Crop");if(!(await has("Turn",4000)))ok("E: the Crop panel "+await screen(),false);await sleep(300);await click("Turn");await sleep(400);if(touch&&await has("Done",300))await click("Done");
  await sleep(2500);await ev("location.hash='#/'");await sleep(2500);
  const el=JSON.parse((await localNow())||"null"),es=await serverNow();
  ok("E: tab 1 turned only: turned, and the hidden parts stay ("+n2+"): here "+el?.state?.covers?.length+"/"+el?.state?.orient?.rotate+", server "+es.state?.covers?.length+"/"+es.state?.orient?.rotate,
