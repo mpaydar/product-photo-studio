@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { photoUrl } from "../studio/server";
 import { buttonClass } from "../studio/ui";
 import { folderName, isFolder, photoCount, stackOf, working } from "./folders";
@@ -10,7 +11,7 @@ export const started = (item: Item) => item.photo_ids.length > 1 || item.categor
  * Home's items (UX Items G-home): the latest one as the Continue card with its next shot, then a card per item
  * with the main photo, "+N", its name and "n of m shots".
  */
-export function ItemCards({ items, onNewFolder }: { items: Item[]; onNewFolder?: () => void }) {
+export function ItemCards({ items, onNewFolder, onDropPhotos }: { items: Item[]; onNewFolder?: () => void; onDropPhotos?: DropPhotos }) {
   const shown = items.filter(isFolder).sort((a, b) => String((b as { last_used_at?: string }).last_used_at ?? "").localeCompare(String((a as { last_used_at?: string }).last_used_at ?? "")));
   if (!shown.length) return onNewFolder ? <section aria-label="Folders"><ul className={TILES}><NewFolderTile onClick={onNewFolder} /></ul></section> : null;
   const [latest] = shown;
@@ -29,7 +30,7 @@ export function ItemCards({ items, onNewFolder }: { items: Item[]; onNewFolder?:
           <a href={`#/item/${latest.id}`} className={`${buttonClass("plain")} text-[14px]`}>Open item</a>
         </div>
       )}
-      <FolderTiles folders={shown} />
+      <FolderTiles folders={shown} onDropPhotos={onDropPhotos} />
     </section>
   );
 }
@@ -37,15 +38,43 @@ export function ItemCards({ items, onNewFolder }: { items: Item[]; onNewFolder?:
 // Phone: 2 a row, about 160 px. Computer: 4 or 5 a row, about 220 px
 const TILES = "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fill,minmax(13.75rem,1fr))] gap-3";
 
-/** A folder looks like a pile of prints: the main photo on top, two more fanned behind it. */
-export function FolderTiles({ folders }: { folders: Item[] }) {
+/** Home's photos dragged on a computer carry their keys under this type. */
+export const PHOTOS_TYPE = "application/x-studio-photos";
+export type DropPhotos = (folder: Item, name: string, keys: string[]) => void;
+
+/**
+ * A folder looks like a pile of prints: the main photo on top, two more fanned behind it. On a computer, photos
+ * dragged from Home's grid can be let go on a tile to put them in (UX folders: a second way besides the button).
+ */
+export function FolderTiles({ folders, onDropPhotos }: { folders: Item[]; onDropPhotos?: DropPhotos }) {
+  const [over, setOver] = useState<string>();
+  const ours = (e: React.DragEvent) => !!onDropPhotos && e.dataTransfer.types.includes(PHOTOS_TYPE);
   return (
     <ul className={TILES}>
       {folders.map((f, i) => {
         const stack = stackOf(f);
         const name = folderName(f, i);
         return (
-          <li key={f.id} data-folder={f.id}>
+          <li key={f.id} data-folder={f.id}
+            className={`rounded-card motion-safe:transition-[box-shadow,transform] ${over === f.id ? "ring-2 ring-accent bg-accent/10 scale-[1.03]" : ""}`}
+            onDragEnter={(e) => ours(e) && (e.preventDefault(), setOver(f.id))}
+            onDragOver={(e) => {
+              if (!ours(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+            }}
+            onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(undefined)}
+            onDrop={(e) => {
+              if (!ours(e)) return;
+              e.preventDefault();
+              setOver(undefined);
+              try {
+                const keys = JSON.parse(e.dataTransfer.getData(PHOTOS_TYPE)) as string[];
+                if (keys.length) onDropPhotos!(f, name, keys);
+              } catch {
+                // Not ours after all
+              }
+            }}>
             <a href={`#/item/${f.id}`} aria-label={`${name}, ${photoCount(f.photo_ids.length)}${working(f) ? ", still being worked on" : ""}`}
               className="group block rounded-card outline-none focus-visible:ring-2 ring-accent p-1">
               <span className="relative block aspect-square mx-2 mt-2">

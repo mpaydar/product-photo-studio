@@ -2,7 +2,10 @@ import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
 import { itemOf, reloadItems, useItems } from "../items/useItems";
 import { MovedToast, PutInFolder } from "../items/PutInFolder";
-import type { Moved } from "../items/api";
+import { moveToItem, type Moved } from "../items/api";
+import { flyInto, photosAt } from "../items/flyIn";
+import { PHOTOS_TYPE } from "../items/ItemCards";
+import { whyNot } from "../items/problems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
@@ -128,6 +131,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const [selecting, setSelecting] = useState(false);
   const [putting, setPutting] = useState(false);
   const [movedNote, setMovedNote] = useState<{ moved: Moved; name: string; count: number }>();
+  const [dropProblem, setDropProblem] = useState<string>();
+  // Dragging photos onto a folder is the computer's (a phone's long press is the system's own)
+  const [dragsPhotos] = useState(() => !window.matchMedia("(pointer: coarse)").matches);
   const [selected, setSelected] = useState<string[]>([]);
   const [askDeleteAll, setAskDeleteAll] = useState<string[] | null>(null);
   const [barHeight, setBarHeight] = useState(0);
@@ -335,7 +341,19 @@ export function StartScreen({ missing }: { missing: boolean }) {
         </section>
 
         {/* Items (only when the server has them): the Continue card and one card per started item */}
-        {items && (items.length > 0 || photos.length > 0) && <ItemCards items={items} onNewFolder={photos.length > 0 ? () => setSelecting(true) : undefined} />}
+        {items && (items.length > 0 || photos.length > 0) && <ItemCards items={items} onNewFolder={photos.length > 0 ? () => setSelecting(true) : undefined}
+          onDropPhotos={(folder, name, keys) => {
+            const ids = photos.filter((p) => keys.includes(p.key) && p.imageId).map((p) => p.imageId!);
+            if (!ids.length) return;
+            setDropProblem(undefined);
+            moveToItem(folder, ids).then((moved) => {
+              if (selecting) stopSelecting();
+              setMovedNote({ moved, name, count: ids.length });
+              reloadItems();
+              void flyInto(folder.id);
+            }, (err) => setDropProblem(`The photos couldn't be moved. ${whyNot(err)}`));
+          }} />}
+        {dropProblem && <p role="alert" className="text-sm text-warn">{dropProblem}</p>}
 
         {returning && !loaded && photos.length === 0 && (
           <section role="status">
@@ -364,7 +382,14 @@ export function StartScreen({ missing }: { missing: boolean }) {
               {photos.map((photo) => {
                 const richer = richerTagged(photo.key, loadLocalEdit(photo.key));
                 return (
-                <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
+                <li key={photo.key} data-photo-key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}
+                  draggable={dragsPhotos && !!photo.imageId && !!items}
+                  onDragStart={(e) => {
+                    // The selection if this photo is in it, else this photo
+                    const keys = selecting && selected.includes(photo.key) ? selected : [photo.key];
+                    e.dataTransfer.setData(PHOTOS_TYPE, JSON.stringify(keys));
+                    e.dataTransfer.effectAllowed = "move";
+                  }}>
                   {selecting && (
                     <button type="button" aria-pressed={selected.includes(photo.key)} aria-label={`Select ${photo.name}`}
                       className="absolute inset-0 z-10 flex items-start justify-start p-1 outline-none focus-visible:ring-2 ring-inset ring-accent"
@@ -443,6 +468,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
           onClose={() => setPutting(false)}
           onDone={(moved, name) => {
             const count = selected.length;
+            // Where the photos are, read before Home changes; they fly into the folder once its tile is there
+            void flyInto(moved.item.id, photosAt(selected));
             setPutting(false);
             stopSelecting();
             setMovedNote({ moved, name, count });

@@ -71,6 +71,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  let f=[];for(let t=0;t<20;t++){f=await holding();if(f.length===1)break;await sleep(300)}
  ok("one folder holds both: "+JSON.stringify(f.map(i=>[i.title,i.photo_ids.length])),f.length===1&&f[0].photo_ids.length===2&&f[0].title==="Test folder "+W);
  ok("Folders on Home",await has("Folders",3000));ok("the folder tile",await has("Test folder "+W,3000));
+ // the photos flew into the tile, which bumped once, and no flying copy is left behind
+ let bumped=0;for(let t=0;t<30&&!bumped;t++){await sleep(200);bumped=+(await ev(`document.querySelector('[data-folder="${f[0]?.id}"]')?.dataset.bumped||0`))}
+ ok("the tile bumped",bumped===1);ok("no flying copy left",await ev("![...document.querySelectorAll('body > img[aria-hidden]')].length"));
  ok("44 px targets: "+await small(),!(await small()));ok("no sideways scroll",!(await overflow()));
  await shot("3-folder");
  // Undo: each photo back where it was
@@ -168,6 +171,22 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("back to shot order on the server",got.custom_order===false);
  ok("44 px inside a folder: "+await small(),!(await small()));ok("no sideways scroll inside a folder",!(await overflow()));
  await ev("location.hash=''");await sleep(1200);
+ if(!touch){
+  // On a computer: a photo dragged from Home's grid and let go on a folder's tile goes in it
+  const third=ps[2];
+  const dropped=await ev(`(()=>{const li=[...document.querySelectorAll('[data-photo-key]')].find(l=>l.textContent.includes(${JSON.stringify(third.name)}));
+   const tile=document.querySelector('[data-folder="${again}"]');if(!li||!tile)return 'missing '+!!li+' '+!!tile;
+   if(!li.draggable)return 'not draggable';
+   const dt=new DataTransfer();const fire=(el,type)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt}));
+   fire(li,'dragstart');fire(tile,'dragenter');fire(tile,'dragover');
+   const lit=tile.className.includes('ring-accent');fire(tile,'drop');fire(li,'dragend');return lit?'ok':'not lit'})()`);
+  ok("dropped on the tile ("+dropped+")",dropped==="ok");
+  ok("dropped: the toast",await has("1 photo added to "+renamed,8000));
+  let into;for(let t=0;t<20;t++){into=await itemNow();if(into.photo_ids.length===3)break;await sleep(250)}
+  ok("dropped: the folder holds it on the server",into.photo_ids.length===3&&into.photo_ids.includes(third.id));
+  let b2=0;for(let t=0;t<30&&!b2;t++){await sleep(200);b2=+(await ev(`document.querySelector('[data-folder="${again}"]')?.dataset.bumped||0`))}
+  ok("dropped: the tile bumped",b2>=1);await shot("9-dropped");
+ }
  ok("no page errors: "+bad.join(" | "),bad.length===0);
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
