@@ -50,6 +50,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("the angles card shows: "+JSON.stringify(t0),/Next: /.test(t0)&&t0.includes("While we work")&&/Shot 2 of \d+/.test(t0));
  ok("above the listing's question",await ev("(()=>{const a=document.querySelector('[data-angles]');const q=[...document.querySelectorAll('h1,h2,p,legend')].find(e=>/What are you selling\\?|Is this an? \\w+\\?/.test(e.textContent));return !!a&&!!q&&a.getBoundingClientRect().top<q.getBoundingClientRect().top})()"));
  ok("no Skip on the first card",!t0.includes("Skip this one"));
+ ok("the first card can be closed: Not now",t0.includes("Not now"));
  ok("no page overflow",!(await overflow()));
  const tiny=await small();ok("small targets: "+tiny,!tiny.split("|").some(x=>/^(Take it|Skip this one)/.test(x)));
  await shot("1-card");

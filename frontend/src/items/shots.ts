@@ -61,6 +61,10 @@ const listKey = (category: string | null | undefined): ListKey | undefined =>
 
 export const isWear = (shot: Shot) => shot.id.endsWith(".flaw");
 
+/** A shot of a label or where the serial is printed: the card says the serial is hidden for you, if we can. */
+export const isLabelShot = (shot: Shot) => /(^|[.-])(label|serial)/.test(shot.id);
+export const LABEL_LINE = "We'll try to hide the serial number for you.";
+
 /** The server's newer categories, without a list of their own yet: the general one and their label. */
 const PARTS = ["ram", "ssd", "graphics_card", "desktop", "charger"];
 const LABEL: Shot = {

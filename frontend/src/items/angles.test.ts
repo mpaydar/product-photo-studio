@@ -50,3 +50,12 @@ it("an item's main photo with no shot yet is its first shot: the card starts at 
   const loose: Item = { id: "i", title: "", category: null, guess: null, revision: 1, photo_ids: ["main"], shots: {} };
   expect(angleCard(loose)).toMatchObject({ kind: "next", at: 2, shot: walkFor(null)[1] });
 });
+
+it("label shots say the serial is hidden for us to try; others don't", async () => {
+  const { isLabelShot, listFor } = await import("./shots");
+  const labels = ["laptop", "console", "headphones", "monitor", "ram"].flatMap((c) => listFor(c).filter(isLabelShot).map((s) => s.id));
+  expect(labels).toEqual(["laptop.underside-label", "console.model-label", "headphones.serial-location", "desktop_monitor.back-label", "general.label"]);
+  expect(listFor("laptop").filter(isLabelShot).length).toBe(1);
+  const { readFileSync } = await import("node:fs");
+  expect(readFileSync(new URL("./shotLists.json", import.meta.url), "utf8")).not.toContain("We'll cover");
+});

@@ -7,7 +7,7 @@ import { angleCard, nextLine, nextTitle } from "./angles";
 import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
 import { PRIVACY, PRIVACY_WORKS } from "./privacy";
 import { canSendAgain, whyNot } from "./problems";
-import { photoFor, progress, walkFor, type Item, type Shot } from "./shots";
+import { isLabelShot, LABEL_LINE, photoFor, progress, walkFor, type Item, type Shot } from "./shots";
 
 /** Angles were taken from the card for this item: the next time it opens, the card starts as the summary. */
 const startedKey = (itemId: string) => `studio.angles.${itemId}`;
@@ -175,10 +175,14 @@ export function AnglesCard({ item, onItem, onClose, summaryOnly = false }: {
       </div>
       {/* Privacy before the photo: buyers can read what's on a screen */}
       {card.shot.screen_on && <p data-angles-privacy className="text-sm text-warn mt-2">{card.shot.shows_it_works ? PRIVACY_WORKS : PRIVACY}</p>}
-      {!first && (
-        <button type="button" className="min-h-11 text-sm underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent"
-          onClick={() => { setFirst(false); setSkipped((s) => new Set(s).add(card.shot.id)); }}>Skip this one</button>
-      )}
+      {isLabelShot(card.shot) && <p data-angles-label className="text-sm mt-2">{LABEL_LINE}</p>}
+      <div className="flex items-center justify-between gap-2">
+        {!first ? (
+          <button type="button" className="min-h-11 text-sm underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent"
+            onClick={() => { setFirst(false); setSkipped((s) => new Set(s).add(card.shot.id)); }}>Skip this one</button>
+        ) : <span />}
+        <button type="button" className="min-h-11 px-2 text-sm rounded outline-none focus-visible:ring-2 ring-accent" onClick={onClose}>Not now ×</button>
+      </div>
       {problem && <p role="alert" className="text-sm text-warn mt-1">{problem}</p>}
       {fileInput}
     </section>
