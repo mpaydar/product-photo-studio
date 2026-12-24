@@ -830,3 +830,20 @@ def test_an_order_number_is_always_hidden(key, value, one):
 def test_part_model_item_cat_and_lot_numbers_stay_readable(key, value):
     result, _ = analyse([line(f"{key} {value}", [50, 100, 400, 124])], None, SECRET)
     assert [c for c in result["cover"] if c["apply"]] == [], (key, value, result["cover"])
+
+
+@pytest.mark.parametrize("text", ["Pre-order number one bestseller", "In order no parts are missing",
+                                  "Money order no fee", "Re-order No. 3M-6200"])
+def test_order_in_ordinary_words_and_a_reorder_part_number_stay_readable(text):
+    """Moe's lines: a hyphen before it, or words after it without a digit, make it no order number's key."""
+    result, _ = analyse([line(text, [50, 100, 400, 124])], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (text, result["cover"])
+    assert result["summary"]["check_serials"] is False, text
+
+
+def test_an_order_number_split_from_its_key_and_read_in_pieces_is_hidden():
+    rows = [line("Order No.:", [50, 100, 160, 124]), line("4821", [174, 100, 230, 124]),
+            line("3377", [238, 100, 290, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert any(_inside([174, 100, 290, 124], c) for c in covers), result["cover"]

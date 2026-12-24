@@ -154,11 +154,16 @@ MODEL_KEY = re.compile(r"(?:\bMODEL(?:\s*(?:NO|NUMBER|NAME)(?![A-Za-z]))?|\bTYPE
                        r"([A-Z0-9][A-Z0-9\-]{1,15}(?:\s?[A-Z0-9]{1,6})?)", re.I)
 APPLE_MODEL = re.compile(r"\bA\d{4}\b")
 MODEL_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\- ]{1,19}")
+# An order number's key: not after a hyphen (Re-order No. is a part number, Pre-order a word), and words after it in
+# the same piece only with a digit ("Order No. 48213377", but not "In order no parts are missing"). Alone, its value
+# may be the next piece or the row below
+_ORDER_AFTER = r"[\s.:#]*$|.*\d"
 # S/N needs no word end after it: "S/N5CG1234XYZ" is read as one piece
 SECRET_KEY = re.compile(r"(?:\bS/N|\b(?:SN|SERIAL(?:\s*(?:NO|NUMBER))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|EID|DS/N|DEVICE\s*NAME|"
                         r"EXPRESS\s*SERVICE|ICCID|MAC(?:\s*ADDRESS)?|WI-?FI\s*ADDRESS|BLUETOOTH\s*ADDRESS|APPLE\s*ID|"
                         r"GAMERTAG|ACCOUNT|COMPUTER\s*NAME|USER\s*NAME|PASS(?:WORD|CODE|PHRASE|KEY)|WPA2?\s*KEY|SSID|NETWORK\s*NAME|"
-                        r"WI-?FI\s*(?:NAME|NETWORK)|ORDER\s*(?:NO|NUMBER|ID))\b|\bORDER\s*#)",
+                        r"WI-?FI\s*(?:NAME|NETWORK)|(?<!-)ORDER\s*(?:NO|NUMBER|ID)\b(?=" + _ORDER_AFTER + r"))\b|(?<![-\w])ORDER\s*#(?="
+                        + _ORDER_AFTER + r"))",
                         re.I)
 FLIPPED_KEY = re.compile(r"^\W*N/S\W*$", re.I)  # a sideways S/N read upside down
 # SN stuck to its value (SN5CG1234XYZ, or SN47QJT 3KRW P2V6 in spaced pieces: 7 letters and digits in all), with
