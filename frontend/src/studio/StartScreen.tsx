@@ -221,7 +221,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
 
   return (
     <div className="min-h-dvh safe-top safe-bottom">
-      <main className="max-w-5xl mx-auto px-4 sm:px-8 py-6 lg:py-12 space-y-8">
+      {/* Room for the Save bar at the page's end, so nothing (the last row, the licences line) stays under it */}
+      <main className="max-w-5xl mx-auto px-4 sm:px-8 py-6 lg:py-12 space-y-8" style={selecting && barHeight ? { paddingBottom: barHeight + 24 } : undefined}>
         <div className="flex flex-wrap items-center justify-between gap-x-3 whitespace-nowrap">
           <p className="font-bold shrink-0">Product Photo Studio</p>
           {/* As tall as the name beside it, so nothing moves when it appears */}
@@ -356,7 +357,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                 }}>Select…</Button>
               )}
             </div>
-            <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
+            <ul className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
               {photos.map((photo) => {
                 const richer = richerTagged(photo.key, loadLocalEdit(photo.key));
                 return (
