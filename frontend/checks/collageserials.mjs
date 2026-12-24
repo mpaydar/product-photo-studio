@@ -144,6 +144,49 @@ await collageOf([one.key, two.key]);
 await until(() => ev("!!document.querySelector('[data-collage]')"), 15000);
 ok("one the seller showed again stays shown", await until(async () => (await covers()) === "0,1") && !(await sleep(1500)) && (await covers()) === "0,1", await covers());
 
+// A real retake, in the editor: the collage is read again, for the new picture
+const go = async (hash) => { await ev(`location.hash=${JSON.stringify(hash)}`); await sleep(1500); };
+await ev(`localStorage.removeItem('studio.text.${one.key}')`);
+await collageOf([one.key, two.key]);
+await until(() => ev("!!document.querySelector('[data-collage]')"), 15000);
+ok("the old picture's serial is hidden", await until(async () => (await covers()) === "1,1"), await covers());
+const mine = await ev("location.hash"), old = JSON.stringify((await picture()).layers[0].edit.covers);
+await sleep(2500); // saved on the server too
+await go(`/photo/${one.key}`);
+answers[one.imageId] = { status: "running" };
+const menu = () => ev("(()=>{const b=[...document.querySelectorAll('header [aria-haspopup=menu]')].find(b=>b.offsetParent);b?.click();return !!b})()");
+await c("Page.setInterceptFileChooserDialog", { enabled: true });
+await menu();
+await sleep(400);
+await ev(`[...document.querySelectorAll('[role=menuitem],button')].find(b=>b.textContent.trim()==="Retake photo")?.click()`);
+await sleep(300);
+const doc = await c("DOM.getDocument", { depth: -1 }), q = await c("DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector: "input[type=file][title='Choose the new photo']" });
+await c("DOM.setFileInputFiles", { nodeId: q.nodeIds[0], files: [P + "watch.jpg"] });
+ok("retaken", await says("New photo in.", 12000));
+const saved = () => ev(`JSON.parse(localStorage['studio.collages']).find(c=>${JSON.stringify(mine)}.endsWith(c.key)).picture.layers[0].edit.covers?.length??0`);
+ok("the collage lost what was hidden on the old picture", (await saved()) === 0);
+// The serial is somewhere else on the new one, and the editor, open on it, hides it first and notes that
+const now = await ev(`(()=>{const p=JSON.parse(localStorage['studio.photos']).find(p=>p.key===${JSON.stringify(one.key)});return {width:p.width,height:p.height}})()`);
+const fresh = serial(now);
+fresh.cover[0].box = [0.1 * now.width, 0.1 * now.height, 0.3 * now.width, 0.2 * now.height].map(Math.round);
+answers[one.imageId] = fresh;
+ok("the editor hides it", await until(() => ev(`(localStorage['studio.text.${one.key}']||'').includes('c1')`), 20000));
+await sleep(1500);
+await go(mine.slice(1));
+const first = async () => (await picture()).layers[0].edit.covers ?? [];
+ok("the collage hides the new one too", await until(async () => (await first()).some((k) => Math.abs(k.x - 0.1) < 0.01), 15000), JSON.stringify(await first()));
+ok("and only that one", (await first()).length === 1);
+await shot("retaken");
+// Undo of the retake: the old picture, with what was hidden on it
+await sleep(2500);
+await go(`/photo/${one.key}`);
+if (!(await visible("Undo")) || !(await says("New photo in.", 500))) { await menu(); await sleep(400); await ev(`[...document.querySelectorAll('[role=menuitem],button')].find(b=>b.textContent.trim()==="Bring back the earlier photo")?.click()`); } else await click("Undo");
+ok("undone", await says("Earlier photo back", 12000));
+answers[one.imageId] = { status: "running" }; // nothing may depend on a new read
+await go(mine.slice(1));
+ok("hidden as before the retake", JSON.stringify(await first()) === old, JSON.stringify(await first()));
+ok("with nothing left to check", !(await ev("document.body.innerText.includes('Checking for serial numbers')")));
+
 ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
 console.log(failed ? `${failed} FAILED` : "all ok");
 process.exit(failed ? 1 : 0);

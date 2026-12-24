@@ -72,12 +72,12 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
           {unread && !failed ? (
             <>
               <p className="text-muted max-w-sm">{unread.why === "full"
-                ? `${namesOf([unread.photos[0].name])} has too many hidden parts (more than 20). Open it and hide larger areas with fewer boxes, then try again.`
+                ? `${namesOf([unread.photos[0].name])} has too many hidden parts from two devices to use in a collage. Choose your photos again without it.`
                 : unread.why === "two"
-                  ? `${namesOf([unread.photos[0].name])} was changed on two devices. Open it, then try again.`
+                  ? `${namesOf([unread.photos[0].name])} was also changed on another device. Open it to get the latest version and check what's hidden, then try again.`
                   : `We couldn't check what you hid on ${namesOf(unread.photos.map((p) => p.name))}, so the collage might show it.`}</p>
-              {unread.why !== "unread" && <a href={`#/photo/${unread.photos[0].key}`} className={`${buttonClass("plain")} w-fit mx-auto`}>Open {namesOf([unread.photos[0].name])}</a>}
-              <Button kind="primary" onClick={() => { making.current = undefined; setUnread(undefined); }}>Try again</Button>
+              {unread.why === "two" && <a href={`#/photo/${unread.photos[0].key}`} className={`${buttonClass("plain")} w-fit mx-auto`}>Open {namesOf([unread.photos[0].name])}</a>}
+              {unread.why !== "full" && <Button kind="primary" onClick={() => { making.current = undefined; setUnread(undefined); }}>Try again</Button>}
             </>
           ) : <p className="text-muted">{ready.length} of {pending?.length ?? 0} ready</p>}
           <a href="#/" className="block w-fit mx-auto underline min-h-11 py-3">All photos</a>
@@ -879,7 +879,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       const l = picture.layers.find((x) => x.id === id)!;
       const p = photoOf(l);
       const key = readOf(id);
-      void findSerials({ key: design.photoKeys[id], imageId: l.photo.imageId, width: p?.width, height: p?.height }, () => gone)
+      void findSerials({ key: design.photoKeys[id], imageId: l.photo.imageId, width: p?.width, height: p?.height, cutoutRevision: p?.cutoutRevision, stopped: p?.stopped }, () => gone)
         .then((found) => { if (!gone && found !== undefined) setAnswers((a) => ({ ...a, [key]: found })); });
     }
     return () => { gone = true; };

@@ -172,8 +172,26 @@ ok("and in the file", yellow(back), back);
 // Changed differently on two devices: neither is picked
 await ev(`localStorage['studio.edit.${brushed.key}']=JSON.stringify({state:{version:1,source:${JSON.stringify(source(1))},brush:[]},base:1,unsent:true})`);
 await collageOf([brushed.key, tapped.key]);
-ok("changed on two devices: not made, with a way to the photo", await says("laptop was changed on two devices.", 12000) && (await ev(`!!document.querySelector('a[href="#/photo/${brushed.key}"]')`)) && !(await picture()));
+ok("changed on two devices: not made, with a way to the photo", await says("laptop was also changed on another device.", 12000) && (await ev(`!!document.querySelector('a[href="#/photo/${brushed.key}"]')`)) && !(await picture()));
 await shot("two");
+const waitingFor = await ev("location.hash");
+await ev(`document.querySelector('a[href="#/photo/${brushed.key}"]').click()`);
+await sleep(4000); // the editor sorts it out on opening
+await ev(`location.hash=${JSON.stringify(waitingFor)}`);
+await sleep(800);
+if (await visible("Try again")) await click("Try again");
+ok("opened once, it can be made: no going in circles", await until(picture, 15000));
+
+// More hidden on the two together than one photo can have: only leaving it out helps
+const many = (y) => Array.from({ length: 12 }, (_, i) => ({ x: i / 14, y, width: 0.04, height: 0.04, color: "#14161a", style: "solid" }));
+const both = (y) => ({ version: 3, source: source(tapped.revision), brush: [], covers: many(y) });
+await put(tapped, both(0.1));
+await ev(`localStorage['studio.edit.${tapped.key}']=JSON.stringify({state:${JSON.stringify(both(0.8))},base:1,unsent:true})`);
+await ev("Object.keys(localStorage).filter(k=>k.startsWith('studio.edit.')).length");
+await collageOf([brushed.key, tapped.key]);
+ok("too many on two devices: says to leave it out", await says("headphones has too many hidden parts from two devices to use in a collage. Choose your photos again without it.", 12000));
+ok("with the way back, and no button that can't help", (await ev("[...document.querySelectorAll('a')].some(a=>a.textContent==='All photos'&&a.offsetParent)")) && !(await visible("Try again")));
+await shot("full");
 
 ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
 console.log(failed ? `${failed} FAILED` : "all ok");

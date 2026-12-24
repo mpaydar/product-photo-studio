@@ -3,6 +3,7 @@ import { ApiError } from "../lib/http";
 import type { TextRead } from "../studio/textRead";
 import { COVER_WAIT_MS, coverDeps, withSerialCovers, type CoverDeps } from "../studio/saveAllCovers";
 import { mergeCovers, sameCovers } from "../studio/mergeCovers";
+import { asLeft } from "./asLeft";
 import { designOf } from "./build";
 import type { PictureState } from "./pictureState";
 
@@ -43,9 +44,17 @@ export function namesOf(names: string[]): string {
   return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
 }
 
+type Asked = { key: string; imageId?: string; width?: number; height?: number; cutoutRevision?: number; stopped?: boolean };
+
+/** What is hidden on the photo in the editor now, or undefined when that isn't known. */
+async function hiddenThere({ imageId, ...photo }: Asked): Promise<Cover[] | undefined> {
+  const left = imageId ? await asLeft({ ...photo, imageId }) : undefined;
+  return typeof left === "object" ? left.covers : undefined;
+}
+
 /** Reads one photo for as long as it takes. null: it can't be checked; undefined: `gone`, nobody waits any more. */
 export async function findSerials(
-  photo: { key: string; imageId?: string; width?: number; height?: number }, gone: () => boolean, deps: CoverDeps = coverDeps,
+  photo: Asked, gone: () => boolean, deps: CoverDeps = coverDeps, there = hiddenThere,
 ): Promise<Cover[] | null | undefined> {
   const now = () => (gone() ? Infinity : deps.now());
   // "Not found" from a server that has the check means the photo is gone, so it can't be read: not the same as clear
@@ -56,7 +65,12 @@ export async function findSerials(
   while (!gone()) {
     const check = await withSerialCovers(photo, newEditState(), deps.now() + COVER_WAIT_MS, { ...deps, now, read: known(deps.read), ask: known(deps.ask) });
     if (check.kind === "unchecked") return null;
-    if (check.kind !== "reading") return check.state.covers ?? [];
+    if (check.kind === "reading") continue;
+    const found = check.state.covers ?? [];
+    // The editor hid one itself, and it's left out above. Still hidden there: here too. Shown again there: it stays shown
+    if (deps.applied(photo.key).size === 0) return found;
+    const hidden = await there(photo);
+    return (hidden && mergeCovers(found, hidden)) ?? null;
   }
   return undefined;
 }
