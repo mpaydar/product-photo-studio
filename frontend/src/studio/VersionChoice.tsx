@@ -7,7 +7,7 @@ import type { Versions, Which } from "./edits";
 import { loadPicture } from "./pictures";
 import { photoUrl } from "./server";
 import { Button, IconButton } from "./ui";
-import { aboutVersion, mayShowErased, showsHidden } from "./versions";
+import { aboutVersion, whatShows } from "./versions";
 
 const SIDE = 1200;
 
@@ -80,7 +80,7 @@ export function VersionChoice({ imageId, versions, onKeep, onClose }: {
   const [large, setLarge] = useState(false);
   const { here, there, maybeRetaken } = versions;
   return (
-    <QuestionFrame title="This photo was edited on two devices" line="Choose the version to keep. Check what's hidden before you save." wide={large} onClose={onClose}>
+    <QuestionFrame title="This photo was edited in two places" line="Choose the version to keep. Check what's hidden before you save." wide={large} onClose={onClose}>
       {(busy, answer) => (
         <>
           {maybeRetaken && <p className="text-warn">This photo may have been retaken since. Check that the hidden parts are still in the right place.</p>}
@@ -141,8 +141,7 @@ function Version({ name, imageId, state, other, large, busy, onSize, onKeep }: {
       </button>
       <h3 className="font-semibold">{name}</h3>
       <p className="text-sm text-muted">{aboutVersion(state, other)}</p>
-      {showsHidden(state, other) && <p className="text-sm text-warn">Shows a part that&apos;s hidden on the other one.</p>}
-      {mayShowErased(state, other) && <p className="text-sm text-warn">May show a part that&apos;s erased on the other one.</p>}
+      {whatShows(state, other).map((line) => <p key={line} className="text-sm text-warn">{line[0].toUpperCase() + line.slice(1)}</p>)}
       {/* Never kept unseen */}
       {drawn === "failed"
         ? <Button className="mt-auto min-h-11 w-full" onClick={again}>Try again</Button>

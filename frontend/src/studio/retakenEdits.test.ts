@@ -342,6 +342,65 @@ describe("retaken around the answer to \"which one\"", () => {
   });
 });
 
+describe("the question left unanswered, and the page closed", () => {
+  const mine = look(3, { covers: [cover(0.1)] }), other = look(4);
+  const left = async (copy: LocalEdit = { state: mine, base: 4, unsent: true, picture: 2 }, shown = mine) => {
+    here(copy);
+    // 3 and 4 are of picture 2, 9 of picture 8
+    server.presentPicture.mockImplementation(async () => ((await server.getEdit()).picture === 8 ? { cutouts: [9], cutout: 9 } : { cutouts: [3, 4], cutout: 3 }));
+    const s = saver(2);
+    s.hold(shown, other);
+    expect(localEdit("k")!.open).toEqual({ here: shown, there: other, picture: 2 });
+  };
+  it("retaken on another device meanwhile: the question goes, the new photo shows, and it's said", async () => {
+    for (const [revision, state] of [[0, null], [5, look(9)]] as const) {
+      await left();
+      there(revision, state, 8);
+      expect(await saver(8).load()).toEqual({ state: state ?? startState(), whole: true, note: RETAKEN, failed: false });
+      expect(localEdit("k")?.open).toBeUndefined();
+    }
+    await settle();
+    expect(server.putEdit).not.toHaveBeenCalled();
+  });
+  it("the same, seen first by the editor that still shows the old photo", async () => {
+    await left();
+    there(5, look(9), 8);
+    expect(await saver(2).load()).toEqual({ failed: true, retaken: true });
+    expect(retaken).toHaveBeenCalledOnce();
+  });
+  it("another tab has the new photo already: its look stays, only the question goes", async () => {
+    await left({ state: look(9), base: 6, unsent: false, picture: 8 });
+    there(6, look(9), 8);
+    // hold() keeps the number of the picture this screen showed
+    expect(await saver(8).load()).toEqual({ state: look(9), whole: true, note: RETAKEN, failed: false });
+    expect(localEdit("k")).toEqual({ state: look(9), base: 6, unsent: false, picture: 8 });
+  });
+  it("not retaken: asked again, with the number", async () => {
+    await left({ state: other, base: 5, unsent: false, picture: 2 });
+    there(5, other);
+    expect((await saver(2).load()).question).toMatchObject({ kind: "versions", here: mine, there: other, picture: 2 });
+  });
+  it("retaken and undone again: the same picture, so it's still asked", async () => {
+    await left({ state: other, base: 5, unsent: false, picture: 2 });
+    there(7, other);
+    expect((await saver(2).load()).question).toMatchObject({ here: mine, there: other, picture: 2, revision: 7 });
+  });
+  it("this screen's version fits, the other tab's copy doesn't: it isn't lost with that copy", async () => {
+    await left({ state: look(1), base: 4, unsent: true });
+    there(5, other);
+    expect((await saver(2).load()).question).toMatchObject({ kind: "versions", here: mine, there: other, revision: 5 });
+    expect(localEdit("k")).toMatchObject({ state: other, open: { here: mine } });
+    expect(server.putEdit).not.toHaveBeenCalled();
+  });
+  it("asked while the server didn't number pictures: its cutout tells, or the seller is told to check", async () => {
+    here({ state: other, base: 5, unsent: false, picture: 2, open: { here: look(1, { covers: [cover(0.1)] }) } });
+    there(5, other);
+    expect(await saver(2).load()).toMatchObject({ whole: true, note: RETAKEN, state: other });
+    here({ state: other, base: 5, unsent: false, picture: 2, open: { here: mine } });
+    expect((await saver(2).load()).question).toMatchObject({ here: mine, there: other, maybeRetaken: true, readAgain: true });
+  });
+});
+
 it("offline, a photo that was retaken at some time and a copy nobody can place: held", async () => {
   server.getEdit.mockRejectedValue(new ApiError("offline", 0));
   here({ state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: false });

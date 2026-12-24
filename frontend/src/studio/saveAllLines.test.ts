@@ -7,7 +7,7 @@ it("photos left out are named, at most three, in UX's words", () => {
   expect(unreadLine(["A", "B", "C", "D", "E"])).toContain("Not saved: A, B, C and 2 more. They have");
   expect(changedLine(["Front"])).toBe("Not saved: Front. You changed it while it was being saved.");
   expect(changedLine(["Front", "Back"])).toBe("Not saved: Front, Back. You changed them while they were being saved.");
-  expect(bothLine(["Front"])).toBe("Not saved: Front. It was changed on another device at the same time, so we don't know which version to save.");
+  expect(bothLine(["Front"])).toBe("Not saved: Front. This photo was edited in two places.");
 });
 
 it("saved from this device's copy: the count only when it isn't every photo", () => {

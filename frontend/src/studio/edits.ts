@@ -7,6 +7,7 @@ import { pause } from "./wake";
 import { mergeCovers } from "./mergeCovers";
 import { fits, isRetaken } from "./picture";
 import { sortOut } from "./samePicture";
+import { showsMore } from "./shownPart";
 
 /** Said once when the photo was also changed on another device or in another window. */
 export const COMBINED = "This photo was also changed on another device. What was hidden in either place stays hidden; the rest is as it is here.";
@@ -19,6 +20,8 @@ const canonical = (v: unknown): unknown =>
     ? Object.fromEntries(Object.keys(v).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]))
     : v;
 const same = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+/** Saved with a raised version it's still the same look. */
+const sameLook = (a: EditState, b: EditState) => same(atLeast(a, b.version), atLeast(b, a.version));
 const FULL = { x: 0, y: 0, width: 1, height: 1 };
 
 /**
@@ -126,6 +129,9 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
   const clash = (cut: boolean, strokes: EditState["brush"], other: EditState) =>
     ((cut && newCut) || restores(strokes)) && (switched(other) || undid(other));
   if (clash(cutHere, added, server) || clash(cutThere, theirs, here)) return undefined;
+  // Cropped away AND erased when it opened: if one shows more of the photo and the other erased less, it would show
+  const erasedLess = (cut: boolean, strokes: EditState["brush"], s: EditState) => (cut && newCut) || restores(strokes) || undid(s) || original(s);
+  if ((showsMore(here, opened) && erasedLess(cutThere, theirs, server)) || (showsMore(server, opened) && erasedLess(cutHere, added, here))) return undefined;
   const source = {
     ...(cutHere ? here.source : server.source),
     removeBackground: here.source.removeBackground !== opened.source.removeBackground ? here.source.removeBackground : server.source.removeBackground,
@@ -193,6 +199,11 @@ export interface LocalEdit {
   unsent: boolean;
   /** The server's number for the picture this look fits (picture.ts). Unknown in copies from before it was kept. */
   picture?: number;
+  /**
+   * The question the seller hasn't answered: this device's version, and the other one where it was shown. As long as
+   * it's here, no file is made of the photo, also when the server can't be asked, and opening it asks again.
+   */
+  open?: { here: EditState; there?: EditState; /** The number of the picture it was asked on: void once the photo shows another. */ picture?: number };
 }
 
 /** One photo's two versions that can't be combined: this editor's, and the one from another device, window or tab. */
@@ -235,15 +246,19 @@ const unkept = new Map<string, string>();
 function readLocal(key: string): LocalEdit | undefined {
   try {
     const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
-    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true, ...(typeof saved.picture === "number" && { picture: saved.picture }) } : undefined;
+    if (!saved) return undefined;
+    const numbered = (from: { picture?: unknown }) => typeof from.picture === "number" && { picture: from.picture };
+    const open = saved.open && { here: readEditState(saved.open.here), ...(saved.open.there && { there: readEditState(saved.open.there) }), ...numbered(saved.open) };
+    return { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true, ...numbered(saved), ...(open && { open }) };
   } catch {
     return undefined;
   }
 }
 
-/** Without a `picture` of its own, an entry keeps the number stored with the copy it replaces. */
+/** An entry that doesn't name a `picture` or `open` keeps what's stored with the copy it replaces: its number, and a question still open. */
 function writeLocal(key: string, edit: LocalEdit) {
-  const text = JSON.stringify("picture" in edit ? edit : { ...edit, picture: readLocal(key)?.picture });
+  const now = "picture" in edit && "open" in edit ? undefined : readLocal(key);
+  const text = JSON.stringify({ picture: now?.picture, open: now?.open, ...edit });
   try {
     localStorage.setItem(storageKey(key), text);
     // Kept again: from now on the stored copy counts, which another tab may change
@@ -275,13 +290,13 @@ export function forgetEdit(key: string) {
 
 /** The server's edit after a retake or its undo, which replaces this browser's copy. */
 export function setSavedEdit(key: string, state: EditState, revision: number, unsent = false, picture?: number) {
-  writeLocal(key, { state, base: revision, unsent, picture });
+  writeLocal(key, { state, base: revision, unsent, picture, open: undefined });
 }
 
 /** After a photo was uploaded again the server knows none of its edits. */
 export function restartEdit(key: string) {
   const local = readLocal(key);
-  if (local) writeLocal(key, { ...local, base: 0, unsent: true, picture: undefined });
+  if (local) writeLocal(key, { ...local, base: 0, unsent: true, picture: undefined, ...(local.open && { open: { ...local.open, picture: undefined } }) });
 }
 
 /** How soon an edit that couldn't be saved is sent again. */
@@ -355,6 +370,7 @@ export class EditSaver {
         this.gone();
         return { failed: true, retaken: true };
       }
+      const dropped = this.dropOldQuestion(picture);
       // Before any revision or change is compared: a photo without a saved edit keeps revision 0 through a retake
       const sorted = await sortOut(this.imageId, answer, readLocal(this.key)).catch(() => undefined);
       if (!sorted) return { failed: true };
@@ -365,19 +381,30 @@ export class EditSaver {
       if (sorted.kind !== "fits") {
         // No edit, but a number (a retake undone on a photo first edited after it): the next save has to name it
         const taken = sorted.state ?? (revision > 0 ? startState() : undefined);
-        if (taken) writeLocal(this.key, { state: taken, base: revision, unsent: sorted.kind === "save", picture });
+        // Another tab's copy goes, but not this screen's version, asked about on this very picture
+        const before = readLocal(this.key), left = before?.open && !sameLook(before.open.here, before.state) ? before.open.here : undefined;
+        if (left) {
+          const there = taken ?? startState();
+          writeLocal(this.key, { state: there, base: revision, unsent: sorted.kind === "save", picture });
+          this.seen = there;
+          return { failed: true, question: { kind: "versions", here: left, there, revision, picture } };
+        }
+        if (taken) writeLocal(this.key, { state: taken, base: revision, unsent: sorted.kind === "save", picture, open: undefined });
         else forgetEdit(this.key);
         this.seen = taken;
         void this.send();
         return { state: taken ?? startState(), whole: true, note: sorted.told ? RETAKEN : undefined, failed: false };
       }
+      const asked = this.askedBefore(state === null ? undefined : readEditState(state), revision, picture);
+      if (asked) return { failed: true, question: asked };
       const local = readLocal(this.key);
       // From before the number was kept, and it fits: it keeps it from now on
       if (local && local.picture === undefined && picture !== undefined) writeLocal(this.key, { ...local, picture });
       this.seen = local?.state;
       if (revision === (local?.base ?? 0)) {
         void this.send();
-        return { failed: false };
+        // The copy here is the new picture's already (another tab); only the question was about the old one
+        return dropped && local ? { state: local.state, whole: true, note: RETAKEN, failed: false } : { failed: false };
       }
       if (state === null) return { failed: false };
       const newer = readEditState(state);
@@ -385,7 +412,10 @@ export class EditSaver {
       if (local?.unsent && !isStartLook(local.state, newer) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
         const met = meetEdits(local.state, newer);
         // Can't be combined: nothing is saved over either until the seller has chosen
-        if (!met) return { failed: true, question: { kind: "versions", here: local.state, there: newer, revision, picture } };
+        if (!met) {
+          this.hold(local.state);
+          return { failed: true, question: { kind: "versions", here: local.state, there: newer, revision, picture } };
+        }
         writeLocal(this.key, { state: met.state, base: revision, unsent: true, picture });
         this.seen = met.state;
         void this.send();
@@ -403,8 +433,55 @@ export class EditSaver {
       // Nor one nobody can place once the photo was retaken. Before any retake it opens; `put` asks before it's sent
       const fit = local && fits({ picture: local.picture, ...local.state.source }, this.picture);
       if (fit === "no" || (fit === "unsure" && this.picture)) return { failed: true };
-      return { failed: !hadLocal || !readLocal(this.key) };
+      // With a question open, the other version is on the server
+      return { failed: !hadLocal || !readLocal(this.key) || !!readLocal(this.key)?.open };
     }
+  }
+
+  /** A question asked on another picture than the photo shows now is void: neither version fits it. */
+  private dropOldQuestion(picture: number | undefined): boolean {
+    const local = readLocal(this.key);
+    if (!local?.open || picture === undefined) return false;
+    if (fits({ picture: local.open.picture, ...local.open.here.source }, picture) !== "no") return false;
+    writeLocal(this.key, { ...local, open: undefined });
+    return true;
+  }
+
+  /** Keeps the question for as long as the seller hasn't chosen (LocalEdit.open). */
+  hold(shown: EditState, there?: EditState) {
+    const local = readLocal(this.key);
+    if (!local || this.retired) return;
+    // The copy here is this version, not another tab's: it goes along with what changes on screen
+    const own = local.open !== undefined && sameLook(local.open.here, local.state);
+    const here = own ? atLeast(shown, local.state.version) : shown;
+    writeLocal(this.key, { ...local, ...(own && { state: here }), open: { here, there: there ?? local.open?.there, picture: this.picture ?? local.open?.picture } });
+  }
+
+  /**
+   * The question left open before, if it still is one. Nothing for a photo retaken since, whose new picture wins; nor
+   * when the copy here is this version itself and the server has a newer one, which load() meets with it anyway.
+   */
+  private askedBefore(server: EditState | undefined, revision: number, picture: number | undefined): Versions | undefined {
+    const local = readLocal(this.key);
+    if (!local?.open) return undefined;
+    const { here, there: shown } = local.open, own = sameLook(here, local.state);
+    // Asked while the server didn't number pictures yet: nobody can tell for sure
+    const on = { picture, ...(picture !== undefined && local.open.picture === undefined && { maybeRetaken: true as const, readAgain: true as const }) };
+    // Kept, then Undo: the server has this version by now, and the other one is only here
+    if (own && revision === local.base && shown && !sameLook(shown, here)) {
+      this.seen = local.state;
+      return { kind: "versions", here, there: shown, revision, ...on };
+    }
+    if (own || (picture === undefined && server && server.source.originalRevision !== here.source.originalRevision)) {
+      writeLocal(this.key, { ...local, open: undefined });
+      return undefined;
+    }
+    // Another tab's version, or what became of it on the server since
+    const newer = server && !local.unsent && revision !== local.base;
+    if (newer) writeLocal(this.key, { state: server, base: revision, unsent: false, picture });
+    const there = newer ? server : local.state;
+    this.seen = there;
+    return { kind: "versions", here, there, ...(newer && { revision }), ...on };
   }
 
   /**
@@ -427,7 +504,7 @@ export class EditSaver {
       // Changed since, here in another tab or on the server: looked at afresh
       if (revision !== asked.revision || (local && !local.unsent && local.base === revision && local.picture === picture)) return { reload: true };
       const saved = atLeast(chosen, Math.max(asked.state.version, server?.version ?? 0));
-      writeLocal(this.key, { state: saved, base: revision, unsent: true, picture });
+      writeLocal(this.key, { state: saved, base: revision, unsent: true, picture, open: undefined });
       this.seen = saved;
       this.blocked = false;
       this.conflicts = 0;
@@ -436,18 +513,17 @@ export class EditSaver {
     }
     // An older server doesn't number pictures
     if (picture === undefined && server && server.source.originalRevision !== chosen.source.originalRevision) {
-      writeLocal(this.key, { state: server, base: revision, unsent: false });
+      writeLocal(this.key, { state: server, base: revision, unsent: false, open: undefined });
       this.seen = server;
       this.blocked = false;
       return { state: server, note: RETAKEN };
     }
-    // Saved with a raised version it's still the same look
     const { here, there } = asked;
-    const known = (s: EditState) => [here, there, chosen].some((v) => same(atLeast(v, s.version), atLeast(s, v.version)));
+    const known = (s: EditState) => [here, there, chosen].some((v) => sameLook(v, s));
     if (local && !known(local.state)) return { again: { ...asked, here: chosen, there: local.state } };
     if (server && revision !== local?.base && revision !== asked.revision && !known(server)) return { again: { ...asked, here: chosen, there: server, revision } };
     const kept = atLeast(chosen, Math.max(here.version, there.version, server?.version ?? 0));
-    writeLocal(this.key, { state: kept, base: revision, unsent: !server || !same(kept, server), picture });
+    writeLocal(this.key, { state: kept, base: revision, unsent: !server || !same(kept, server), picture, open: undefined });
     this.seen = kept;
     this.blocked = false;
     this.conflicts = 0;
@@ -488,6 +564,9 @@ export class EditSaver {
       const server = readEditState(state);
       const met = meetEdits(local.state, server);
       if (!met) {
+        this.picture ??= picture;
+        // Also from Home, where nobody can be asked: known there, and asked when the photo is opened
+        this.hold(local.state);
         if (!this.onChoice) return false;
         this.blocked = true;
         this.onChoice({ kind: "versions", here: local.state, there: server, revision, picture });
@@ -607,6 +686,7 @@ export class EditSaver {
       const met = meetSince(from, shown, local.state);
       if (!met) {
         this.blocked = true;
+        this.hold(shown);
         if (this.onChoice) return this.onChoice({ kind: "versions", here: shown, there: local.state, picture: this.picture });
         this.onProblem("This photo was changed in another tab. Reload the page to continue from there.");
         return;

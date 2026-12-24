@@ -73,6 +73,18 @@ describe("a photo changed on two devices: what either erased never shows again",
     expect(meetSince(look(), look({ brush: many(0.1) }), look({ brush: many(0.6) }))).toBeUndefined();
   });
 
+  it("hidden twice when it opened, and each side took one off: the crop widened here, the erase undone there", () => {
+    const base = look({ crop: { x: 0, y: 0, width: 0.5, height: 1 }, brush: [{ mode: "erase", size: 0.1, points: [0.8, 0.5] }] });
+    const wider = edit(base, { crop: { x: 0, y: 0, width: 1, height: 1 } }), undone = edit(base, { brush: [] });
+    expect(meetSince(base, wider, undone)).toBeUndefined();
+    expect(meetSince(base, undone, wider)).toBeUndefined();
+  });
+  it("cropped tighter here, tapped there: still brought together", () => {
+    const base = look(), tighter = edit(base, { crop: { x: 0, y: 0, width: 0.5, height: 1 } });
+    const tapped = edit(base, { source: { ...base.source, cutoutRevision: base.source.cutoutRevision! + 1 } });
+    expect(meetSince(base, tighter, tapped)?.state).toMatchObject({ crop: tighter.crop, source: tapped.source });
+  });
+
   it("the same with the editor's own Turn: the crop would be of another side", () => {
     const base = look(), cropped = edit(base, { crop: { x: 0.4, y: 0, width: 0.6, height: 1 } });
     expect(meetSince(base, cropped, turnRight(base))).toBeUndefined();

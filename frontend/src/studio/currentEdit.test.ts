@@ -239,3 +239,11 @@ describe("retaken on another device", () => {
     expect((await changedSince(files)).changed).toEqual(["a"]);
   });
 });
+
+it("a choice between two versions that wasn't made yet: no file of either, also when the server can't be asked", async () => {
+  for (const answer of ["down", "slow", { revision: 2, state: cover(0.4) }] as const) {
+    server.set("k", answer);
+    here.set("k", { state: cover(0.4), base: 2, unsent: false, open: { here: cover(0.1) } });
+    expect(await currentEdit(photo(), now)).toEqual({ kind: "both" });
+  }
+});

@@ -18,7 +18,7 @@ import { HiddenPartsChoice } from "./HiddenPartsChoice";
 import { onlyLook } from "./samePicture";
 import { forgetFinds } from "./textRead";
 import { VersionChoice } from "./VersionChoice";
-import { showsHidden } from "./versions";
+import { whatShows } from "./versions";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -318,6 +318,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // Read for serials again after an answer about hidden parts
   const [readRound, setReadRound] = useState(0);
   const askVersion = (question: Question) => {
+    // Remembered beyond this editor: Home makes no file of the photo until it's answered
+    if (question.kind === "versions") saver.current?.hold(question.here, question.there);
     editsNow.current = "failed";
     setEditsLoad("failed");
     setKeptOne(undefined);
@@ -392,7 +394,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     void next.load(hadLocal.current).then(({ state: newer, server, note, question, whole, retaken, waiting, failed }) => {
       if (!current || retaken) return;
       if (waiting) return setWaitsForCutout(true);
-      if (question) return askVersion(question);
+      if (question) {
+        // A version that isn't the copy here comes on screen: left open before (another tab's is), or moved to the new cutout
+        if (question.kind === "versions") {
+          const { here } = question, copy = localEdit(key)?.state;
+          if (JSON.stringify(here) !== JSON.stringify(copy)) setHistory((h) => change(h, here));
+        }
+        return askVersion(question);
+      }
       if (!newer) {
         editsNow.current = failed ? "failed" : "loaded";
         return setEditsLoad(editsNow.current);
@@ -453,6 +462,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const saveNow = useRef(() => {});
   saveNow.current = () => {
     // Opening is never a change: nothing goes out before the server's edits are in (also on hide, leaving or a switch)
+    if (imageId && versions) saver.current?.hold(state);
     if (!imageId || editsNow.current !== "loaded") return;
     saver.current?.save(state);
     if (!pictures) return;
@@ -808,7 +818,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {versions && (
         <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
-          <span className="mr-auto py-1.5 font-semibold text-warn">This photo was edited on two devices.</span>
+          <span className="mr-auto py-1.5 font-semibold text-warn">This photo was edited in two places.</span>
           <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setChoosing(true)}>Choose version</Button>
         </div>
       )}
@@ -1030,7 +1040,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
       {parts && choosing && imageId && <HiddenPartsChoice imageId={imageId} question={parts} onAnswer={answerParts} onClose={() => setChoosing(false)} />}
       {versions && choosing && imageId && <VersionChoice imageId={imageId} versions={{ ...versions, here: state }} onKeep={keepVersion} onClose={() => setChoosing(false)} />}
-      {saving && imageId && !editsHeld && <SaveSheet otherHides={!!keptOne && showsHidden(state, keptOne.versions[keptOne.which === "here" ? "there" : "here"])} photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsHeld && <SaveSheet otherLacks={keptOne ? whatShows(state, keptOne.versions[keptOne.which === "here" ? "there" : "here"]) : []} photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

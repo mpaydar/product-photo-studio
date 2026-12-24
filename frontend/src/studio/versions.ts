@@ -1,5 +1,6 @@
 import type { EditState, Stroke } from "../editor/editState";
 import { mergeCovers, sameCovers } from "./mergeCovers";
+import { showsMore } from "./shownPart";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const without = (strokes: Stroke[], other: Stroke[]) => strokes.filter((s) => !other.some((o) => same(o, s)));
@@ -40,3 +41,13 @@ export function mayShowErased(mine: EditState, other: EditState): boolean {
     || without(other.brush, mine.brush).some((s) => s.mode === "erase")
     || without(mine.brush, other.brush).some((s) => s.mode === "restore");
 }
+
+/** `mine` shows a part of the photo that is cropped away on `other`. */
+export const showsCropped = showsMore;
+
+/** What `mine` shows that `other` doesn't, for the seller to check before keeping or saving it. */
+export const whatShows = (mine: EditState, other: EditState): string[] => [
+  showsHidden(mine, other) && "shows a part that's hidden on the other one.",
+  mayShowErased(mine, other) && "may show a part that's erased on the other one.",
+  showsCropped(mine, other) && "shows a part that's cropped away on the other one.",
+].filter((line) => line !== false);

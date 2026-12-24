@@ -62,11 +62,9 @@ export const shortName = (photo: { name: string }, index: number) => photo.name.
 /** Left out: changed after its file was made, so the file could show what was hidden since. Save it again follows. */
 export const changedLine = (names: string[]) =>
   `Not saved: ${upToThree(names)}. ${names.length === 1 ? "You changed it while it was being saved." : "You changed them while they were being saved."}`;
-/** Left out. No way to open it from here: today the editor would take one of its two edits and drop the other. */
+/** Left out until the seller has opened it and chosen a version. */
 export const bothLine = (names: string[]) => `Not saved: ${upToThree(names)}. ${bothWhy(names.length)}`;
-export const bothWhy = (count: number) => (count === 1
-  ? "It was changed on another device at the same time, so we don't know which version to save."
-  : "They were changed on another device at the same time, so we don't know which versions to save.");
+export const bothWhy = (count: number) => (count === 1 ? "This photo was edited in two places." : "These photos were edited in two places.");
 /** "Front, Back, Left and 2 more" */
 export const upToThree = (names: string[]) => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
 /** Saved, but the server couldn't be asked for newer edits. The count only when it isn't every photo saved. */
