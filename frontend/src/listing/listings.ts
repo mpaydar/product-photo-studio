@@ -3,7 +3,7 @@ import { setSave } from "../studio/saves";
 import { create } from "zustand";
 import { ApiError, request } from "../lib/http";
 import { useEffect, useState } from "react";
-import { emptyListing, type Listing, type ListingWarning, type Market } from "./listing";
+import { categoryName, CONDITIONS, emptyListing, TESTED, type Category, type Listing, type ListingWarning, type Market } from "./listing";
 
 /** After a failure, as for edits and collages; at once when a lost connection is back. */
 const RETRY_MS = 10_000;
@@ -110,6 +110,11 @@ function merge(into: ListingChanges, changes: ListingChanges): ListingChanges {
 }
 const apply = (l: Listing, changes: ListingChanges): Listing => merge(l as ListingChanges, changes) as Listing;
 
+/** One of a photo's early answers that wasn't used. */
+export interface Kept { field: string; value: unknown; now: unknown }
+/** The fields a seller answers (not card bookkeeping or the guess). */
+const ANSWERS = new Set(["category", "category_other", "brand", "model", "condition", "tested", "issue_note", "included", "title", "description"]);
+
 const blank = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
 
 /**
@@ -117,10 +122,15 @@ const blank = (v: unknown) => v === null || v === undefined || v === "" || (Arra
  * doesn't have yet is used (`fill`); an answer the item already has differently isn't (`kept`, said to the
  * seller). Per marketplace for title and description. The item's answers may come from another photo or device.
  */
-export function fillMissing(item: Listing, unsentOfItem: ListingChanges, early: ListingChanges): { fill: ListingChanges; kept: { field: string; value: unknown; now: unknown }[] } {
+export function fillMissing(item: Listing, unsentOfItem: ListingChanges, early: ListingChanges): { fill: ListingChanges; kept: Kept[]; otherKind?: unknown } {
   const fill: Record<string, unknown> = {};
-  const kept: { field: string; value: unknown; now: unknown }[] = [];
+  const kept: Kept[] = [];
   const has = { ...(item as unknown as Record<string, unknown>), ...(unsentOfItem as Record<string, unknown>) };
+  // Another kind of thing than the item says (Phone on a Laptop): none of that photo's answers fit it
+  if (!blank(early.category) && !blank(has.category) && early.category !== has.category) {
+    const answers = Object.entries(early).filter(([field]) => ANSWERS.has(field)).map(([field, value]) => ({ field, value, now: has[field] }));
+    return { fill: {}, kept: answers, otherKind: has.category };
+  }
   for (const [field, value] of Object.entries(early)) {
     if (field === "title" || field === "description") {
       const now = { ...(item[field] ?? {}), ...((unsentOfItem as ListingChanges)[field] ?? {}) } as Record<string, unknown>;
@@ -149,7 +159,7 @@ interface ListingsState {
   /** Photo key → its item's id. */
   items: Record<string, string>;
   /** An answer given on this photo before its item was known that the item already had differently: not used. */
-  keptBack?: { key: string; field: string; now: unknown };
+  keptBack?: KeptBack;
   /** The seller read it. */
   endKeptBack: () => void;
   /**
@@ -242,9 +252,9 @@ export const useListings = create<ListingsState>((set, get) => {
         if (mine && !was) {
           const answered = !!shared && (shared.listing.revision > 0 || Object.keys(shared.unsent).length > 0 || shared.listing.cards_dismissed);
           if (shared) {
-            const { fill, kept } = fillMissing(shared.listing, shared.unsent, mine.unsent);
+            const { fill, kept, otherKind } = fillMissing(shared.listing, shared.unsent, mine.unsent);
             entries[key] = { listing: apply(shared.listing, fill), unsent: merge(shared.unsent, fill), open: shared.open || (mine.open && !answered) };
-            if (kept.length) set({ keptBack: { key: photoKey, field: kept[0].field, now: kept[0].now } });
+            if (kept.length) set({ keptBack: { key: photoKey, kept, otherKind } });
           } else entries[key] = { ...mine, early: Object.keys(mine.unsent).length > 0 ? photoKey : undefined };
           delete entries[photoKey];
         }
@@ -344,9 +354,9 @@ export const useListings = create<ListingsState>((set, get) => {
         const entry = get().entries[key];
         if (entry?.early) {
           // A photo's early answers: only what the item doesn't have yet
-          const { fill, kept } = fillMissing(server, {}, entry.unsent);
+          const { fill, kept, otherKind } = fillMissing(server, {}, entry.unsent);
           putAt(key, { listing: apply(server, fill), unsent: fill, open: entry.open && !(server.revision > 0) });
-          if (kept.length) set({ keptBack: { key: entry.early, field: kept[0].field, now: kept[0].now } });
+          if (kept.length) set({ keptBack: { key: entry.early, kept, otherKind } });
           return;
         }
         // Answers given here and not yet sent win over the server's copy
@@ -403,8 +413,27 @@ export const listingKey = (state: Pick<ListingsState, "items">, key: string) =>
 /** A photo's listing entry, wherever it's kept. Use in selectors: useListings((s) => entryFor(s, photo.key)). */
 export const entryFor = (state: Pick<ListingsState, "items" | "entries">, photoKey: string) => state.entries[listingKey(state, photoKey)];
 
-/** "This item already says Laptop, so your answer on this photo wasn't used." */
-export function keptBackLine(field: string, now: unknown, name: (category: string) => string = (c) => c): string {
-  const said = field === "category" && typeof now === "string" ? name(now) : Array.isArray(now) ? now.join(", ") : String(now);
-  return `This item already says ${said}, so your answer on this photo wasn't used.`;
+/** What wasn't used, for the photo whose early answers it was. otherKind: the item's category, when the photo's differed. */
+export interface KeptBack { key: string; kept: Kept[]; otherKind?: unknown }
+
+/** An answer as the app shows it to the seller: "Used, good", "Not tested", "Laptop", "Charger, box". */
+export function answerWords(field: string, value: unknown): string {
+  if (field === "category" && typeof value === "string") return value === "other" ? "Other" : categoryName(value as Category) ?? value;
+  if (field === "condition") return CONDITIONS.find((c) => c.value === value)?.label ?? String(value);
+  if (field === "tested") return TESTED.find((t) => t.value === value)?.label ?? String(value);
+  if (Array.isArray(value)) return value.join(", ");
+  if (value && typeof value === "object") return Object.values(value).filter(Boolean).join(" / ");
+  return String(value);
+}
+
+/**
+ * Another kind: "This item already says Laptop, so your answers on this photo weren't used."
+ * Otherwise each answer not used, by name up to two: "This item already has its own answers, so “Used, good” and
+ * “Samsung” from this photo weren't used." More than two: "…so some of your answers from this photo weren't used."
+ */
+export function keptBackLine(back: Pick<KeptBack, "kept" | "otherKind">): string {
+  if (back.otherKind !== undefined) return `This item already says ${answerWords("category", back.otherKind)}, so your answers on this photo weren't used.`;
+  const named = back.kept.map((k) => `\u201c${answerWords(k.field, k.value)}\u201d`);
+  if (named.length > 2) return "This item already has its own answers, so some of your answers from this photo weren't used.";
+  return `This item already has its own answers, so ${named.join(" and ")} from this photo ${named.length === 1 ? "wasn't" : "weren't"} used.`;
 }

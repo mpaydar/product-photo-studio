@@ -23,7 +23,7 @@ import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
 import { entryFor, keptBackLine, useListings } from "../listing/listings";
 import { itemOf, useItems } from "../items/useItems";
-import { categoryName, emptyListing, itemName, nextStep, readiness, type Category } from "../listing/listing";
+import { emptyListing, itemName, nextStep, readiness } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -730,7 +730,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {keptBack && (
         <div data-keep data-kept-back role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
-          <span className="mr-auto py-1.5">{keptBackLine(keptBack.field, keptBack.now, (c) => categoryName(c as Category))}</span>
+          <span className="mr-auto py-1.5">{keptBackLine(keptBack)}</span>
           <Button className="text-sm! shrink-0 px-3!" onClick={() => useListings.getState().endKeptBack()}>OK</Button>
         </div>
       )}

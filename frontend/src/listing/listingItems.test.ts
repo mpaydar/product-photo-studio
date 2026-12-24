@@ -98,12 +98,13 @@ it("photo 2 answered while uploading: only what the item lacks is used; a differ
   const item = entryFor(useListings.getState(), "a")!.listing;
   expect(item.category).toBe("laptop");
   expect(item.brand).toBe("Dell");
-  expect(item.model).toBe("T14");
+  expect(item.model).toBeNull();
   s.flush("b", "img-b");
   await vi.advanceTimersByTimeAsync(100);
-  expect(patches().slice(before)).toEqual([{ url: "/api/items/I1/listing", body: { model: "T14" } }]);
-  expect(useListings.getState().keptBack).toEqual({ key: "b", field: "category", now: "laptop" });
-  expect(keptBackLine("category", "laptop", () => "Laptop")).toBe("This item already says Laptop, so your answer on this photo wasn't used.");
+  expect(patches().slice(before)).toEqual([]);
+  // Another kind of thing: none of photo 2's answers are used, not even the model the item lacked
+  expect(useListings.getState().keptBack).toMatchObject({ key: "b", otherKind: "laptop" });
+  expect(keptBackLine(useListings.getState().keptBack!)).toBe("This item already says Laptop, so your answers on this photo weren't used.");
   // The same answer as the item's: nothing kept back, nothing said
   s.endKeptBack();
   s.answer("c", undefined, { brand: "Dell" });
@@ -122,8 +123,8 @@ it("photo 2's early answers, with the item's listing not on this device yet: che
   await s.flush("b", "img-b");
   await vi.advanceTimersByTimeAsync(100);
   expect(entryFor(useListings.getState(), "b")!.listing.category).toBe("laptop");
-  expect(patches()).toEqual([{ url: "/api/items/I1/listing", body: { model: "T14" } }]);
-  expect(useListings.getState().keptBack).toEqual({ key: "b", field: "category", now: "laptop" });
+  expect(patches()).toEqual([]);
+  expect(useListings.getState().keptBack).toMatchObject({ key: "b", otherKind: "laptop" });
 });
 
 it("offline when its item becomes known: photo 2's early answers wait, never sent unchecked", async () => {
@@ -136,4 +137,29 @@ it("offline when its item becomes known: photo 2's early answers wait, never sen
   await vi.advanceTimersByTimeAsync(100);
   expect(patches()).toEqual([]);
   expect(useListings.getState().entries["item:I1"].unsent).toEqual({ category: "phone" });
+});
+
+it("Laptop vs Phone + Samsung: none of the photo's answers, and said so", async () => {
+  const { fillMissing, keptBackLine } = await import("./listings");
+  const { emptyListing } = await import("./listing");
+  const item = { ...emptyListing(), revision: 1, category: "laptop" as const };
+  const out = fillMissing(item, {}, { category: "phone", brand: "Samsung" });
+  expect(out.fill).toEqual({});
+  expect(out.otherKind).toBe("laptop");
+  expect(keptBackLine(out)).toBe("This item already says Laptop, so your answers on this photo weren't used.");
+});
+
+it("same kind, other fields differ: what's missing is filled, each one not used is named in the app's words", async () => {
+  const { fillMissing, keptBackLine } = await import("./listings");
+  const { emptyListing } = await import("./listing");
+  const item = { ...emptyListing(), revision: 1, category: "phone" as const, brand: "Apple", condition: "used_fair" as const };
+  const one = fillMissing(item, {}, { category: "phone", condition: "used_good", model: "S24" });
+  expect(one.fill).toEqual({ model: "S24" });
+  expect(one.otherKind).toBeUndefined();
+  expect(keptBackLine(one)).toBe("This item already has its own answers, so \u201cUsed, good\u201d from this photo wasn't used.");
+  const two = fillMissing(item, {}, { condition: "used_good", brand: "Samsung" });
+  expect(keptBackLine(two)).toBe("This item already has its own answers, so \u201cUsed, good\u201d and \u201cSamsung\u201d from this photo weren't used.");
+  const tested = { ...item, tested: "yes" as const, model: "15" };
+  const three = fillMissing(tested, {}, { condition: "used_good", brand: "Samsung", tested: "untested", model: "S24" });
+  expect(keptBackLine(three)).toBe("This item already has its own answers, so some of your answers from this photo weren't used.");
 });
