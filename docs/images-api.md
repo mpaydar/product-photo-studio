@@ -33,6 +33,10 @@ being listed is not. A photo that is queued or running is never deleted.
 }
 ```
 
+After a retake, `versions`, `version_revisions`, `?version=nobg`, exports and a collage's `cutout_ready` leave out
+the earlier picture's cutouts: they never stand for the new photo, and `POST /cutout` makes one of the new picture.
+They stay reachable by exact `revision` for the retake's Undo, which shows them again and drops the retaken picture's.
+
 ## Check the edges
 
 Every saved cutout (the first one, taps, brush, Fix) is checked against the photo for outline stretches where

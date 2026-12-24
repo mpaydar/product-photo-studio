@@ -78,11 +78,10 @@ def test_undo_brings_back_the_photo_and_its_edit_exactly(client, upload, library
     assert _original_size(client, image) == (200, 160)
     assert client.get(f"/api/images/{image}/edit").json()["state"] == old_state
     assert client.get(f"/api/images/{image}/status").json()["processing"] is False
-    new_cutout = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
-    revision_bytes = library._one("SELECT bytes FROM revisions WHERE photo_id = ? AND number = ?", image,
-                                  new_cutout)["bytes"]
+    assert client.get(f"/api/images/{image}/status").json()["version_revisions"] == {"nobg": cut}, \
+        "the earlier picture's cutout, not the undone picture's"
     after = library._one("SELECT stored_bytes FROM photos WHERE id = ?", image)["stored_bytes"]
-    assert after == before + revision_bytes, "only the new cutout is left over"
+    assert after == before, "the undone picture's cutout is dropped too"
     again = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": res.json()["edit"]["revision"]})
     assert again.status_code == 410 and again.json()["error"]["code"] == "replace_expired", "one level only"
 

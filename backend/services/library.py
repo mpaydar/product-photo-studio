@@ -52,6 +52,12 @@ SCHEMA_VERSION = 9
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
+
+
+def _shown(number: str = "number", photo: str = "photo_id") -> str:
+    """SQL: the revision is of the picture the photo shows now, not of one before a retake (or an undone one)."""
+    return (f"NOT EXISTS (SELECT 1 FROM pictures_gone g WHERE g.photo_id = {photo}"
+            f" AND {number} BETWEEN g.first AND g.last)")
 REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file describes it, for Undo
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
@@ -121,6 +127,11 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+-- Revision numbers first..last of a photo belong to a picture it no longer shows: before a retake, or the retaken
+-- picture after its Undo. A table of its own, so older code doesn't see it; a photo never retaken has none
+CREATE TABLE IF NOT EXISTS pictures_gone (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, first INTEGER NOT NULL, last INTEGER NOT NULL
+);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 -- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
 -- source stamps the original it was read from (size and time), so a retake reads again.
@@ -1027,8 +1038,8 @@ class Library:
         image = self._image(owner, image_id, ("single", "background"))
         if revision is not None or not version:
             return self._revision_file(image, revision)
-        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC LIMIT 1",
-                        image_id, version)
+        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? AND " + _shown()
+                        + " ORDER BY number DESC LIMIT 1", image_id, version)
         if row is None:
             raise not_found("Version")
         return self._path(image["batch_id"], row["file"])
@@ -1118,7 +1129,11 @@ class Library:
                 self._put(folder, f"{photo_id}-{stamp}-was.json", note)
                 old_files = sum(self._path(folder, n).stat().st_size for n in kept.values())
                 # The row holds the old photo's bytes from now on; they were counted already
-                self._add_revision(db, photo_id, REPLACED, f"{photo_id}-{stamp}-was.json", old_files + len(note))
+                replaced = self._add_revision(db, photo_id, REPLACED, f"{photo_id}-{stamp}-was.json",
+                                              old_files + len(note))
+                # Everything before is of an earlier picture: the old cutout must not stand for the new photo
+                db.execute("DELETE FROM pictures_gone WHERE photo_id = ?", (photo_id,))
+                db.execute("INSERT INTO pictures_gone VALUES (?, 0, ?)", (photo_id, replaced))
                 text = json.dumps(state, separators=(",", ":"))
                 if revision:
                     db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
@@ -1185,8 +1200,19 @@ class Library:
                  snapshot["needs_review"], snapshot["doubt"],
                  freed + (len(text) - len(snapshot["edit"]) if revision else 0), self._bump(folder), photo_id))
             db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (photo_id, row["number"]))
+            # The earlier picture's versions show again; the retaken picture's are gone: dropped, and hidden where
+            # a copy remains (in a collage, or planned for a ZIP)
+            last = self._one("SELECT last_number FROM photos WHERE id = ?", photo_id)["last_number"]
+            db.execute("DELETE FROM pictures_gone WHERE photo_id = ? AND last = ?", (photo_id, row["number"]))
+            db.execute("INSERT INTO pictures_gone VALUES (?, ?, ?)", (photo_id, row["number"], last))
+            plans = "".join(r["plan"] for r in self._all(
+                "SELECT plan FROM exports WHERE status IN ('waiting', 'working') AND batch_id = ?", folder))
+            retaken = [r for r in self._all("SELECT * FROM revisions WHERE photo_id = ? AND number > ?", photo_id,
+                                            row["number"]) if r["file"] not in plans]
+            self._drop(db, retaken)
             collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
         self._path(folder, row["file"]).unlink(missing_ok=True)
+        self._delete_revision_files(folder, retaken)
         return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
                 "width": snapshot["width"], "height": snapshot["height"], "collages": collages}
 
@@ -1307,6 +1333,9 @@ class Library:
                   if isinstance(source, dict) and type(n := source.get(key)) is int]
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
         keep = {first_cutout, edits[-1]["number"], *in_use}
+        # While a retake can be undone, the earlier picture's versions are what its Undo brings back
+        replaced = self._one("SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)["n"]
+        keep |= {r["number"] for r in edits if replaced and r["number"] < replaced}
         plans = "".join(r["plan"] for r in self._all(
             "SELECT plan FROM exports WHERE status IN ('waiting', 'working')"
             " AND batch_id = (SELECT batch_id FROM photos WHERE id = ?)", photo_id))
@@ -1334,8 +1363,8 @@ class Library:
     def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
         """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
         image = self._image(owner, image_id, used=used)
-        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? GROUP BY name"
-                         " ORDER BY n", image_id, REPLACED)
+        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? AND "
+                         + _shown() + " GROUP BY name ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], "created_at": _iso(image["created"]),
                 **self._progress(image),
@@ -1346,11 +1375,21 @@ class Library:
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"]}
 
+    def has_cutout(self, photo_id: str) -> bool:
+        """A cutout of the picture the photo shows now. Those of a picture before a retake stay, for its Undo."""
+        return self._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg' AND " + _shown(),
+                         photo_id) is not None
+
+    def gone_ranges(self, photo_id: str) -> list[tuple[int, int]]:
+        """The revision ranges (first, last) of pictures the photo no longer shows."""
+        return [(r["first"], r["last"]) for r in self._all("SELECT first, last FROM pictures_gone WHERE photo_id = ?",
+                                                           photo_id)]
+
     def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
         current = photo["cutout"] if photo["kind"] != "single" else -1
-        row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
-                        " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
+        row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg' AND " + _shown()
+                        + " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
         return _edges_json(row["edge_check"], row["number"]) if row else None
 
     def count_choice(self, name: str) -> dict:
@@ -1379,8 +1418,7 @@ class Library:
             image = self._image(owner, image_id)
             if _in_progress(image):
                 return True
-            if image["state"] == "done" and self._one(
-                    "SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", image_id):
+            if image["state"] == "done" and self.has_cutout(image_id):
                 return False
             db.execute("UPDATE batches SET mode = 'active', model = ?, last_claim = ? WHERE id = ?",
                        (model, time.time(), image["batch_id"]))
@@ -1411,7 +1449,7 @@ class Library:
                 image["batch_id"])["n"]
         elif image["id"] in self.short_of_memory:
             reason = "low_memory"
-        has_cutout = self._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", image["id"]) is not None
+        has_cutout = self.has_cutout(image["id"])
         return {"processing": running or queued, "waiting_reason": reason, "ahead": ahead,
                 "started_at": _iso(image["started"]) if running and image["started"] else None,
                 "progress": _progress_json(image, queued, ahead, has_cutout), **_guess_json(image)}
@@ -1570,7 +1608,7 @@ class Library:
         none of them."""
         counts = {"done": 0, "queued": 0, "none": 0}
         cut = {r["photo_id"] for r in self._all(
-            "SELECT DISTINCT photo_id FROM revisions WHERE name = 'nobg' AND photo_id IN"
+            "SELECT DISTINCT photo_id FROM revisions WHERE name = 'nobg' AND " + _shown() + " AND photo_id IN"
             " (SELECT id FROM photos WHERE batch_id = ?)", photos[0]["batch_id"])} if photos else set()
         active = self._one("SELECT mode FROM batches WHERE id = ?", photos[0]["batch_id"])["mode"] == "active" if photos else False
         for p in photos:
