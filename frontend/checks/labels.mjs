@@ -59,9 +59,10 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  await barBtn("Remove label");ok("Remove label takes it away",await count(0));ok("no bar once it's gone",!(await bar()));await shot("4-removed");
  await undo();ok("Undo brings it back",await count(1));
  // 5. On a computer, Delete and Backspace with it chosen (not typing): the text, never the photo
+ const photosBefore=await ev("JSON.parse(localStorage['studio.photos']||'[]').length");note("photos before the keys",photosBefore);
  if(!touch){for(const k of["Delete","Backspace"]){await ev("document.activeElement?.blur()");if(!(await bar()))await choose();await key(k);
    ok(k+" removes the chosen text",await count(0));ok(k+" doesn't ask to delete the photo",!(await ev("!!document.querySelector('[role=alertdialog],[role=dialog]')")));
-   ok("still one photo",(await ev("JSON.parse(localStorage['studio.photos']||'[]').length"))===1);await undo();ok("Undo after "+k,await count(1))}
+   const n=await ev("JSON.parse(localStorage['studio.photos']||'[]').length");ok("still one photo: "+n+" "+(await ev("location.hash")),n===photosBefore);await undo();ok("Undo after "+k,await count(1))}
   // Typing in the words: Backspace edits the words only
   if(!(await bar()))await choose();await barBtn("Edit text");await key("Backspace");await sleep(500);ok("Backspace while typing keeps the text",(await texts()).length===1)}
  await shot("5-end");
