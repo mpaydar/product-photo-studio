@@ -62,7 +62,9 @@ const serial = (w, h, x, y, id) => ({ status: "done", error: null, screen: [], u
   { id, kind: "serial", conf: "high", apply: true, why: "serial", box: [x * w, y * h, (x + 0.25) * w, (y + 0.08) * h].map(Math.round), line_height: Math.round(0.06 * h) }] });
 const reads = { laptop: undefined, retaken: false, released: false, next: undefined };
 const answer = (url) => {
-  if (!reads.laptop || !url.includes(`/api/images/${reads.laptop.imageId}/`)) return none;
+  // Still reading until the check knows which photo is the laptop: then each photo gets its own answer
+  if (!reads.laptop) return { status: "running", estimate_seconds: 20 };
+  if (!url.includes(`/api/images/${reads.laptop.imageId}/`)) return none;
   if (!reads.retaken) return serial(reads.laptop.width, reads.laptop.height, 0.3, 0.4, "c1");
   return reads.released ? serial(reads.next.width, reads.next.height, 0.55, 0.15, "c1-p2") : { status: "running", estimate_seconds: 20 };
 };
