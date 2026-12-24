@@ -49,9 +49,19 @@ export const MOST_OF_PICTURE = 0.5;
 
 /** A second remove within this time joins the first one's undo step, so one Undo takes back a whole tissue. */
 export const SAME_STEP_MS = 5000;
-/** A remove area more than this much inside the confirmed item is part of it, and never offered. */
+/** A remove area more than this much inside the confirmed item is part of it. */
 export const PART_OF_ITEM = 0.5;
 
+/** What the red areas on show would take: worked out from the areas themselves, so Less takes a warning away again. */
+export type RemoveRisk = "plain" | "most" | "part";
+const RISKS: RemoveRisk[] = ["plain", "most", "part"];
+/** Together: small parts can add up to most of the item. (Overlapping parts count twice, which only warns sooner.) */
+export function removeRisk(areas: Pick<Area, "share" | "inside_item">[]): RemoveRisk {
+  if (areas.some((a) => (a.inside_item ?? 0) > PART_OF_ITEM)) return "part";
+  return areas.reduce((sum, a) => sum + a.share, 0) > MOST_OF_PICTURE ? "most" : "plain";
+}
+/** More than the seller said yes to. */
+export const riskier = (now: RemoveRisk, agreed: RemoveRisk) => RISKS.indexOf(now) > RISKS.indexOf(agreed);
 
 /** A tap is a short touch that hardly moves. */
 export const TAP_MOVE_PX = 10;
