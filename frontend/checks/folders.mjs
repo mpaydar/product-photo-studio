@@ -96,8 +96,18 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("44 px targets on Save folder: "+await small(),!(await small()));ok("no sideways scroll on Save folder",!(await overflow()));await shot("5-save-folder");
  if(touch){
   await click("Save folder for eBay");ok("2 photos are ready",await has("2 photos are ready",30000));
+  ok("iPhone: the Downloads hint",await has("choose Save to Files › Downloads",1000));
   await click("Save 2 to Photos");ok("shared: "+name,await has("Shared 2 photos of "+name,8000));
   const sent=await ev("window.__shared");ok("both shared: "+sent,Array.isArray(sent)&&sent.length===2&&sent[0]==="01-"+name.toLowerCase().replace(/ /g,"-")+"-ebay.jpg");
+  // Android: the share sheet there has no Downloads, so Save folder downloads the ZIP, which lands there
+  const dl=D+"/dl-"+W;fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});
+  await c("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:dl}).catch(()=>c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:dl}));
+  await c("Emulation.setUserAgentOverride",{userAgent:"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"});
+  await click("Done");await sleep(300);await click("Save folder");await sleep(400);
+  await click("Save folder for eBay");let zip;for(let i=0;i<120&&!zip;i++){await sleep(250);zip=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}
+  ok("Android: "+name+".zip downloaded: "+zip,zip===name+".zip");
+  ok("Android: where it went",await has("Saved "+name+".zip to Downloads",5000)&&await has("Files app",1000));
+  await c("Emulation.setUserAgentOverride",{userAgent:""});
  }else{
   await click("Save to Downloads…");ok("saved: where it went",await has("Saved to eBay photos › "+name,30000));
   ok("the picker opens in Downloads",await ev("window.__startIn")==="downloads");
