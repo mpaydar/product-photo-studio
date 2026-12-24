@@ -39,14 +39,15 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const phase=async(name,fn)=>{
   await c("Profiler.enable");await c("Profiler.setSamplingInterval",{interval:250});await c("Profiler.start");const t0=await now();
   let extra={};try{extra=await fn()||{}}catch(e){extra={error:String(e).slice(0,200)}}
-  const t1=await now();const {profile:p}=await c("Profiler.stop");
+  // A reload starts the page's clock again: the phase then counts from 0
+  const t1=await now();const from=t1<t0?0:t0;const {profile:p}=await c("Profiler.stop");
   const own=new Map();p.samples.forEach((x,i)=>own.set(x,(own.get(x)||0)+(p.timeDeltas[i]||0)));
   const kids=new Map(p.nodes.map(n=>[n.id,n.children||[]]));const memo=new Map();const total=id=>{if(memo.has(id))return memo.get(id);const v=(own.get(id)||0)+kids.get(id).reduce((t,k)=>t+total(k),0);memo.set(id,v);return v};
   const incl=new Map(),self=new Map();for(const n of p.nodes){const cf=n.callFrame;const where=(cf.functionName||"(anon)")+"@"+(cf.url.split("/").pop()||"native")+":"+(cf.lineNumber+1);self.set(where,(self.get(where)||0)+(own.get(n.id)||0));
    if(cf.functionName&&/assets\//.test(cf.url))incl.set(where,Math.max(incl.get(where)||0,total(n.id)))}
   const fmt=m=>[...m].filter(([k])=>!/^\((idle|program|root)\)/.test(k)).sort((a,b)=>b[1]-a[1]).slice(0,15).map(([k,us])=>`${Math.round(us/1000)}ms ${k}`);
-  const lt=await ev(`__lt.filter(e=>e[0]>=${t0}&&e[0]<=${t1})`),gaps=await ev(`__gaps.filter(e=>e[0]>=${t0}&&e[0]<=${t1})`);
-  console.log("PERF "+JSON.stringify({size:W,phase:name,ms:Math.round(t1-t0),longTasks:lt.length,longMs:lt.reduce((s,e)=>s+e[1],0),worst:Math.max(0,...lt.map(e=>e[1])),gaps:gaps.length,worstGap:Math.max(0,...gaps.map(e=>e[1])),...(await metrics()),...extra}));
+  const lt=await ev(`__lt.filter(e=>e[0]>=${from}&&e[0]<=${t1})`),gaps=await ev(`__gaps.filter(e=>e[0]>=${from}&&e[0]<=${t1})`);
+  console.log("PERF "+JSON.stringify({size:W,phase:name,ms:Math.round(t1-from),longTasks:lt.length,longMs:lt.reduce((s,e)=>s+e[1],0),worst:Math.max(0,...lt.map(e=>e[1])),gaps:gaps.length,worstGap:Math.max(0,...gaps.map(e=>e[1])),...(await metrics()),...extra}));
   console.log("PROFILE "+W+" "+name+" self "+JSON.stringify(fmt(self)));console.log("PROFILE "+W+" "+name+" inclusive "+JSON.stringify(fmt(incl)));
  };
  const tiles=()=>ev("document.querySelectorAll('#your-photos li').length");
