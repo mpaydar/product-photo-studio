@@ -1,7 +1,6 @@
 """Backend 2's probes of retakes (two in a row, Undo between them, a photo retaken before pictures_gone, a slow
 edit of the old picture saved after a retake): which picture's cutout stands for the photo."""
 from .test_replace import _cut_out_photo, _replace, run_all
-from .test_safety import assert_error
 
 
 def _revisions(client, image):
