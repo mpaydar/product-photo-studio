@@ -1,6 +1,7 @@
 """The straight edge (edit version 4): a stroke paints only on its first point's side of a line."""
 import numpy as np
 import pytest
+from PIL import Image
 
 from backend.errors import ApiError
 from backend.services.edit_state import read_edit_state
@@ -105,3 +106,23 @@ def test_nothing_wholly_past_any_line_in_the_shared_fixture():
         past = side < -0.71 if first > 0 else side > 0.71
         assert full[past].max(initial=0) == 0, s
         assert full[~past].max() == 255
+
+
+def test_the_server_draws_the_shared_fixture_as_the_browser_does():
+    """Against the browser's mask of the same 5 strokes (headless Chrome, render.ts's canvas steps), agreed with
+    the frontend: never painted against unpainted (255 vs 0), and soft edges within 128 grey levels, at the lines
+    (canvas clip blending differs) and along the brush's round edge (its own anti-aliasing) alike. What
+    matters for privacy, nothing past a line, is the test above."""
+    import json
+    from pathlib import Path
+
+    data = Path(__file__).parent / "data"
+    strokes = json.loads((data / "straight_edge.json").read_text())
+    browser = np.array(Image.open(data / "straight_edge_browser.png").convert("L")).astype(int)
+    server = np.zeros_like(browser)
+    for s in strokes:
+        server = np.maximum(server, painted(s))
+    assert browser.shape == server.shape == (SIZE[1], SIZE[0])
+    hard = ((server == 255) & (browser == 0)) | ((server == 0) & (browser == 255))
+    assert hard.sum() == 0
+    assert np.abs(server - browser).max() <= 128
