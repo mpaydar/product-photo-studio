@@ -1873,8 +1873,12 @@ class Library:
             return {"status": "none", **empty}
         state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
         timing = {"estimate_seconds": self._text_estimate(row)} if state in ("queued", "running") else {}
-        return {"status": state, **empty, **(json.loads(row["result"]) if row["result"] else {}),
-                "error": row["error"], **timing}
+        result = json.loads(row["result"]) if row["result"] else {}
+        picture = self.picture(photo_id)
+        if picture:  # each picture's finds have ids of their own: an app's "handled c1" never fits a retake's c1
+            for c in result.get("cover") or []:
+                c["id"] = f"{c['id']}-p{picture}"
+        return {"status": state, **empty, **result, "error": row["error"], **timing}
 
     def _text_estimate(self, row: sqlite3.Row) -> int:
         """Seconds until this read is done, from now: the read running, the seller's reads ahead in line, then its

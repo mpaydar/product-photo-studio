@@ -46,7 +46,9 @@ text = {
             "turned": false,      // read from sideways text
             "suggest": true,      // "Is this right? Dell · P26S": conf ≥ 0.90, keyed, not corrected or turned
             "box": [x0, y0, x1, y1]} | null,
-  "cover": [{"id": "c1",
+  "cover": [{"id": "c1",     // the picture's own: c1, c2… on a photo never retaken; after a retake "c1-p7"
+                            // (each picture its own, so a note of handled finds never fits a retake's; Undo
+                            // gives the earlier picture its ids back)
              "kind": "serial" | "imei" | "name" | "address" | "contact" | "barcode" | "serial-like",
              // serial: after S/N, Serial, IMEI… or "No." / "№" / "Nr." / "N" with 5+ digits (No. 004732);
              // serial-like (medium, not applied): letters and digits shaped like one (Y 0274519)
