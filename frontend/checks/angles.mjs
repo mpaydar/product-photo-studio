@@ -54,7 +54,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const tiny=await small();ok("small targets: "+tiny,!tiny.split("|").some(x=>/^(Take it|Skip this one)/.test(x)));
  await shot("1-card");
  // [Take it]: one photo, on that shot of the item
- const imageId=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId");
+ // The photo open in the editor (the server may hold photos from an earlier size's run)
+ const here=()=>ev("(()=>{const k=decodeURIComponent(location.hash.split('/').pop());return JSON.parse(localStorage['studio.photos']||'[]').find(p=>p.key===k)})()");
+ const opened=await here();const imageId=opened?.imageId;console.log(W,"editor has",opened?.name);
  const before=await ev(`fetch('/api/images/${imageId}/status').then(r=>r.json()).then(s=>fetch('/api/items/'+s.item_id)).then(r=>r.json())`);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelector",{nodeId:doc.root.nodeId,selector:"[data-angles] input[type=file]"});
  ok("a camera input on the card",!!q.nodeId);
@@ -74,7 +76,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const t3=await card();ok("Skip moves on: Shot 4, or the summary after the last: "+JSON.stringify(t3.slice(0,80)),/Shot 4 of \d+/.test(t3)||/\d+ of \d+ shots/.test(t3));
  ok("no page overflow after",!(await overflow()));
  // Opened again: the card starts as the summary of done and missing
- const photoKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");
+ const photoKey=opened?.key;
  await c("Page.navigate",{url:U+"/"});await sleep(1200);await c("Page.navigate",{url:U+"/#/photo/"+photoKey});
  let t2="";for(let t=0;t<6000;t+=200){t2=await ev("document.querySelector('[data-angles=summary]')?.innerText||''");if(t2)break;await sleep(200)}
  ok("reopened: the summary: "+JSON.stringify(t2.slice(0,200)),/\d+ of \d+ shots/.test(t2)&&t2.includes("Missing ones are optional")&&t2.includes("Missing"));
