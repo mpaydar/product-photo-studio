@@ -149,7 +149,9 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
       const key = photos.find((p) => p.imageId === id)?.key;
       return [id, key ? loadLocalEdit(key) : undefined] as const;
     }));
-    const seen = JSON.stringify(ids.map((id) => [id, edits.get(id)?.covers ?? null, edits.get(id)?.source.originalRevision ?? null]));
+    // The cutout too: a retake drops it (#176's sign, until photos carry a picture number), so a retake whose covers
+    // happen to be equal still runs this again
+    const seen = JSON.stringify(ids.map((id) => [id, edits.get(id)?.covers ?? null, edits.get(id)?.source.originalRevision ?? null, edits.get(id)?.source.cutoutRevision ?? null]));
     if (seen === coversSeen.current) return;
     coversSeen.current = seen;
     setHistory((h) => historyWithPhotoCovers(h, (id) => edits.get(id)));
