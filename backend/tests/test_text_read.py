@@ -963,3 +963,55 @@ def test_moes_order_words_and_product_names_stay_readable(spec):
     result, _ = analyse(lines, rgb, SECRET)
     covers = [c["box"] for c in result["cover"] if c["apply"]]
     assert not any(c[0] <= x < c[2] and c[1] <= y < c[3] for c in covers for y, x in value), (spec, result["cover"])
+
+
+def read_all_idle(library):
+    n = 0
+    while batch_work.process_next_text(library, idle=True):
+        n += 1
+        assert n < 200, "the same photos again and again"
+    return n
+
+
+def test_when_idle_every_photo_is_read_not_only_the_newest_fifty(client, upload, library, ocr):
+    images = [upload(png(product_photo((40, 30))), f"{n}.png") for n in range(60)]
+    assert read_all_idle(library) == 60 and len(ocr) == 60, "each once"
+    assert {client.get(f"/api/images/{i}/text").json()["status"] for i in images} == {"done"}
+    assert read_all_idle(library) == 0
+
+
+def test_photos_that_cannot_be_read_do_not_hold_up_the_others(client, upload, library, ocr, monkeypatch):
+    """More of them than are looked at in one go, and newer than the rest: tried once each, or their file is missing."""
+    older = [upload(png(product_photo((40, 30))), f"{n}.png") for n in range(3)]
+    broken = [upload(png(product_photo((30, 40))), f"b{n}.png") for n in range(55)]
+    missing = [upload(png(product_photo((30, 40))), f"m{n}.png") for n in range(55)]
+    for image in missing:
+        photo = library._one("SELECT * FROM photos WHERE id = ?", image)
+        library._text_source(photo)[0].unlink()
+    works, tried = text_read.read_lines, []
+
+    def read_lines(rgb, turns, stop_when=None):
+        if rgb.shape[0] > rgb.shape[1]:
+            tried.append(turns)
+            raise model_process.ModelFailed
+        return works(rgb, turns, stop_when)
+    monkeypatch.setattr(text_read, "read_lines", read_lines)
+    assert read_all_idle(library) == 58
+    assert [client.get(f"/api/images/{i}/text").json()["status"] for i in older] == ["done"] * 3
+    assert client.get(f"/api/images/{broken[0]}/text").json()["status"] == "failed" and len(tried) == 55
+    assert read_all_idle(library) == 0 and len(tried) == 55, "a lasting failure isn't tried again by itself"
+
+
+def test_a_changed_photo_is_read_again_when_idle_after_those_never_read(client, upload, library, ocr):
+    changed, new = upload(png(product_photo()), "a.png"), upload(png(product_photo()), "b.png")
+    read_all_idle(library)
+    for image in (changed, new):
+        photo = library._one("SELECT * FROM photos WHERE id = ?", image)
+        path = library._text_source(photo)[0]
+        if image == changed:
+            path.write_bytes(png(product_photo((50, 60))))
+    with library._tx() as db:
+        db.execute("DELETE FROM text_reads WHERE photo_id = ?", (new,))
+    assert library.claim_text(idle=True)[0] == new
+    assert library.claim_text(idle=True)[0] == changed
+    assert library.claim_text(idle=True) is None
