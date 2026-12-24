@@ -132,7 +132,7 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
     const sources = image.cutout_sources ? Object.keys(image.cutout_sources).map(Number) : undefined;
     const fit = photo && fits({ picture: photo.picture, cutoutRevision: photo.cutoutRevision ?? photo.heldCutout }, image.picture, sources);
     // Known before numbers were kept, and retaken at some time: what's here may be of the old picture, so it's fetched again
-    if (photo && (fit === "no" || (fit === "unsure" && image.picture))) {
+    if (photo && (fit === "no" || (fit === "unsure" && (image.picture || sources)))) {
       const now = { ...photo, ...retaken(image), ...extras(image) };
       setOriginalStamp(image.image_id, now.stamp);
       // Its background is taken off as before, by the server's work under way or asked for from here

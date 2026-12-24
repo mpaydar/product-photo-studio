@@ -169,6 +169,53 @@ describe("retaken on another device", () => {
     cutouts = [3, 5];
     expect((await currentEdit(at(2, { cutoutRevision: 3 }), now)).kind).not.toBe("retaken");
   });
+  it("damaged before the update: the server's own edit is of an earlier picture, with the same copy here or none", async () => {
+    const entry = at(2, { cutoutRevision: 3 });
+    cutouts = [3];
+    server.set("k", { revision: 5, state: newEditState(1), picture: 2 });
+    expect(await currentEdit(entry, now)).toEqual({ kind: "retaken" });
+    here.set("k", { state: newEditState(1), base: 5, unsent: false });
+    expect(await currentEdit(entry, now)).toEqual({ kind: "retaken" });
+    // Of a retake that was undone, above the number
+    here.clear();
+    server.set("k", { revision: 5, state: newEditState(4), picture: 2 });
+    expect(await currentEdit(entry, now)).toEqual({ kind: "retaken" });
+    // Its own, also one made by a tap
+    for (const own of [3, 6]) {
+      cutouts = [3, 6];
+      server.set("k", { revision: 5, state: newEditState(own), picture: 2 });
+      expect(await currentEdit(entry, now)).toMatchObject({ kind: "edit", state: newEditState(own) });
+    }
+  });
+  it("an edit without a cutout names no picture: nothing to hold against it", async () => {
+    server.set("k", { revision: 5, state: newEditState(), picture: 2 });
+    here.set("k", { state: newEditState(), base: 5, unsent: false });
+    expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toMatchObject({ kind: "edit" });
+  });
+  it("a copy without a number, of a retake that was undone, back at the first picture", async () => {
+    here.set("k", { state: newEditState(3), base: 0, unsent: true });
+    server.set("k", { revision: 0, state: null, picture: 0 });
+    cutouts = [1];
+    expect(await currentEdit(at(0), now)).toEqual({ kind: "retaken" });
+    cutouts = [1, 3];
+    expect(await currentEdit(at(0), now)).toMatchObject({ kind: "edit", state: newEditState(3) });
+  });
+  it("the server can't be reached, but the list already knew: the old copy isn't drawn", async () => {
+    server.set("k", "down");
+    here.set("k", { state: cover(0.1), base: 2, unsent: false, picture: 0 });
+    expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toEqual({ kind: "retaken" });
+    // Without a number, its cutout tells
+    here.set("k", { state: newEditState(1), base: 2, unsent: false });
+    expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toEqual({ kind: "retaken" });
+    // The same picture: saved from this device's copy, and it says so
+    here.set("k", { state: newEditState(3), base: 2, unsent: false, picture: 2 });
+    expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toMatchObject({ kind: "edit", unasked: true });
+  });
+  it("known here already: told at once, however slow the server", async () => {
+    server.set("k", "slow");
+    here.set("k", { state: cover(0.1), base: 2, unsent: false, picture: 0 });
+    expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toEqual({ kind: "retaken" });
+  });
   it("an older server gives no number: as before", async () => {
     here.set("k", { state: cover(0.1), base: 2, unsent: false });
     server.set("k", { revision: 2, state: cover(0.1) });

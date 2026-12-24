@@ -37,6 +37,9 @@ export async function currentEdit(photo: Photo, wait = (ms: number) => new Promi
 }
 
 async function look(photo: Photo): Promise<Current> {
+  // The list may know of the retake already: then the server's answer, or its silence, changes nothing
+  const copy = localEdit(photo.key);
+  if (copy && fits(copyOf(copy), photo.picture) === "no") return { kind: "retaken" };
   const saved = photo.imageId ? await getEdit(photo.imageId).catch(() => undefined) : undefined;
   // Read after the answer: what was changed here meanwhile counts
   const local = localEdit(photo.key);
@@ -49,11 +52,22 @@ async function look(photo: Photo): Promise<Current> {
   return { kind: "edit", state: theirs, unasked: false };
 }
 
-async function ofThisPicture(photo: Photo, local: LocalEdit | undefined, { picture, revision }: SavedEdit): Promise<boolean> {
+const copyOf = (local: LocalEdit): Copy => ({ picture: local.picture, cutoutRevision: local.state.source.cutoutRevision });
+
+async function ofThisPicture(photo: Photo, local: LocalEdit | undefined, { picture, revision, state }: SavedEdit): Promise<boolean> {
   if (picture === undefined) return true;
   const copies: Copy[] = [photo];
-  // Its revision is the server's present one, and an edit is never kept through a retake under the same number
-  if (local && !(local.picture === undefined && revision > 0 && local.base === revision)) copies.push({ picture: local.picture, cutoutRevision: local.state.source.cutoutRevision });
+  // The present picture's own cutout, as the list has it: known without asking
+  const known = (cutout?: number | null) => photo.picture === picture && cutout === photo.cutoutRevision;
+  // The server's own edit too: before it numbered pictures, another device could save its old look over a retake
+  const theirs = revision > 0 && state !== null ? readEditState(state).source.cutoutRevision : null;
+  if (theirs !== null && !known(theirs)) copies.push({ cutoutRevision: theirs });
+  if (local) {
+    const mine = copyOf(local);
+    // The same as the server's: without a cutout there is nothing to hold against it
+    const agreed = mine.picture === undefined && revision > 0 && local.base === revision && !mine.cutoutRevision;
+    if (!agreed && !(mine.picture === undefined && known(mine.cutoutRevision))) copies.push(mine);
+  }
   let found = copies.map((c) => fits(c, picture));
   if (found.includes("unsure")) {
     const cutouts = await presentCutouts(photo.imageId!).catch(() => undefined);

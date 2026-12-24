@@ -26,8 +26,8 @@ export function fits(copy: Copy, now: number | undefined, cutouts?: number[]): F
   if (now === undefined) return "yes";
   if (copy.picture !== undefined) return copy.picture === now ? "yes" : "no";
   const cutout = copy.cutoutRevision ?? undefined;
-  // Never retaken; a cutout the server doesn't know may be of a retake that was undone, or just an old one
-  if (now === 0) return cutout !== undefined && cutouts && !cutouts.includes(cutout) ? "unsure" : "yes";
+  // The first picture; a cutout the server doesn't know may be of a retake that was undone, or just an old one
+  if (now === 0) return cutout === undefined || cutouts?.includes(cutout) ? "yes" : "unsure";
   if (cutout === undefined) return "unsure";
   if (cutout <= now) return "no";
   return cutouts ? (cutouts.includes(cutout) ? "yes" : "no") : "unsure";
