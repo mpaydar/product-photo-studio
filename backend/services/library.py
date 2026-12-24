@@ -1476,11 +1476,16 @@ class Library:
     def image_name(self, owner: str, image_id: str) -> str:
         return self._image(owner, image_id)["name"]
 
-    def list_images(self, owner: str) -> list[tuple[str, str]]:
-        """Pairs of image id and file name, oldest first."""
+    def list_images(self, owner: str, client_ids: Optional[list[str]] = None) -> list[tuple[str, str]]:
+        """Pairs of image id and file name, oldest first. With client_ids, only the photos sent with those
+        (POST /api/upload client_id): "did these arrive?" """
+        only = ""
+        if client_ids is not None:
+            only = (" AND p.id IN (SELECT photo_id FROM upload_ids WHERE owner = b.owner AND client_id IN"
+                    f" ({','.join('?' * len(client_ids))}))")
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}"
-                         " ORDER BY b.created, b.rowid, p.position", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}{only}"
+                         " ORDER BY b.created, b.rowid, p.position", owner, *(client_ids or []))
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:

@@ -11,12 +11,12 @@ for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9356/json/version")).json()}catch{}}
-const open=async()=>{const t=await(await fetch("http://127.0.0.1:9356/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
- ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
+const open=async()=>{const t=await(await fetch("http://127.0.0.1:9356/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[],down={};
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Fetch.requestPaused"){const{requestId,request:q}=m.params;if(m.params.responseStatusCode?down.answer?.(q):down.on?.(q))c("Fetch.failRequest",{requestId,errorReason:"ConnectionReset"});else c("Fetch.continueRequest",{requestId})}else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
- return{c,ev,bad,close:()=>ws.close()}};
-let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),problems=[];const ok=(name,x)=>{if(!x)problems.push(name)};
+ return{c,ev,bad,down,close:()=>ws.close()}};
+let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=await open(),problems=[];const ok=(name,x)=>{if(!x)problems.push(name)};
  for(const d of["Page","DOM","Runtime"])await c(d+".enable");
  await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:touch?2:1,mobile:touch});if(touch)await c("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});if(process.env.THROTTLE)await c("Emulation.setCPUThrottlingRate",{rate:+process.env.THROTTLE});
  const shot=async s=>fs.writeFileSync(`${D}/items-${W}x${H}-${s}.png`,Buffer.from((await c("Page.captureScreenshot")).data,"base64"));
@@ -136,6 +136,46 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await shot("7-phone");
  await click("Done");
  }
+ // A bad connection. A failed upload names its shot and can be sent again; one that later works clears the message
+ const chipOf=s=>ev(`[...document.querySelectorAll('[aria-label=Shots] button')].find(b=>b.ariaLabel.startsWith(${JSON.stringify(s)}))?.ariaLabel`);
+ const goTo=s=>ev(`[...document.querySelectorAll('[aria-label=Shots] button')].find(b=>b.ariaLabel.startsWith(${JSON.stringify(s)})).click()`).then(()=>sleep(300));
+ const chipIs=async(s,want)=>{for(let i=0;i<40;i++){if(await chipOf(s)===want)return true;await sleep(200)}return false};
+ const alerts=()=>ev("[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent).join('|')");
+ const on=async id=>Object.values((await item()).shots||{}).filter(s=>s.shot_id===id).length;
+ await c("Page.navigate",{url:"about:blank"});await c("Page.navigate",{url:U+"/#/item/"+itemId+"/walk?shot=laptop.underside-label"});await has("Take photo: Underside and label",8000);
+ await c("Fetch.enable",{patterns:[{urlPattern:"*/api/*"},{urlPattern:"*/api/upload*",requestStage:"Response"}]});
+ down.on=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
+ ok("the lost shot is named",await has("Underside and label didn't upload",5000));ok("no backend in the message",!/backend/i.test(await text()));
+ ok("Try again beside the message",/Try again/.test(await alerts()));ok("44 px targets beside it: "+await small(),!(await small()));
+ ok("its chip says so",await chipIs("Underside","Underside and label, not uploaded"));await shot("8-not-uploaded");
+ down.on=undefined;await goTo("Ports, left");await upFile("input[type=file][capture]",P+"laptop.jpg");ok("the next shot uploads",await chipIs("Ports, left","Ports, left side, done"));
+ for(let i=0;i<20&&await alerts();i++)await sleep(200);ok("a later upload clears the message: "+await alerts(),!(await alerts()));ok("the lost shot stays marked",await chipIs("Underside","Underside and label, not uploaded"));
+ await goTo("Underside");await shot("8b-try-again");await click("Try again");ok("sent again",await chipIs("Underside","Underside and label, done"));
+ await sleep(500);ok("once on the server",await on("laptop.underside-label")===1);ok("nothing left to send again",!(await text()).includes("Try again"));
+ // The photo arrived and only the look at the item after it failed: not called lost, and not sent twice
+ await goTo("Ports, right");let sent=false;down.on=q=>{if(q.url.includes("/api/upload")){sent=true;return false}return sent&&q.url.includes("/api/items/")};
+ await upFile("input[type=file][capture]",P+"laptop.jpg");ok("an arrived photo is done",await chipIs("Ports, right","Ports, right side, done"));await sleep(1500);ok("still done once sent",await chipOf("Ports, right")==="Ports, right side, done");ok("an arrived photo isn't called lost",!/didn't upload/.test(await text()));
+ // It arrived and the answer was lost: Try again finds it there, and doesn't add it twice
+ down.on=undefined;const count=(await item()).photo_ids.length;await goTo("Charger");down.answer=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
+ ok("a lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not uploaded"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(1500);
+ ok("a lost answer: one photo, not two",(await item()).photo_ids.length===count+1&&await on("laptop.charger")===1);
+ // The same on a retake: the new photo is there beside the old one, so it isn't sent again and the old one goes
+ const was=(await item()),old=Object.keys(was.shots).find(k=>was.shots[k].shot_id==="laptop.charger");await goTo("Charger");down.answer=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
+ ok("a retake's lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not uploaded"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(2000);
+ const now=await item();ok("a retake's lost answer: one photo on the shot",now.photo_ids.length===was.photo_ids.length&&await on("laptop.charger")===1);ok("a retake's lost answer: the new one stays",!now.photo_ids.includes(old));
+ // Back in the app with no connection: the walk stays
+ down.on=q=>q.url.includes("/api/items/");await ev("document.dispatchEvent(new Event('visibilitychange'))");await sleep(800);
+ ok("the walk stays without a connection",await ev("!!document.querySelector('[aria-label=Shots]')"));ok("the item isn't called deleted",!(await text()).includes("deleted"));
+ // Opened with no connection: said so, with Try again and a way Home
+ await c("Page.reload");ok("opened offline: says so",await has("Check your connection",8000));ok("opened offline: a way Home",await ev("!!document.querySelector('a[href=\"#/\"]')"));ok("44 px targets offline: "+await small(),!(await small()));await shot("9-offline");
+ down.on=undefined;await click("Try again");ok("Try again opens it",await has("Take photo:",8000));
+ await c("Fetch.disable");
+ await c("Page.navigate",{url:U+"/#/item/none"});ok("a deleted item says so",await has("It may have been deleted",8000));ok("a deleted item: a way Home",await ev("!!document.querySelector('a[href=\"#/\"]')"));
+ // Screens that show it works: the way to open them is on the first screen, and the privacy line fits the shot
+ await c("Page.navigate",{url:U+"/#/item/"+itemId+"/walk?shot=laptop.system-info"});await has("Take photo: Specs screen",8000);
+ const how=await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='How do I open this screen?')?.getBoundingClientRect().bottom");ok(`How do I open this screen, on the first screen (${how})`,how<=H);
+ ok("Specs doesn't ask for a blank screen",!(await text()).includes("blank or plain"));
+ await goTo("Front");ok("Front still does",(await text()).includes("blank or plain"));
  // No visible wear is kept on the server's item
  await c("Page.navigate",{url:U+"/#/item/"+itemId+"/walk?shot=wear"});await sleep(1200);
  if(await has("No visible wear",3000)){await click("No visible wear");let saved=false;for(let n=0;n<12&&!saved;n++){await sleep(250);saved=(await item())?.no_wear===true}ok("No visible wear saved on the server",saved)}else console.log("skip: close-ups already on the item, so no No visible wear");

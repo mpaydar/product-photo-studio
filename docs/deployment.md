@@ -24,10 +24,13 @@ project's computer (no AVX) with Python 3.12.16: a real cutout and the detector,
   `PYTHONPATH` set inside a start script after Python started reaches only the model process.
 - Without ai-edge-litert the check still runs and finds the same things, but names none ("Something here").
   The start-up log shows which model files are set.
+- Pillow must have Raqm (text shaping), as the Linux wheels in the lock do: check with
+  `python -c "from PIL import features; print(features.check_feature('raqm'))"`. Without it, text in saved
+  pictures is spaced slightly differently from the editor, and the start-up log warns "Pillow has no Raqm".
 
 ## Model files
 
-Not in git. Put them in a folder the service user can read, and point the settings in the README at them:
+Not in git. Put them in a folder the service user can read, and point the settings in [Configuration](configuration.md) at them:
 `STUDIO_MODEL_FILE` (required), `STUDIO_TAP_MODEL_DIR`, `STUDIO_DETECTOR_FILE`, and `STUDIO_LAMA_FILE` if
 IOPaint is installed. Each file is checked by its sha256; a wrong file answers 503 `model_unavailable`.
 

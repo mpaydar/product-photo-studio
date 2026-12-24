@@ -82,6 +82,16 @@ describe("uploadFiles", () => {
     );
   });
 
+  it("sends the photo's own id, so a second try can't make a second photo", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      expect((init.body as FormData).get("client_id")).toBe("12-34");
+      return Response.json({ images: [{ image_id: "a" }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await uploadFiles([file("image.jpg", "image/jpeg")], { clientId: "12-34" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("doesn't call the server when no file is usable", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

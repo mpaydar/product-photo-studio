@@ -1,3 +1,5 @@
+import { isGateway, reachable, unreachable } from "./connection";
+
 export class ApiError extends Error {
   status: number;
   /** The server's stable error code, such as "storage_full". */
@@ -46,8 +48,11 @@ export async function request(url: string, init?: RequestInit): Promise<Response
   try {
     res = await fetch(url, init);
   } catch {
+    if (!init?.signal?.aborted) unreachable();
     throw new ApiError("Can't reach the server. Is the backend running?", 0);
   }
+  if (isGateway(res.status)) unreachable();
+  else reachable();
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
@@ -67,6 +72,11 @@ export function postJson(url: string, body: unknown): Promise<Response> {
   });
 }
 
+/** On weak signal an upload can stop without any error: no bytes sent for this long means it won't go on. */
+export const STALL_MS = 60_000;
+/** Once everything is sent, the server has this long to answer. */
+const ANSWER_MS = 120_000;
+
 /**
  * POST of a form that reports the bytes sent, which fetch can't. Same errors as request.
  * Returns the parsed JSON answer.
@@ -75,11 +85,26 @@ export function postFormWithProgress(url: string, form: FormData, onProgress: (s
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const failed = () => {
+      clearTimeout(timer);
+      unreachable();
+      reject(new ApiError("Can't reach the server. Is the backend running?", 0));
+    };
+    const wait = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => xhr.abort(), ms);
+    };
     xhr.upload.onprogress = (e) => {
+      wait(STALL_MS);
       if (e.lengthComputable) onProgress(e.loaded, e.total);
     };
-    xhr.onerror = () => reject(new ApiError("Can't reach the server. Is the backend running?", 0));
+    xhr.upload.onload = () => wait(ANSWER_MS);
+    xhr.onerror = xhr.onabort = failed;
     xhr.onload = () => {
+      clearTimeout(timer);
+      if (isGateway(xhr.status)) unreachable();
+      else reachable();
       let body: unknown = null;
       try {
         body = JSON.parse(xhr.responseText);
@@ -93,6 +118,7 @@ export function postFormWithProgress(url: string, form: FormData, onProgress: (s
         retryAfterMs: parseRetryAfter(xhr.getResponseHeader("Retry-After")),
       }));
     };
+    wait(STALL_MS);
     xhr.send(form);
   });
 }

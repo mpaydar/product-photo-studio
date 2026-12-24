@@ -1,5 +1,5 @@
 import { useTextRead } from "./useTextRead";
-import { CoveredChip, LabelNote, ScreenTextNote } from "./PrivacyNotes";
+import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
 import { requestFocus } from "./zoom";
@@ -17,7 +17,7 @@ import { EditSaver, loadLocalEdit, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
-import { loadPicture, PREVIEW_SIDE } from "./pictures";
+import { usePictures } from "./usePictures";
 import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
@@ -144,36 +144,25 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     void remove(key, sent);
   };
   // The picked file shows at once; after a reload the photo comes from the server
+  const openPicture = usePictures(setProblem);
   const source = file ?? (imageId ? photoUrl(imageId, { preview: true }) : undefined);
   useEffect(() => {
     if (!source) return;
-    let current = true;
-    loadPicture(source, PREVIEW_SIDE, width && height ? { width, height } : undefined).then((p) => current && setOriginal(p), (err: Error) => {
-      if (!current) return;
+    return openPicture("original", source, width && height ? { width, height } : undefined, setOriginal, (err) => {
       // A picked file that isn't a picture never opens an empty editor
       if (file) {
         unreadable(key);
         window.location.hash = "/";
       } else setProblem(err.message);
     });
-    return () => {
-      current = false;
-    };
-  }, [source, width, height]);
+  }, [source, width, height, openPicture]);
 
   // The edit's own cutout, which taps change; the photo's until the edit has one
   const shownRevision = state.source.cutoutRevision ?? cutoutRevision;
   useEffect(() => {
     if (!imageId || !shownRevision) return;
-    let current = true;
-    loadPicture(photoUrl(imageId, { revision: shownRevision, preview: true }), PREVIEW_SIDE, width && height ? { width, height } : undefined).then(
-      (picture) => current && setCutout(picture),
-      (err: Error) => current && setProblem(err.message),
-    );
-    return () => {
-      current = false;
-    };
-  }, [imageId, shownRevision, width, height]);
+    return openPicture("cutout", photoUrl(imageId, { revision: shownRevision, preview: true }), width && height ? { width, height } : undefined, setCutout, (err) => setProblem(err.message));
+  }, [imageId, shownRevision, width, height, openPicture]);
 
   useEffect(() => {
     if (!cutout || !state.source.removeBackground) return;
@@ -215,15 +204,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const backdropId = state.background.kind === "image" ? state.background.imageId : undefined;
   useEffect(() => {
     if (!backdropId) return;
-    let current = true;
-    loadPicture(photoUrl(backdropId, { preview: true }), PREVIEW_SIDE).then(
-      (picture) => current && setBackdrop({ id: backdropId, picture }),
-      () => current && setProblem("Your background picture is no longer available. Please choose another."),
-    );
-    return () => {
-      current = false;
-    };
-  }, [backdropId]);
+    return openPicture("backdrop", photoUrl(backdropId, { preview: true }), undefined, (picture) => setBackdrop({ id: backdropId, picture }),
+      () => setProblem("Your background picture is no longer available. Please choose another."));
+  }, [backdropId, openPicture]);
 
   const hasTexts = state.texts.length > 0 || tool === "text";
   useEffect(() => {
@@ -268,7 +251,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const settled = quietFor === textKey || !selectedText;
   const ruleBreaks = settled ? brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official") : [];
   const seenKey = `studio.ruleNotes.${key}`;
-  const [seenRules] = useState(() => new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]));
+  const [seenRules] = useState(() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(seenKey) ?? "[]") as string[]); } catch { return new Set<string>(); }
+  });
   const [openRule, setOpenRule] = useState<string>();
   // One note at a time: the next rule's note waits until this one is closed
   const firstNewRule = openRule && ruleBreaks.some((b) => b.rule.id === openRule) ? undefined : ruleBreaks.find((b) => !seenRules.has(b.rule.id))?.rule.id;
@@ -643,7 +628,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const messages = (
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
-      {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} />}
+      {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} wait={privacy.wait} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} onCancel={() => void privacy.cancel()} />}
+      {privacy.hiding && <ReadingNote what="Reading the photo for serials" wait={privacy.wait} onCancel={() => void privacy.cancel()} />}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       {/* Phones: the stage's top row (Spotlight §2, §4). Compare, then the status, on the left; Undo on the right after the
@@ -826,7 +812,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

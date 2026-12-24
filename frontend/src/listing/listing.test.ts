@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstCard, foundIn, marketsFor, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { firstCard, foundIn, marketsFor, nextCard, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -34,9 +34,21 @@ describe("title", () => {
 });
 
 describe("description", () => {
+  it("opens with the item on eBay and Facebook alike (UX): then Tested, then the condition", async () => {
+    const { listingText } = await import("./listingText");
+    const l = t480({ condition: "used_good", tested: "yes", included: ["Charger"] });
+    for (const market of ["ebay", "facebook"] as const) {
+      const text = listingText(l, market);
+      const start = text.indexOf("Lenovo ThinkPad T480 laptop. Tested: turns on and works. Condition: used, good.");
+      expect(start, market).toBeGreaterThanOrEqual(0);
+      expect(text.indexOf("Tested:"), market).toBeGreaterThan(text.indexOf("Lenovo ThinkPad T480 laptop."));
+    }
+    // With no brand or model, it still opens with what it is
+    expect(buildDescription({ ...emptyListing(), category: "laptop", tested: "yes" }).startsWith("Laptop. Tested: turns on and works.")).toBe(true);
+  });
   it("says only what was answered", () => {
     expect(buildDescription(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }))).toBe(
-      "Tested: turns on and works. Lenovo ThinkPad T480 laptop. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
+      "Lenovo ThinkPad T480 laptop. Tested: turns on and works. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
     );
   });
   it("words an issue and untested honestly", () => {
@@ -45,7 +57,7 @@ describe("description", () => {
   });
   it("leads with for parts, and never says used good with it", () => {
     const d = buildDescription(t480({ condition: "for_parts", tested: "no" }));
-    expect(d.startsWith("For parts / not working.")).toBe(true);
+    expect(d.startsWith("For parts / not working. Lenovo ThinkPad T480 laptop.")).toBe(true);
     expect(d).not.toContain("Condition:");
   });
 });
@@ -88,11 +100,22 @@ it("needs no brand: many items have none", () => {
 
 describe("where the questions go on", () => {
   const all = ["what", "brand", "condition", "tested", "included"];
-  it("starts at the first card not seen yet", () => {
+  it("starts at the first question without an answer, in the cards' order", () => {
     expect(firstCard(undefined)).toBe(0);
     expect(firstCard(t480({ cards_done: ["what", "brand"] }))).toBe(2);
+    // Condition was skipped, and included not reached yet
+    expect(firstCard(t480({ tested: "yes", cards_done: ["what", "brand", "condition", "tested"] }))).toBe(2);
   });
-  it("then at the first answer still missing, never at an optional brand", () => {
+  it("then goes past what's answered", () => {
+    const l = t480({ condition: "used_good", tested: "yes", cards_done: ["what", "brand", "condition", "tested"] });
+    expect(nextCard(l, 2)).toBe(4);
+    expect(nextCard({ ...l, included: ["Charger"] }, 2)).toBeUndefined();
+  });
+  it("goes on after a skipped question, not back to it", () => {
+    expect(nextCard(t480({ cards_done: ["what", "brand", "condition"] }), 2)).toBe(3);
+  });
+  it("asks for the brand once: it's optional", () => {
+    expect(firstCard(t480({ brand: null, cards_done: ["what"] }))).toBe(1);
     expect(firstCard(t480({ brand: null, condition: "used_good", included: ["Charger"], cards_done: all }))).toBe(3);
     expect(firstCard(t480({ condition: "used_good", tested: "yes", included: ["Charger"], cards_done: all }))).toBe(0);
   });

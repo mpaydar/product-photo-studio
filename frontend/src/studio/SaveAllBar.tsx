@@ -1,18 +1,46 @@
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
 import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
+import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
+import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
-import { download, extraNote, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { download, extraNote, type LatePlan, hasDraft, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
 import { Button, Chip } from "./ui";
 
 type Problem = { text: string; retry?: "pick" | "again" };
+/** After a save: photos still being checked for serial numbers (not saved), and ones that couldn't be checked. */
+type Checks = {
+  checking: StudioPhoto[]; unchecked: string[]; to: SaveAllTarget; via: "files" | "folder"; all?: boolean;
+  /** Where the first Save all placed them, and (in a folder) the item folders as written on disk. */
+  late: LatePlan; dirs?: Map<string, string>;
+};
+type Late = { plan: LatePlan; dirs?: Map<string, string> };
+
+// Which couldn't-be-checked photos Show has opened, so the next Show steps on (kept while the app is open)
+const shownUnchecked = new Set<string>();
+
+/** "Saved 8 photos · Serial numbers covered on 2", only when Save all added covers. */
+const savedLine = (result: SaveAllResult) => {
+  const part = coveredPart(result.covered);
+  const count = result.files.length + result.extra.length;
+  return part ? `Saved ${count} photo${count === 1 ? "" : "s"} \u00b7 ${part}` : undefined;
+};
 type Step =
-  | { kind: "idle"; note?: string; problem?: Problem; saved?: string }
+  | { kind: "idle"; note?: string; problem?: Problem; saved?: string; checks?: Checks; inFolder?: boolean }
   | { kind: "preparing"; done: number; total: number }
   | { kind: "writing"; total: number }
-  | { kind: "share"; result: SaveAllResult; to: SaveAllTarget };
+  | { kind: "share"; result: SaveAllResult; to: SaveAllTarget; photos: StudioPhoto[] };
+
+/** "Dell Latitude 7490 – 2 more photos.zip": the late ones, after the first ZIP. */
+const moreZipName = (result: SaveAllResult) => {
+  const count = result.files.length + result.extra.length;
+  const more = `${count} more photo${count === 1 ? "" : "s"}`;
+  return result.items.length === 1 ? `${result.items[0].label} \u2013 ${more}.zip` : `${more}.zip`;
+};
+
+const idle0 = (step: Step) => (step.kind === "idle" ? step : undefined);
 
 /** After a ZIP: where it went and how to open it, by system. Never a word about other browsers. */
 function zipNote(): string {
@@ -76,40 +104,47 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   // What the last try already wrote, so Try again skips it
   const written = useRef({ key: "", done: newProgress() });
 
-  const prepare = async (to: SaveAllTarget) => {
+  const prepare = async (to: SaveAllTarget, photos: StudioPhoto[], via: Checks["via"], late?: Late) => {
     const controller = new AbortController();
     stop.current = controller;
-    const result = await prepareSaveAll(chosen, {
+    const result = await prepareSaveAll(photos, {
       target: to,
       withText: withText && drafts && !phone,
       signal: controller.signal,
       onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
+      late: late?.plan,
     });
     if (result.files.length === 0) {
-      setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
+      if (result.checking.length && !result.leftOut) setStep({ kind: "idle", checks: { ...checksOf(result, photos, to, via, late?.dirs)!, all: true } });
+      else setStep({ kind: "idle", note: "These photos are still processing. Try again in a moment." });
       return undefined;
     }
     return result;
   };
+  const checksOf = (result: SaveAllResult, photos: StudioPhoto[], to: SaveAllTarget, via: Checks["via"], dirs?: Map<string, string>): Checks | undefined =>
+    result.checking.length || result.unchecked.length
+      ? { checking: photos.filter((p) => result.checking.includes(p.key)), unchecked: result.unchecked, to, via, late: result.late, dirs }
+      : undefined;
   const failed = (err: unknown) =>
     setStep({ kind: "idle", note: err instanceof DOMException && err.name === "AbortError" ? undefined : "Couldn't prepare the photos. Please try again." });
 
   /** Phones: share sheet, else a ZIP. Computers without folder saving: a ZIP. */
-  const saveFiles = async (to: SaveAllTarget) => {
+  const saveFiles = async (to: SaveAllTarget, photos = chosen, late?: Late) => {
     try {
-      const result = await prepare(to);
+      const result = await prepare(to, photos, "files", late);
       if (!result) return;
       // Sharing needs a fresh tap, so the phone asks once more when the files are ready
-      if (sharesFiles(result.files)) return setStep({ kind: "share", result, to });
-      download(await zipOf(result));
-      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
+      if (sharesFiles(result.files)) return setStep({ kind: "share", result, to, photos });
+      // The late ones: a second small ZIP, with the same listing numbers inside
+      download(await zipOf(result, late ? moreZipName(result) : undefined));
+      setStep({ kind: "idle", saved: savedLine(result), checks: checksOf(result, photos, to, "files"), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
     } catch (err) {
       failed(err);
     }
   };
 
   /** Chrome and Edge: the folder first, on this tap (the picker and Chrome's prompt need it), then the photos. */
-  const saveToFolder = async (choose: boolean) => {
+  const saveToFolder = async (choose: boolean, photos = chosen, late?: Late) => {
     let to = choose ? undefined : folder;
     try {
       if (!to) {
@@ -138,19 +173,25 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     }
     let result: SaveAllResult | undefined;
     try {
-      result = await prepare(target);
+      result = await prepare(target, photos, "folder", late);
     } catch (err) {
       return failed(err);
     }
     if (!result) return;
     // A new selection or target starts afresh; the same one again skips what is already saved
-    const key = `${target}:${chosen.map((p) => p.key).join(",")}`;
+    const key = `${target}:${photos.map((p) => p.key).join(",")}`;
     if (written.current.key !== key) written.current = { key, done: newProgress() };
+    // The late ones go into their item's folder as written the first time (no "-2"), if it's the same folder
+    if (late?.dirs && to === folder) for (const [planned, onDisk] of late.dirs) if (!written.current.done.dirs.has(planned)) written.current.done.dirs.set(planned, onDisk);
     setStep({ kind: "writing", total: result.files.length + result.extra.length });
     try {
       await writeItems(to, result.items, written.current.done);
       const where = result.items.length === 1 ? result.items[0].label : `${result.items.length} item folders`;
-      setStep({ kind: "idle", saved: `Saved to ${to.name} \u203a ${where}`, note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
+      const part = coveredPart(result.covered);
+      const count = result.files.length + result.extra.length;
+      const line = late ? `Added ${count} photo${count === 1 ? "" : "s"} to ${where}` : `Saved to ${to.name} \u203a ${where}`;
+      const dirs = new Map([...(late?.dirs ?? []), ...written.current.done.dirs]);
+      setStep({ kind: "idle", inFolder: true, saved: `${line}${part ? ` \u00b7 ${part}` : ""}`, checks: checksOf(result, photos, target, "folder", dirs), note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
       // As written: a second save of the item is "01-laptop-2"
       setFirstFolder(written.current.done.dirs.get(result.items[0]?.folder) ?? result.items[0]?.folder);
       written.current = { key: "", done: newProgress() };
@@ -170,19 +211,52 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     }
   };
 
-  const share = async (result: SaveAllResult, to: SaveAllTarget) => {
+  const share = async (result: SaveAllResult, to: SaveAllTarget, photos: StudioPhoto[]) => {
     try {
       await navigator.share({ files: result.files });
       // The phone shares only the listing's photos (Facebook 7); it says what stayed in the app
-      setStep({ kind: "idle", note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
+      setStep({ kind: "idle", saved: savedLine(result), checks: checksOf(result, photos, to, "files"), note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
       if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
       else {
         download(await zipOf(result));
-        setStep({ kind: "idle", note: leftOutNote(result.leftOut, true) });
+        setStep({ kind: "idle", saved: savedLine(result), checks: checksOf(result, photos, to, "files"), note: leftOutNote(result.leftOut, true) });
       }
     }
+  };
+
+  // The photos still being checked: looked at again until every read is done, then Save it / Save them wakes
+  const waitingOn = idle0(step)?.checks?.checking ?? [];
+  const waitingKey = waitingOn.map((p) => p.imageId).join(",");
+  const [checksDone, setChecksDone] = useState(false);
+  useEffect(() => {
+    setChecksDone(false);
+    if (!waitingKey) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      const reads = await Promise.all(waitingKey.split(",").map((id) => readText(id).catch(() => undefined)));
+      if (stopped) return;
+      if (reads.every((t) => !reading(t))) setChecksDone(true);
+      else timer = setTimeout(() => void look(), 4000);
+    };
+    void look();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [waitingKey]);
+  const saveChecking = (checks: Checks) => {
+    const late = { plan: checks.late, dirs: checks.dirs };
+    return checks.via === "folder" ? saveToFolder(false, checks.checking, late) : saveFiles(checks.to, checks.checking, late);
+  };
+  // Show: the first not yet opened, then the next; in the editor, where covers can be added by hand
+  const showUnchecked = (keys: string[]) => {
+    const next = keys.find((k) => !shownUnchecked.has(k)) ?? keys[0];
+    if (keys.every((k) => shownUnchecked.has(k))) keys.forEach((k) => shownUnchecked.delete(k));
+    shownUnchecked.add(next);
+    location.hash = `#/photo/${next}`;
   };
 
   const none = chosen.length === 0;
@@ -205,18 +279,32 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
           <p role="status" className="flex-1 text-sm">
             {step.result.files.length} photo{step.result.files.length === 1 ? " is" : "s are"} ready.
           </p>
-          <Button kind="primary" icon="share" className="min-h-11" onClick={() => void share(step.result, step.to)}>Save {step.result.files.length} to Photos</Button>
+          <Button kind="primary" icon="share" className="min-h-11" onClick={() => void share(step.result, step.to, step.photos)}>Save {step.result.files.length} to Photos</Button>
         </div>
       ) : (
         <>
           {idle?.saved && (
             <div role="status" className="flex flex-wrap items-center gap-x-3 text-sm">
               <span className="font-medium">{idle.saved}</span>
-              <button type="button" className={link} onClick={() => setHowTo(true)}>Show how to add them on eBay</button>
-              {changeFolder}
+              {idle.inFolder && <button type="button" className={link} onClick={() => setHowTo(true)}>Show how to add them on eBay</button>}
+              {idle.inFolder && changeFolder}
             </div>
           )}
           {idle?.note && <p role="status" className="text-sm text-muted whitespace-pre-line">{idle.note}</p>}
+          {idle?.checks && idle.checks.checking.length > 0 && (
+            <div role="status" className="flex flex-wrap items-center gap-x-3 text-sm text-muted">
+              <span id="serial-checking">{idle.checks.all ? "These photos are still being checked for serial numbers." : checkingLine(idle.checks.checking.length)}</span>
+              {/* Dimmed, still focusable, until every one of them has been read; then it saves only those */}
+              <Button className={`min-h-11 ${checksDone ? "" : "opacity-40 cursor-default"}`} aria-disabled={!checksDone || undefined} aria-describedby="serial-checking"
+                onClick={checksDone ? () => void saveChecking(idle.checks!) : undefined}>{saveCheckingLabel(idle.checks.checking.length)}</Button>
+            </div>
+          )}
+          {idle?.checks && idle.checks.unchecked.length > 0 && (
+            <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">
+              <span>{uncheckedLine(idle.checks.unchecked.length)}</span>
+              <button type="button" className={link} onClick={() => showUnchecked(idle.checks!.unchecked)}>Show</button>
+            </div>
+          )}
           {idle?.problem && (
             <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">
               <span>{idle.problem.text}</span>

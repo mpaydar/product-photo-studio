@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { photoUrl } from "../studio/server";
-import { Button } from "../studio/ui";
+import { Button, buttonClass } from "../studio/ui";
 import { sureCategory } from "./CategoryPicker";
 import { getItem, patchItem, patchItemPhoto, setNoWear } from "./api";
 import { AngleDrawing } from "./AngleDrawing";
 import { categoryLabel } from "./CategoryPicker";
 import { isWear, listFor, listingOrder, photoFor, readiness, type Item, type Shot } from "./shots";
 import { MatchPhotos } from "./MatchPhotos";
+import { isGone } from "./problems";
 import { PhoneDialog } from "./PhoneDialog";
 import { ShotWalk } from "./ShotWalk";
 
@@ -38,12 +39,25 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
       // Shown again next time
     }
   }, [tipShown, served, itemId]);
-  const load = useCallback(() => getItem(itemId).then(setServed, () => setProblem("This item can't be opened. It may have been deleted.")), [itemId]);
+  // Counts the looks that failed, so the next one is still planned
+  const [missed, setMissed] = useState(0);
+  const load = useCallback(() => getItem(itemId).then((now) => {
+    setServed(now);
+    setProblem(undefined);
+  }, (err) => {
+    // Without a connection, what's already here stays (and an open walk with it)
+    setProblem(isGone(err) ? "gone" : "offline");
+    setMissed((n) => n + 1);
+  }), [itemId]);
   useEffect(() => {
     void load();
     const again = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", again);
-    return () => document.removeEventListener("visibilitychange", again);
+    window.addEventListener("online", again);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("online", again);
+    };
   }, [load]);
   // Once per item: the detector's guess becomes the category, and the main photo goes on the list's first shot
   // A file let go outside the Match card never makes the browser leave the app
@@ -86,9 +100,17 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
     if (!served?.cutouts?.queued) return;
     const timer = setTimeout(() => void load(), 5000);
     return () => clearTimeout(timer);
-  }, [served, load]);
+  }, [served, load, missed]);
 
-  if (problem) return <p className="p-6 text-muted">{problem}</p>;
+  if (problem === "gone" || (problem && !served)) return (
+    <div className="p-6 space-y-3">
+      <p role="alert" className="text-muted">{problem === "gone" ? "This item can't be opened. It may have been deleted." : "This item can't be opened right now. Check your connection."}</p>
+      <div className="flex gap-2">
+        {problem === "offline" && <Button kind="primary" className="min-h-11" onClick={() => void load()}>Try again</Button>}
+        <a href="#/" className={`${buttonClass("plain")} min-h-11`}>‹ Home</a>
+      </div>
+    </div>
+  );
   if (!served) return <p className="p-6 text-muted">Opening your item…</p>;
   const item: Item = served;
   const shots = listFor(item.category);

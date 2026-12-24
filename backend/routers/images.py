@@ -2,7 +2,7 @@ import hashlib
 import json
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from backend.errors import ApiError
@@ -210,11 +210,20 @@ async def keep_image(image_id: str, owner: Owner, library: Lib):
     return {"expires_at": library.image_info(owner, image_id, used=True)["expires_at"]}
 
 
+MAX_CLIENT_IDS = 200  # a big batch asks in a few requests
+
+
 @router.get("/images")
-async def list_images(owner: Owner, library: Lib, request: Request):
-    """Oldest first. With If-None-Match, an unchanged list is 304 Not Modified: cheap to check often."""
+async def list_images(owner: Owner, library: Lib, request: Request,
+                      client_id: Annotated[Optional[List[str]], Query()] = None):
+    """Oldest first. With If-None-Match, an unchanged list is 304 Not Modified: cheap to check often.
+    client_id (repeated, at most 200): only the photos sent with those ids, for "did these uploads arrive?"."""
+    if client_id is not None and (len(client_id) > MAX_CLIENT_IDS
+                                  or not all(CLIENT_ID.fullmatch(c) for c in client_id)):
+        raise ApiError(422, "invalid_client_id",
+                       f"client_id: at most {MAX_CLIENT_IDS}, each 1 to 64 letters, digits or -.")
     body = {"images": [_entry(library, owner, image_id, name, used=False)
-                       for image_id, name in library.list_images(owner)]}
+                       for image_id, name in library.list_images(owner, client_id)]}
     text = json.dumps(body, separators=(",", ":"))
     etag = f'"{hashlib.sha256(text.encode()).hexdigest()[:32]}"'
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
