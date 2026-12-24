@@ -614,6 +614,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [notes, setNotes] = useState({ count: 0, folding: 0, warn: false, height: 0, kept: 0, stage: 0 });
   const [notesOpen, setNotesOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
+  /** What the notes took in line when they were opened (the ones always in view): kept free, so the photo doesn't jump. */
+  const [roomHeight, setRoomHeight] = useState(0);
+  const notesRoom = useRef<HTMLDivElement>(null);
+  const openNotes = () => {
+    setRoomHeight(notesEl?.offsetHeight ?? 0);
+    setNotesOpen(true);
+  };
   const foldable = !wide && !land && tool !== "touchup";
   const folded = foldable && notes.count >= 2 && notes.folding > 0 && notes.stage - notes.height < window.innerHeight * 0.6;
   // A privacy note that alone would leave the photo under 60%: one line, with Look now
@@ -627,8 +634,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       const height = shown.reduce((sum, c) => sum + c.offsetHeight, 0);
       // Measured at full size (data-full-height), so the compact form doesn't undo itself
       const kept = keptNotes.reduce((sum, c) => sum + (Number(c.dataset.fullHeight) || c.offsetHeight), 0);
-      // The photo's height with no notes at all: as it is, plus what sits in line with it now
-      const stage = stageEl.offsetHeight + notesEl.offsetHeight;
+      // The photo's height with no notes at all: as it is, plus what sits in line with it now. Opened notes lie over
+      // it and take nothing; their room below it does
+      const stage = stageEl.offsetHeight + (getComputedStyle(notesEl).position === "absolute" ? notesRoom.current?.offsetHeight ?? 0 : notesEl.offsetHeight);
       const warn = folding.some((c) => c.matches("[data-warn]") || c.querySelector("[data-warn]"));
       setNotes((n) => (n.count === shown.length && n.folding === folding.length && n.warn === warn && n.height === height && n.kept === kept && n.stage === stage
         ? n : { count: shown.length, folding: folding.length, warn, height, kept, stage }));
@@ -852,7 +860,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         )}
         <main ref={setStageEl} className="order-1 lg:order-none flex-1 min-w-0 min-h-0 flex relative">
           {folded && (
-            <button ref={chip} type="button" aria-expanded={notesOpen} onClick={() => (notesOpen ? hideNotes() : setNotesOpen(true))}
+            <button ref={chip} type="button" aria-expanded={notesOpen} onClick={() => (notesOpen ? hideNotes() : openNotes())}
               className={`absolute top-1 left-1/2 -translate-x-1/2 z-30 min-h-11 px-4 rounded-full border text-sm font-semibold shadow-md outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ring-accent ring-offset-paper ${notes.warn ? "bg-accent text-accent-ink border-accent" : "bg-panel"}`}>
               {notesOpen ? "Hide notes" : notes.folding < notes.count ? `${notes.folding} more ${notes.folding === 1 ? "note" : "notes"}` : `${notes.count} notes`}
             </button>
@@ -891,6 +899,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           style={tool === "touchup" && !wide ? { bottom: panelHeight } : folded && notesOpen && stageEl ? { top: stageEl.offsetTop + 52 } : undefined}>
           {!notesInPanel && messages}
         </div>
+        {folded && notesOpen && roomHeight > 0 && <div ref={notesRoom} aria-hidden className="order-2 shrink-0" style={{ height: roomHeight }} />}
         {/* Retake: the new photo replaces this one and keeps its look. Cancelling changes nothing */}
         <input ref={retake} type="file" accept="image/*" capture={wide ? undefined : "environment"} title="Choose the new photo" hidden onChange={(e) => {
           const file = e.target.files?.[0];
