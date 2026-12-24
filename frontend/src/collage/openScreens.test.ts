@@ -162,3 +162,31 @@ it("retaken on another device, met here, then undone there while this one has ch
   a.photosChanged(); await a.save();
   expect(a.first().edit.source.cutoutRevision).toBe(5);
 });
+
+it("409 picture_changed (#182): reloaded and met like edit_conflict; the old photo's hidden part never goes onto the new one", async () => {
+  const p = collage();
+  p.layers[0].edit = edit(readEditState(p.layers[0].edit), { covers: [cover] });
+  put(p);
+  const a = await screen(await openTab(), "k", () => 5);
+  // Retaken on another device: the server reset that layer; the numbers say this device's copy is of the old picture
+  (server.state as { layers: { edit: { source: unknown; covers?: unknown[] } }[] }).layers[0].edit.source = { removeBackground: true };
+  (server.state as { layers: { edit: { covers?: unknown[] } }[] }).layers[0].edit.covers = [];
+  let refused = false;
+  const real = fetch as unknown as (u: string, i?: { method?: string }) => Promise<Response>;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+    if (init?.method === "PUT" && !refused) {
+      refused = true;
+      return new Response(JSON.stringify({ error: { code: "picture_changed", message: "A photo was retaken." } }), { status: 409, headers: { "Content-Type": "application/json" } });
+    }
+    return real(url, init);
+  }));
+  a.change("#111111"); await a.save();
+  expect(refused).toBe(true);
+  expect(puts.length, "sent again after meeting").toBe(1);
+  const layer = (server.state as PictureState).layers[0];
+  expect(covers(server.state), "no cover of the old photo").toBe(0);
+  expect(layer.edit.source.cutoutRevision ?? null).toBeNull();
+  expect(((server.state as PictureState).design as { serials?: Record<string, string> } | undefined)?.serials?.[layer.id], "read again").toBe("wait");
+  expect(store().serverProblem).toBeUndefined();
+  function store() { return JSON.parse(storage[KEY])[0] as { serverProblem?: string }; }
+});

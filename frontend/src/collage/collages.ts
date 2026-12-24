@@ -248,12 +248,16 @@ export const useCollages = create<CollagesState>((set, get) => {
             saved = await api.put(c.serverId, base, revision, c.purge);
             break;
           } catch (err) {
-            if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
+            // picture_changed (#182): a layer is of a picture its photo no longer shows. The same as edit_conflict:
+            // reloaded, its photos too, and met, so the old photo's hidden parts never go onto the new one
+            const pictureChanged = err instanceof ApiError && err.code === "picture_changed";
+            if (!(err instanceof ApiError && (err.code === "edit_conflict" || pictureChanged))) throw err;
             if (round + 1 >= MEET_ROUNDS) throw new ApiError(KEPT_CHANGING, 409, { code: "edit_conflict" });
             const there = await api.get(c.serverId);
             const server = readPictureState(there.state);
             revision = there.revision;
             if (!server) continue;
+            if (pictureChanged && photosUpToDate) await photosUpToDate(key, []).catch(() => undefined);
             const met = meetServer(base, there.state, server, true);
             if (met.picture === base) {
               const fields = metFields(key, base, met, server);
