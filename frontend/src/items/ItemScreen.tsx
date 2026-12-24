@@ -8,6 +8,7 @@ import { categoryLabel } from "./CategoryPicker";
 import { isWear, listFor, listingOrder, photoFor, readiness, type Item, type Shot } from "./shots";
 import { MatchPhotos } from "./MatchPhotos";
 import { isGone } from "./problems";
+import { chooseItem } from "./grouper";
 import { PhoneDialog } from "./PhoneDialog";
 import { ShotWalk } from "./ShotWalk";
 
@@ -21,6 +22,11 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   const [matched, setMatched] = useState(false);
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
   const matching = useRef(false);
+  // An open item screen is the seller's choice: photos added meanwhile go in it, whatever their times
+  useEffect(() => {
+    chooseItem(itemId);
+    return () => chooseItem(undefined);
+  }, [itemId]);
   const [phone, setPhone] = useState(false);
   const onComputer = useState(() => !window.matchMedia("(pointer: coarse)").matches)[0];
   // The turn-on tip, once per item

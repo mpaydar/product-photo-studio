@@ -141,10 +141,10 @@ export function StartScreen({ missing }: { missing: boolean }) {
     if (before.length + files.length > COLLAGE_LIMIT) sessionStorage.setItem("studio.collageNote", `A collage holds up to ${COLLAGE_LIMIT} photos. The first ${COLLAGE_LIMIT} were used.`);
   };
 
-  const pick = (list: FileList | null | undefined) => {
+  const pick = (list: FileList | null | undefined, from: "camera" | "pick" = "pick") => {
     const files = [...(list ?? [])];
     if (files.length === 0) return;
-    const keys = add(files);
+    const keys = add(files, { group: from });
     if (keys.length === 1) window.location.hash = `/photo/${keys[0]}`;
   };
   const latestPick = useRef(pick);
@@ -184,7 +184,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
 
   const input = (ref: typeof library, options: { capture?: "environment"; multiple?: boolean }) => (
     <input ref={ref} type="file" accept={ACCEPT} hidden {...options} onChange={(e) => {
-      pick(e.target.files);
+      pick(e.target.files, options.capture ? "camera" : "pick");
       e.target.value = ""; // So the same photo can be picked again
     }} />
   );

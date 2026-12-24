@@ -20,12 +20,15 @@ export const fetchItems = (get: Get, on: Promise<boolean>): Promise<Item[] | und
 // Asked once a page: the flag is the server's, and only changes with a restart
 let onOnce: Promise<boolean> | undefined;
 
+/** Whether Items is on, asked once a page. */
+export const itemsOnOnce = () => (onOnce ??= itemsOn(fetch));
+
 /** The seller's items, or undefined when the server has no Items (STUDIO_ITEMS off, or an older server). */
 export function useItems(): Item[] | undefined {
   const [items, setItems] = useState<Item[]>();
   useEffect(() => {
     let current = true;
-    const load = () => fetchItems(fetch, (onOnce ??= itemsOn(fetch))).then((found) => current && setItems(found));
+    const load = () => fetchItems(fetch, itemsOnOnce()).then((found) => current && setItems(found));
     void load();
     const again = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", again);
