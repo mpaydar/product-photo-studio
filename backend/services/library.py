@@ -1496,7 +1496,7 @@ class Library:
                 named = self._one("SELECT name FROM revisions WHERE photo_id = ? AND number = ?", image_id,
                                   cutout_revision)  # None: an older cutout that is no longer kept
                 gone = any(first <= cutout_revision <= last for first, last in self.gone_ranges(image_id))
-                if gone or cutout_revision > image["last_number"] or (named and named["name"] != "nobg"):
+                if gone or not 1 <= cutout_revision <= image["last_number"] or (named and named["name"] != "nobg"):
                     current = self._one("SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = 'nobg' AND "
                                         + _shown(), image_id)["n"]
                     raise ApiError(409, "cutout_changed", "This photo changed since the question was asked.",
