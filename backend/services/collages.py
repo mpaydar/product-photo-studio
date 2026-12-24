@@ -65,8 +65,9 @@ class Collages:
             photo = self._source_photo(owner, layer["photo"]["imageId"])
             if photo is None or not photo["edit_revision"]:
                 continue
-            theirs = _cover_keys((json.loads(self.lib._edit(photo["id"])[1]) or {}).get("covers"))
-            if theirs - _cover_keys((layer.get("edit") or {}).get("covers")):
+            theirs = (json.loads(self.lib._edit(photo["id"])[1]) or {}).get("covers") or []
+            ours = (layer.get("edit") or {}).get("covers") or []
+            if not all(_protected(cover, ours) for cover in theirs if isinstance(cover, dict)):
                 outdated.append(layer["id"])
         return outdated
 
@@ -308,7 +309,23 @@ def get_collages() -> Collages:
     return _collages
 
 
-def _cover_keys(covers: Optional[list]) -> set[tuple]:
-    """A cover as where it is and how it hides, to tell whether a copy has it."""
-    return {(round(c.get("x", 0), 4), round(c.get("y", 0), 4), round(c.get("width", 0), 4),
-             round(c.get("height", 0), 4), c.get("style", "solid")) for c in covers or [] if isinstance(c, dict)}
+STRENGTH = {"mosaic": 1, "solid": 2}  # solid hides everything; a mosaic hides the text
+COVER_SLACK = 1e-4  # of the photo: rounding in the app's own copy of a cover
+
+
+def _protected(cover: dict, copies: list) -> bool:
+    """Whether a copy's covers hide what this photo cover hides: one of them holds its whole area, at the same or a
+    stronger style. Covers are in fractions of the original photo before turning and cropping (edit_state.Cover),
+    so a layer cropped or turned differently compares the same, and "Hide them too" ends the question."""
+    def box(c: dict) -> tuple[float, float, float, float]:
+        x, y = c.get("x", 0), c.get("y", 0)
+        return x, y, x + c.get("width", 0), y + c.get("height", 0)
+    x0, y0, x1, y1 = box(cover)
+    strength = STRENGTH.get(cover.get("style", "solid"), 2)
+    for copy in copies:
+        if not isinstance(copy, dict) or STRENGTH.get(copy.get("style", "solid"), 0) < strength:
+            continue
+        a0, b0, a1, b1 = box(copy)
+        if a0 <= x0 + COVER_SLACK and b0 <= y0 + COVER_SLACK and a1 >= x1 - COVER_SLACK and b1 >= y1 - COVER_SLACK:
+            return True
+    return False

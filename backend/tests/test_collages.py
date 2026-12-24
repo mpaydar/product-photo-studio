@@ -358,3 +358,41 @@ def test_a_file_says_whether_the_collage_changed_since(client, library, photos):
     again = client.get(f"/api/collages/{collage}/exports/{made['id']}").json()
     assert again["current"] is False and again["revision"] == 1
     assert client.get(made["download_url"]).status_code == 200, "an older file can still be downloaded on purpose"
+
+
+@pytest.mark.parametrize("change, outdated", [
+    ({"x": 0.3}, True),  # moved
+    ({"width": 0.7}, True),  # enlarged
+    ({"style": "mosaic"}, False),  # the photo's cover got weaker: the solid copy still hides it
+    ({"width": 0.3}, False),  # smaller: inside the copy
+])
+def test_a_moved_enlarged_or_stronger_cover_counts_as_new(client, photos, change, outdated):
+    s = state(*photos)
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}
+    collage = client.post("/api/collages", json={"state": s}).json()["id"]
+    cover = {**COVER, **change}
+    edit = {"version": 3 if "style" in cover else 2, "covers": [cover]}
+    assert client.put(f"/api/images/{photos[0]}/edit", json={"state": edit, "base_revision": 0}).status_code == 200
+    assert client.get(f"/api/collages/{collage}").json()["layers_covers_outdated"] == (["l0"] if outdated else [])
+
+
+def test_mosaic_in_the_copy_does_not_hide_a_solid_cover(client, photos):
+    s = state(*photos)
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 3, "covers": [{**COVER, "style": "mosaic"}]}
+    collage = client.post("/api/collages", json={"state": s}).json()["id"]
+    edit = {"version": 2, "covers": [COVER]}
+    assert client.put(f"/api/images/{photos[0]}/edit", json={"state": edit, "base_revision": 0}).status_code == 200
+    assert client.get(f"/api/collages/{collage}").json()["layers_covers_outdated"] == ["l0"]
+
+
+def test_hide_them_too_ends_the_question_however_the_layer_is_cropped_or_turned(client, photos):
+    collage = client.post("/api/collages", json={"state": state(*photos)}).json()["id"]
+    url = f"/api/collages/{collage}"
+    edit = {"version": 2, "covers": [COVER], "crop": {"x": 0.2, "y": 0.1, "width": 0.6, "height": 0.8},
+            "orient": {"rotate": 90, "flip": True}}
+    assert client.put(f"/api/images/{photos[0]}/edit", json={"state": edit, "base_revision": 0}).status_code == 200
+    assert client.get(url).json()["layers_covers_outdated"] == ["l0"]
+    s = state(*photos)  # the layer keeps its own framing: uncropped, unturned
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}
+    assert client.put(url, json={"state": s, "base_revision": 1}).status_code == 200
+    assert client.get(url).json()["layers_covers_outdated"] == []
