@@ -1,4 +1,4 @@
-// node homeprof.mjs <base url> <WxH...>: a Home profile (probe, not for merge). PHOTOS (300), CUT=1 for cutouts, EDITOR=1 to open one and come back. Prints PERF and PROFILE lines; never fails on numbers
+// node homeprof.mjs <base url> <WxH...>: a Home profile (a measuring tool: never fails on numbers; see docs/home-performance.md). PHOTOS (300), CUT=1 for cutouts, EDITOR=1 to open one and come back. Prints PERF and PROFILE lines; never fails on numbers
 import fs from "node:fs";import os from "node:os"; import {spawn,execFileSync} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
