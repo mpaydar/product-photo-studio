@@ -52,7 +52,7 @@ def test_a_label_gives_brand_model_and_covers_without_keeping_what_they_hide():
 
 def test_a_summary_and_where_text_could_not_be_read():
     result, _ = analyse(LABEL, None, SECRET)
-    assert result["summary"] == {"lines": 7, "personal": True}, "Alex's iPhone: a name"
+    assert result["summary"] == {"lines": 7, "personal": True, "check_serials": True}, "a name; a serial-like line"
     assert result["unread"] == [], "one badly read line is not a region"
     blurry = [line("S/N C?0K", [400, 300, 520, 320], conf=0.2), line("IME? 49", [400, 326, 540, 346], conf=0.3),
               line("..", [900, 900, 920, 920], conf=0.1), line("x", [960, 900, 980, 920], conf=0.1),
@@ -62,7 +62,7 @@ def test_a_summary_and_where_text_could_not_be_read():
         "largest first, padded by half a line; the lone badly read line on the label is not one"
     assert "C?0K" not in json.dumps(result), "never the text"
     result, _ = analyse([line("Hello there", [0, 0, 100, 20])], None, SECRET)
-    assert result["summary"] == {"lines": 1, "personal": False}
+    assert result["summary"] == {"lines": 1, "personal": False, "check_serials": False}
 
 
 def test_keys_and_values_on_a_screen():
@@ -394,3 +394,32 @@ def test_cancel_stops_a_running_read_and_keeps_nothing(client, upload, library, 
     assert stopped == [True]
     assert client.get(f"/api/images/{a}/text").json()["status"] == "none"
     assert not library.text_cancelled
+
+
+@pytest.mark.parametrize("text", ["No. 004732", "N 51836 27", "№ 1234567", "Nr. 4711-2209", "NO: 88213"])
+def test_a_number_after_no_is_covered_as_a_serial(text):
+    result, hashes = analyse([line(text, [10, 10, 200, 30])], None, b"k" * 32)
+    assert [(c["kind"], c["conf"], c["apply"]) for c in result["cover"]] == [("serial", "high", True)], text
+    assert len(hashes) == 1
+
+
+def test_letters_then_a_long_number_are_offered_to_check():
+    result, _ = analyse([line("Y 0274519", [10, 10, 200, 30])], None, b"k" * 32)
+    assert [(c["kind"], c["conf"], c["apply"], c["why"]) for c in result["cover"]] == [
+        ("serial-like", "medium", False, "check for serial numbers")]
+    assert result["summary"]["check_serials"] is True, "the line says check, never clear"
+
+
+@pytest.mark.parametrize("text", ["HAC-001", "E6430", "Model No. 004732", "Patent No. 1234567", "No. 12", "N 1234",
+                                  "MADE IN CHINA", "Latitude E6430", "Model: P26S", "Input 19.5V 3.34A"])
+def test_model_numbers_and_plain_words_are_left_alone(text):
+    result, _ = analyse([line(text, [10, 10, 200, 30])], None, b"k" * 32)
+    assert result["cover"] == [], text
+    assert result["summary"]["check_serials"] is False
+
+
+def test_the_model_itself_is_never_offered_as_a_serial():
+    result, _ = analyse([line("Model: AB 123456", [10, 10, 300, 30]), line("AB 123456", [10, 40, 200, 60])],
+                        None, b"k" * 32)
+    assert result["model"] and result["model"]["value"] == "AB 123456"
+    assert result["cover"] == []
