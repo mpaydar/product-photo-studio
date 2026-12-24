@@ -27,3 +27,9 @@ it("the tile: count, stack of three, and the working dot", () => {
   expect(working(item({ cutouts: { done: 1, queued: 2, none: 0 } }))).toBe(true);
   expect(working(item({ cutouts: { done: 3, queued: 0, none: 0 } }))).toBe(false);
 });
+
+it("the toast names where the photos went", async () => {
+  const { addedLine } = await import("./PutInFolder");
+  expect(addedLine(3, "Dell Latitude 7490")).toBe("3 photos added to Dell Latitude 7490");
+  expect(addedLine(1, "Laptop")).toBe("1 photo added to Laptop");
+});

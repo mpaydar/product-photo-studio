@@ -57,9 +57,11 @@ const TARGETS: { id: SaveAllTarget; label: string }[] = [{ id: "ebay", label: "e
  * computer, Chrome and Edge save straight into a folder picked once, one folder per item; other browsers get
  * a ZIP. Built in this browser from what the app has.
  */
-export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
+export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }: {
   chosen: StudioPhoto[];
   collage?: { label: string; onClick: () => void };
+  /** Folders (Items on): put the chosen photos in a folder. */
+  putInFolder?: () => void;
   onDelete: () => void;
   /** The bar's height, so the page can leave room for it below the photos. */
   onHeight: (height: number) => void;
@@ -315,6 +317,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
           )}
           {phone ? (
             <div className="flex flex-wrap items-center gap-2 *:whitespace-nowrap max-sm:*:flex-1">
+              {putInFolder && <Button className="min-h-11 basis-full" disabled={none} onClick={putInFolder}>Put in folder</Button>}
               <Button kind="primary" className="min-h-11" disabled={none} onClick={() => void saveFiles("ebay")}>Save all for eBay</Button>
               <Button className="min-h-11" disabled={none} onClick={() => void saveFiles("facebook")}>Save all for Facebook</Button>
               <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>
@@ -322,6 +325,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
             </div>
           ) : (
             <div className="flex flex-wrap items-start gap-2">
+              {putInFolder && <Button className="min-h-11 whitespace-nowrap" disabled={none} onClick={putInFolder}>Put in folder</Button>}
               <div role="radiogroup" aria-label="Sized for" className="flex gap-1.5 min-h-11 items-center">
                 {TARGETS.map((t) => (
                   <Chip key={t.id} role="radio" aria-checked={target === t.id} active={target === t.id} onClick={() => setTarget(t.id)}>{t.label}</Chip>

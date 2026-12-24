@@ -17,6 +17,10 @@ export const fetchItems = (get: Get, on: Promise<boolean>): Promise<Item[] | und
   on.then((yes) => (yes ? get("/api/items").then((r) => (r.ok ? r.json() : undefined)) : undefined))
     .then((data: { items?: Item[] } | undefined) => data?.items, () => undefined);
 
+const RELOAD = "studio-items-changed";
+/** After this page changed items (a move into a folder): every useItems reads them again. */
+export const reloadItems = () => window.dispatchEvent(new Event(RELOAD));
+
 // Asked once a page: the flag is the server's, and only changes with a restart
 let onOnce: Promise<boolean> | undefined;
 
@@ -29,9 +33,11 @@ export function useItems(): Item[] | undefined {
     void load();
     const again = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", again);
+    window.addEventListener(RELOAD, load);
     return () => {
       current = false;
       document.removeEventListener("visibilitychange", again);
+      window.removeEventListener(RELOAD, load);
     };
   }, []);
   return items;

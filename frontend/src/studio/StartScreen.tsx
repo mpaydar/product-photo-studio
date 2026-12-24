@@ -1,6 +1,8 @@
 import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
-import { itemOf, useItems } from "../items/useItems";
+import { itemOf, reloadItems, useItems } from "../items/useItems";
+import { MovedToast, PutInFolder } from "../items/PutInFolder";
+import type { Moved } from "../items/api";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
@@ -96,6 +98,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const files = useCollageFiles(collages.map((c) => c.key));
   const [collageNote, setCollageNote] = useState<{ text: string; change: boolean }>();
   const [selecting, setSelecting] = useState(false);
+  const [putting, setPutting] = useState(false);
+  const [movedNote, setMovedNote] = useState<{ moved: Moved; name: string; count: number }>();
   const [selected, setSelected] = useState<string[]>([]);
   const [askDeleteAll, setAskDeleteAll] = useState<string[] | null>(null);
   const [barHeight, setBarHeight] = useState(0);
@@ -293,7 +297,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         </section>
 
         {/* Items (only when the server has them): the Continue card and one card per started item */}
-        {items && items.length > 0 && <ItemCards items={items} />}
+        {items && (items.length > 0 || photos.length > 0) && <ItemCards items={items} onNewFolder={photos.length > 0 ? () => setSelecting(true) : undefined} />}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -390,8 +394,21 @@ export function StartScreen({ missing }: { missing: boolean }) {
       </main>
       {/* Over the selection bar while selecting, so Undo stays in reach */}
       <DeletedToast bottom={selecting && barHeight ? barHeight + 24 : undefined} />
+      {putting && items && (
+        <PutInFolder items={items} photoIds={photos.filter((p) => selected.includes(p.key) && p.imageId).map((p) => p.imageId!)}
+          onClose={() => setPutting(false)}
+          onDone={(moved, name) => {
+            const count = selected.length;
+            setPutting(false);
+            stopSelecting();
+            setMovedNote({ moved, name, count });
+            reloadItems();
+          }} />
+      )}
+      {movedNote && <MovedToast moved={movedNote} onGone={() => setMovedNote(undefined)} onUndone={() => { setMovedNote(undefined); reloadItems(); }} />}
       {selecting && (
         <SaveAllBar chosen={photos.filter((p) => selected.includes(p.key))}
+          putInFolder={items ? () => setPutting(true) : undefined}
           collage={selected.length >= 2 ? { label: selected.length > COLLAGE_LIMIT ? `Make a collage of the first ${COLLAGE_LIMIT}` : `Make a collage of ${selected.length}`, onClick: () => makeCollage(selected, false) } : undefined}
           onDelete={() => {
             const keys = selected;

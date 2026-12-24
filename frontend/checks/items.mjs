@@ -54,7 +54,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("an item: "+itemId,typeof itemId==="string"&&!itemId.startsWith("ERR"));
  const item=()=>api("/api/items/"+itemId);
  // Home: the Continue card with the next shot, and + Angles on the photo's card
- await c("Page.reload");ok("Your items on Home",await has("Your items",8000));
+ await c("Page.reload");ok("Folders on Home",await has("Folders",8000));
  ok("the Continue card",(await text()).includes("Take the next shot: Keyboard and trackpad"));
  ok("+ Angles on the photo card",await ev("!!document.querySelector('a[aria-label^=\"More angles of\"]')"));
  ok("no sideways scroll on Home",!(await overflow()));ok("44 px targets on Home: "+await small(),!(await small()));await shot("0-home");
