@@ -80,7 +80,8 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const zipWait=async()=>{let z;for(let i=0;i<120&&!z;i++){await sleep(250);z=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}return z};
  const ebayNames=["01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg","02-headphones/01-headphones-ebay.jpg","03-watch/01-watch-ebay.jpg"];
  if(touch){
-  // the phone: a ZIP (headless has no file sharing), one folder per item
+  // the phone without file sharing (some headless Chromes have it): a ZIP, one folder per item
+  await ev("navigator.canShare=()=>false;1");
   await click("Save all for eBay");const zip=await zipWait();ok("a ZIP is saved",!!zip);await coveredCheck("phone ZIP",()=>click("Save all for eBay"));
   if(zip){ok("named by the date: "+zip,/^photo-studio-\d{4}-\d\d-\d\d\.zip$/.test(zip));
    const got=zipList(dl+"/"+zip).filter(Array.isArray);const names=got.map(e=>e[0]);console.log(W,"zip:",names.join(", "));
@@ -88,6 +89,14 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
    ok("one folder per item, the unopened one too: "+names,JSON.stringify(names)===JSON.stringify(ebayNames))}
   fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await click("Save all for Facebook");
   const fb=await zipWait();if(fb){const g=zipList(dl+"/"+fb).filter(Array.isArray);console.log(W,"facebook zip:",g.map(e=>e[0]+":"+e[2]).join(", "));ok("Facebook: 1200 px",g.every(e=>e[2]===1200)&&g.length===3)}else ok("a Facebook ZIP is saved",false);
+  // With file sharing (a stand-in): a part hidden in another tab between "ready" and the tap keeps that photo back
+  const L="'studio.edit."+k1[0]+"'",mine=await ev(`localStorage[${L}]`);ok("the first photo has an edit here",!!mine);
+  await ev("navigator.canShare=()=>true;navigator.share=async d=>{window.__shared=d.files.map(f=>f.name)};1");await click("Save all for eBay");ok("3 photos are ready",await has("3 photos are ready",20000));
+  await ev(`(()=>{const e=JSON.parse(localStorage[${L}]);e.state.covers=[{x:.2,y:.44,width:.6,height:.12,color:'#14161a',style:'mosaic',line:.12}];e.unsent=true;localStorage[${L}]=JSON.stringify(e)})()`);
+  await click("Save 3 to Photos");ok("shared: says which stayed",await has("You changed it while it was being saved.",5000));let sent=await ev("window.__shared");console.log(W,"shared:",sent);
+  ok("the changed photo wasn't shared: "+sent,!!sent&&sent.length===2&&!sent.some(n=>n.includes("dell")));await shot("2-shared");ok("44 px with the line: "+await small(),!(await small()));ok("no sideways scroll with the line",!(await overflow()));
+  await ev("window.__shared=null;1");await click("Save it again");ok("again: 1 photo is ready",await has("1 photo is ready",20000));await click("Save 1 to Photos");for(let i=0;i<20&&!sent?.[0]?.includes("dell");i++){await sleep(250);sent=await ev("window.__shared")}ok("then only that one: "+sent,sent?.length===1&&sent[0].includes("dell"));
+  await ev(`localStorage.setItem(${L},${JSON.stringify(mine)});1`);await sleep(300);
  }else{
   // the computer: Chrome saves into a folder picked once. The picker is a stand-in: headless can't show the real one
   await ev(`(()=>{window.__files={};let picks=0;
@@ -120,6 +129,40 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
    ok("ZIP: one folder per item",ebayNames.every(n=>names.includes(n))&&names.includes("01-dell-latitude-7490/listing.txt"));
    const txt=all.find(x=>typeof x==="string")||"";ok("listing text: "+JSON.stringify(txt.slice(0,60)),txt.includes("Brand: Dell"))}else ok("a ZIP is saved",false);
   ok("ZIP note by system",await has("Saved to Downloads.",2000));
+  // The newest edits only. A failed read isn't "no edit": without a copy here and with the server's answer failing, the photo is left out, by name
+  const clear=()=>{fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true})};const names=z=>zipList(dl+"/"+z).filter(Array.isArray).map(e=>e[0]);
+  await ev(`(()=>{const real=window.fetch;window.__edit=null;window.fetch=async(u,o)=>{if(String(u).endsWith('/edit')&&(o?.method??'GET')==='GET'&&window.__edit){const r=window.__edit(String(u));if(r)return r}return real(u,o)}})()`);
+  const E="'studio.edit."+k1[0]+"'",kept=await ev(`localStorage[${E}]`);ok("the first photo has an edit here",!!kept);
+  await ev(`localStorage.removeItem(${E});window.__edit=u=>Promise.reject(new TypeError('Failed to fetch'));1`);clear();await click("Download a ZIP instead");let z=await zipWait();
+  const line=()=>ev("document.querySelector('[aria-label=\"Selected photos\"]').innerText");let t=await line();console.log(W,"server down:",t.split("\n").slice(0,5).join(" / "),"|",z&&names(z).join(", "));
+  ok("no copy here, server down: left out, by name",t.includes("Not saved: laptop, watch.")&&!!z&&names(z).filter(n=>n.endsWith(".jpg")).join()==="01-headphones-ebay.jpg");
+  ok("saved from this device's copy, said",t.includes("Saved from this device's copy."));await shot("5-unread");ok("no sideways scroll with the lines",!(await overflow()));
+  clear();await click("Try again");await sleep(1500);ok("still down: says so",(await line()).includes("Still can't reach the server. Not saved: laptop"));
+  await ev("window.__edit=null;1");clear();await click("Try again");z=await zipWait();ok("Try again saves only those two, in their places: "+(z&&names(z)),!!z&&names(z).filter(n=>n.endsWith(".jpg")).join()==="01-dell-latitude-7490/01-dell-latitude-7490-ebay.jpg,03-watch/01-watch-ebay.jpg"&&(await line()).includes("Not saved")===false);
+  await ev(`localStorage.setItem(${E},${JSON.stringify(kept)});1`);await sleep(300);
+  // A part hidden in another tab after the photo was drawn: the files made before it never leave
+  clear();await click("Download a ZIP instead");const before=await zipWait();const old=D+"/before-hidden-"+W+".zip";fs.copyFileSync(dl+"/"+before,old);clear();
+  await ev(`(()=>{let n=0;window.__edit=u=>{if(u.includes('${k1[1]}')&&++n===2){const e=JSON.parse(localStorage[${E}]);e.state.covers=[{x:.2,y:.44,width:.6,height:.12,color:'#14161a',style:'mosaic',line:.12}];e.unsent=true;localStorage[${E}]=JSON.stringify(e)}}})()`);
+  await click("Download a ZIP instead");ok("changed after drawing: says so",await has("You changed it while it was being saved.",20000));z=await zipWait();ok("the others are saved, not that one: "+(z&&names(z)),!!z&&names(z).some(n=>n.startsWith("02-"))&&!names(z).some(n=>n.startsWith("01-")));await shot("6-changed");clear();
+  await ev("window.__edit=null;1");await click("Save it again");z=await zipWait();let d={};if(z)fs.copyFileSync(dl+"/"+z,D+"/after-hidden-"+W+".zip");if(z)try{d=JSON.parse(execFileSync(process.env.PYTHON||"python",[here+"coverdiff.py",dl+"/"+z,old,"01-dell-latitude-7490-ebay.jpg"]).toString())}catch(e){d={error:String(e).slice(0,200)}}
+  console.log(W,"hidden after drawing, made again:",JSON.stringify(d));ok("the new files hide it, in the pixels",d.changed>0&&d.detail_with<d.detail_without*0.6);
+  // One photo, saved from the editor: a part hidden in another window since is said before the file goes out
+  clear();await ev(`localStorage.setItem(${E},${JSON.stringify(kept)});1`);await key("Escape");await ev("location.hash='#/photo/"+k1[0]+"'");await sleep(3500);await click("Save");await sleep(400);
+  for(let i=0;i<60&&!(await ev("!!document.querySelector('[role=dialog] a[download]')"));i++)await sleep(250);
+  await ev(`(()=>{const e=JSON.parse(localStorage[${E}]);e.state.covers=[{x:.2,y:.44,width:.6,height:.12,color:'#14161a',style:'mosaic',line:.12}];localStorage[${E}]=JSON.stringify(e)})()`);
+  const press=()=>ev("document.querySelector('[role=dialog] a[download]').click()");const one=async()=>{for(let i=0;i<24;i++){const f=fs.readdirSync(dl).find(f=>f.endsWith(".jpg"));if(f)return f;await sleep(250)}};
+  await press();ok("one photo: said first",await has("changed in another window or on another device",4000));ok("one photo: not saved yet",!(await one()));await shot("7-one");{const tiny=await small();ok("one photo: 44 px: "+tiny,!tiny)}
+  await click("Save it as it is here");ok("one photo: saved when the seller says so",!!(await one()));
+  clear();await ev(`localStorage.setItem(${E},${JSON.stringify(kept)});1`);await press();ok("one photo: nothing newer, saved at once",!!(await one()));
+  const unsure="We couldn't check for changes made on another device.";ok("one photo: server asked, so no such line",!(await has(unsure,600)));
+  clear();await ev("window.__edit=u=>Promise.reject(new TypeError('Failed to fetch'));1");await press();ok("one photo, server down: saved",!!(await one()));ok("one photo, server down: said",await has(unsure,2000));await shot("8-one-unasked");await ev("window.__edit=null;1");await key("Escape");await sleep(300);
+  // The print page: a photo whose edits can't be read is named with the reason, its frame stays, and Try again brings it
+  await ev(`localStorage.setItem("flag.printCatalog","1");localStorage.removeItem(${E});window.__edit=()=>Promise.reject(new TypeError('Failed to fetch'));location.hash='#/print';1`);
+  const frame="document.querySelector('.item .pic.empty')";ok("print: says which and why",await has("Not printed: ",20000));for(let i=0;i<60&&(await body()).includes("Getting photos…");i++)await sleep(250);
+  console.log(W,"print:",(await ev("document.querySelector('.print-root [role=alert]').innerText")).replace(/\n/g," / "));ok("print: an empty frame with a name",!!(await ev(frame+"?.innerText.trim()")));ok("print: the others are there",(await ev("document.querySelectorAll('.item img.pic').length"))>=1);await shot("9-print");
+  await c("Emulation.setEmulatedMedia",{media:"print"});ok("on paper: no reason, and no label in the frame",await ev("document.querySelector('.print-root [role=alert]').offsetParent===null&&getComputedStyle("+frame+").color==='rgba(0, 0, 0, 0)'"));await c("Emulation.setEmulatedMedia",{media:""});
+  await ev(`localStorage.setItem(${E},${JSON.stringify(kept)});window.__edit=null;1`);await click("Try again");let whole=false;for(let i=0;i<60&&!whole;i++){await sleep(250);whole=await ev("!"+frame+"&&!document.querySelector('.print-root [role=alert]')")}ok("print: Try again brings it",whole);
+  await ev("location.hash='#/'");await sleep(1200);await click("Select…");await sleep(300);await click("Select all");await sleep(300);
  }
  // Delete two at once; Keep first
  if(!touch){await key("Escape");await sleep(300);ok("Escape leaves select mode",!(await body()).includes("selected"))}else await click("Cancel");
