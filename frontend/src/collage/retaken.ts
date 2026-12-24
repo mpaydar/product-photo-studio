@@ -44,8 +44,19 @@ export function fromServer(here: PictureState | undefined, server: PictureState,
  * The retake sign is #176's (retakenOnServer) until layers carry the photo's picture number (studio/picture.ts).
  */
 export function meetServer(here: PictureState | undefined, raw: unknown, server: PictureState, changedHere: boolean): { picture: PictureState; retaken: string[] } {
+<<<<<<< HEAD
   const met = fromServer(here, server, retakenOnServer(raw), changedHere);
   if (!here || !changedHere) return met;
   const covered = withServerCovers(met.picture, server);
+=======
+  return meetCopy(here, server, retakenOnServer(raw), changedHere);
+}
+
+/** The same meeting with any newer copy (another tab's, kept in storage), given which of its layers were retaken. */
+export function meetCopy(here: PictureState | undefined, other: PictureState, retaken: Iterable<string>, changedHere: boolean): { picture: PictureState; retaken: string[] } {
+  const met = fromServer(here, other, new Set(retaken), changedHere);
+  if (!here || !changedHere) return met;
+  const covered = withServerCovers(met.picture, other);
+>>>>>>> 9c910f1bc107275b201b81f185b363a2ec2de4a1
   return { picture: covered.tooMany.length ? cannotMeet(covered.picture, covered.tooMany) : covered.picture, retaken: met.retaken };
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { edit, readEditState, withCutout, type Cover } from "../editor/editState";
+import { edit, readEditState, type Cover } from "../editor/editState";
 import { change as step, mapHistory, startHistory, type History } from "../lib/history";
 import { newCollage } from "./build";
 import type { PictureState } from "./pictureState";
@@ -40,28 +40,22 @@ const openTab = async (): Promise<Store> => {
 const tellOthers = (from: number) => tabs.forEach((heard, i) => i !== from && heard.forEach((f) => f({ key: KEY })));
 
 async function screen(store: Store, key: string, cutoutOf: () => number | undefined) {
-  const { meetServer } = await import("./retaken");
+  // The screen's own steps, as CollageScreen runs them (openScreen.ts)
+  const { syncScreen, freshRevision } = await import("./openScreen");
+  const { withArrivedCutouts } = await import("./arrived");
   const me = () => store.useCollages.getState().collages.find((c) => c.key === key)!;
-  let h: History<PictureState> = startHistory(me().picture!), seen = me().merged;
+  let h: History<PictureState> = startHistory(me().picture!);
+  const seen = { written: JSON.stringify(h.present) };
   const effects = () => {
-    const { merged } = me();
-    if (merged !== seen) {
-      seen = merged;
-      const met = store.mergedWith.get(key);
-      if (met && met.at === merged) h = mapHistory(h, (p) => meetServer(p, met.raw, met.server, true).picture);
-    }
-    if (JSON.stringify(me().picture) !== JSON.stringify(h.present)) store.useCollages.getState().update(key, h.present);
+    const { history, write } = syncScreen(h, me(), seen);
+    h = history;
+    if (write) store.useCollages.getState().update(key, write);
   };
   return {
     effects,
     /** The photo list changed (a new thumbnail, say). */
     photosChanged: () => {
-      h = mapHistory(h, (p) => ({ ...p, layers: p.layers.map((l) => {
-        const revision = l.id === p.layers[0].id ? cutoutOf() : undefined;
-        if (!revision || l.edit.source.cutoutRevision === revision) return l;
-        const removeBackground = l.edit.source.removeBackground || (p.kind === "group" && l.kind === "photo" && l.edit.source.cutoutRevision === null);
-        return { ...l, edit: edit(withCutout(l.edit, revision), { source: { ...l.edit.source, cutoutRevision: revision, removeBackground } }) };
-      }) }));
+      h = mapHistory(h, (p) => withArrivedCutouts(p, (key) => (key === "a" ? freshRevision({ imageId: "a", cutoutRevision: cutoutOf() }, me().stale) : undefined)));
       effects();
     },
     /** The seller changes something. */
@@ -114,4 +108,47 @@ it("FINDING 4: retaken on another device and met by a refused save: the old phot
   a.photosChanged(); await a.save();
   expect(a.first().edit.source.cutoutRevision, "and still none of the old photo's").toBeNull();
   expect((server.state as PictureState).layers[0].edit.source.cutoutRevision ?? null).toBeNull();
+});
+
+it("FINDING 5: refused twice in a row, it reloads, meets and sends again; refused every time, the seller is told", async () => {
+  put(collage());
+  const store = await openTab();
+  const a = await screen(store, "k", () => 5);
+  const hide = () => { (server.state as PictureState).layers[0].edit = edit(readEditState((server.state as PictureState).layers[0].edit), { covers: [cover] }); };
+  // Another device saves again between this one's reload and its send, once
+  let busy = 2;
+  const real = fetch as unknown as (u: string, i?: { method?: string }) => Promise<Response>;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+    if (init?.method === "PUT" && busy-- > 0) server.revision++;
+    return real(url, init);
+  }));
+  hide(); server.revision = 2;
+  a.change("#111111"); await a.save();
+  expect(puts.length, "sent after meeting twice").toBe(1);
+  expect(covers(server.state)).toBe(1);
+  expect(store.useCollages.getState().collages[0].serverProblem).toBeUndefined();
+  // Refused every time
+  busy = 99;
+  a.change("#222222"); await a.save();
+  expect(puts.length).toBe(1);
+  expect(store.useCollages.getState().collages[0].serverProblem).toBe(store.KEPT_CHANGING);
+});
+
+it("retaken on another device, met here, then undone there while this one has changes of its own: the earlier cutout comes back", async () => {
+  put(collage());
+  const before = JSON.parse(JSON.stringify((server.state as PictureState).layers[0].edit));
+  let list: number | undefined = 5;
+  const a = await screen(await openTab(), "k", () => list);
+  (server.state as { layers: { edit: { source: unknown } }[] }).layers[0].edit.source = { removeBackground: true };
+  server.revision++;
+  list = undefined;
+  a.change("#111111"); await a.save();
+  expect(a.first().edit.source.cutoutRevision).toBeNull();
+  // The server puts the layer back as it was; the photo list has the earlier cutout again
+  (server.state as PictureState).layers[0].edit = before;
+  server.revision++;
+  list = 5;
+  a.change("#222222"); await a.save();
+  a.photosChanged(); await a.save();
+  expect(a.first().edit.source.cutoutRevision).toBe(5);
 });
