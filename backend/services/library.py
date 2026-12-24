@@ -1373,13 +1373,22 @@ class Library:
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"], "item_check": image["item_check"]}
 
-    def set_item_check(self, owner: str, image_id: str, answer: str) -> str:
+    def set_item_check(self, owner: str, image_id: str, answer: str, cutout_revision: Optional[int] = None) -> str:
         """The seller answered the first-photo question (or skipped it). implied (Save, a look, another tool) only
         answers a pending question: it never turns an explicit answer into an implicit one. Returns the answer kept."""
         if answer not in ITEM_CHECK_ANSWERS:
             raise ApiError(422, "invalid_answer", f"answer: one of {', '.join(ITEM_CHECK_ANSWERS)}.")
         image = self._image(owner, image_id)
         with self._tx() as db:
+            if cutout_revision is not None:  # the cutout the seller answered about: a retake since makes it stale
+                # A cutout made since the last retake (its Undo row is newer than the old picture's cutouts)
+                current = self._one(
+                    "SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = 'nobg' AND number >"
+                    " COALESCE((SELECT MAX(number) FROM revisions WHERE photo_id = ? AND name = ?), 0)",
+                    image_id, image_id, REPLACED)["n"]
+                if current != cutout_revision:
+                    raise ApiError(409, "cutout_changed", "This photo changed since the question was asked.",
+                                   extra={"cutout_revision": current})
             if answer == "implied" and image["item_check"] != "pending":
                 return image["item_check"]
             db.execute("UPDATE photos SET item_check = ? WHERE id = ?", (answer, image_id))

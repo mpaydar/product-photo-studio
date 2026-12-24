@@ -125,3 +125,29 @@ def test_rolled_back_to_schema_9_and_upgraded_again(client, upload, library):
         assert lib._one("SELECT item_check FROM photos WHERE id = ?", image)["item_check"] == "legacy"
     finally:
         lib.close()
+
+
+def test_an_answer_about_an_earlier_cutout_is_refused_after_a_retake(client, upload, library):
+    from backend.services import batch_work
+
+    image = upload(png(product_photo()))
+    client.post(f"/api/images/{image}/cutout")
+    assert batch_work.process_next_photo(library)
+    first = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    edit = {"version": 1, "source": {"removeBackground": True, "cutoutRevision": first}}
+    assert client.put(f"/api/images/{image}/edit", json={"state": edit, "base_revision": 0}).status_code == 200
+    url = f"/api/images/{image}/item-check"
+    assert client.put(url, json={"answer": "yes", "cutout_revision": first}).json() == {"item_check": "yes"}
+    res = client.post(f"/api/images/{image}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                      data={"base_revision": "1"})
+    assert res.status_code == 200, res.text
+    assert status(client, image) == "pending", "a retake asks again, on the server"
+    # The answer sent before the retake arrives after it: not recorded for the new picture
+    stale = client.put(url, json={"answer": "no_tapped", "cutout_revision": first})
+    assert_error(stale, 409, "cutout_changed")
+    assert stale.json()["error"]["cutout_revision"] is None, "no cutout of the new picture yet"
+    assert status(client, image) == "pending"
+    assert batch_work.process_next_photo(library)  # the new picture's cutout, queued by the retake
+    current = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    assert client.put(url, json={"answer": "yes", "cutout_revision": current}).json() == {"item_check": "yes"}
+    assert answer(client, image, "skipped").json() == {"item_check": "skipped"}, "without it: as before"

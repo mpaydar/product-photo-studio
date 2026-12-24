@@ -161,12 +161,14 @@ async def save_edit(image_id: str, req: SaveEdit, owner: Owner, library: Lib):
 
 class ItemCheck(BaseModel):
     answer: Literal["yes", "implied", "no_tapped", "skipped"]
+    # The cutout the question was asked about (version_revisions.nobg); missing: as before, for older apps
+    cutout_revision: Optional[int] = Field(None, ge=0)
 
 
 @router.put("/images/{image_id}/item-check")
 async def set_item_check(image_id: str, req: ItemCheck, owner: Owner, library: Lib):
     """The seller's answer to the first-photo question ("Is this the item?"). A retake asks again."""
-    return {"item_check": library.set_item_check(owner, image_id, req.answer)}
+    return {"item_check": library.set_item_check(owner, image_id, req.answer, req.cutout_revision)}
 
 
 class ItemCheckEvent(BaseModel):

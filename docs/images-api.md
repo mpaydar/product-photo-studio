@@ -110,7 +110,9 @@ the retake brings the old answer back), `yes` (the button), `implied` (Save, a l
 `no_tapped` or `skipped` once answered, and `legacy` for photos
 that existed before the question (they never ask).
 
-- `PUT /api/images/{id}/item-check` `{"answer": "yes" | "implied" | "no_tapped" | "skipped"}` → `{"item_check": …}`,
+- `PUT /api/images/{id}/item-check` `{"answer": "yes" | "implied" | "no_tapped" | "skipped", "cutout_revision"?}`
+  → `{"item_check": …}`. With `cutout_revision` (the cutout the question was shown on), 409 `cutout_changed`
+  (`error.cutout_revision`: the current one, or null) if the photo was retaken or cut out again since;
   the value kept: `implied` only answers a `pending` question and never replaces an explicit answer.
 - `POST /api/images/{id}/item-check/events` `{"event", "reason"?, "seconds"?}` → 204. `event`: `yes`, `no`,
   `save_unanswered`, `fix_after_yes` or `variant_fired`; `reason` (`a-z 0-9 _`, up to 40) only and always with
