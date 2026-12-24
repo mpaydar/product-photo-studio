@@ -182,36 +182,3 @@ it("takes a photo out of its collages for good, and carries on after a failure",
   // Nothing else touched
   expect(server.mock.calls.some((c) => String(c[0]).endsWith("/s9"))).toBe(false);
 });
-
-it("after an edit conflict, keeps the covers the server added to its layers (serials it found itself)", async () => {
-  vi.useFakeTimers();
-  const { newEditState, edit } = await import("../editor/editState");
-  const serial = { x: 0.3, y: 0.4, width: 0.2, height: 0.05, color: "#14161a" as const };
-  const layer = (e = newEditState(2)) => ({ id: "l0", photo: { imageId: "sync-p", batchId: null }, kind: "photo", frame: { x: 0, y: 0, width: 1, height: 1 }, edit: e });
-  const mineNow = { version: 1, kind: "layout", layers: [layer(edit(newEditState(2), { adjust: { brightness: 0.2, contrast: 0 } }))] } as unknown as PictureState;
-  const theirs = { version: 1, kind: "layout", layers: [layer(edit(newEditState(2), { covers: [serial] }))] };
-  store["studio.collages"] = JSON.stringify([{ key: "k", picture: { ...mineNow, layers: [layer()] }, serverId: "s5", revision: 1, updatedAt: 1 }]);
-  const puts: { base_revision: number; state: PictureState }[] = [];
-  server.mockImplementation((url: string, init?: RequestInit) => {
-    if (!url.endsWith("/s5")) return Promise.reject(new TypeError("offline"));
-    if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body));
-      puts.push(body);
-      return body.base_revision === 2 ? answer({ id: "s5", revision: 3 }) : answer({ error: { code: "edit_conflict", message: "Changed elsewhere." } }, 409);
-    }
-    return answer({ id: "s5", revision: 2, state: theirs });
-  });
-  const { useCollages, SYNC_MS } = await import("./collages");
-  useCollages.getState().update("k", mineNow);
-  await vi.advanceTimersByTimeAsync(SYNC_MS + 10);
-  expect(puts.map((p) => p.base_revision)).toEqual([1, 2]);
-  const sent = puts[1].state.layers[0].edit;
-  expect(sent.covers).toEqual([serial]);
-  expect(sent.adjust.brightness).toBe(0.2); // what the seller did here still wins
-  const c = useCollages.getState().collages.find((x) => x.key === "k")!;
-  expect(c.picture!.layers[0].edit.covers).toEqual([serial]);
-  expect(c).toMatchObject({ revision: 3, unsent: false });
-  await vi.advanceTimersByTimeAsync(SYNC_MS * 5);
-  expect(puts).toHaveLength(2);
-  vi.useRealTimers();
-});

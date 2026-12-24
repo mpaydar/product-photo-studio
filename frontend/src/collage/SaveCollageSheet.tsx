@@ -1,4 +1,3 @@
-import { orderWithSerials, SERIALS_LATE } from "./serialsFirst";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../lib/http";
@@ -153,7 +152,6 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
       // Storage full: it's still followed while the page is open
     }
   };
-  const [hiding, setHiding] = useState<string>();
   const makeThere = async (safe: boolean) => {
     setProblem(undefined);
     setSaved(undefined);
@@ -161,23 +159,16 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
     const of = pictureMark(picture);
     try {
       const serverId = await sync(collageKey);
-<<<<<<< HEAD
-      if (!serverId) throw new Error("This collage couldn't be saved on the computer.");
-      // The server hides serials in the photos first: while their checks run, it waits and says so
-      const res = await orderWithSerials(() => request(`/api/collages/${serverId}/exports`, {
-=======
       // Refused or changed meanwhile: a file made there would be of an older collage
       if (!serverId || !isHeld(useCollages.getState().collages.find((c) => c.key === collageKey), of)) throw new Error("This collage couldn't be saved on the computer.");
       const res = await request(`/api/collages/${serverId}/exports`, {
->>>>>>> 9c910f1bc107275b201b81f185b363a2ec2de4a1
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ format, marketplace: market === "other" ? null : market, safe }),
-      }), { onWait: setHiding });
+      });
       keepJob({ serverId, of, file: (await res.json()) as ServerFile });
     } catch (err) {
-      const message = (err as Error).message;
-      setProblem(message === SERIALS_LATE ? message : `${message} You can save a smaller version now.`);
+      setProblem(`${(err as Error).message} You can save a smaller version now.`);
     }
   };
   useEffect(() => {
@@ -272,7 +263,6 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
 
             {broken.length > 0 && <RuleNotes broken={broken} />}
 
-            {hiding && <p role="status" className="text-sm text-muted">{hiding}</p>}
             {problem && <p role="alert" className="text-warn">{problem}</p>}
 
             {!holding && serials.unchecked > 0 && <p className="text-warn">{uncheckedLine(serials.unchecked)}</p>}

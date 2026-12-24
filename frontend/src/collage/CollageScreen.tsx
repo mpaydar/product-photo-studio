@@ -1,4 +1,3 @@
-import { coverChanges, reportCoverChanges } from "./shownSync";
 import { historyWithPhotoCovers } from "./photoCovers";
 import { loadLocalEdit } from "../studio/edits";
 import { useMedia, WIDE } from "../lib/screen";
@@ -15,13 +14,8 @@ import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
-<<<<<<< HEAD
-import { mergedWith, useCollages } from "./collages";
-import { meetServer } from "./retaken";
-=======
 import { setPhotosUpToDate, useCollages } from "./collages";
 import { freshRevision, syncScreen, type ScreenSeen } from "./openScreen";
->>>>>>> 9c910f1bc107275b201b81f185b363a2ec2de4a1
 import { freshenEdits } from "./freshen";
 import { withArrivedCutouts } from "./arrived";
 import { asLeft } from "./asLeft";
@@ -88,20 +82,6 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
     });
     return () => { gone = true; };
   }, [collageKey, hasPicture, opened]);
-
-  // Covers taken off a layer (or put back) are told to the server, so its collage file agrees with the seller
-  const lastPicture = useRef(saved?.picture);
-  useEffect(() => {
-    const now = saved?.picture;
-    if (!now || now === lastPicture.current) return;
-    const changes = coverChanges(lastPicture.current, now);
-    lastPicture.current = now;
-    if (changes.size === 0) return;
-    void reportCoverChanges(changes, (imageId) => {
-      const p = photos.find((x) => x.imageId === imageId);
-      return p?.width && p?.height ? { width: p.width, height: p.height } : undefined;
-    });
-  });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
     const failed = chosen.length < (pending?.length ?? 0) || chosen.some((p) => p.status === "failed" && !p.imageId);
@@ -230,26 +210,6 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   })));
   const commit = (next: PictureState, group?: string) => { setRemoved(undefined); setHistory((h) => change(h, next, group)); };
 
-<<<<<<< HEAD
-  // Saved as it changes, in this browser (the same picture again sends nothing)
-  useEffect(() => {
-    const stored = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
-    if (stored !== picture && JSON.stringify(stored) === JSON.stringify(picture)) return;
-    update(collageKey, picture);
-  }, [collageKey, picture, update]);
-
-  // A save here met another device's newer copy (409): each step takes the same meeting, so the next change, or an
-  // Undo, never writes the older copy back over it
-  const merged = useCollages((s) => s.collages.find((c) => c.key === collageKey)?.merged);
-  const mergedSeen = useRef(merged);
-  useEffect(() => {
-    if (merged === mergedSeen.current) return;
-    mergedSeen.current = merged;
-    const met = mergedWith.get(collageKey);
-    if (!met || met.at !== merged) return;
-    setHistory((h) => mapHistory(h, (p) => meetServer(p, met.raw, met.server, true).picture));
-  }, [collageKey, merged]);
-=======
   // Saved as it changes, in this browser; a copy stored by anyone else (another tab, a refused save) is taken in
   const stored = useCollages((s) => s.collages.find((c) => c.key === collageKey));
   const written = useRef<ScreenSeen>({ written: JSON.stringify(start) });
@@ -258,7 +218,6 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
     if (next !== history) setHistory(next);
     if (write) update(collageKey, write);
   }, [collageKey, history, stored, update]);
->>>>>>> 9c910f1bc107275b201b81f185b363a2ec2de4a1
 
   useEffect(() => {
     void loadFonts().then(() => {
