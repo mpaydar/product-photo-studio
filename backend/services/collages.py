@@ -234,8 +234,11 @@ class Collages:
     # --- finished files, made as a queued job so a locked phone loses nothing
 
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
-                    safe: bool, accept_outdated_covers: bool = False, accept_dropped_covers: bool = False) -> dict:
+                    safe: bool, accept_outdated_covers: bool = False, accept_dropped_covers: bool = False,
+                    base_revision: Optional[int] = None) -> dict:
         row = self._collage(owner, collage_id)
+        if base_revision is not None and base_revision != row["revision"]:  # saved elsewhere since the app looked
+            raise ApiError(409, "edit_conflict", "This collage was changed somewhere else. Load it again.")
         state = json.loads(row["state"])
         dropped = self.covers_dropped(collage_id)
         if dropped and not accept_dropped_covers:  # parts hidden only in the collage, gone with a retake

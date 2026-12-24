@@ -53,7 +53,7 @@ Collages combine several photos in one picture. The saved format (PictureState v
 
 | Request | Response |
 |---|---|
-| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?, "accept_outdated_covers"?}` | 202 `{id, status, revision, current, safe, warnings, expires_at, download_url}`. 409 `layer_covers_outdated` with `error.layers` (layer ids) if a photo has hidden parts its layer lacks, unless `accept_outdated_covers` is true (the seller chose to save without them) |
+| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?, "accept_outdated_covers"?, "accept_dropped_covers"?, "base_revision"?}` | 202 `{id, status, revision, current, safe, warnings, expires_at, download_url}`. 409 `layer_covers_outdated` with `error.layers` (layer ids) if a photo has hidden parts its layer lacks, unless `accept_outdated_covers` is true (the seller chose to save without them). With `base_revision` (the revision the app checked and shows), 409 `edit_conflict` if the collage was saved elsewhere since; without it, as before |
 | `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed`; `current` is false once the collage was saved again (the old file still downloads) |
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 

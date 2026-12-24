@@ -474,3 +474,15 @@ def test_new_covers_and_the_apps_own_sync_do_not_end_it(client, photos):
     s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [{**COVER, "x": 0.4}]}
     assert client.put(url, json={"state": s, "base_revision": body["revision"]}).status_code == 200
     assert client.get(url).json()["layers_covers_dropped"] == ["l0"]
+
+
+def test_a_file_is_made_only_of_the_revision_the_app_checked(client, library, photos):
+    collage = client.post("/api/collages", json={"state": state(*photos)}).json()["id"]
+    url = f"/api/collages/{collage}"
+    assert make_file(client, library, collage, base_revision=1)["revision"] == 1
+    # Another device saves between this device's check and its request
+    assert client.put(url, json={"state": state(photos[0]), "base_revision": 1}).status_code == 200
+    assert_error(client.post(f"{url}/exports", json={"base_revision": 1}), 409, "edit_conflict")
+    assert library._one("SELECT COUNT(*) n FROM exports")["n"] == 1, "nothing made of the other version"
+    assert make_file(client, library, collage, base_revision=2)["revision"] == 2
+    assert make_file(client, library, collage)["revision"] == 2, "an older app without it: as before"

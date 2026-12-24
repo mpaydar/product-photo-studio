@@ -81,13 +81,15 @@ class MakeFile(BaseModel):
     safe: bool = False  # an eBay-safe copy: no text, labels or coloured panels; covers stay
     accept_outdated_covers: bool = False  # the seller chose to save without a photo's newer hidden parts
     accept_dropped_covers: bool = False  # ... or without the collage's own covers a retake removed
+    # The revision the app checked and shows; another device's save since is 409 edit_conflict. Missing: as before
+    base_revision: Optional[Annotated[int, Ge(0)]] = None
 
 
 @router.post("/collages/{collage_id}/exports", status_code=202)
 async def make_file(collage_id: str, req: MakeFile, owner: Owner, store: Store):
     """The full-quality file, made in the background. Follow its status, then download it."""
     return store.create_file(owner, collage_id, req.format, req.quality, req.marketplace, req.safe,
-                             req.accept_outdated_covers, req.accept_dropped_covers)
+                             req.accept_outdated_covers, req.accept_dropped_covers, req.base_revision)
 
 
 @router.get("/collages/{collage_id}/exports/{export_id}")
