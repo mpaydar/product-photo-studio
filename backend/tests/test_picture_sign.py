@@ -8,9 +8,11 @@ import time
 import pytest
 from PIL import Image
 
+from backend.routers import common
 from backend.services import library as library_module
 
 from .conftest import png, product_photo
+from .test_collages import cut as cut_out, state as collage_state
 from .test_render_api import batch, export  # noqa: F401 (batch is a fixture)
 from .test_replace import _cut_out_photo, _replace, _save, run_all
 from .test_safety import assert_error
@@ -157,6 +159,30 @@ def test_a_photo_with_no_saved_edit_keeps_revision_0_so_only_the_picture_tells(c
     assert first["picture"] != now["picture"] == answer["picture"]
 
 
+def test_a_file_of_old_covers_without_a_cutout_is_refused_when_the_app_names_the_picture(client, upload):
+    """Such a look names no revision: the old covers would hide the wrong place of the new photo."""
+    image = upload(png(product_photo(OLD)))
+    first = _picture(client, image)
+    now = _replace(client, image, 0, NEW).json()["picture"]
+    body = {"state": {"version": 2, "source": {"removeBackground": False}, "covers": [COVER]}, "format": "png"}
+    url = f"/api/images/{image}/render"
+    assert_error(client.post(url, json={**body, "picture": first}), 409, "picture_changed")
+    assert client.post(url, json={**body, "picture": now}).status_code == 200
+    assert client.post(url, json=body).status_code == 200, "an app from before it still gets its file"
+
+
+def test_a_photo_retaken_while_its_file_is_drawn_gives_no_file(client, upload, monkeypatch):
+    image = upload(png(product_photo(OLD)))
+    real = common.render
+
+    def retake_first(state, sources):
+        _replace(client, image, 0, NEW)
+        return real(state, sources)
+    monkeypatch.setattr(common, "render", retake_first)
+    body = {"state": {"version": 2, "source": {"removeBackground": False}, "covers": [COVER]}}
+    assert_error(client.post(f"/api/images/{image}/render", json=body), 409, "picture_changed")
+
+
 # --- the three routes that take a revision by number
 
 def _mask():
@@ -198,3 +224,41 @@ def test_a_zip_leaves_out_an_old_look_saved_before_this_check(client, library, b
         db.execute("REPLACE INTO edits VALUES (?, 1, ?)", (photo, json.dumps(_look(1))))
     body, files = export(client, library, url)
     assert body["skipped"] == [{"photo_id": photo, "reason": "edit_not_drawn"}] and len(files) == 2
+
+
+# --- collages, which keep their own copies of a photo and its cutouts
+
+def _collage(client, layout):
+    return client.post("/api/collages", json={"state": layout})
+
+
+def _put_collage(client, url, layout):
+    return client.put(url, json={"state": layout, "base_revision": client.get(url).json()["revision"]})
+
+
+def test_an_open_collage_elsewhere_does_not_bring_the_old_picture_back(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    old = collage_state(image, upload(png(product_photo())), cutouts={image: cut})
+    url = f"/api/collages/{_collage(client, old).json()['id']}"
+    _replace(client, image, 0, NEW)
+    after = client.get(url).json()["state"]
+    # The other device takes the newest revision and sends its own collage
+    assert_error(_put_collage(client, url, old), 409, "picture_changed")
+    assert client.get(url).json()["state"] == after
+    assert _put_collage(client, url, after).status_code == 200
+    assert_error(_collage(client, old), 409, "picture_changed")
+
+
+def test_undo_of_a_retake_keeps_working_for_collages(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    other = upload(png(product_photo()))
+    old = collage_state(image, other, cutouts={image: cut})
+    url = f"/api/collages/{_collage(client, old).json()['id']}"
+    _replace(client, image, 0, NEW)
+    new = cut_out(client, library, image)
+    between = collage_state(image, other, cutouts={image: new})
+    made_between = f"/api/collages/{_collage(client, between).json()['id']}"
+    assert client.post(f"/api/images/{image}/replace/undo", json={"base_revision": 0}).status_code == 200
+    assert _put_collage(client, url, old).status_code == 200, "the earlier picture is shown again"
+    assert_error(_put_collage(client, url, between), 409, "picture_changed")
+    assert _put_collage(client, made_between, between).status_code == 200, "made from the retaken one: still the seller's"

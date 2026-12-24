@@ -11,7 +11,7 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `POST /api/collages` `{"state", "title"?}` | 201 `{id, revision, title, updated_at, expires_at}` |
 | `GET /api/collages` | `{"collages": [...]}`, newest first |
 | `GET /api/collages/{id}` | The same fields plus `state` and `layers` (below) |
-| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one |
+| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one. 409 `picture_changed` (also for POST) if a layer names a cutout or original of a picture its photo no longer shows (retaken since), unless the saved collage already draws it |
 | `DELETE /api/collages/{id}` | 204 |
 | `GET /api/collages/{id}/files/{image_id}/{number}?size=preview` (or `medium`) | The collage's own copy of a photo. `number` 0 is the original; other numbers are revision numbers, as in the photo's edit |
 

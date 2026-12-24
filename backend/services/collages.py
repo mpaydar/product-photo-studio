@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from backend.errors import ApiError
 from backend.services.edit_state import Picture
@@ -82,6 +82,7 @@ class Collages:
         now = time.time()
         collage_id = secrets.token_urlsafe(16)
         with self.lib._tx() as db:
+            self._check_pictures(owner, picture)
             db.execute("INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
                        " VALUES (?, ?, 'collage', 'manual', '', '[]', ?, ?)", (collage_id, owner, now, now))
             self._keep_copies(db, owner, collage_id, picture)
@@ -101,6 +102,7 @@ class Collages:
             row = self._collage(owner, collage_id)
             if row["revision"] != base_revision:
                 raise ApiError(409, "edit_conflict", "This collage was changed somewhere else. Load it again.")
+            self._check_pictures(owner, picture, json.loads(row["state"]))
             self._keep_copies(db, owner, collage_id, picture)
             files = []
             if purge:
@@ -157,6 +159,21 @@ class Collages:
         if isinstance(picture.background, Picture):
             needed.add((picture.background.imageId, 0))
         return needed
+
+    def _check_pictures(self, owner: str, picture: PictureState, saved: Optional[dict] = None) -> None:
+        """A layer may not bring back a picture its photo no longer shows: another device had the collage open from
+        before a retake. What the saved collage draws already stays allowed: one made from a retaken photo whose
+        retake was undone later is still the seller's."""
+        def named(layers: list[tuple[str, Any]]) -> set[tuple[str, int]]:
+            return {(image, number) for image, source in layers
+                    for number in (source.get("originalRevision"), source.get("cutoutRevision")) if number}
+
+        had = named([(layer["photo"]["imageId"], (layer.get("edit") or {}).get("source") or {})
+                     for layer in (saved or {}).get("layers") or []])
+        now = named([(layer.photo.imageId, layer.edit.source.model_dump()) for layer in picture.layers])
+        for image_id, number in sorted(now - had):
+            if self._source_photo(owner, image_id) is not None:  # else _keep_copies answers
+                self.lib._check_picture(image_id, number, None)
 
     def _keep_copies(self, db: sqlite3.Connection, owner: str, collage_id: str, picture: PictureState) -> None:
         """Copy what is new, check every photo's owner, and mark copies no longer used."""
