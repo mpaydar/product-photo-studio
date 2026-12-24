@@ -49,6 +49,9 @@ async def _cleanup_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from backend.services.render import warn_without_text_shaping
+
+    warn_without_text_shaping()
     get_library().recover()
     get_library().purge_deleted(everything=True)  # undo never outlives a restart
     if get_library().made_before_colours:
