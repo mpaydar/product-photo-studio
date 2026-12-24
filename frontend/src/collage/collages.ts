@@ -109,6 +109,8 @@ interface CollagesState {
   update: (key: string, picture: PictureState) => void;
   setThumb: (key: string, thumb: string) => void;
   remove: (key: string) => void;
+  /** Takes away one that was refused before it was made: Home would show it as "Adding photos…" for good. */
+  dropUnmade: (key: string) => void;
   /** Sends a collage's changes to the server now (before an export reads it). Answers its server id. */
   sync: (key: string) => Promise<string | undefined>;
   /** Collages saved from another device or before storage was cleared. */
@@ -224,6 +226,9 @@ export const useCollages = create<CollagesState>((set, get) => {
       const serverId = get().collages.find((c) => c.key === key)?.serverId;
       change((list) => list.filter((c) => c.key !== key));
       if (serverId) void api.remove(serverId).catch(() => undefined);
+    },
+    dropUnmade: (key) => {
+      if (get().collages.some((c) => c.key === key && !c.picture)) get().remove(key);
     },
 
     sync: async (key) => {

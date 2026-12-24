@@ -41,7 +41,7 @@ type Mode = "label" | "cover" | "move" | undefined;
 /** Opens a collage, or makes it as soon as its photos are uploaded. */
 export function CollageRoute({ collageKey }: { collageKey: string }) {
   const saved = useCollages((s) => s.collages.find((c) => c.key === collageKey));
-  const { update } = useCollages();
+  const { update, dropUnmade } = useCollages();
   const { photos } = usePhotos();
   const pending = saved?.pending;
   const chosen = pending?.flatMap((key) => photos.filter((p) => p.key === key)) ?? [];
@@ -65,6 +65,9 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       setUnread({ why: first ?? "unread", photos: made.filter((p) => p.left === first).map((p) => ready.find((r) => r.key === p.key)!) });
     }, () => setUnread({ why: "unread", photos: ready }));
   });
+  // Refused, and trying again can't help: gone once the seller leaves this page. One that couldn't be read stays, to try again
+  const refused = unread !== undefined && unread.why !== "unread";
+  useEffect(() => (refused ? () => dropUnmade(collageKey) : undefined), [refused, collageKey, dropUnmade]);
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
     const failed = chosen.length < (pending?.length ?? 0) || chosen.some((p) => p.status === "failed" && !p.imageId);

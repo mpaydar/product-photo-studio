@@ -182,3 +182,14 @@ it("takes a photo out of its collages for good, and carries on after a failure",
   // Nothing else touched
   expect(server.mock.calls.some((c) => String(c[0]).endsWith("/s9"))).toBe(false);
 });
+
+it("a collage refused before it was made leaves nothing behind; one that was made is never touched", async () => {
+  const { useCollages } = await import("./collages");
+  const { start, update, dropUnmade } = useCollages.getState();
+  const refused = start(["a", "b"]), made = start(["c", "d"]);
+  update(made, picture("p1"));
+  dropUnmade(refused);
+  dropUnmade(made);
+  expect(useCollages.getState().collages.map((c) => c.key)).toEqual([made]);
+  expect(saved().map((c) => c.key)).toEqual([made]);
+});

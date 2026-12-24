@@ -259,6 +259,10 @@ await collageOf([brushed.key, tapped.key]);
 ok("too many on two devices: says to leave it out", await says("headphones has too many hidden parts from two devices to use in a collage. Choose your photos again without it.", 12000));
 ok("with the way back, and no button that can't help", (await ev("[...document.querySelectorAll('a')].some(a=>a.textContent==='All photos'&&a.offsetParent)")) && !(await visible("Try again")));
 await shot("full");
+// Left by its own link: Home has no empty tile that would say "Adding photos…" for good
+const kept2 = await ev("JSON.parse(localStorage['studio.collages']).length");
+await ev("[...document.querySelectorAll('a')].find(a=>a.textContent==='All photos'&&a.offsetParent)?.click()");
+ok("the refused collage is gone once left, and only that one", await until(async () => (await ev("JSON.parse(localStorage['studio.collages']).length")) === kept2 - 1, 4000), String(kept2));
 
 ok("no page errors", errors.length === 0, errors.join(" | ").slice(0, 300));
 console.log(failed ? `${failed} FAILED` : "all ok");
