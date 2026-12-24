@@ -1,0 +1,162 @@
+"""A photo retaken on one device while another still has the old one open: nothing of the old picture is saved or drawn
+as the new photo, and `picture` tells the app which picture the photo shows."""
+import base64
+import io
+import time
+
+import pytest
+from PIL import Image
+
+from backend.services import library as library_module
+
+from .conftest import png, product_photo
+from .test_replace import _cut_out_photo, _replace, _save, run_all
+from .test_safety import assert_error
+
+OLD, NEW = (200, 160), (320, 240)
+COVER = {"x": 0.1, "y": 0.1, "width": 0.2, "height": 0.1}
+
+
+def _look(cutout, **more):
+    return {"version": 2, "source": {"removeBackground": True, "cutoutRevision": cutout}, "covers": [COVER],
+            "background": {"kind": "color", "color": "#ffffff"}, **more}
+
+
+def _put(client, image, state, base, **more):
+    return client.put(f"/api/images/{image}/edit", json={"state": state, "base_revision": base, **more})
+
+
+def _drawn(client, image, state):
+    res = client.post(f"/api/images/{image}/render", json={"state": state, "format": "png"})
+    assert res.status_code == 200, res.text
+    return Image.open(io.BytesIO(res.content)).size
+
+
+def _picture(client, image):
+    return client.get(f"/api/images/{image}/status").json()["picture"]
+
+
+@pytest.fixture
+def retaken(client, upload, library):
+    """The photo, its old cutout, and the answer to the retake. The other device still has the old look."""
+    image, cut = _cut_out_photo(client, upload, library)
+    return image, cut, _replace(client, image, _save(client, image, _look(cut), 0), NEW).json()
+
+
+# --- the net: an edit that names the old picture
+
+def test_an_unsent_change_to_the_old_picture_is_not_saved_over_the_retake(client, retaken):
+    image, cut, answer = retaken
+    # The other device has fetched the newest revision and combines its own change with it
+    assert_error(_put(client, image, _look(cut, adjust={"brightness": 0.3}), answer["edit"]["revision"]), 409,
+                 "picture_changed")
+    assert client.get(f"/api/images/{image}/edit").json()["state"] == answer["edit"]["state"], "the retake's look stays"
+
+
+def test_the_file_drawn_after_it_shows_the_new_photo(client, library, retaken):
+    image, cut, answer = retaken
+    _put(client, image, _look(cut, adjust={"brightness": 0.3}), answer["edit"]["revision"])
+    run_all(library)
+    assert _drawn(client, image, client.get(f"/api/images/{image}/edit").json()["state"]) == NEW
+
+
+def test_a_file_of_the_old_look_is_refused_not_drawn_from_the_old_cutout(client, retaken):
+    image, cut, _ = retaken
+    assert_error(client.post(f"/api/images/{image}/render", json={"state": _look(cut), "format": "png"}), 409,
+                 "picture_changed")
+
+
+def test_an_old_repaired_original_is_refused_too(client, upload, library):
+    image = upload(png(product_photo(OLD)))
+    repaired = library.save_revision("local", image, "inpainted", png(product_photo(OLD)))
+    _replace(client, image, 0, NEW)
+    state = {"version": 1, "source": {"removeBackground": False, "originalRevision": repaired}}
+    assert_error(_put(client, image, state, 0), 409, "picture_changed")
+
+
+def test_the_new_pictures_own_cutout_is_saved(client, library, retaken):
+    image, cut, answer = retaken
+    run_all(library)
+    new = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    assert new > cut and _put(client, image, _look(new), answer["edit"]["revision"]).status_code == 200
+
+
+def test_after_the_retakes_undo_the_old_look_works_again_and_the_undone_one_does_not(client, library, retaken):
+    image, cut, answer = retaken
+    run_all(library)
+    new = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": answer["edit"]["revision"]})
+    assert undo.status_code == 200 and undo.json()["edit"]["state"] == _look(cut)
+    revision = _save(client, image, _look(cut, adjust={"brightness": 0.3}), undo.json()["edit"]["revision"])
+    assert _drawn(client, image, _look(cut)) == OLD
+    assert_error(_put(client, image, _look(new), revision), 409, "picture_changed")
+
+
+def test_a_retake_whose_undo_has_ended_still_counts(client, library, retaken, monkeypatch):
+    image, cut, answer = retaken
+    now = time.time()
+    monkeypatch.setattr(library_module.time, "time", lambda: now + library_module.REPLACED_KEPT + 60)
+    library.cleanup_expired()
+    assert_error(_put(client, image, _look(cut), answer["edit"]["revision"]), 409, "picture_changed")
+
+
+# --- the sign: which picture the photo shows
+
+def test_picture_changes_with_a_retake_and_comes_back_with_its_undo(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    first, revision = _picture(client, image), _save(client, image, _look(cut), 0)
+    one = _replace(client, image, revision, NEW).json()
+    assert one["picture"] == _picture(client, image) != first
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": one["edit"]["revision"]}).json()
+    assert undo["picture"] == _picture(client, image) == first
+    two = _replace(client, image, undo["edit"]["revision"], NEW).json()
+    assert two["picture"] not in (first, one["picture"]), "another retake, another picture"
+
+
+def test_picture_comes_with_the_edit_it_belongs_to(client, retaken):
+    image, _, answer = retaken
+    got = client.get(f"/api/images/{image}/edit").json()
+    assert got["picture"] == answer["picture"] and got["revision"] == answer["edit"]["revision"]
+    saved = _put(client, image, got["state"], got["revision"]).json()
+    assert saved["picture"] == answer["picture"]
+
+
+def test_picture_is_in_the_list(client, retaken):
+    image, _, answer = retaken
+    assert next(p for p in client.get("/api/images").json()["images"] if p["image_id"] == image)["picture"] == answer["picture"]
+
+
+def test_picture_stays_after_the_time_for_undo(client, library, retaken, monkeypatch):
+    image, _, answer = retaken
+    now = time.time()
+    monkeypatch.setattr(library_module.time, "time", lambda: now + library_module.REPLACED_KEPT + 60)
+    library.cleanup_expired()
+    assert _picture(client, image) == answer["picture"]
+
+
+def test_an_app_that_names_the_picture_is_refused_when_only_covers_are_old(client, upload):
+    """No cutout in the look, so its revisions say nothing: the old picture's covers would hide the wrong place."""
+    image = upload(png(product_photo(OLD)))
+    look = {"version": 2, "source": {"removeBackground": False}, "covers": [COVER]}
+    first = _picture(client, image)
+    answer = _replace(client, image, _save(client, image, look, 0), NEW).json()
+    base = answer["edit"]["revision"]
+    assert_error(_put(client, image, look, base, picture=first), 409, "picture_changed")
+    assert _put(client, image, look, base, picture=answer["picture"]).status_code == 200
+
+
+# --- the three routes that take a revision by number
+
+def _mask():
+    out = io.BytesIO()
+    mask = Image.new("L", OLD)
+    mask.paste(255, (10, 10, 30, 30))
+    mask.save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+@pytest.mark.parametrize("route,more", [("inpaint", {"mask": _mask(), "mode": "fill"}), ("enhance", {}),
+                                        ("crop", {"x": 0, "y": 0, "width": 50, "height": 50})])
+def test_an_edit_of_the_old_pictures_revision_is_refused(client, retaken, route, more):
+    image, cut, _ = retaken
+    assert_error(client.post(f"/api/{route}", json={"image_id": image, "revision": cut, **more}), 409, "picture_changed")
