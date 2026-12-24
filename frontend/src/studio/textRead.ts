@@ -82,6 +82,18 @@ export function autoCovers(text: TextRead, photo: { width: number; height: numbe
   return { ids: found.map((c) => c.id), kinds: found.map((c) => c.kind), covers: found.map((c) => mosaic(c.box, c.line_height, photo)) };
 }
 
+/**
+ * The read's covers that are on the photo now. Each is matched whatever its kind: a medium find (apply false)
+ * gets there by Hide serials, so it is drawn as one too (all), and one that makes no cover is skipped.
+ */
+export function coversOnPhoto(found: CoverFound[], photo: { width: number; height: number }, state: { covers?: { x: number; y: number; width: number }[] }) {
+  return found.filter((c) => {
+    const [cover] = autoCovers({ status: "done", cover: [c] }, photo, new Set(), true).covers;
+    if (!cover) return false;
+    return (state.covers ?? []).some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
+  });
+}
+
 /** UX Items §4: blurred, not covered, so the screen stays visibly lit. The server's boxes are already padded. */
 export function screenCovers(text: TextRead, photo: { width: number; height: number }): Cover[] {
   return (text.screen ?? []).map((l) => mosaic(l.box, l.line_height, photo));

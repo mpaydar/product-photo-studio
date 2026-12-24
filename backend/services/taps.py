@@ -414,7 +414,8 @@ class Taps:
             raise ApiError(422, "invalid_area", "That area doesn't exist.")
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
         data, thumb = self._draw(original, base, selection, area, [Stroke(**s) for s in brush])
-        number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb)
+        number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
+                                        based_on=selection.revision)
         if instead_of is not None:
             self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
         return number
