@@ -458,11 +458,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, [key, imageId, loadTry]);
   useEffect(() => {
-    if (!waitsForCutout) return;
-    // Asked again until it's there, or known not to come: then the edits open without one
+    // Asked again until it's there, or known not to come: then the edits open without one. Counted from the answer, not
+    // from the request: on a slow connection the next one would throw away each answer before it came
+    if (!waitsForCutout || editsLoad === "loading") return;
     const timer = setTimeout(() => setLoadTry((n) => n + 1), 3000);
     return () => clearTimeout(timer);
-  }, [waitsForCutout, loadTry]);
+  }, [waitsForCutout, editsLoad]);
 
   // Saves the edits and a small picture for the start screen, shortly after the last change
   const thumbRenderer = useRef<Renderer>(null);
