@@ -13,7 +13,7 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/.]*[A-Za-z0-9]|[A-Za-z0-9]")
 IMEI = re.compile(r"(?<![\d])\d(?:[ -]?\d){14}(?![\d])")
 KEYED = re.compile(r"\b(?:S/?N|SERIAL(?:\s*(?:NO|NUMBER|#))?|SERVICE\s*TAG|IMEI\d?|MEID|ESN|ICCID)\b[\s.:#=-]*"
                    r"([A-Za-z0-9][A-Za-z0-9\-]{3,30}(?: [A-Za-z0-9]{2,8}){0,3})", re.I)
-JOIN = 4  # "CN0K 4X2D 7486": up to this many neighbouring words make one value
+JOIN = 4  # "CN0T 3S7X 0000": up to this many neighbouring words make one value
 FIELDS = ("brand", "model", "category_other", "guess_label", "issue_note")
 
 

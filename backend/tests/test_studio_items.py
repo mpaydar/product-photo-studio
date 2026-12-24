@@ -189,14 +189,14 @@ def test_older_library_photos_become_one_photo_items_with_their_listings(tmp_pat
     lib.close()
     db = sqlite3.connect(tmp_path / "library.db")
     db.executescript("ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category; ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
-                     " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
+                     " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background; ALTER TABLE photos DROP COLUMN item_check;"
                      " DROP TABLE deleting_photos; PRAGMA user_version = 8;")
     db.execute("INSERT INTO listings VALUES (?, ?, 1, ?, 0)", (batch, photo, '{"brand": "Mug Co"}'))
     db.commit()
     db.close()
     for _ in range(2):  # the second time there is nothing left to do
         lib = Library(tmp_path)
-        assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 9
+        assert lib._one("PRAGMA user_version")[0] == library_module.SCHEMA_VERSION == 10
         assert [i["photo_ids"] for i in lib.single_items("me")] == [[photo]] and lib.single_items("me")[0]["id"] == batch
         assert lib.listing("me", image_id=photo)["brand"] == "Mug Co" == lib.listing("me", single=batch)["brand"]
         lib.close()

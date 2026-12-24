@@ -234,7 +234,7 @@ def test_only_a_library_from_before_the_fix_is_repaired(tmp_path):
     assert not fresh.made_before_colours
     fresh._db.executescript("ALTER TABLE revisions DROP COLUMN edge_check; ALTER TABLE batches DROP COLUMN title; ALTER TABLE batches DROP COLUMN category;"
                             " ALTER TABLE batches DROP COLUMN no_wear; ALTER TABLE batches DROP COLUMN item_revision;"
-                            " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background;"
+                            " ALTER TABLE photos DROP COLUMN shot_id; ALTER TABLE photos DROP COLUMN shot_index; ALTER TABLE photos DROP COLUMN real_background; ALTER TABLE photos DROP COLUMN item_check;"
                             " PRAGMA user_version = 6;")
     fresh.close()
     assert Library(tmp_path / "new").made_before_colours

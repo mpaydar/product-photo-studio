@@ -109,11 +109,13 @@ async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: s
     def work() -> int:
         started.append(True)
         try:
-            return library.save_revision(owner, image_id, name, fn(*args, **kwargs))
+            return library.save_revision(owner, image_id, name, fn(*args, **kwargs), picture=picture)
         finally:
             release()
 
     try:
+        # The edit's input was chosen now: refused if the photo is retaken meanwhile
+        picture = library.picture(image_id)
         revision = await pool.run(work, always_queue=always_queue)
     except BaseException:
         if not started:  # refused (overloaded) or cancelled before it ran: work() never releases it

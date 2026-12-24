@@ -19,3 +19,5 @@ uploads/
 node_modules/
 frontend/dist/
 .DS_Store
+# The library (sellers' data), and the copies upgrades keep
+library.db*

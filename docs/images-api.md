@@ -36,6 +36,10 @@ being listed is not. A photo that is queued or running is never deleted.
 }
 ```
 
+After a retake, `versions`, `version_revisions`, `?version=nobg`, exports and a collage's `cutout_ready` leave out
+the earlier picture's cutouts: they never stand for the new photo, and `POST /cutout` makes one of the new picture.
+They stay reachable by exact `revision` for the retake's Undo, which shows them again and hides the retaken picture's (kept until retention ends).
+
 ## Check the edges
 
 Every saved cutout (the first one, taps, brush, Fix) is checked against the photo for outline stretches where
@@ -105,6 +109,26 @@ If a phone loses its connection during `/remove-bg`, the work continues: poll `G
 until `processing` is false. Sending it again meanwhile gives 409 `already_processing` and starts
 nothing; keep polling. If the server restarted meanwhile, `error.code` is `interrupted`;
 send the request again.
+
+## Is this the item?
+
+Every image's status and list entry has `item_check`: `pending` for a new upload (and after a retake; an undo of
+the retake brings the old answer back), `yes` (the button), `implied` (Save, a look, another tool, Enter),
+`no_tapped` or `skipped` once answered, and `legacy` for photos
+that existed before the question (they never ask).
+
+- `PUT /api/images/{id}/item-check` `{"answer": "yes" | "implied" | "no_tapped" | "skipped", "cutout_revision"?}`
+  → `{"item_check": …}`, the value kept: `implied` only answers a `pending` question and never replaces an explicit
+  answer. With `cutout_revision` (the cutout the question was shown on), 409 `cutout_changed` if that cutout is of
+  another picture than the photo shows now, because it was retaken since (`error.cutout_revision`: the newest cutout
+  of the picture it shows, or null). Another cutout of the same picture, from a tap, the edge brush or a new run,
+  doesn't refuse the answer. An answer doesn't change the item's `revision`, so it never makes a `PATCH` of the item
+  conflict.
+- `POST /api/images/{id}/item-check/events` `{"event", "reason"?, "seconds"?}` → 204. `event`: `yes`, `no`,
+  `save_unanswered`, `fix_after_yes` or `variant_fired`; `reason` (`a-z 0-9 _`, up to 40) only and always with
+  `variant_fired`; `seconds` (0 to 86400) from the cutout to the answer. Kept on this server only, for tuning
+  the question: the image id, event, reason, seconds and time, never photo data; the newest 5000 per owner, at
+  most 90 days. A bad event is 422 (`invalid_event` for a missing or extra reason).
 
 ## Using the waiting time
 
