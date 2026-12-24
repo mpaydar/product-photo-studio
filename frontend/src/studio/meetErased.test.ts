@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { MAX_STROKES, newEditState, readEditState, type EditState } from "../editor/editState";
+import { edit, MAX_STROKES, newEditState, readEditState, type EditState } from "../editor/editState";
+import { turnRight } from "../editor/geometry";
 
 vi.mock("./server", () => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
 const { meetEdits, meetSince } = await import("./edits");
@@ -70,6 +71,12 @@ describe("a photo changed on two devices: what either erased never shows again",
     const many = (y: number) => Array.from({ length: Math.ceil(MAX_STROKES * 0.6) }, (_, i) => ({ ...erase, points: [i / 1000, y, i / 1000, y + 0.1] }));
     expect(meetEdits(look({ brush: many(0.1) }), look({ brush: many(0.6) }))).toBeUndefined();
     expect(meetSince(look(), look({ brush: many(0.1) }), look({ brush: many(0.6) }))).toBeUndefined();
+  });
+
+  it("the same with the editor's own Turn: the crop would be of another side", () => {
+    const base = look(), cropped = edit(base, { crop: { x: 0.4, y: 0, width: 0.6, height: 1 } });
+    expect(meetSince(base, cropped, turnRight(base))).toBeUndefined();
+    expect(meetEdits(cropped, turnRight(base))).toBeUndefined();
   });
 
   it("the photo with its background never shows when the background was removed on either", () => {

@@ -116,6 +116,14 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
   // The original photo shown on one, and more erased on the other since
   const original = (s: EditState) => !s.source.removeBackground && opened.source.removeBackground;
   if ((original(here) && (cutThere || brushThere)) || (original(server) && (cutHere || changed("brush")))) return undefined;
+  // One has another cutout version or a part brought back, and the other hid something in another way (background taken
+  // away, a stroke undone): it could show in this one's version. The same new cutout on both is no difference
+  const newCut = !same(here.source, server.source);
+  const undid = (s: EditState) => !same(s.brush.slice(0, opened.brush.length), opened.brush);
+  const switched = (s: EditState) => s.source.removeBackground !== opened.source.removeBackground;
+  const clash = (cut: boolean, strokes: EditState["brush"], other: EditState) =>
+    ((cut && newCut) || restores(strokes)) && (switched(other) || undid(other));
+  if (clash(cutHere, added, server) || clash(cutThere, theirs, here)) return undefined;
   const source = {
     ...(cutHere ? here.source : server.source),
     removeBackground: here.source.removeBackground !== opened.source.removeBackground ? here.source.removeBackground : server.source.removeBackground,
