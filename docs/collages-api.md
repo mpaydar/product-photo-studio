@@ -51,7 +51,8 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 
 - **Serials first:** 409 `text_pending` while a layer's photo's text read is still to come for its current
-  picture (a retake, say): the read goes first in line; try again in a moment. What it covers is merged into the
+  picture (a retake, say): the read goes first in line; try again in a moment. The error carries `photo_ids` (the
+  photos still being read) and `estimate_seconds`; `Retry-After` is set (at most 30 s). What it covers is merged into the
   layers (text-api.md "Collages").
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or
   a dropped connection loses nothing. It is kept for 24 hours.

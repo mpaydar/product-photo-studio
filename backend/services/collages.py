@@ -226,9 +226,15 @@ class Collages:
             elif covers:
                 merge_layer_covers(state, image_id, covers)
         if pending:
+            estimates = [5]
             for image_id in pending:
                 self.lib.ask_text_soon(image_id)
-            raise ApiError(409, "text_pending", "Checking the photos for serial numbers first. Try again in a moment.")
+                row = self.lib._one("SELECT * FROM text_reads WHERE photo_id = ?", image_id)
+                if row is not None:
+                    estimates.append(self.lib._text_estimate(row))
+            wait = max(estimates)
+            raise ApiError(409, "text_pending", "Checking the photos for serial numbers first. Try again in a moment.",
+                           retry_after=min(wait, 30), extra={"photo_ids": pending, "estimate_seconds": wait})
         return state
 
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],

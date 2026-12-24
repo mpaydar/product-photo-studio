@@ -68,7 +68,10 @@ def retaken_collage(client, upload, library):
 
 def test_a_retake_then_its_read_never_shows_the_serial_in_a_collage_file(client, upload, library, ocr):
     image, collage, _ = retaken_collage(client, upload, library)
-    assert_error(client.post(f"/api/collages/{collage}/exports", json={}), 409, "text_pending")
+    pending = client.post(f"/api/collages/{collage}/exports", json={})
+    assert_error(pending, 409, "text_pending")
+    assert pending.json()["error"]["photo_ids"] == [image] and pending.json()["error"]["estimate_seconds"] >= 5
+    assert int(pending.headers["retry-after"]) >= 1
     assert client.get(f"/api/images/{image}/text").json()["status"] == "queued", "asked for first in line"
     before = client.get(f"/api/collages/{collage}").json()["revision"]
     assert batch_work.process_next_text(library, idle=False), "the collage's read runs as a seller's would"
