@@ -6,7 +6,23 @@ a time, and its job hooks take moeserver's shared lock for the whole job, so CI 
 `remote` run. While a CI job waits for that lock, it asks new `remote` runs to let it go first.
 
 `ci-ok` is the one check that sums up a run. Pull requests and merges to main run only the jobs
-for the areas they touch; manual runs, the weekly run and any change to `ci.yml` run everything.
+for the areas they touch; manual runs, the weekly run and any change to `ci.yml` run everything
+(on pull requests and merges, without the real models).
+
+## The real models: once a day, and by hand before a change to them
+
+`models-smoke` reads one drawn label and makes one cutout with the real models. It needs over 2 GB of
+memory, so it doesn't run after each merge. It runs:
+
+- **once a day** at 06:17 UTC (01:17 in New York in winter, 02:17 in summer). On Mondays it is part of
+  the weekly run; on the other days it runs alone. GitHub can start a timed run late.
+- **in every run started by hand.** Do this before merging a change to the models, the code that runs
+  them, or their packages (`backend/requirements-server.*`), as every merge goes live at once:
+  `gh workflow run ci.yml --ref <branch>`, then see that `models-smoke` passed. It tests the branch
+  as it is, with the branch's own `ci.yml`, so merge the current main into the branch first.
+
+Nothing starts the run by hand for you: whoever merges checks that it was done. If another change breaks
+the models by accident, the next daily run shows it, which can be after it went live.
 
 ## Security: this runner is only safe while the repository stays private
 
