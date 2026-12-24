@@ -7,6 +7,7 @@ password gates or the tunnels, and never replaces the photo library without --re
 import argparse
 import contextlib
 import fcntl
+import http.client
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from pathlib import Path
 
 COMMIT_FILE = "frontend/dist/.build-commit"  # inside app/
 POINTER = "deploy-current.json"  # in the root: which backup belongs to the running release
+DATA_SETTING = "STUDIO_UPLOAD_DIR"  # in app.env: where the app keeps the library and the photos
 SPARE_BYTES = 5 * 1024**3  # the app refuses new photos below this
 QUIET_SECONDS = 90
 DB_FILES = "/library/library.db*"  # copied with SQLite's backup API, never as plain files
@@ -46,7 +48,8 @@ def say(text: str) -> None:
 
 def run(*args, cwd=None, env=None) -> str:
     """Run a command and return its output; its errors go straight to the terminal."""
-    result = subprocess.run([str(a) for a in args], cwd=cwd, env=env, stdout=subprocess.PIPE, text=True)
+    lasting = {"user": os.geteuid(), "group": os.getegid()} if os.getuid() != os.geteuid() else {}  # see give_up_root
+    result = subprocess.run([str(a) for a in args], cwd=cwd, env=env, stdout=subprocess.PIPE, text=True, **lasting)
     if result.returncode:
         raise DeployError(f"failed ({result.returncode}): {' '.join(str(a) for a in args)}\n{result.stdout[-3000:]}")
     return result.stdout.strip()
@@ -176,7 +179,89 @@ def wait_quiet(data: Path, seconds: float, timeout: float) -> None:
         time.sleep(min(1, seconds / 4 or 0.05))
 
 
-# --- the server process
+# --- the server process: serve.py on a port, or a systemd service on a Unix socket
+
+class Service:
+    """The app as a systemd service, as on moeserver: <root> is /srv/studio/live for the service studio-app@live,
+    which listens on <root>/run/app.sock and reads its settings from <root>/app.env. Takes the place of a port."""
+
+    def __init__(self, root: Path):
+        self.name, self.socket = f"studio-app@{root.name}", root / "run/app.sock"
+
+    def __str__(self) -> str:
+        return self.name
+
+    def control(self, *args) -> str:
+        # Only root may start and stop it. Everything else is done as the app's own user: see give_up_root
+        again = {"user": 0, "group": 0} if os.getuid() == 0 else {}
+        result = subprocess.run(["systemctl", "--no-ask-password", *args, self.name], stdout=subprocess.PIPE, text=True, **again)
+        if result.returncode:
+            raise DeployError(f"systemctl {args[0]} {self.name} failed ({result.returncode}): see journalctl -u {self.name}")
+        return result.stdout
+
+    def show(self) -> dict[str, str]:
+        lines = self.control("show", "-p", "MainPID,ActiveState,NRestarts").splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def answers(self) -> bool:
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(1)
+            return probe.connect_ex(str(self.socket)) == 0
+
+    def pid(self):
+        """None once it is really off. 0 while systemd is about to start it again."""
+        state = self.show()
+        return None if state["ActiveState"] in ("inactive", "failed") else int(state["MainPID"])
+
+    def stop(self) -> None:
+        say(f"stopping {self.name}")
+        self.control("stop")
+        state = self.show()["ActiveState"]
+        if state not in ("inactive", "failed") or self.answers():
+            raise DeployError(f"{self.name} did not stop: it is {state}")
+
+    def start(self, timeout: float) -> None:
+        if self.answers():
+            raise DeployError(f"something already answers on {self.socket}")
+        self.control("start")
+        say(f"started {self.name}")
+        give_up = time.monotonic() + timeout
+        while time.monotonic() < give_up:
+            state = self.show()
+            # systemd would go on restarting one that crashes at once
+            if state["ActiveState"] == "failed" or int(state["NRestarts"]):
+                self.control("stop")
+                raise DeployError(f"the server stopped at once: see journalctl -u {self.name}")
+            with contextlib.suppress(OSError, DeployError):
+                if fetch(f"{base_of(self)}/api/health", timeout=5)[0] == 200:
+                    return
+            time.sleep(0.3)
+        raise DeployError(f"no answer from {self.name} within {timeout:.0f} s: see journalctl -u {self.name}")
+
+
+def base_of(port) -> str:
+    return f"unix:{port.socket}:" if isinstance(port, Service) else f"http://127.0.0.1:{port}"
+
+
+def settings_of(port) -> str:
+    """The file in the root that decides how the app runs. Swapped, backed up and put back with the app."""
+    return "app.env" if isinstance(port, Service) else "serve.py"
+
+
+def give_up_root(root: Path) -> None:
+    """As root: do all file work as the app's own user, so that the app can write to what a restore puts back.
+    The real user stays root, for systemctl alone."""
+    if os.getuid() != 0:
+        return
+    owner = root.stat()
+    if owner.st_uid == 0:
+        raise DeployError(f"{root} belongs to root, not to the app's own user")
+    os.umask(0o077)
+    os.chdir(root)  # the folder this was started from may be closed to that user
+    os.setgroups([])
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+
 
 def python_of(root: Path) -> Path:
     for name in ("venv-next", "venv"):
@@ -201,8 +286,10 @@ def alive(pid: int) -> bool:
         return False
 
 
-def running_pid(root: Path, port: int):
+def running_pid(root: Path, port):
     """The server's pid, or None. A pid file left by a crash may name an unrelated process: that is not ours."""
+    if isinstance(port, Service):
+        return port.pid()
     try:
         pid = int((root / f"server-{port}.pid").read_text())
     except (FileNotFoundError, ValueError):
@@ -214,7 +301,9 @@ def running_pid(root: Path, port: int):
     return pid if "serve.py" in command else None
 
 
-def stop(root: Path, port: int, timeout: float = 60) -> None:
+def stop(root: Path, port, timeout: float = 60) -> None:
+    if isinstance(port, Service):
+        return port.stop()
     pid = running_pid(root, port)
     if pid is None:
         if port_open(port):
@@ -229,8 +318,10 @@ def stop(root: Path, port: int, timeout: float = 60) -> None:
         time.sleep(0.2)
 
 
-def start(root: Path, port: int, timeout: float = 120) -> None:
+def start(root: Path, port, timeout: float = 120) -> None:
     """Start serve.py detached, so it outlives this script and its terminal, and wait until it answers."""
+    if isinstance(port, Service):
+        return port.start(timeout)
     if port_open(port):
         raise DeployError(f"port {port} is already in use")
     with open(root / f"server-{port}.log", "ab") as log:
@@ -254,7 +345,28 @@ def start(root: Path, port: int, timeout: float = 120) -> None:
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+class SocketConnection(http.client.HTTPConnection):
+    def __init__(self, path: str, timeout: float):
+        super().__init__("app", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
 def fetch(url: str, timeout: float = 30) -> tuple[int, bytes]:
+    """http://..., or unix:/path/to/app.sock:/page"""
+    if url.startswith("unix:"):
+        path, page = url[len("unix:"):].split(":", 1)
+        with contextlib.closing(SocketConnection(path, timeout)) as connection:
+            try:
+                connection.request("GET", page)
+                answer = connection.getresponse()
+                return answer.status, answer.read()
+            except http.client.HTTPException as error:
+                raise OSError(f"broken answer: {error!r}") from error
     try:
         with _opener.open(url, timeout=timeout) as answer:
             return answer.status, answer.read()
@@ -371,9 +483,95 @@ def build(repo: Path, ref: str, out: Path, flags=(), scan_test=None) -> Path:
 
 # --- trial
 
-def serve_file(root: Path, release: Path) -> Path:
-    """A release folder may bring a changed serve.py; otherwise the running one is used."""
-    return release / "serve.py" if (release / "serve.py").exists() else root / "serve.py"
+def serve_file(root: Path, release: Path, name: str = "serve.py") -> Path:
+    """A release folder may bring a changed serve.py (or app.env); otherwise the running one is used."""
+    return release / name if (release / name).exists() else root / name
+
+
+def passed_trial(root: Path, release: Path, info: dict, settings: Path, before: int, after: int) -> None:
+    info["trial"] = {"root": str(root.resolve()), "at": stamp(), "schema_before": before, "schema_after": after,
+                     "serve": settings.read_text()}
+    write_json(release / "release.json", info)
+    if before != after:
+        say(f"NOTE: this release upgrades the database, {before} to {after}. Rolling back later means restoring the"
+            " backup and losing anything added since")
+    say("trial passed")
+
+
+def data_in(text: str, name: Path) -> Path:
+    """The data folder in the text of an app.env, links followed. Models may be anywhere, the photos may not."""
+    lines = [line for line in text.splitlines() if DATA_SETTING in line and line.lstrip()[:1] not in ("#", ";")]
+    # Only the plain form: systemd also reads quotes, spaces and continued lines, and takes the last of several
+    found = re.fullmatch(DATA_SETTING + r"=(/[^\s\"'\\\\]*)", lines[0]) if len(lines) == 1 else None
+    if not found:
+        raise DeployError(f"{name} must hold exactly one line {DATA_SETTING}=/full/path, without quotes or spaces")
+    return Path(found.group(1)).resolve()
+
+
+def empty(folder: Path) -> None:
+    """Delete everything in it, even while something still writes there."""
+    for _ in range(5):
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            break
+        time.sleep(0.2)
+    folder.mkdir(exist_ok=True)
+    if any(folder.iterdir()):
+        raise DeployError(f"{folder} still holds a copy of the photos: delete what is in it")
+
+
+def trial_service(root: Path, release: Path) -> None:
+    """The same trial for a service: in <root>/../trial, whose own service runs under the same limits as the live one."""
+    info = read_json(release / "release.json")
+    app, folder, settings = release / "app", root.parent / "trial", serve_file(root, release, "app.env")
+    live, tried = Service(root), Service(folder)
+    if folder == root:
+        raise DeployError("this is the trial's own folder: --root is the live one")
+    if has_scan_test(root / "app") and not has_scan_test(app):
+        raise DeployError("the running app has /scan-test and this release does not: build with --scan-test")
+    if tried.pid() is not None or tried.answers():
+        raise DeployError(f"{tried} is running: stop it first")
+    data = folder / "data"
+    if data.is_dir() and any(data.iterdir()):
+        raise DeployError(f"{data} is not empty: look at what it holds, and empty it first")
+    if busy_work(root / "data"):
+        raise DeployError("a photo or export is being made: run the trial again when it is done")  # memory is short
+    need_space(root, root / "data")
+    text = settings.read_text()
+    # What is backed up and restored is <root>/data, so the app must use that, and the trial only its own copy
+    if data_in(text, settings) != (root / "data").resolve():
+        raise DeployError(f"{settings} puts the data outside {root}/data: nothing was started")
+    trial_text = re.sub(re.escape(str(root)) + r"(?![\w.-])", str(folder), text)
+    if data.is_symlink() or data_in(trial_text, settings) != folder.resolve() / "data":
+        raise DeployError(f"the trial would not use {data}: write the path in {settings} out in full, without links")
+    try:
+        count = image_count(base_of(live))
+        say("copying the data for the trial")
+        copy_data(root / "data", data)
+        if image_count(base_of(live)) != count:
+            raise DeployError("photos changed while they were being copied: run the trial again")
+        shutil.rmtree(folder / "app", ignore_errors=True)
+        shutil.copytree(app, folder / "app")
+        (folder / "app.env").write_text(trial_text)
+        before = schema_of(data)
+        try:
+            tried.start(120)
+            check(base_of(tried), count, info["commit"], has_scan_test(app))
+        finally:
+            tried.stop()
+        after = schema_of(data)
+    finally:
+        # A copy of the user's photos: deleted first, whatever else goes wrong
+        try:
+            empty(data)
+        finally:
+            try:
+                running = tried.pid() is not None
+            except (DeployError, OSError):
+                running = True
+            if running:
+                say(f"{tried} may still be running: stop it")
+    passed_trial(root, release, info, settings, before, after)
 
 
 def trial(root: Path, release: Path, live_port: int, port: int) -> None:
@@ -416,34 +614,29 @@ def trial(root: Path, release: Path, live_port: int, port: int) -> None:
             shutil.rmtree(folder)  # a copy of the user's photos: never left lying around
         else:
             say(f"the trial server is still running: stop it, then delete {folder}")
-    info["trial"] = {"root": str(root.resolve()), "at": stamp(), "schema_before": before, "schema_after": after,
-                     "serve": serve_file(root, release).read_text()}
-    write_json(release / "release.json", info)
-    if before != after:
-        say(f"NOTE: this release upgrades the database, {before} to {after}. Rolling back later means restoring the"
-            " backup and losing anything added since")
-    say("trial passed")
+    passed_trial(root, release, info, serve_file(root, release), before, after)
 
 
 # --- go live and roll back
 
-def go_live(root: Path, release: Path, port: int, quiet: float = QUIET_SECONDS, quiet_timeout: float = 900) -> None:
+def go_live(root: Path, release: Path, port, quiet: float = QUIET_SECONDS, quiet_timeout: float = 900) -> None:
+    settings = settings_of(port)
     info = read_json(release / "release.json")
     commit, passed = info["commit"], info.get("trial")
     if not passed or passed["root"] != str(root.resolve()):
         raise DeployError("this release has not passed a trial here")
-    if commit_of(release / "app") != commit or passed["serve"] != serve_file(root, release).read_text():
-        raise DeployError("the release or serve.py changed after the trial: run the trial again")
+    if commit_of(release / "app") != commit or passed["serve"] != serve_file(root, release, settings).read_text():
+        raise DeployError(f"the release or {settings} changed after the trial: run the trial again")
     if running_pid(root, port) is None:
-        raise DeployError(f"no server from {root} is running on port {port}")
-    data, base = root / "data", f"http://127.0.0.1:{port}"
+        raise DeployError(f"no server from {root} is running on {'' if isinstance(port, Service) else 'port '}{port}")
+    data, base = root / "data", base_of(port)
     need_space(root, data)
     old = commit_of(root / "app")
     backup = root / "backups" / f"before-{commit[:12]}-{stamp()}"
     backup.mkdir(parents=True)
     say(f"backing up to {backup}")
     copy_data(data, backup / "data")
-    shutil.copy2(root / "serve.py", backup / "serve.py")
+    shutil.copy2(root / settings, backup / settings)
     incoming = root / f"app-next-{commit[:12]}"
     shutil.rmtree(incoming, ignore_errors=True)
     shutil.copytree(release / "app", incoming)
@@ -462,15 +655,15 @@ def go_live(root: Path, release: Path, port: int, quiet: float = QUIET_SECONDS, 
         write_json(root / POINTER, {"backup": backup.name})
         os.rename(root / "app", previous)
         os.rename(incoming, root / "app")
-        if serve_file(root, release) != root / "serve.py":
-            shutil.copy2(release / "serve.py", root / "serve.py")
+        if serve_file(root, release, settings) != root / settings:
+            shutil.copy2(release / settings, root / settings)
     except BaseException:
         say("the swap did not finish: starting the previous version again")
         if previous.exists():
             if (root / "app").exists():
                 os.rename(root / "app", incoming)
             os.rename(previous, root / "app")
-        shutil.copy2(backup / "serve.py", root / "serve.py")
+        shutil.copy2(backup / settings, root / settings)
         (root / POINTER).unlink(missing_ok=True)
         start(root, port)
         raise
@@ -486,14 +679,15 @@ def go_live(root: Path, release: Path, port: int, quiet: float = QUIET_SECONDS, 
     say(f"live: {commit}. Previous app: {previous.name}; backup: backups/{backup.name}")
 
 
-def roll_back(root: Path, port: int, restore_data: bool = False, count=None) -> None:
+def roll_back(root: Path, port, restore_data: bool = False, count=None) -> None:
     """Back to the previous app. The data is only put back when asked, database and files together.
 
     count: how many photos it must then list, when that is known for sure. The failing version's own count is not.
     """
+    settings = settings_of(port)
     backup = root / "backups" / read_json(root / POINTER)["backup"]
     manifest = read_json(backup / "manifest.json")
-    previous, data, base = root / manifest["previous_app"], root / "data", f"http://127.0.0.1:{port}"
+    previous, data, base = root / manifest["previous_app"], root / "data", base_of(port)
     if not previous.is_dir():
         raise DeployError(f"{previous} is missing")
     try:
@@ -523,7 +717,7 @@ def roll_back(root: Path, port: int, restore_data: bool = False, count=None) -> 
     failed = root / f"app-failed-{manifest['commit'][:12]}-{stamp()}"
     os.rename(root / "app", failed)
     os.rename(previous, root / "app")
-    shutil.copy2(backup / "serve.py", root / "serve.py")
+    shutil.copy2(backup / settings, root / settings)
     (root / POINTER).unlink()
     start(root, port)
     check(base, count, manifest["previous_commit"], has_scan_test(root / "app"))
@@ -644,12 +838,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    def command(name: str, text: str, *, root: bool = True, port: bool = True):
+    def command(name: str, text: str, *, root: bool = True, port: bool = True, service: bool = False):
         sub = commands.add_parser(name, help=text, description=text)
         if root:
             sub.add_argument("--root", type=Path, required=True, help="folder with app/, data/ and serve.py")
         if root and port:
-            sub.add_argument("--port", type=int, required=True, help="the running server's port")
+            where = sub.add_mutually_exclusive_group(required=True) if service else sub
+            where.add_argument("--port", type=int, required=not service, help="the running server's port")
+            if service:
+                where.add_argument("--service", action="store_true",
+                                   help="no port: the systemd service studio-app@<name of the root>, on a Unix socket")
         return sub
 
     sub = command("build", "make a release folder from a commit", root=False)
@@ -659,15 +857,15 @@ def main(argv=None) -> int:
     sub.add_argument("--scan-test", type=Path, help="the /scan-test folder, which is not in the repo")
     sub.add_argument("--flag", action="append", default=[], help="VITE_NAME=value; may be repeated")
 
-    sub = command("trial", "try a release on a spare port with a copy of the data")
+    sub = command("trial", "try a release on a spare port with a copy of the data", service=True)
     sub.add_argument("--release", type=Path, required=True)
-    sub.add_argument("--trial-port", type=int, required=True)
+    sub.add_argument("--trial-port", type=int, help="with --port. A service is tried in the folder trial beside the root")
 
-    sub = command("go-live", "back up, swap to a tried release, check it")
+    sub = command("go-live", "back up, swap to a tried release, check it", service=True)
     sub.add_argument("--release", type=Path, required=True)
     sub.add_argument("--quiet", type=float, default=QUIET_SECONDS, help="seconds without writes before the swap")
 
-    sub = command("rollback", "go back to the previous app")
+    sub = command("rollback", "go back to the previous app", service=True)
     sub.add_argument("--restore-data", action="store_true",
                      help="also put back the backed-up library and photos: loses what was added since. Ask the user first")
 
@@ -676,7 +874,7 @@ def main(argv=None) -> int:
                      help="names from the list. Permanent: the user must have agreed to each")
 
     sub = command("check", "check a running server, read-only", root=False)
-    sub.add_argument("base", help="for example http://127.0.0.1:8023")
+    sub.add_argument("base", help="for example http://127.0.0.1:8023, or unix:/srv/studio/live/run/app.sock:")
     sub.add_argument("count", type=int, help="how many photos it must list")
     sub.add_argument("--commit")
     sub.add_argument("--no-scan-test", action="store_true")
@@ -698,13 +896,21 @@ def main(argv=None) -> int:
             check(args.base.rstrip("/"), args.count, args.commit, not args.no_scan_test)
         else:
             root = args.root.resolve()
+            port = Service(root) if getattr(args, "service", False) else getattr(args, "port", None)
+            if args.command == "trial" and (args.trial_port is None) != isinstance(port, Service):
+                parser.error("--trial-port goes with --port, not with --service")
+            release = args.release.resolve() if "release" in args else None
+            if isinstance(port, Service) or args.command == "prune":
+                give_up_root(root)
             with locked(root):
-                if args.command == "trial":
-                    trial(root, args.release, args.port, args.trial_port)
+                if args.command == "trial" and isinstance(port, Service):
+                    trial_service(root, release)
+                elif args.command == "trial":
+                    trial(root, release, port, args.trial_port)
                 elif args.command == "go-live":
-                    go_live(root, args.release, args.port, args.quiet)
+                    go_live(root, release, port, args.quiet)
                 elif args.command == "rollback":
-                    roll_back(root, args.port, args.restore_data)
+                    roll_back(root, port, args.restore_data)
                 elif args.command == "prune":
                     prune(root, args.delete)
                 else:

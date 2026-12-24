@@ -83,6 +83,25 @@ export function autoCovers(text: TextRead, photo: { width: number; height: numbe
 }
 
 /**
+ * Hide serials, asked by the seller: every find that isn't on the photo now, the ones shown again included (the
+ * seller asks, so what was applied before doesn't count). Also what to say: something always is.
+ */
+export function hideAgain(text: TextRead, photo: { width: number; height: number }, state: { covers?: { x: number; y: number; width: number }[] }) {
+  const found = text.cover ?? [];
+  const on = new Set(coversOnPhoto(found, photo, state).map((c) => c.id));
+  const asked = autoCovers({ ...text, cover: found.filter((c) => !on.has(c.id)) }, photo, new Set(), true);
+  const said: HideSaid = asked.covers.length > 0 ? "hidden" : on.size > 0 ? "already" : "none";
+  return { ...asked, said };
+}
+export type HideSaid = "hidden" | "already" | "none" | "failed";
+export const HIDE_SAID: Record<HideSaid, string> = {
+  hidden: "Serial hidden.",
+  already: "Serial numbers are already hidden.",
+  none: "No serial numbers found.",
+  failed: "The photo couldn't be read. Try again.",
+};
+
+/**
  * The read's covers that are on the photo now. Each is matched whatever its kind: a medium find (apply false)
  * gets there by Hide serials, so it is drawn as one too (all), and one that makes no cover is skipped.
  */
@@ -170,7 +189,7 @@ export function withoutCovers(state: EditState, covers: Cover[]): EditState {
 
 /** What was applied or answered on this device, per photo: auto-covered ids, and whether the screen note was seen. */
 export function textMemory(key: string) {
-  const name = `studio.text.${key}`;
+  const name = memoryName(key);
   let saved: { applied?: string[]; screenSeen?: boolean; labelSeen?: boolean } = {};
   try {
     saved = JSON.parse(localStorage.getItem(name) ?? "{}") as typeof saved;
@@ -193,4 +212,42 @@ export function textMemory(key: string) {
     markApplied: (ids: string[]) => write({ ...saved, applied: [...new Set([...(saved.applied ?? []), ...ids])] }),
     markScreenSeen: () => write({ ...saved, screenSeen: true }),
   };
+}
+
+const memoryName = (key: string) => `studio.text.${key}`;
+const asideName = (key: string) => `studio.text-before.${key}`;
+
+/**
+ * A photo was retaken: what was handled belongs to the old one, and a find on the new one can have the same id, so it
+ * would pass for one the seller showed again. The whole note is put aside as it is, whatever it holds, for Undo.
+ */
+export function putMemoryAside(key: string) {
+  const before = read(memoryName(key));
+  try {
+    localStorage.removeItem(memoryName(key));
+    if (before) localStorage.setItem(asideName(key), before);
+    else localStorage.removeItem(asideName(key));
+  } catch {
+    // Storage full or off: after Undo it may hide a part once more
+  }
+}
+
+/** Undo of the retake: as it was for the earlier photo. */
+export function bringBackMemory(key: string) {
+  const before = read(asideName(key));
+  try {
+    localStorage.removeItem(memoryName(key));
+    if (before) localStorage.setItem(memoryName(key), before);
+    localStorage.removeItem(asideName(key));
+  } catch {
+    // As above
+  }
+}
+
+function read(name: string): string | null {
+  try {
+    return localStorage.getItem(name);
+  } catch {
+    return null;
+  }
 }

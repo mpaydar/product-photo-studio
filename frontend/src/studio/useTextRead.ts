@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
+  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -17,13 +17,18 @@ export type ScreenNote = { kind: "ask" } | { kind: "blurring" } | { kind: "nothi
  * covered by default as mosaics, one undo step, and named on a chip that can show them again. Text on a screen
  * gets a note instead: Retake first, Blur the text, or Keep as is. Warn, never block.
  */
-export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: {
+export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, onStart }: {
   photoKey: string;
   imageId?: string;
   state: EditState;
   photo?: { width: number; height: number };
   onEdit: (next: EditState) => void;
   onEnd: () => void;
+  /**
+   * Serials hidden by themselves on opening are part of the photo's starting look, not an Undo step: Undo never
+   * takes them off silently (after a retake, Undo is the retake's). True when taken so; else they're a step.
+   */
+  onStart?: (next: EditState) => boolean;
 }) {
   const [text, setText] = useState<TextRead>();
   const [screen, setScreen] = useState<ScreenNote>();
@@ -32,13 +37,19 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   const [hiding, setHiding] = useState(false);
   // Found more parts than one photo can hide: none added, Save held until the seller looks
   const [tooMany, setTooMany] = useState(false);
+  const [hideSaid, setHideSaid] = useState<HideSaid>();
+  useEffect(() => {
+    if (!hideSaid) return;
+    const timer = setTimeout(() => setHideSaid(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [hideSaid]);
   // The server's estimate and when it came, counted down here (its clock may differ from this device's)
   const [eta, setEta] = useState<{ seconds: number; at: number }>();
   const [now, setNow] = useState(() => Date.now());
   const cancelled = useRef(false);
   const memory = useRef(textMemory(photoKey));
-  const latest = useRef({ state, onEdit, onEnd, photo });
-  latest.current = { state, onEdit, onEnd, photo };
+  const latest = useRef({ state, onEdit, onEnd, photo, onStart });
+  latest.current = { state, onEdit, onEnd, photo, onStart };
 
   const take = (t: TextRead) => {
     setText(t);
@@ -91,6 +102,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     // Marked as done only once hidden: too many to add stay to do, so Save all holds the photo too
     const next = hideFound(latest.current.state, auto, memory.current.markApplied);
     memory.current = textMemory(photoKey);
+    if (next && latest.current.onStart?.(next)) return;
     apply(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, photoKey]);
@@ -166,6 +178,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
       if (!imageId || asking || (text !== undefined && text.status !== "none")) return;
       void askNow(false);
     },
+    /** What Hide serials found, said for a few seconds: it always says something. */
+    hideSaid: hideSaid && HIDE_SAID[hideSaid],
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,
@@ -216,10 +230,12 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
       setHiding(false);
       if (cancelled.current) return;
       const size = latest.current.photo;
-      if (t?.status !== "done" || !size) return;
-      const asked = autoCovers(t, size, memory.current.applied, true);
-      if (asked.ids.length === 0) return;
+      if (t?.status !== "done" || !size) return setHideSaid("failed");
+      const asked = hideAgain(t, size, latest.current.state);
+      if (asked.ids.length === 0) return setHideSaid(asked.said);
       const next = hideFound(latest.current.state, asked, memory.current.markApplied);
+      // Too many to add: the too-many line says so, not "Serial hidden."
+      if (next) setHideSaid(asked.said);
       memory.current = textMemory(photoKey);
       apply(next);
     },

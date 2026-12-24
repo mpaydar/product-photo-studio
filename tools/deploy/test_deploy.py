@@ -6,6 +6,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -296,6 +297,217 @@ def test_server_is_recognised_when_ps_would_cut_its_command_short(site, monkeypa
     root, port, _ = site
     monkeypatch.setenv("COLUMNS", "20")
     assert deploy.running_pid(root, port) is not None
+
+
+# --- the app as a systemd service on a Unix socket
+
+# As SERVE, but where the settings say, and on <root>/run/app.sock
+SERVE_SOCKET = SERVE.replace("HERE = Path(__file__).parent", "HERE = Path.cwd()").replace(
+    'PORT = int(os.environ["PORT"])\n', "").replace(
+    'HERE / "data/library/library.db"', 'Path(os.environ["STUDIO_UPLOAD_DIR"]) / "library/library.db"').replace(
+    '(HERE / f"server-{PORT}.pid").write_text(str(os.getpid()))\n', 'if APP.get("crash"): sys.exit(1)\n').replace(
+    'http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()', '''
+import socketserver
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    def get_request(self): return self.socket.accept()[0], ("", 0)
+Path("run/app.sock").unlink(missing_ok=True)
+Server("run/app.sock", Handler).serve_forever()
+''')
+
+# As systemd for start, stop and show: reads app.env at every start, and restarts what crashes
+SYSTEMCTL = '''#!PYTHON
+import os, pathlib, signal, subprocess, sys, time
+top = pathlib.Path(__file__).parent.parent
+verb, name = sys.argv[2], sys.argv[-1]
+root, note = top / name.split("@")[1], top / "bin" / name
+pid = int(note.read_text()) if note.exists() else 0
+def alive():
+    try: os.kill(pid, 0); return True
+    except ProcessLookupError: return False
+assert sys.argv[1] == "--no-ask-password"
+if verb == "start":
+    settings = dict(line.split("=", 1) for line in (root / "app.env").read_text().split())
+    with open(root / "log", "ab") as log:
+        note.write_text(str(subprocess.Popen([sys.executable, top / "bin/serve"], cwd=root, stdout=log, stderr=log,
+                                             env={**os.environ, **settings}, start_new_session=True).pid))
+elif verb == "stop" and pid:
+    if alive(): os.kill(pid, signal.SIGTERM)
+    while alive(): time.sleep(0.02)
+    note.unlink()
+elif verb == "show":
+    state = "inactive" if not pid else "active" if alive() else "activating"
+    print(f"MainPID={pid if state == 'active' else 0}\\nNRestarts={int(state == 'activating')}\\nActiveState={state}")
+'''
+
+
+@pytest.fixture
+def service(monkeypatch):
+    monkeypatch.setattr(deploy, "SPARE_BYTES", 0)
+    top = Path(tempfile.mkdtemp(prefix="studio-", dir="/tmp")).resolve()  # a socket's path must be short
+    (top / "bin").mkdir()
+    (top / "bin/serve").write_text(SERVE_SOCKET)
+    (top / "bin/systemctl").write_text(SYSTEMCTL.replace("PYTHON", sys.executable))
+    (top / "bin/systemctl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{top / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    root = top / "live"
+    for folder in (root, top / "trial"):
+        (folder / "run").mkdir(parents=True)
+    (top / "trial/data").mkdir()
+    (root / "data/library").mkdir(parents=True)
+    (root / "app.env").write_text(f"STUDIO_UPLOAD_DIR={root}/data\nSTUDIO_MODEL={top}/models\n")
+    make_app(root / "app", "a" * 40)
+    db = sqlite3.connect(root / "data/library/library.db")
+    db.executescript("CREATE TABLE photos (id TEXT, state TEXT); CREATE TABLE exports (status TEXT);"
+                     "PRAGMA user_version = 9;")
+    db.close()
+    add_photo(root, "one")
+    add_photo(root, "two")
+    live = deploy.Service(root)
+    live.start(20)
+    yield root, live
+    live.stop()
+    deploy.Service(top / "trial").stop()
+    shutil.rmtree(top)
+
+
+def command(name: str, root: Path, *args) -> int:
+    return deploy.main([name, "--root", str(root), "--service", *map(str, args)])
+
+
+def test_service_goes_live_and_back_from_the_command_line(service, tmp_path):
+    root, live = service
+    release = make_release(tmp_path / "release", "b" * 40)
+    pid = live.pid()
+    assert command("go-live", root, "--release", release, "--quiet", 0) == 1  # no trial yet
+    assert command("trial", root, "--release", release) == 0
+    assert live.pid() == pid and list((root.parent / "trial/data").iterdir()) == []
+    settings = (root.parent / "trial/app.env").read_text()
+    assert f"STUDIO_UPLOAD_DIR={root.parent}/trial/data" in settings and f"={root.parent}/models" in settings
+    assert command("go-live", root, "--release", release, "--quiet", 0) == 0
+    base = f"unix:{root}/run/app.sock:"
+    assert deploy.main(["check", base, "2", "--commit", "b" * 40]) == 0
+    add_photo(root, "three")
+    assert command("rollback", root) == 0
+    deploy.check(base, 3, "a" * 40)
+
+
+def test_service_that_crashes_at_once_goes_back_by_itself(service, tmp_path):
+    root, live = service
+    release = make_release(tmp_path / "release", "b" * 40)
+    deploy.trial_service(root, release)
+    break_after_trial(release, crash=True)
+    with pytest.raises(deploy.DeployError, match="previous one is running again"):
+        deploy.go_live(root, release, live, quiet=0)
+    deploy.check(deploy.base_of(live), 2, "a" * 40)
+
+
+def test_service_failed_trial_leaves_no_photos_and_blocks_go_live(service, tmp_path):
+    root, live = service
+    release = make_release(tmp_path / "release", "b" * 40, crash=True)
+    with pytest.raises(deploy.DeployError, match="stopped at once"):
+        deploy.trial_service(root, release)
+    assert deploy.Service(root.parent / "trial").pid() is None
+    assert list((root.parent / "trial/data").iterdir()) == []
+    with pytest.raises(deploy.DeployError, match="not passed a trial"):
+        deploy.go_live(root, release, live, quiet=0)
+
+
+def test_service_trial_never_touches_data_it_did_not_put_there(service, tmp_path):
+    root, _ = service
+    release = make_release(tmp_path / "release", "b" * 40)
+    kept = root.parent / "trial/data/kept.jpg"
+    kept.write_text("someone's")
+    with pytest.raises(deploy.DeployError, match="not empty"):
+        deploy.trial_service(root, release)
+    assert kept.exists()
+    with pytest.raises(deploy.DeployError, match="trial's own folder"):
+        deploy.trial_service(root.parent / "trial", release)
+
+
+@pytest.mark.parametrize("line", [
+    "STUDIO_UPLOAD_DIR={top}/elsewhere", "STUDIO_UPLOAD_DIR={top}/link", "STUDIO_UPLOAD_DIR={root}/data/../../elsewhere",
+    'STUDIO_UPLOAD_DIR="{root}/data"', "STUDIO_UPLOAD_DIR={root}/data\nSTUDIO_UPLOAD_DIR={top}/elsewhere", "OTHER={root}"])
+def test_service_trial_refuses_data_outside_its_own_folder(service, tmp_path, line):
+    root, live = service
+    top = root.parent
+    (top / "elsewhere").mkdir()
+    (top / "link").symlink_to(root / "data")  # the live library by another name: the trial would open it
+    (root / "app.env").write_text(line.format(top=top, root=root) + f"\nSTUDIO_MODEL={top}/models\n")
+    with pytest.raises(deploy.DeployError, match="outside|without links|exactly one line"):
+        deploy.trial_service(root, make_release(tmp_path / "release", "b" * 40))
+    assert list((top / "trial/data").iterdir()) == [] and not (top / "trial/app").exists()
+    deploy.check(deploy.base_of(live), 2, "a" * 40)
+
+
+def test_service_trial_refuses_a_trial_folder_linked_to_the_live_data(service, tmp_path):
+    root, _ = service
+    data = root.parent / "trial/data"
+    data.rmdir()
+    data.symlink_to(root / "data")
+    with pytest.raises(deploy.DeployError):
+        deploy.trial_service(root, make_release(tmp_path / "release", "b" * 40))
+    assert (root / "data/library/one/photo.jpg").exists()
+
+
+def test_service_trial_deletes_its_photos_even_when_systemctl_fails(service, tmp_path, monkeypatch):
+    root, live = service
+    trial, show = deploy.Service(root.parent / "trial"), deploy.Service.show
+    copied = []
+
+    def broken(self):
+        if self.name == trial.name and list((trial.socket.parent.parent / "data").iterdir()):
+            copied.append(True)
+            raise deploy.DeployError("systemctl show failed")
+        return show(self)
+
+    monkeypatch.setattr(deploy.Service, "show", broken)
+    with pytest.raises(deploy.DeployError, match="show failed"):
+        deploy.trial_service(root, make_release(tmp_path / "release", "b" * 40))
+    assert copied and list((root.parent / "trial/data").iterdir()) == []
+    deploy.check(deploy.base_of(live), 2, "a" * 40)
+
+
+def test_service_changed_settings_go_live_and_come_back(service, tmp_path):
+    root, live = service
+    old = (root / "app.env").read_text()
+    release = make_release(tmp_path / "release", "b" * 40)
+    (release / "app.env").write_text(old + "STUDIO_ITEMS=1\n")
+    deploy.trial_service(root, release)
+    deploy.go_live(root, release, live, quiet=0)
+    assert (root / "app.env").read_text() == old + "STUDIO_ITEMS=1\n"
+    deploy.roll_back(root, live)
+    assert (root / "app.env").read_text() == old
+
+
+def test_service_schema_change_asks_then_restores(service, tmp_path):
+    root, live = service
+    release = make_release(tmp_path / "release", "b" * 40, schema=10)
+    deploy.trial_service(root, release)
+    deploy.go_live(root, release, live, quiet=0)
+    add_photo(root, "three")
+    assert command("rollback", root) == deploy.EXIT_ASK
+    deploy.check(deploy.base_of(live), 3, "b" * 40)
+    assert command("rollback", root, "--restore-data") == 0
+    deploy.check(deploy.base_of(live), 2, "a" * 40)
+
+
+def test_service_and_port_do_not_mix(tmp_path):
+    for wrong in (["--port", "1"], ["--service", "--trial-port", "2"], ["--port", "1", "--service"], []):
+        with pytest.raises(SystemExit):
+            deploy.main(["trial", "--root", str(tmp_path), "--release", str(tmp_path), *wrong])
+
+
+def test_root_does_file_work_as_the_owner_of_the_folder(tmp_path, monkeypatch):
+    calls = []
+    for name in ("umask", "chdir", "setgroups", "setegid", "seteuid"):
+        monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
+    monkeypatch.setattr(os, "getuid", lambda: 0)
+    owner = tmp_path.stat()
+    deploy.give_up_root(tmp_path)
+    assert calls[-3:] == [("setgroups", []), ("setegid", owner.st_gid), ("seteuid", owner.st_uid)]
+    with pytest.raises(deploy.DeployError, match="belongs to root"):
+        deploy.give_up_root(Path("/usr"))
 
 
 def test_one_deploy_at_a_time(tmp_path):

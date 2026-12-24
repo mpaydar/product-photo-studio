@@ -17,6 +17,7 @@ vi.mock("../listing/listings", () => {
 vi.mock("../studio/saveAllRun", () => ({
   stillProcessing: (p: StudioPhoto) => !p.imageId || ["uploading", "waiting", "removing"].includes(p.status),
   finishedPhoto: async () => new File([], "x.jpg"),
+  NotDrawn: class extends Error {},
 }));
 
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
