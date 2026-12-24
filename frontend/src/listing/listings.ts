@@ -76,6 +76,8 @@ interface Entry {
   unsent: ListingChanges;
   /** The cards are being shown for this photo (until done or Not now). */
   open: boolean;
+  /** A photo's answers from before its item was known (that photo's key), not yet checked against the item's own: not sent until then. */
+  early?: string;
 }
 
 const STORE = "studio.listings";
@@ -108,11 +110,48 @@ function merge(into: ListingChanges, changes: ListingChanges): ListingChanges {
 }
 const apply = (l: Listing, changes: ListingChanges): Listing => merge(l as ListingChanges, changes) as Listing;
 
+const blank = (v: unknown) => v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
+
+/**
+ * A photo's early answers (given before its item was known) against the item's listing: only what the item
+ * doesn't have yet is used (`fill`); an answer the item already has differently isn't (`kept`, said to the
+ * seller). Per marketplace for title and description. The item's answers may come from another photo or device.
+ */
+export function fillMissing(item: Listing, unsentOfItem: ListingChanges, early: ListingChanges): { fill: ListingChanges; kept: { field: string; value: unknown; now: unknown }[] } {
+  const fill: Record<string, unknown> = {};
+  const kept: { field: string; value: unknown; now: unknown }[] = [];
+  const has = { ...(item as unknown as Record<string, unknown>), ...(unsentOfItem as Record<string, unknown>) };
+  for (const [field, value] of Object.entries(early)) {
+    if (field === "title" || field === "description") {
+      const now = { ...(item[field] ?? {}), ...((unsentOfItem as ListingChanges)[field] ?? {}) } as Record<string, unknown>;
+      const part = Object.fromEntries(Object.entries(value ?? {}).filter(([market]) => blank(now[market])));
+      if (Object.keys(part).length) fill[field] = part;
+      continue;
+    }
+    // Card bookkeeping isn't an answer: done cards add up, a dismissal stays the item's
+    if (field === "cards_done") {
+      const now = (has.cards_done as string[] | undefined) ?? [];
+      const more = (value as string[]).filter((c) => !now.includes(c));
+      if (more.length) fill.cards_done = [...now, ...more];
+      continue;
+    }
+    if (field === "cards_dismissed") continue;
+    const now = has[field];
+    if (blank(now) || (typeof now === "boolean" && now === false && field !== "guess_confirmed")) fill[field] = value;
+    else if (JSON.stringify(now) !== JSON.stringify(value)) kept.push({ field, value, now });
+  }
+  return { fill: fill as ListingChanges, kept };
+}
+
 interface ListingsState {
   /** By listing key: "item:<id>" for a photo in an item, else the photo's key. Read with entryFor. */
   entries: Record<string, Entry>;
   /** Photo key → its item's id. */
   items: Record<string, string>;
+  /** An answer given on this photo before its item was known that the item already had differently: not used. */
+  keptBack?: { key: string; field: string; now: unknown };
+  /** The seller read it. */
+  endKeptBack: () => void;
   /**
    * The photo is in this item now (undefined: none known). Its answers become the item's, shared with the item's
    * other photos. Moved to another item: what it answered stays the old item's, and anything not yet sent goes
@@ -197,12 +236,16 @@ export const useListings = create<ListingsState>((set, get) => {
         const key = ITEM_KEY + itemId;
         const shared = entries[key];
         // Its own entry, from before the item was known, is the item's (the server keeps one per item).
-        // Another photo got there first: its answers stand, and this photo's cards don't ask again.
+        // Another photo or device got there first: its answers stand. This photo's early answers fill only what
+        // the item doesn't have; one it has differently isn't sent, and the seller is told (never lost silently,
+        // never laid over the item's). This photo's cards don't ask again.
         if (mine && !was) {
           const answered = !!shared && (shared.listing.revision > 0 || Object.keys(shared.unsent).length > 0 || shared.listing.cards_dismissed);
-          entries[key] = shared
-            ? { listing: apply(shared.listing, mine.unsent), unsent: merge(shared.unsent, mine.unsent), open: shared.open || (mine.open && !answered) }
-            : mine;
+          if (shared) {
+            const { fill, kept } = fillMissing(shared.listing, shared.unsent, mine.unsent);
+            entries[key] = { listing: apply(shared.listing, fill), unsent: merge(shared.unsent, fill), open: shared.open || (mine.open && !answered) };
+            if (kept.length) set({ keptBack: { key: photoKey, field: kept[0].field, now: kept[0].now } });
+          } else entries[key] = { ...mine, early: Object.keys(mine.unsent).length > 0 ? photoKey : undefined };
           delete entries[photoKey];
         }
       }
@@ -212,6 +255,8 @@ export const useListings = create<ListingsState>((set, get) => {
       // Moved: answers the old item still waits for go to it, at its own address
       if (was && Object.keys(entries[ITEM_KEY + was]?.unsent ?? {}).length > 0) void get().flush(ITEM_KEY + was, "");
     },
+
+    endKeptBack: () => set({ keptBack: undefined }),
 
     start: (key) => {
       if (!get().asking || get().entries[at(key)]) return;
@@ -228,6 +273,12 @@ export const useListings = create<ListingsState>((set, get) => {
     flush: async (photoKey, imageId) => {
       const key = at(photoKey);
       const put = putAt;
+      // Early answers are checked against the item's listing first, so they never lay over its answers
+      if (get().entries[key]?.early && itemOfKey(key)) {
+        await get().load(key, imageId);
+        // Couldn't read it (offline): they wait, and go when the item's listing can be read
+        if (get().entries[key]?.early) return void waiting.set(key, imageId);
+      }
       const entry = get().entries[key];
       if (!entry || Object.keys(entry.unsent).length === 0) return;
       if (sending.has(key)) {
@@ -291,6 +342,13 @@ export const useListings = create<ListingsState>((set, get) => {
       try {
         const server = await getListing(imageId, key);
         const entry = get().entries[key];
+        if (entry?.early) {
+          // A photo's early answers: only what the item doesn't have yet
+          const { fill, kept } = fillMissing(server, {}, entry.unsent);
+          putAt(key, { listing: apply(server, fill), unsent: fill, open: entry.open && !(server.revision > 0) });
+          if (kept.length) set({ keptBack: { key: entry.early, field: kept[0].field, now: kept[0].now } });
+          return;
+        }
         // Answers given here and not yet sent win over the server's copy
         putAt(key, { listing: apply(server, entry?.unsent ?? {}), unsent: entry?.unsent ?? {}, open: entry?.open ?? false });
       } catch {
@@ -344,3 +402,9 @@ export const listingKey = (state: Pick<ListingsState, "items">, key: string) =>
 
 /** A photo's listing entry, wherever it's kept. Use in selectors: useListings((s) => entryFor(s, photo.key)). */
 export const entryFor = (state: Pick<ListingsState, "items" | "entries">, photoKey: string) => state.entries[listingKey(state, photoKey)];
+
+/** "This item already says Laptop, so your answer on this photo wasn't used." */
+export function keptBackLine(field: string, now: unknown, name: (category: string) => string = (c) => c): string {
+  const said = field === "category" && typeof now === "string" ? name(now) : Array.isArray(now) ? now.join(", ") : String(now);
+  return `This item already says ${said}, so your answer on this photo wasn't used.`;
+}

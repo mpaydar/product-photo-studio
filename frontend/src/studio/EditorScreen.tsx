@@ -21,9 +21,9 @@ import { usePictures } from "./usePictures";
 import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
 import { CARDS } from "../listing/listing";
-import { entryFor, useListings } from "../listing/listings";
+import { entryFor, keptBackLine, useListings } from "../listing/listings";
 import { itemOf, useItems } from "../items/useItems";
-import { emptyListing, itemName, nextStep, readiness } from "../listing/listing";
+import { categoryName, emptyListing, itemName, nextStep, readiness, type Category } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -126,6 +126,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const askStop = useListings((s) => s.askStopFor === key);
   // A listing answer met the password gate: said as for the edits
   const answersWait = useListings((s) => s.signedOut);
+  const keptBack = useListings((s) => (s.keptBack?.key === key ? s.keptBack : undefined));
   // The picked file, shown at once while the editor decodes it
   const [localUrl, setLocalUrl] = useState<string>();
   useEffect(() => {
@@ -726,6 +727,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
       {privacy.tooMany && (
         <div data-keep role="alert" className="px-3 lg:px-4 py-2 text-sm font-semibold text-warn pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">{privacy.tooMany}</div>
+      )}
+      {keptBack && (
+        <div data-keep data-kept-back role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5">{keptBackLine(keptBack.field, keptBack.now, (c) => categoryName(c as Category))}</span>
+          <Button className="text-sm! shrink-0 px-3!" onClick={() => useListings.getState().endKeptBack()}>OK</Button>
+        </div>
       )}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       {/* Phones: the stage's top row (Spotlight §2, §4). Compare, then the status, on the left; Undo on the right after the

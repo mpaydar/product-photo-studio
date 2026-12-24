@@ -80,3 +80,60 @@ it("deleting one photo keeps its item's listing for the others", async () => {
   expect(entryFor(useListings.getState(), "b")?.listing.brand).toBe("Dell");
   expect(useListings.getState().items.a).toBeUndefined();
 });
+
+it("photo 2 answered while uploading: only what the item lacks is used; a different category is kept back and said", async () => {
+  const { useListings, entryFor, keptBackLine } = await import("./listings");
+  const s = useListings.getState();
+  // Photo 1 is in the item, which says Laptop by Dell
+  s.inItem("a", "I1");
+  s.answer("a", "img-a", { category: "laptop", brand: "Dell" });
+  await vi.advanceTimersByTimeAsync(100);
+  const before = patches().length;
+  // Photo 2, still uploading (no item, no image id yet): the seller answers Phone and a model
+  s.start("b");
+  s.answer("b", undefined, { category: "phone", model: "T14" });
+  // Its item is known now
+  s.inItem("b", "I1");
+  await vi.advanceTimersByTimeAsync(100);
+  const item = entryFor(useListings.getState(), "a")!.listing;
+  expect(item.category).toBe("laptop");
+  expect(item.brand).toBe("Dell");
+  expect(item.model).toBe("T14");
+  s.flush("b", "img-b");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(patches().slice(before)).toEqual([{ url: "/api/items/I1/listing", body: { model: "T14" } }]);
+  expect(useListings.getState().keptBack).toEqual({ key: "b", field: "category", now: "laptop" });
+  expect(keptBackLine("category", "laptop", () => "Laptop")).toBe("This item already says Laptop, so your answer on this photo wasn't used.");
+  // The same answer as the item's: nothing kept back, nothing said
+  s.endKeptBack();
+  s.answer("c", undefined, { brand: "Dell" });
+  s.inItem("c", "I1");
+  expect(useListings.getState().keptBack).toBeUndefined();
+});
+
+it("photo 2's early answers, with the item's listing not on this device yet: checked against the server's first", async () => {
+  const { useListings, entryFor } = await import("./listings");
+  const s = useListings.getState();
+  // The item was answered on another device: Laptop
+  fetch.mockImplementation(async (_url: string, init?: RequestInit) =>
+    init?.method === "PATCH" ? new Response(JSON.stringify({ revision: 2, listing: {} })) : new Response(JSON.stringify({ revision: 1, category: "laptop" })));
+  s.answer("b", undefined, { category: "phone", model: "T14" });
+  s.inItem("b", "I1");
+  await s.flush("b", "img-b");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(entryFor(useListings.getState(), "b")!.listing.category).toBe("laptop");
+  expect(patches()).toEqual([{ url: "/api/items/I1/listing", body: { model: "T14" } }]);
+  expect(useListings.getState().keptBack).toEqual({ key: "b", field: "category", now: "laptop" });
+});
+
+it("offline when its item becomes known: photo 2's early answers wait, never sent unchecked", async () => {
+  const { useListings } = await import("./listings");
+  const s = useListings.getState();
+  fetch.mockImplementation(async () => { throw new TypeError("offline"); });
+  s.answer("b", undefined, { category: "phone" });
+  s.inItem("b", "I1");
+  await s.flush("b", "img-b");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(patches()).toEqual([]);
+  expect(useListings.getState().entries["item:I1"].unsent).toEqual({ category: "phone" });
+});
