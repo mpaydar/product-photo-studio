@@ -14,7 +14,7 @@ from .test_safety import assert_error
 from .test_text_read import LABEL, ocr  # noqa: F401 (a fixture: OCR on these drawn lines)
 
 SIZE = (400, 300)
-SERIAL = LABEL[2]  # "S/N: CN0K4X2D7486" at [100, 130, 340, 150]
+SERIAL = LABEL[2]  # "S/N: CN0T3S7X0000" at [100, 130, 340, 150]
 INK = (5, 5, 5)
 
 
