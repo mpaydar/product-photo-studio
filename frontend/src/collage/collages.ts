@@ -5,6 +5,7 @@ import { readEditState, type EditState } from "../editor/editState";
 import { ApiError, postJson, request } from "../lib/http";
 import { readPictureState, type PictureState } from "./pictureState";
 import { arrange } from "./build";
+import { withServerCovers } from "./photoCovers";
 
 export interface SavedCollage {
   key: string;
@@ -164,7 +165,7 @@ export const useCollages = create<CollagesState>((set, get) => {
       return c?.serverId;
     }
     if (c.serverProblem && !c.unsent) throw new ApiError(c.serverProblem, 422);
-    const sent = JSON.stringify(c.picture);
+    let sent = JSON.stringify(c.picture);
     if (!attempts.has(key)) show("saving");
     try {
       let saved: ServerCollage;
@@ -173,9 +174,16 @@ export const useCollages = create<CollagesState>((set, get) => {
         try {
           saved = await api.put(c.serverId, c.picture, c.revision ?? 0, c.purge);
         } catch (err) {
-          // Changed on another device meanwhile: what the seller sees here wins, as for listings
+          // Changed elsewhere meanwhile: what the seller sees here wins, as for listings, except the covers there,
+          // which the server may have added itself (serials found in its photos): hidden anywhere stays hidden
           if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
-          saved = await api.put(c.serverId, c.picture, (await api.get(c.serverId)).revision, c.purge);
+          const there = await api.get(c.serverId);
+          const met = withServerCovers(c.picture, readPictureState(there.state) ?? undefined).picture;
+          if (met !== c.picture) {
+            patch(key, { picture: met });
+            sent = JSON.stringify(met);
+          }
+          saved = await api.put(c.serverId, met, there.revision, c.purge);
         }
       }
       attempts.delete(key);

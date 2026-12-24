@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers,
+  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, markShown,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -175,6 +175,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     showCovered: () => {
       if (!size) return;
       apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set(), true).covers));
+      if (imageId) void markShown(imageId, onPhoto.map((c) => c.id));
     },
     coveredKinds: onPhoto.map((c) => c.kind) as CoverFound["kind"][],
     /** The screen note, until answered. */
@@ -223,6 +224,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
       memory.current.markApplied(asked.ids);
       memory.current = textMemory(photoKey);
       apply(withCovers(latest.current.state, asked.covers));
+      if (imageId) void markShown(imageId, asked.ids, false);
     },
   };
 }
