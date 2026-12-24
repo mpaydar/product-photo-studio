@@ -153,6 +153,38 @@ def test_covers_are_never_lost_by_an_older_app(client, photos):
     assert client.put(url, json={"state": None, "base_revision": 2}).status_code == 200, "deleting on purpose"
 
 
+COVER = {"x": 0, "y": 0, "width": 0.5, "height": 0.1}
+SAVED = {1: {"version": 1}, 2: {"version": 2, "covers": [COVER]},
+         3: {"version": 3, "covers": [{**COVER, "style": "mosaic", "line": 0.02}]}}
+
+
+@pytest.mark.parametrize("lower,stored", [(1, 2), (1, 3), (2, 3)])
+def test_a_lower_version_never_replaces_a_higher_one(client, photos, lower, stored):
+    url = f"/api/images/{photos[0]}/edit"
+    assert client.put(url, json={"state": SAVED[stored], "base_revision": 0}).status_code == 200
+    for state in (SAVED[lower], {**SAVED[lower], "covers": []}):
+        assert_error(client.put(url, json={"state": state, "base_revision": 1}), 409, "covers_would_be_lost")
+    assert client.get(url).json() == {"revision": 1, "state": SAVED[stored]}, "the covers are still there"
+
+
+@pytest.mark.parametrize("stored,sent", [(1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (3, 3)])
+def test_the_same_or_a_higher_version_is_saved(client, photos, stored, sent):
+    url = f"/api/images/{photos[0]}/edit"
+    assert client.put(url, json={"state": SAVED[stored], "base_revision": 0}).status_code == 200
+    assert client.put(url, json={"state": SAVED[sent], "base_revision": 1}).status_code == 200
+    assert client.get(url).json()["state"] == SAVED[sent]
+
+
+@pytest.mark.parametrize("stored,sent", [(2, 2), (2, 3), (3, 3)])
+def test_an_empty_covers_list_takes_them_away_on_purpose(client, photos, stored, sent):
+    """How the app says that the seller removed them: the version kept, or a higher one, and no covers left."""
+    url = f"/api/images/{photos[0]}/edit"
+    assert client.put(url, json={"state": SAVED[stored], "base_revision": 0}).status_code == 200
+    emptied = {"version": sent, "covers": []}
+    assert client.put(url, json={"state": emptied, "base_revision": 1}).status_code == 200
+    assert client.get(url).json()["state"] == emptied
+
+
 def labelled(image_id, text="Call 555-123-4567"):
     s = state(image_id)
     s["layers"][0]["label"] = {"text": text, "lines": [text], "corner": "free",
