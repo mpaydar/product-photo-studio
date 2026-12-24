@@ -8,7 +8,6 @@ import { useEdge, type EdgePhase } from "./useEdge";
 import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
-import { flagOn } from "../lib/flags";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
@@ -382,7 +381,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         onFixMode("edge");
         break;
       case "straight":
-        if (!flagOn("straightEdge") || tool !== "touchup" || (taps.canTap && (fixMode === "tap" || fixMode === "edge"))) return;
+        if (tool !== "touchup" || (taps.canTap && (fixMode === "tap" || fixMode === "edge"))) return;
         setBrush((b) => ({ ...b, edge: b.edge ? undefined : "place" }));
         break;
       case "close":

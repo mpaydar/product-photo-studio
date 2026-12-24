@@ -1,4 +1,3 @@
-import { flagOn } from "../lib/flags";
 /** What a key does in the editor (UX quick wins A2). Logic only: the editor decides what each one means. */
 export type Shortcut =
   | { kind: "undo" }
@@ -39,10 +38,8 @@ export function shortcutGroups(mac: boolean): { name: string; rows: ShortcutRow[
       { keys: [["["], ["]"]], what: "Smaller or bigger brush or band, in Fix" },
       { keys: [["E"]], what: "Edge: paint along an unclear edge, in Fix" },
       { keys: [["⇧", "drag"]], what: "A straight band, in Edge" },
-      ...(flagOn("straightEdge") ? [
-        { keys: [["R"]], what: "Straight edge on or off, in Erase and Bring back" },
-        { keys: [["⇧", "click"]], what: "Place the Straight edge's two ends, one click each" },
-      ] : []),
+      { keys: [["R"]], what: "Straight edge on or off, in Erase and Bring back" },
+      { keys: [["⇧", "click"]], what: "Place the Straight edge's two ends, one click each" },
       { keys: [[cmd, "S"]], what: "Save" },
       { keys: [["Esc"]], what: "Close the tool or sheet that's open" },
       { keys: [["?"]], what: "Show these shortcuts" },

@@ -38,7 +38,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const local=()=>ev("JSON.stringify(Object.entries(localStorage).filter(([k])=>k.startsWith('studio.edit.')).map(([,v])=>JSON.parse(v).state).at(-1))").then(s=>s&&JSON.parse(s));
  for(const x of (await (await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
  try{
- await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear();localStorage['flag.straightEdge']='1'");await c("Page.reload");await sleep(900);
+ await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  await files(["headphones"]);
  for(let i=0;i<60&&!(await id());i++)await sleep(250);
  let st;for(let i=0;i<120;i++){st=await api("/api/images/"+(await id())+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}
