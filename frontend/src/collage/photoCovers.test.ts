@@ -34,3 +34,22 @@ describe("a collage layer hides what its photo hides (the tester's Bring back ca
     expect(withPhotoCovers(p, (id) => (id === "img1" ? newEditState(2) : undefined)).picture).toBe(p);
   });
 });
+
+describe("the open collage draws and saves its photos' covers (the tester's gap 3)", () => {
+  it("after a retake, the screen's own copy takes the new photo's cover, in every step, so no Undo shows it", async () => {
+    const { historyWithPhotoCovers } = await import("./photoCovers");
+    const { startHistory, change, undo } = await import("../lib/history");
+    // The collage as a retake left it: a whole-photo layer, no covers; one step to undo before it
+    const whole = edit(newEditState(2), { source: { removeBackground: false, originalRevision: null, cutoutRevision: 3 } });
+    const before = picture(layer("a", "img1", whole), layer("b", "img2"));
+    const h = change(startHistory(before), { ...before, layers: [...before.layers] });
+    const photo = edit(newEditState(2), { covers: [serial], source: { removeBackground: true, originalRevision: null, cutoutRevision: 3 } });
+    const met = historyWithPhotoCovers(h, (id) => (id === "img1" ? photo : undefined));
+    expect(met.present.layers[0].edit.covers).toEqual([serial]);
+    expect(met.present.layers[0].edit.source.removeBackground).toBe(false);
+    expect(undo(met).present.layers[0].edit.covers).toEqual([serial]);
+    expect(met.present.layers[1].edit.covers ?? []).toEqual([]);
+    // Nothing new: the same history, so the screen doesn't draw again for nothing
+    expect(historyWithPhotoCovers(met, (id) => (id === "img1" ? photo : undefined))).toBe(met);
+  });
+});
