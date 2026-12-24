@@ -1,5 +1,5 @@
 import { coverChanges, reportCoverChanges } from "./shownSync";
-import { withPhotoCovers } from "./photoCovers";
+import { historyWithPhotoCovers } from "./photoCovers";
 import { loadLocalEdit } from "../studio/edits";
 import { useMedia, WIDE } from "../lib/screen";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -64,16 +64,7 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       setUnread({ names, full });
     }, () => setUnread({ names: ready.map((p) => p.name), full: false }));
   });
-  // Each layer hides what its photo hides now (after a retake, its Undo, or Bring back too)
-  useEffect(() => {
-    if (!saved?.picture) return;
-    const keyOf = (imageId: string) => photos.find((p) => p.imageId === imageId)?.key;
-    const { picture } = withPhotoCovers(saved.picture, (imageId) => {
-      const key = keyOf(imageId);
-      return key ? loadLocalEdit(key) : undefined;
-    });
-    if (picture !== saved.picture) update(collageKey, picture);
-  });
+
   // Covers taken off a layer (or put back) are told to the server, so its collage file agrees with the seller
   const lastPicture = useRef(saved?.picture);
   useEffect(() => {
@@ -115,6 +106,20 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const { photos, retry } = usePhotos();
   const [history, setHistory] = useState<History<PictureState>>(() => startHistory(start));
   const picture = history.present;
+  // Each layer hides what its photo hides now (after a retake, its Undo, or Bring back too). In what this screen
+  // draws and saves, not only in storage: the screen keeps its own copy (the tester's gap 3)
+  const coversSeen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const ids = [...new Set(picture.layers.map((l) => l.photo.imageId))];
+    const edits = new Map(ids.map((id) => {
+      const key = photos.find((p) => p.imageId === id)?.key;
+      return [id, key ? loadLocalEdit(key) : undefined] as const;
+    }));
+    const seen = JSON.stringify(ids.map((id) => [id, edits.get(id)?.covers ?? null, edits.get(id)?.source.originalRevision ?? null]));
+    if (seen === coversSeen.current) return;
+    coversSeen.current = seen;
+    setHistory((h) => historyWithPhotoCovers(h, (id) => edits.get(id)));
+  });
   const design = designOf(picture);
   const [selected, setSelected] = useState<string>();
   const [mode, setMode] = useState<Mode>();
