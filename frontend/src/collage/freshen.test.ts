@@ -26,3 +26,20 @@ it("an answer read before this browser's save, but arriving after it, never repl
   });
   expect(localEdit("k")!.state.covers ?? []).toHaveLength(1);
 });
+
+// The server's own edit after a retake (library.py _keep_look): covers emptied, the source only removeBackground
+const resetByRetake = { ...JSON.parse(JSON.stringify(newEditState(5))), covers: [], brush: [], source: { removeBackground: true } };
+
+it("retaken on another device: the server's edit is taken, with none of the old photo's covers, even with changes here", async () => {
+  for (const unsent of [false, true]) {
+    setSavedEdit("k", hidden, 4, unsent);
+    expect(await freshenEdits([{ key: "k", imageId: "i" }], async () => ({ revision: 5, state: resetByRetake }) as never), `unsent ${unsent}`).toEqual(["k"]);
+    expect(localEdit("k")!.state.covers ?? []).toHaveLength(0);
+  }
+});
+
+it("retaken on this device: its new covers, not sent yet, stay", async () => {
+  setSavedEdit("k", hidden, 5, true);
+  expect(await freshenEdits([{ key: "k", imageId: "i" }], async () => ({ revision: 5, state: resetByRetake }) as never)).toEqual([]);
+  expect(localEdit("k")!.state.covers ?? []).toHaveLength(1);
+});
