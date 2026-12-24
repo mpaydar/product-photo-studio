@@ -1,3 +1,4 @@
+import { CHECK_SMALL_LABELS } from "./textRead";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
@@ -52,7 +53,7 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, checkingWait, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, foundNothing = false, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
@@ -60,6 +61,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   checking?: boolean;
   /** "about 30 s", when the server said how long the check has left. */
   checkingWait?: string;
+  /** The check found nothing to hide: "Check small labels yourself." */
+  foundNothing?: boolean;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -253,6 +256,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
+            {foundNothing && !holding && <p data-small-labels className="text-sm text-muted text-center">{CHECK_SMALL_LABELS}</p>}
             {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void unlessHidden(() => void saveSafe())}>Make an eBay-safe copy</Button>}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}

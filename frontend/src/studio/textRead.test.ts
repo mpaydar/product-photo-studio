@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { edit, newEditState } from "../editor/editState";
-import { autoCovers, coveredLine, coversOnPhoto, hideAgain, HIDE_SAID, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { autoCovers, CHECK_SMALL_LABELS, coveredLine, foundNothing, coversOnPhoto, hideAgain, HIDE_SAID, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -53,7 +53,16 @@ describe("text found on a photo", () => {
     const one = withoutCovers(all, autoCovers({ status: "done", cover: [read.cover![1]] }, photo, new Set(), true).covers);
     expect(hideAgain(read, photo, one).ids).toEqual(["c2"]);
     expect(hideAgain({ status: "done", cover: [] }, photo, {})).toMatchObject({ ids: [], said: "none" });
-    expect(HIDE_SAID.none).toBe("No serial numbers found.");
+    expect(HIDE_SAID.none).toBe("No serial numbers found. Small labels can be missed, so zoom in and check.");
+  });
+  it("nothing found never sounds like a promise: the Save sheet says to check small labels", () => {
+    expect(CHECK_SMALL_LABELS).toBe("Check small labels yourself.");
+    expect(foundNothing({ status: "done", cover: [] })).toBe(true);
+    expect(foundNothing({ status: "done" })).toBe(true);
+    expect(foundNothing({ status: "done", cover: [{}] })).toBe(false);
+    expect(foundNothing({ status: "running" })).toBe(false);
+    expect(foundNothing({ status: "failed" })).toBe(false);
+    expect(foundNothing(undefined)).toBe(false);
   });
   it("skips a find that makes no cover, rather than crashing", () => {
     const odd = [{ id: "x", kind: "serial-like", conf: "medium", apply: false, box: [0, 0, 0, 0], line_height: 0 }] as never;

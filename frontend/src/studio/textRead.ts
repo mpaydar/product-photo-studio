@@ -94,10 +94,15 @@ export function hideAgain(text: TextRead, photo: { width: number; height: number
   return { ...asked, said };
 }
 export type HideSaid = "hidden" | "already" | "none" | "failed";
+/** The Save sheet, for a photo whose read found nothing: neutral, no tick. */
+export const CHECK_SMALL_LABELS = "Check small labels yourself.";
+/** The read is done and found nothing to hide. */
+export const foundNothing = (text: { status?: string; cover?: unknown[] } | undefined) => text?.status === "done" && !(text.cover ?? []).length;
 export const HIDE_SAID: Record<HideSaid, string> = {
   hidden: "Serial hidden.",
   already: "Serial numbers are already hidden.",
-  none: "No serial numbers found.",
+  // Small labels on a whole part can be missed (a tester found 1 in 12), so it never sounds like a promise
+  none: "No serial numbers found. Small labels can be missed, so zoom in and check.",
   failed: "The photo couldn't be read. Try again.",
 };
 
