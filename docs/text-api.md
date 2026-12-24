@@ -67,8 +67,8 @@ text = {
 }
 ```
 
-- **A key's value** (S/N, Serial No., IMEI, Device name, Password, SSID…) is every piece in the key's row, left to
-  right while close, up to another field (P/N, Model, REV…), or else the row under it. The first piece may be
+- **A key's value** (S/N, Serial No., IMEI, Device name, Password, SSID, Order No.…) is every piece in the key's row,
+  left to right while close, up to another field (P/N, Model, REV…), or else the row under it. The first piece may be
   far right (a settings screen) if it looks like a value by itself and, on a label, the label goes on up to it.
   On a label the cover holds the key too and runs on over print the reader left out, never off the label; a
   value in its own column (nothing printed between) and a name's value are covered without the key's words.

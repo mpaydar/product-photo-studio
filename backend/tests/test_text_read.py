@@ -808,3 +808,42 @@ def test_chip_names_starting_sn_stay_readable(text):
 def test_a_number_after_part_model_item_cat_or_lot_is_not_a_serial(text, hidden):
     result, _ = analyse([line(text, [10, 10, 260, 30])], None, SECRET)
     assert bool([c for c in result["cover"] if c["apply"]]) is hidden, (text, result["cover"])
+
+
+ORDER_VALUES = ["48213377", "91AB3C001K7", "AB-20931177"]  # made up, from Moe's keys.py
+
+
+@pytest.mark.parametrize("key", ["Order No.", "ORDER NO", "Order Number", "Order #", "Order ID"])
+@pytest.mark.parametrize("value", ORDER_VALUES)
+@pytest.mark.parametrize("one", [True, False], ids=["one line", "two pieces"])
+def test_an_order_number_is_always_hidden(key, value, one):
+    """A shipping label's order number is private, whatever it looks like and however it was read."""
+    rows = [line(f"{key} {value}", [50, 100, 400, 124])] if one else [
+        line(key, [50, 100, 160, 124]), line(value, [174, 100, 330, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert any(_inside([174, 100, 330, 124], c) for c in covers), (key, value, result["cover"])  # the value
+
+
+@pytest.mark.parametrize("key", ["Part No.", "Part Number", "Model No.", "Item No.", "Cat. No.", "Lot No."])
+@pytest.mark.parametrize("value", ["48213377", "91AB3C001K7", "AB-20931177"])
+def test_part_model_item_cat_and_lot_numbers_stay_readable(key, value):
+    result, _ = analyse([line(f"{key} {value}", [50, 100, 400, 124])], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (key, value, result["cover"])
+
+
+@pytest.mark.parametrize("text", ["Pre-order number one bestseller", "In order no parts are missing",
+                                  "Money order no fee", "Re-order No. 3M-6200"])
+def test_order_in_ordinary_words_and_a_reorder_part_number_stay_readable(text):
+    """Moe's lines: a hyphen before it, or words after it without a digit, make it no order number's key."""
+    result, _ = analyse([line(text, [50, 100, 400, 124])], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (text, result["cover"])
+    assert result["summary"]["check_serials"] is False, text
+
+
+def test_an_order_number_split_from_its_key_and_read_in_pieces_is_hidden():
+    rows = [line("Order No.:", [50, 100, 160, 124]), line("4821", [174, 100, 230, 124]),
+            line("3377", [238, 100, 290, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert any(_inside([174, 100, 290, 124], c) for c in covers), result["cover"]
