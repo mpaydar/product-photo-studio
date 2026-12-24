@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { edit, newEditState } from "../editor/editState";
-import { autoCovers, coveredLine, coversOnPhoto, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { edit, MAX_COVERS, newEditState, readEditState } from "../editor/editState";
+import { autoCovers, coveredLine, coversOnPhoto, hideAgain, HIDE_SAID, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -33,6 +33,27 @@ describe("text found on a photo", () => {
     const back = withoutCovers(edit(newEditState(1), all), autoCovers({ status: "done", cover: coversOnPhoto(found, photo, all) }, photo, new Set(), true).covers);
     expect(back.covers ?? []).toEqual([]);
     expect(coversOnPhoto(found, photo, {})).toEqual([]);
+  });
+  it("Hide serials after Show covers it again, also after a reload, and always says something", () => {
+    // Applied automatically, then shown by the seller: nothing on the photo, but applied in memory
+    const covered = edit(newEditState(1), { covers: autoCovers(read, photo, new Set()).covers });
+    const shown = withoutCovers(covered, autoCovers(read, photo, new Set()).covers);
+    // A reload: the same state, read back
+    const reloaded = JSON.parse(JSON.stringify(shown));
+    for (const state of [shown, reloaded]) {
+      const again = hideAgain(read, photo, state);
+      expect(again.ids).toEqual(["c1", "c2", "c3"]);
+      expect(again.said).toBe("hidden");
+      expect(coversOnPhoto(read.cover!, photo, withCovers(state, again.covers)!).map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+    }
+    // Everything already on: not twice, and it says so
+    const all = edit(newEditState(1), { covers: autoCovers(read, photo, new Set(), true).covers });
+    expect(hideAgain(read, photo, all)).toMatchObject({ ids: [], said: "already" });
+    // Only the one shown again comes back
+    const one = withoutCovers(all, autoCovers({ status: "done", cover: [read.cover![1]] }, photo, new Set(), true).covers);
+    expect(hideAgain(read, photo, one).ids).toEqual(["c2"]);
+    expect(hideAgain({ status: "done", cover: [] }, photo, {})).toMatchObject({ ids: [], said: "none" });
+    expect(HIDE_SAID.none).toBe("No serial numbers found.");
   });
   it("skips a find that makes no cover, rather than crashing", () => {
     const odd = [{ id: "x", kind: "serial-like", conf: "medium", apply: false, box: [0, 0, 0, 0], line_height: 0 }] as never;
@@ -68,9 +89,9 @@ describe("text found on a photo", () => {
   });
   it("adds and takes away only its own covers, keeping the seller's", () => {
     const own = { x: 0.5, y: 0.5, width: 0.1, height: 0.1, color: "#ffffff" as const };
-    const start = withCovers(newEditState(1), [own]);
+    const start = withCovers(newEditState(1), [own])!;
     const auto = autoCovers(read, photo, new Set()).covers;
-    const covered = withCovers(start, auto);
+    const covered = withCovers(start, auto)!;
     expect(covered.version).toBe(3);
     expect(covered.covers).toHaveLength(3);
     expect(withoutCovers(covered, auto).covers).toEqual([own]);
@@ -89,5 +110,22 @@ describe("how long a read has left", () => {
     expect(waitText(0)).toBe("taking a little longer");
     expect(waitText(-4)).toBe("taking a little longer");
     expect(waitText(Number.NaN)).toBe("taking a little longer");
+  });
+});
+
+describe("more parts found than a photo can hide (live privacy fix)", () => {
+  const box = (i: number) => ({ x: (i % 5) * 0.2, y: Math.floor(i / 5) * 0.2, width: 0.1, height: 0.05, color: "#14161a" as const });
+  it("21 finds: none added, never the first 20 alone", () => {
+    const many = Array.from({ length: 21 }, (_, i) => box(i));
+    expect(withCovers(newEditState(1), many)).toBeUndefined();
+  });
+  it("20 fit, and stay 20 when the edit is read again", () => {
+    const twenty = withCovers(newEditState(1), Array.from({ length: MAX_COVERS }, (_, i) => box(i)))!;
+    expect(twenty.covers).toHaveLength(20);
+    expect(readEditState(JSON.parse(JSON.stringify(twenty))).covers).toHaveLength(20);
+  });
+  it("the seller's own 19 plus 2 found: none of the 2 added", () => {
+    const own = withCovers(newEditState(1), Array.from({ length: 19 }, (_, i) => box(i)))!;
+    expect(withCovers(own, [box(19), box(20)])).toBeUndefined();
   });
 });

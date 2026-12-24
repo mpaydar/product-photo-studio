@@ -50,6 +50,31 @@ export function leftOutNote(count: number, zip: boolean): string | undefined {
   return count === 1 ? `1 photo is still processing, so it isn't ${where}.` : `${count} photos are still processing, so they aren't ${where}.`;
 }
 
+/**
+ * Left out: this browser has no copy of their edits and the server couldn't be asked, so a hidden part might have shown.
+ * Up to 3 names. `again`: Try again didn't help. Try again follows.
+ */
+export function unreadLine(names: string[], again = false): string {
+  return `${again ? "Still can't reach the server. " : ""}Not saved: ${upToThree(names)}. ${names.length === 1 ? "It has" : "They have"} no copy on this device and we can't reach the server.`;
+}
+/** A photo's name as the seller knows it: its own, without ".jpg", else its number. */
+export const shortName = (photo: { name: string }, index: number) => photo.name.replace(/\.[^.]+$/, "").trim() || `Photo ${index + 1}`;
+/** Left out: changed after its file was made, so the file could show what was hidden since. Save it again follows. */
+export const changedLine = (names: string[]) =>
+  `Not saved: ${upToThree(names)}. ${names.length === 1 ? "You changed it while it was being saved." : "You changed them while they were being saved."}`;
+/** Left out. No way to open it from here: today the editor would take one of its two edits and drop the other. */
+export const bothLine = (names: string[]) => `Not saved: ${upToThree(names)}. ${bothWhy(names.length)}`;
+export const bothWhy = (count: number) => (count === 1
+  ? "It was changed on another device at the same time, so we don't know which version to save."
+  : "They were changed on another device at the same time, so we don't know which versions to save.");
+/** "Front, Back, Left and 2 more" */
+export const upToThree = (names: string[]) => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+/** Saved, but the server couldn't be asked for newer edits. The count only when it isn't every photo saved. */
+export function unaskedLine(count: number, saved: number): string | undefined {
+  if (count === 0) return undefined;
+  return `Saved from this device's copy. We couldn't check for changes made on another device.${count < saved ? ` (${count} photo${count === 1 ? "" : "s"})` : ""}`;
+}
+
 /** Photos per listing: eBay takes 24; Facebook takes 10, kept to 7 for the seller's comfort (the user's call). */
 export const PER_LISTING: Record<"ebay" | "facebook", number> = { ebay: 24, facebook: 7 };
 

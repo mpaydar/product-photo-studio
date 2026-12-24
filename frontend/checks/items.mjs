@@ -147,9 +147,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  down.on=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
  ok("the lost shot is named",await has("Underside and label didn't upload",5000));ok("no backend in the message",!/backend/i.test(await text()));
  ok("Try again beside the message",/Try again/.test(await alerts()));ok("44 px targets beside it: "+await small(),!(await small()));
- ok("its chip says so",await chipIs("Underside","Underside and label, not uploaded"));await shot("8-not-uploaded");
+ ok("its chip says so",await chipIs("Underside","Underside and label, not sent"));await shot("8-not-uploaded");
  down.on=undefined;await goTo("Ports, left");await upFile("input[type=file][capture]",P+"laptop.jpg");ok("the next shot uploads",await chipIs("Ports, left","Ports, left side, done"));
- for(let i=0;i<20&&await alerts();i++)await sleep(200);ok("a later upload clears the message: "+await alerts(),!(await alerts()));ok("the lost shot stays marked",await chipIs("Underside","Underside and label, not uploaded"));
+ for(let i=0;i<20&&await alerts();i++)await sleep(200);ok("a later upload clears the message: "+await alerts(),!(await alerts()));ok("the lost shot stays marked",await chipIs("Underside","Underside and label, not sent"));
  await goTo("Underside");await shot("8b-try-again");await click("Try again");ok("sent again",await chipIs("Underside","Underside and label, done"));
  await sleep(500);ok("once on the server",await on("laptop.underside-label")===1);ok("nothing left to send again",!(await text()).includes("Try again"));
  // The photo arrived and only the look at the item after it failed: not called lost, and not sent twice
@@ -157,11 +157,11 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  await upFile("input[type=file][capture]",P+"laptop.jpg");ok("an arrived photo is done",await chipIs("Ports, right","Ports, right side, done"));await sleep(1500);ok("still done once sent",await chipOf("Ports, right")==="Ports, right side, done");ok("an arrived photo isn't called lost",!/didn't upload/.test(await text()));
  // It arrived and the answer was lost: Try again finds it there, and doesn't add it twice
  down.on=undefined;const count=(await item()).photo_ids.length;await goTo("Charger");down.answer=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
- ok("a lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not uploaded"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(1500);
+ ok("a lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not sent"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(1500);
  ok("a lost answer: one photo, not two",(await item()).photo_ids.length===count+1&&await on("laptop.charger")===1);
  // The same on a retake: the new photo is there beside the old one, so it isn't sent again and the old one goes
  const was=(await item()),old=Object.keys(was.shots).find(k=>was.shots[k].shot_id==="laptop.charger");await goTo("Charger");down.answer=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
- ok("a retake's lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not uploaded"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(2000);
+ ok("a retake's lost answer counts as not uploaded",await chipIs("Charger","Charger and cable, not sent"));down.answer=undefined;await goTo("Charger");await click("Try again");await chipIs("Charger","Charger and cable, done");await sleep(2000);
  const now=await item();ok("a retake's lost answer: one photo on the shot",now.photo_ids.length===was.photo_ids.length&&await on("laptop.charger")===1);ok("a retake's lost answer: the new one stays",!now.photo_ids.includes(old));
  // Back in the app with no connection: the walk stays
  down.on=q=>q.url.includes("/api/items/");await ev("document.dispatchEvent(new Event('visibilitychange'))");await sleep(800);
