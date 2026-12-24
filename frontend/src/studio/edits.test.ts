@@ -20,7 +20,8 @@ beforeEach(() => {
     setItem: (k: string, v: string) => storage.set(k, v),
     removeItem: (k: string) => storage.delete(k),
   });
-  server.getEdit.mockReset();
+  // An older server, which doesn't number pictures (retakenEdits.test.ts has the others)
+  server.getEdit.mockReset().mockResolvedValue({ revision: 0, state: null });
   server.putEdit.mockReset();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -32,6 +33,7 @@ it("sends one save at a time, and then only the latest edits", async () => {
   s.save(bright(0.1));
   s.save(bright(0.2));
   s.save(bright(0.3));
+  await settle();
   expect(server.putEdit).toHaveBeenCalledTimes(1);
   finish(1);
   await settle();
@@ -163,6 +165,7 @@ describe("what the seller sees of a save", () => {
       server.putEdit.mockImplementationOnce(() => new Promise((_, no) => (fail = no))).mockResolvedValue(1);
       saver().save(bright(0.7));
       expect(seen()).toBe("saving");
+      await vi.advanceTimersByTimeAsync(0);
       fail(new ApiError("offline", 0));
       await vi.advanceTimersByTimeAsync(0);
       expect(seen()).toBe("unsaved");
@@ -188,6 +191,7 @@ it("never sends one photo's edits twice at the same time, also from two savers",
   server.putEdit.mockImplementationOnce(() => new Promise((r) => (finish = r))).mockResolvedValue(2);
   saver().save(bright(0.1));
   saver().save(bright(0.2));
+  await settle();
   expect(server.putEdit).toHaveBeenCalledTimes(1);
   finish(1);
   await settle();
@@ -244,6 +248,7 @@ describe("when this browser can't keep an edit", () => {
       s.save(bright(0.1));
       s.save(bright(0.2));
       s.save(bright(0.3));
+      await settle();
       finish(1);
       await settle();
       expect(sent()).toEqual([[0.1, 0], [0.3, 1]]);

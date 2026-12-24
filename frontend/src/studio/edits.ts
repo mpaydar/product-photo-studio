@@ -204,6 +204,8 @@ export interface Versions {
   revision?: number;
   /** Nobody can tell whether `here` was made on the photo before a retake: the seller is told to check that it fits. */
   maybeRetaken?: true;
+  /** One of them was made for an earlier picture, or may have been: read for serials again after the answer. */
+  readAgain?: true;
   /** The number of the picture both are shown on. Another one when the seller answers: the photo was retaken again. */
   picture?: number;
 }
@@ -357,10 +359,12 @@ export class EditSaver {
       const sorted = await sortOut(this.imageId, answer, readLocal(this.key)).catch(() => undefined);
       if (!sorted) return { failed: true };
       this.picture ??= picture;
+      this.older = picture === undefined;
       if (sorted.kind === "wait") return { failed: true, waiting: true };
       if (sorted.kind === "ask") return { failed: true, question: sorted.question };
       if (sorted.kind !== "fits") {
-        const taken = sorted.state;
+        // No edit, but a number (a retake undone on a photo first edited after it): the next save has to name it
+        const taken = sorted.state ?? (revision > 0 ? startState() : undefined);
         if (taken) writeLocal(this.key, { state: taken, base: revision, unsent: sorted.kind === "save", picture });
         else forgetEdit(this.key);
         this.seen = taken;
@@ -396,7 +400,9 @@ export class EditSaver {
       this.seen = local?.state;
       if (err instanceof ApiError && err.status === 404) return { failed: false };
       // The photo list knows of a retake already: the old picture's copy never goes over the new one
-      if (local && fits({ picture: local.picture, ...local.state.source }, this.picture) === "no") return { failed: true };
+      // Nor one nobody can place once the photo was retaken. Before any retake it opens; `put` asks before it's sent
+      const fit = local && fits({ picture: local.picture, ...local.state.source }, this.picture);
+      if (fit === "no" || (fit === "unsure" && this.picture)) return { failed: true };
       return { failed: !hadLocal || !readLocal(this.key) };
     }
   }
@@ -412,7 +418,8 @@ export class EditSaver {
     const local = readLocal(this.key);
     if (this.retired) throw new Error("This photo was retaken. Reload the page to continue with the new photo.");
     // Retaken again since it was asked: what was chosen was looked at on another picture
-    if (asked.picture !== undefined && picture !== undefined && asked.picture !== picture) {
+    const looked = asked.picture ?? this.picture;
+    if (looked !== undefined && picture !== undefined && looked !== picture) {
       this.gone();
       return { reload: true };
     }
@@ -472,7 +479,12 @@ export class EditSaver {
         writeLocal(this.key, { ...local, base: revision, unsent: true, picture });
         return true;
       }
-      if (!state) return false;
+      if (!state) {
+        // Nothing there to meet. An older server doesn't say whether it's still the same picture
+        if (picture === undefined) return false;
+        writeLocal(this.key, { ...local, base: revision, unsent: true, picture });
+        return true;
+      }
       const server = readEditState(state);
       const met = meetEdits(local.state, server);
       if (!met) {
@@ -524,10 +536,27 @@ export class EditSaver {
     return local?.base ?? 0;
   }
 
-  /** With the number of the picture it was made for, when that's known: the server refuses it for another one. */
-  private put({ state, base, picture }: LocalEdit): Promise<number> {
-    return picture === undefined ? putEdit(this.imageId, state, base) : putEdit(this.imageId, state, base, picture);
+  /**
+   * With the number of the picture it was made for: the server refuses it for another one. A copy from before numbers
+   * were kept is placed first, as the server would take it: a photo without a saved edit keeps revision 0 through a retake.
+   */
+  private async put({ state, base, picture }: LocalEdit): Promise<number> {
+    if (picture !== undefined) return putEdit(this.imageId, state, base, picture);
+    if (this.older) return putEdit(this.imageId, state, base);
+    const answer = await getEdit(this.imageId);
+    if (answer.picture === undefined) {
+      this.older = true;
+      return putEdit(this.imageId, state, base);
+    }
+    const sorted = await sortOut(this.imageId, answer, { state, base, unsent: true });
+    // Refused here as the server refuses a numbered one: sorted out in one place (meetConflict)
+    if (sorted.kind !== "fits") throw new ApiError("This photo was retaken.", 409, { code: "picture_changed" });
+    const now = readLocal(this.key);
+    if (now && now.picture === undefined) writeLocal(this.key, { ...now, picture: answer.picture });
+    return putEdit(this.imageId, state, base, answer.picture);
   }
+  /** The server doesn't number pictures. */
+  private older = false;
 
   private retired = false;
   /**

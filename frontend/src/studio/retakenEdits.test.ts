@@ -61,6 +61,24 @@ describe("opening a photo that was retaken on another device", () => {
     await settle();
     expect(server.putEdit).not.toHaveBeenCalled();
   });
+  it("no edit there, but a revision (a retake undone): the next save names it, also without a copy here", async () => {
+    here({ state: bright(3), base: 4, unsent: false, picture: 2 });
+    there(5, null, 0);
+    const s = saver(0);
+    await s.load();
+    expect(localEdit("k")).toEqual({ state: startState(), base: 5, unsent: false, picture: 0 });
+    localStorage.removeItem("studio.edit.k");
+    server.putEdit.mockImplementation(async (_, __, base) => {
+      if (base !== 5) throw new ApiError("Changed", 409, { code: "edit_conflict" });
+      return 6;
+    });
+    const fresh = saver(0);
+    await fresh.load();
+    fresh.save(bright(1));
+    for (let i = 0; i < 4; i++) await settle();
+    expect(problems).toEqual([]);
+    expect(localEdit("k")).toMatchObject({ state: bright(1), base: 6, unsent: false });
+  });
   it("a first change after that carries the new picture's number", async () => {
     here({ state: bright(1), base: 0, unsent: true, picture: 0 });
     there(0, null);
@@ -108,7 +126,7 @@ describe("a copy from before numbers were kept", () => {
     expect(await saver(2).load()).toMatchObject({ state: look(3), whole: true, note: undefined });
     const mine: LocalEdit = { state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: true };
     here(mine);
-    expect((await saver(2).load()).question).toMatchObject({ kind: "versions", there: look(3), revision: 5, picture: 2, maybeRetaken: true });
+    expect((await saver(2).load()).question).toMatchObject({ kind: "versions", there: look(3), revision: 5, picture: 2, readAgain: true, maybeRetaken: true });
     expect(localEdit("k")).toEqual(mine);
     // No edit on the server to choose instead
     there(0, null);
@@ -198,7 +216,7 @@ describe("damaged before the update", () => {
   it("the damaged one hides more than this device's copy: both to choose from, the damaged one on the new cutout", async () => {
     here({ state: look(3), base: 5, unsent: false, picture: 2 });
     there(6, look(1, { covers: [cover(0.1)] }));
-    expect(await saver(2).load()).toEqual({ failed: true, question: { kind: "versions", here: look(3), there: look(3, { covers: [cover(0.1)] }), revision: 6, picture: 2 } });
+    expect(await saver(2).load()).toEqual({ failed: true, question: { kind: "versions", here: look(3), there: look(3, { covers: [cover(0.1)] }), revision: 6, picture: 2, readAgain: true } });
     expect(localEdit("k")).toMatchObject({ state: look(3), base: 5 });
   });
 
@@ -237,6 +255,99 @@ describe("damaged before the update", () => {
     await settle();
     expect(server.putEdit).not.toHaveBeenCalled();
   });
+});
+
+describe("a copy from before numbers were kept, sent without opening the photo", () => {
+  const old: LocalEdit = { state: look(1, { covers: [cover(0.1)] }), base: 0, unsent: true };
+  const sendIt = async () => {
+    sendUnsent([{ key: "k", imageId: "id" }]);
+    for (let i = 0; i < 5; i++) await settle();
+  };
+  it("of the old picture: never sent, though the server would take it at revision 0", async () => {
+    here(old);
+    there(0, null);
+    await sendIt();
+    expect(server.putEdit).not.toHaveBeenCalled();
+    expect(localEdit("k")).toEqual(old);
+  });
+  it("before a retake from here: refused too", async () => {
+    here(old);
+    there(0, null);
+    await expect(saver().flush()).rejects.toMatchObject({ code: "picture_changed" });
+    expect(server.putEdit).not.toHaveBeenCalled();
+  });
+  it("of the present picture: sent with its number, a step made meanwhile kept", async () => {
+    here({ ...old, state: bright(3) });
+    there(0, null);
+    await sendIt();
+    expect(server.putEdit.mock.calls).toEqual([["id", bright(3), 0, 2]]);
+    expect(localEdit("k")).toMatchObject({ picture: 2, unsent: false });
+  });
+  it("an older server: sent as before", async () => {
+    here(old);
+    server.getEdit.mockResolvedValue({ revision: 0, state: null });
+    await sendIt();
+    expect(server.putEdit.mock.calls).toEqual([["id", old.state, 0]]);
+  });
+});
+
+it("a question that came without a number: retaken before the answer, nothing is saved", async () => {
+  here({ state: look(3), base: 5, unsent: false, picture: 2 });
+  there(5, look(3));
+  const s = saver(2);
+  await s.load();
+  there(5, look(9), 8);
+  expect(await s.keep({ kind: "versions", here: bright(3), there: look(3) }, bright(3))).toEqual({ reload: true });
+  await settle();
+  expect(server.putEdit).not.toHaveBeenCalled();
+});
+
+describe("retaken around the answer to \"which one\"", () => {
+  const ask = async () => {
+    here({ state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: true, picture: 2 });
+    there(5, look(null, { background: { kind: "color", color: "#ff0000" } }));
+    const s = saver(2);
+    const question = (await s.load()).question ?? { kind: "versions" as const, here: look(null, { covers: [cover(0.1)] }), there: look(null), picture: 2, revision: 5 };
+    server.putEdit.mockClear();
+    return { s, question: question as Extract<Question, { kind: "versions" }> };
+  };
+  it("before it, and no edit on the new photo: hidden parts of the old one are never kept", async () => {
+    const { s, question } = await ask();
+    there(0, null, 8);
+    expect(await s.keep(question, question.here)).toEqual({ reload: true });
+    await settle();
+    expect(server.putEdit).not.toHaveBeenCalled();
+    expect(retaken).toHaveBeenCalledOnce();
+    expect(await saver(8).load()).toEqual({ state: startState(), whole: true, note: RETAKEN, failed: false });
+  });
+  it("between the read and the save: refused, and not asked again", async () => {
+    const { s, question } = await ask();
+    server.putEdit.mockImplementation(async () => {
+      there(0, null, 8);
+      throw refused;
+    });
+    await s.keep(question, question.here);
+    for (let i = 0; i < 4; i++) await settle();
+    expect(server.putEdit.mock.calls.every((c) => c[3] === 2)).toBe(true);
+    expect(retaken).toHaveBeenCalledOnce();
+    expect(asked).toEqual([]);
+    expect(await saver(8).load()).toMatchObject({ whole: true, note: RETAKEN });
+  });
+  it("and undone again: the picture is the one looked at, so it's kept", async () => {
+    const { s, question } = await ask();
+    there(7, question.there, 2);
+    expect(await s.keep(question, question.here)).toEqual({ state: question.here });
+    await settle();
+    expect(server.putEdit.mock.calls[0].slice(2)).toEqual([7, 2]);
+  });
+});
+
+it("offline, a photo that was retaken at some time and a copy nobody can place: held", async () => {
+  server.getEdit.mockRejectedValue(new ApiError("offline", 0));
+  here({ state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: false });
+  expect(await saver(2).load()).toEqual({ failed: true });
+  // Never retaken as far as the list knows: opens as before, and is asked about before anything is sent
+  expect(await saver(0).load()).toEqual({ failed: false });
 });
 
 it("an older server gives no number: opened, saved and combined as before", async () => {

@@ -325,6 +325,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setParts(question.kind === "hiddenParts" ? question : undefined);
     setChoosing(true);
   };
+  // The look was replaced for another picture's: finds hidden in the one before are hidden in this one too
+  const readAgain = () => {
+    forgetFinds(key);
+    setReadRound((n) => n + 1);
+  };
   const answerParts = async (keep: boolean): Promise<boolean> => {
     const { state: asked } = parts!;
     const got = await saver.current!.keep(parts!, keep ? asked : onlyLook(asked));
@@ -338,8 +343,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setHistory(startHistory(got.state));
     editsNow.current = "loaded";
     setEditsLoad("loaded");
-    forgetFinds(key);
-    setReadRound((n) => n + 1);
+    readAgain();
     return false;
   };
   const keepVersion = async (which: Which): Promise<boolean> => {
@@ -362,6 +366,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setEditsLoad("loaded");
     setChoosing(false);
     setVersions(undefined);
+    if (both.readAgain) readAgain();
     // Retaken elsewhere: the new photo shows, and there's nothing left to choose
     if (got.note) setTwoPlaces(got.note);
     else setKeptOne({ which, versions: both, before, state: both[which] });
@@ -398,6 +403,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         setHistory(startHistory(newer));
         if (note) useRetakes.getState().set(key, { kind: "problem", text: note });
         editsNow.current = "loaded";
+        readAgain();
         return setEditsLoad("loaded");
       }
       const h = historyNow.current;

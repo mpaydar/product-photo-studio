@@ -46,7 +46,7 @@ export async function sortOut(imageId: string, saved: SavedEdit, local: LocalEdi
     if (verdict.kind === "repair") return { kind: "save", state: onlyLook(there), told: true };
     if (verdict.about === "hiddenParts") return { kind: "ask", question: { kind: "hiddenParts", state: there, revision, picture } };
     const certain = fits({ picture: local!.picture, ...local!.state.source }, picture, cutouts) === "yes";
-    return { kind: "ask", question: { kind: "versions", here: certain ? local!.state : moved(local!.state, cutout), there, revision, picture, ...(!certain && { maybeRetaken: true as const }) } };
+    return { kind: "ask", question: { kind: "versions", here: certain ? local!.state : moved(local!.state, cutout), there, revision, picture, readAgain: true, ...(!certain && { maybeRetaken: true as const }) } };
   }
 
   if (!local) return { kind: "fits" };
@@ -61,6 +61,6 @@ export async function sortOut(imageId: string, saved: SavedEdit, local: LocalEdi
   if (named && needsCutout(local.state)) return { kind: "wait" };
   const here = named ? moved(local.state, cutout) : local.state;
   if (!hidesSomething(local.state)) return newer ? { kind: "theirs", state: newer, told: true } : { kind: "save", state: onlyLook(here), told: true };
-  if (newer) return { kind: "ask", question: { kind: "versions", here, there: newer, revision, picture, maybeRetaken: true } };
+  if (newer) return { kind: "ask", question: { kind: "versions", here, there: newer, revision, picture, readAgain: true, maybeRetaken: true } };
   return { kind: "ask", question: { kind: "hiddenParts", state: here, revision, picture } };
 }

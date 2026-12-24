@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { edit, MAX_COVERS, newEditState, readEditState } from "../editor/editState";
-import { autoCovers, coveredLine, coversOnPhoto, hideAgain, HIDE_SAID, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { autoCovers, coveredLine, coversOnPhoto, coveredWhole, hideAgain, HIDE_SAID, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -128,4 +128,14 @@ describe("more parts found than a photo can hide (live privacy fix)", () => {
     const own = withCovers(newEditState(1), Array.from({ length: 19 }, (_, i) => box(i)))!;
     expect(withCovers(own, [box(19), box(20)])).toBeUndefined();
   });
+});
+
+it("a find counts as hidden only when one cover hides it whole: flatter or beside it, it still gets its own", () => {
+  const [cover] = autoCovers(read, photo, new Set()).covers;
+  const on = (c: object) => coveredWhole(read.cover!, photo, { covers: [{ ...cover, ...c }] });
+  expect(on({})).toEqual(["c1"]);
+  expect(on({ height: cover.height / 2 })).toEqual([]);
+  expect(on({ x: cover.x + 0.01 })).toEqual([]);
+  // The seller's own larger one
+  expect(on({ x: 0, y: 0, width: 0.5, height: 0.5 })).toEqual(["c1"]);
 });

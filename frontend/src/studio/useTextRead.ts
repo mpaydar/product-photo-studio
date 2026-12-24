@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
+  askText, autoCovers, coversOnPhoto, coveredWhole, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -100,7 +100,7 @@ export function useTextRead({ photoKey, imageId, state, photo, round = 0, onEdit
     const size = latest.current.photo;
     if (text?.status !== "done" || !size) return;
     // One already hidden in that very place (kept after a retake) is only noted
-    const there = coversOnPhoto(text.cover ?? [], size, latest.current.state).map((c) => c.id).filter((id) => !memory.current.applied.has(id));
+    const there = coveredWhole(text.cover ?? [], size, latest.current.state).filter((id) => !memory.current.applied.has(id));
     if (there.length > 0) {
       memory.current.markApplied(there);
       memory.current = textMemory(photoKey);

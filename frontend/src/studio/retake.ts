@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { useCollages } from "../collage/collages";
 import { keepLook, readEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { RETAKEN, setSavedEdit, type EditSaver } from "./edits";
+import { RETAKEN, setSavedEdit, startState, type EditSaver } from "./edits";
 import { isRetaken } from "./picture";
 import { usePhotos } from "./photos";
 import { replacePhoto, undoReplace } from "./server";
@@ -98,7 +98,8 @@ export async function undoRetake(key: string, saver: EditSaver | null) {
     const answer = await undoReplace(imageId, base);
     const state = answer.edit.state ? readEditState(answer.edit.state) : undefined;
     saver?.retire();
-    if (state) setSavedEdit(key, state, answer.edit.revision, false, answer.picture);
+    // Never edited before the retake: the start look, not the new photo's, which is still here with any question about it
+    setSavedEdit(key, state ?? startState(), answer.edit.revision, false, answer.picture);
     bringBackMemory(key);
     useCollages.getState().undoRetake(imageId);
     say(key, { kind: "undone" });

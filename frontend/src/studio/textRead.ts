@@ -113,6 +113,15 @@ export function coversOnPhoto(found: CoverFound[], photo: { width: number; heigh
   });
 }
 
+/** The ids of finds that one cover hides whole. One hidden only in part isn't: it still gets its own. */
+export function coveredWhole(found: CoverFound[], photo: { width: number; height: number }, state: { covers?: { x: number; y: number; width: number; height: number }[] }): string[] {
+  const over = 1e-6;
+  return found.filter((c) => {
+    const [need] = autoCovers({ status: "done", cover: [c] }, photo, new Set(), true).covers;
+    return need && (state.covers ?? []).some((d) => d.x <= need.x + over && d.y <= need.y + over && d.x + d.width >= need.x + need.width - over && d.y + d.height >= need.y + need.height - over);
+  }).map((c) => c.id);
+}
+
 /** UX Items §4: blurred, not covered, so the screen stays visibly lit. The server's boxes are already padded. */
 export function screenCovers(text: TextRead, photo: { width: number; height: number }): Cover[] {
   return (text.screen ?? []).map((l) => mosaic(l.box, l.line_height, photo));
