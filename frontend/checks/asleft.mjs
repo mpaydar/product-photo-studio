@@ -108,13 +108,21 @@ ok("three photos with cutouts", photos.length === 3 && brushed && tapped && plai
 // the headphones' middle is empty, so the first point on the item, nearest the middle, inside where the strokes erase.
 await collageOf([brushed.key, tapped.key, plain.key]);
 await made();
-await until(async () => shown(await onScreen(await point(0))), 8000);
 const CANDIDATES = [[0.5, 0.5], [0.4, 0.5], [0.6, 0.5], [0.5, 0.55], [0.4, 0.55], [0.6, 0.55], [0.35, 0.55], [0.65, 0.55], [0.35, 0.6], [0.65, 0.6]];
-const grid = [];
-for (const [u, v] of CANDIDATES) grid.push(`${u},${v}=${await onScreen(await point(1, u, v))}`);
-console.log(W, "headphones before erasing:", grid.join(" "));
+const sample = async () => [await onScreen(await point(0)), ...(await Promise.all(CANDIDATES.map(async ([u, v]) => onScreen(await point(1, u, v)))))].join(" ");
+// Both drawn as cutouts, and the picture settled: the whole photo can be drawn first, and its background isn't the item
+let grid = "";
+await until(async () => {
+  const cut = (await layers()).slice(0, 2).every((x) => x.edit.source.removeBackground);
+  const now = await sample(), same = cut && now === grid;
+  grid = now;
+  if (!same) await sleep(600);
+  return same;
+}, 20000);
+const read = grid.split(" ");
+console.log(W, "before erasing, laptop", read[0], "headphones", CANDIDATES.map(([u, v], k) => `${u},${v}=${read[k + 1]}`).join(" "));
 const AT = [[0.5, 0.5]];
-for (const [u, v] of CANDIDATES) if (!AT[1] && shown(await onScreen(await point(1, u, v)))) AT[1] = [u, v];
+CANDIDATES.forEach((c, k) => { if (!AT[1] && shown(read[k + 1])) AT[1] = c; });
 const at = (i) => point(i, ...(AT[i] ?? [0.5, 0.5]));
 const before = [await onScreen(await at(0)), await onScreen(await at(1))];
 ok("before erasing, each point is on the item", before.every(shown) && !!AT[1], `${before.join(" ")} at ${JSON.stringify(AT)}`);
