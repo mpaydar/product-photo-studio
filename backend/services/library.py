@@ -196,6 +196,10 @@ _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id 
 CLIENT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")  # the app sends 128 random bits as hex
 
 
+class LibraryClosed(RuntimeError):
+    """The library was closed (shutdown): work still running stops here instead of using a closed connection."""
+
+
 class AlreadyUploaded(Exception):
     """This client_id's photo is here already: its id, nothing new was made."""
 
@@ -243,6 +247,7 @@ class Library:
         root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._in_tx = False
+        self._closed = False
         self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
         self.short_of_memory: set[str] = set()  # single photos waiting for it
         self.text_cancelled: set[str] = set()  # photos whose running text read the seller cancelled
@@ -262,7 +267,16 @@ class Library:
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def close(self) -> None:
-        self._db.close()
+        """Waits for a transaction or query in progress (the lock), then closes. Later use raises LibraryClosed:
+        closing the connection under a running query would crash the process (SQLite is used from threads)."""
+        with self._lock:
+            self._closed = True
+            self._db.close()
+
+    def _open(self) -> sqlite3.Connection:
+        if self._closed:
+            raise LibraryClosed("The library is closed.")
+        return self._db
 
     # --- helpers
 
@@ -273,7 +287,7 @@ class Library:
             if self._in_tx:
                 yield self._db
                 return
-            self._db.execute("BEGIN IMMEDIATE")
+            self._open().execute("BEGIN IMMEDIATE")
             self._in_tx = True
             try:
                 yield self._db
@@ -288,11 +302,11 @@ class Library:
 
     def _one(self, sql: str, *args: Any) -> Optional[sqlite3.Row]:
         with self._lock:
-            return self._db.execute(sql, args).fetchone()
+            return self._open().execute(sql, args).fetchone()
 
     def _all(self, sql: str, *args: Any) -> list[sqlite3.Row]:
         with self._lock:
-            return self._db.execute(sql, args).fetchall()
+            return self._open().execute(sql, args).fetchall()
 
     def _batch(self, owner: str, batch_id: str) -> sqlite3.Row:
         row = self._one("SELECT * FROM batches WHERE id = ? AND owner = ? AND kind = 'batch'", batch_id, owner)
