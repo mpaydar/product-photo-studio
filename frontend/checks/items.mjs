@@ -203,7 +203,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  const lostOk=async()=>{for(let i=0;i<40;i++){if((await chipOf("Specs")||"").endsWith("not sent"))return true;await sleep(200)}return false};
  ok("5. an upload fails: marked",await lostOk());down.on=undefined;
  await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.underside-label")}`);await sleep(800);ok("5. after a link to another shot it's still marked: "+await chipOf("Specs"),await lostOk());
- await ev("history.back()");ok("5. Back asks first",await has("didn't upload. Leave without",4000));
+ // Back from a linked shot returns to the one before, still in the walk: that isn't leaving, so no question
+ await ev("history.back()");await sleep(800);ok("5. Back within the walk stays, still marked",(await walking())&&!(await has("didn't upload. Leave without",500))&&await lostOk());
+ await ev("history.back()");ok("5. Back that leaves the walk asks first",await has("didn't upload. Leave without",4000));
  await key("Escape");await sleep(800);ok("5. Escape stays: the walk, its address and the mark",(await walking())&&(await hash()).includes("/walk")&&await lostOk());
  // Every other way out asks too; Escape stays (still marked); Stay and try again sends it once; Leave closes
  const asks=()=>has("didn't upload. Leave without",3000);
