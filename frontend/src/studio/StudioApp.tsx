@@ -1,4 +1,3 @@
-import { WIDE } from "../lib/screen";
 import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { itemRoute } from "../items/walkLink";
 import { CollageRoute, EditorScreen, ItemScreen, SplitRoute, preloadAll, preloadFor } from "./screens";
@@ -6,7 +5,6 @@ import { StartScreen } from "./StartScreen";
 import { usePhotos } from "./photos";
 import { flagOn, splitReviewOn } from "../lib/flags";
 
-const ClassicApp = lazy(() => import("../App"));
 /** Behind the printCatalog flag, so its code and styles load only when it is on. */
 const PrintScreen = lazy(() => import("../print/PrintScreen").then((m) => ({ default: m.PrintScreen })));
 
@@ -47,16 +45,6 @@ export function StudioApp() {
     };
   }, [finished]);
 
-  // Its pages were never made for phones, so an old bookmark opens the new app there
-  if (route === "/classic" && window.matchMedia(WIDE).matches) {
-    return (
-      <div className="classic">
-        <Suspense fallback={null}>
-          <ClassicApp />
-        </Suspense>
-      </div>
-    );
-  }
   if (route === "/print" && flagOn("printCatalog")) {
     if (!loaded) return <p className="p-6 text-muted">Opening your photos…</p>;
     return (

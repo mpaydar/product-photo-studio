@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Draft pull requests don't run CI: they're tested in the combined batch runs, and each push to a
+  # draft would otherwise take moeserver's one runner. Marking a draft ready runs it as usual.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # Once a week, everything runs, whatever changed: a safety net for the path filters.
@@ -25,12 +28,14 @@ jobs:
   # Manual runs, the weekly run, and any push that is not one commit on top of the
   # previous main run everything.
   changes:
+    if: github.event.pull_request.draft != true
     runs-on: [self-hosted, moeserver]
     timeout-minutes: 35
     outputs:
       frontend: ${{ steps.detect.outputs.frontend }}
       backend: ${{ steps.detect.outputs.backend }}
       detector: ${{ steps.detect.outputs.detector }}
+      deploy: ${{ steps.detect.outputs.deploy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +77,8 @@ jobs:
           detector=$(detect detector backend/services/detector.py backend/services/bg_removal.py \
             'backend/services/model_*.py' backend/tests/test_detector.py backend/tests/conftest.py \
             'backend/requirements-detector*' backend/pyproject.toml)
-          printf '%s\n' "$frontend" "$backend" "$detector" | tee -a "$GITHUB_OUTPUT"
+          deploy=$(detect deploy tools/deploy)
+          printf '%s\n' "$frontend" "$backend" "$detector" "$deploy" | tee -a "$GITHUB_OUTPUT"
 
   frontend:
     needs: changes
@@ -207,10 +213,72 @@ jobs:
           echo "${DETECTOR_SHA256}  ${STUDIO_DETECTOR_FILE}" | sha256sum -c -
       - run: pytest -m detector
 
+  # The preview's deploy scripts: real processes, SQLite, rsync and git, with a small stand-in for the app.
+  deploy-tests:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: [self-hosted, moeserver]
+    # Includes the wait for moeserver's lock (up to 30 min while another job runs), as for the other jobs
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      # A fresh virtual environment: on moeserver the setup-python install is shared between runs
+      - name: Make a fresh virtual environment
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # The backend's locked set, for its pinned pytest and ruff
+      - run: python -m pip install --require-hashes -r backend/requirements-dev.txt
+      - run: ruff check --select E4,E7,E9,F tools/deploy
+      - run: python -m pytest tools/deploy
+
+  # The real models, once per merge to main (and in the weekly run), never on pull requests:
+  # one real OCR read of a drawn label, with its serial and made-up IMEI covered as Save all
+  # covers them, and one real cutout with the lite model. It uses the model files cached on
+  # moeserver, each checked by sha256 first, and never downloads one.
+  models-smoke:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
+    runs-on: [self-hosted, moeserver]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-server.txt
+      # The runner's own model cache on moeserver (kept out of git). The lite file is checked
+      # here; the OCR files are checked against rapidocr's own hashes when the engine loads them.
+      - name: Point at the cached model files and check them
+        run: |
+          models="$HOME/photo-studio/models"
+          echo "STUDIO_MODEL_FILE=$models/birefnet-lite-1024/lite_opset22_1024.onnx" >> "$GITHUB_ENV"
+          echo "STUDIO_OCR_DIR=$models/rapidocr-3.10" >> "$GITHUB_ENV"
+          echo "80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954  $models/birefnet-lite-1024/lite_opset22_1024.onnx" \
+            | sha256sum --check --strict
+      - name: Make a fresh virtual environment
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # The server's lock (rembg, onnxruntime, rapidocr) and dev's (pytest). Both are complete
+      # locks with the same pins where they overlap; --no-deps keeps the server lock's override.
+      - run: python -m pip install --require-hashes --no-deps -r backend/requirements-server.txt -r backend/requirements-dev.txt
+      - working-directory: backend
+        run: pytest -m smoke -p no:cacheprovider -v
+
   # The only check to mark as required. Add every new job to `needs` and below.
   ci-ok:
-    if: always()
-    needs: [changes, frontend, render-check, backend, backend-detector]
+    if: always() && github.event.pull_request.draft != true
+    needs: [changes, frontend, render-check, backend, backend-detector, deploy-tests, models-smoke]
     runs-on: [self-hosted, moeserver]
     timeout-minutes: 35
     steps:
@@ -221,6 +289,8 @@ jobs:
           RENDER_CHECK: ${{ needs.render-check.result }}
           BACKEND: ${{ needs.backend.result }}
           BACKEND_DETECTOR: ${{ needs.backend-detector.result }}
+          DEPLOY_TESTS: ${{ needs.deploy-tests.result }}
+          MODELS_SMOKE: ${{ needs.models-smoke.result }}
         run: |
           failed=0
           check() {
@@ -236,4 +306,7 @@ jobs:
           check render-check "$RENDER_CHECK" optional
           check backend "$BACKEND" optional
           check backend-detector "$BACKEND_DETECTOR" optional
+          check deploy-tests "$DEPLOY_TESTS" optional
+          # Skipped on pull requests; on main a failure turns main red.
+          check models-smoke "$MODELS_SMOKE" optional
           exit "$failed"

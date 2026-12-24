@@ -80,14 +80,6 @@ body {
   * {
     @apply border-line;
   }
-  /* The earlier five-step app, until batches replace it */
-  .classic {
-    @apply bg-zinc-950 text-zinc-100;
-    color-scheme: dark;
-  }
-  .classic * {
-    @apply border-zinc-700;
-  }
   button:not(:disabled) {
     cursor: pointer;
   }
@@ -102,6 +94,14 @@ body {
   background-color: var(--color-raised);
   border: 1px solid var(--color-line);
   color: var(--color-ink);
+}
+
+/* Where something will be, while it loads: a card's colours. The edge is an outline, so it takes no room and nothing
+   moves when the real thing comes */
+@utility waiting-place {
+  background-color: var(--color-raised);
+  outline: 1px solid var(--color-line);
+  outline-offset: -1px;
 }
 
 /* A thin dark scrollbar for the panels: the browser's grey one jars on dark (UX, Spotlight step 6) */

@@ -5,7 +5,7 @@ import { useListings } from "../listing/listings";
 import { itemName, neighbour, placeLine } from "./photoOrder";
 import { usePhotos, type StudioPhoto } from "./photos";
 import type { StageSwipe } from "./Stage";
-import { busyTarget } from "./shortcuts";
+import { takesArrows } from "./shortcuts";
 import { swipeStep } from "./swipe";
 import { photoUrl } from "./server";
 import { Icon } from "./ui";
@@ -114,10 +114,11 @@ export function SwitchingStage({ switcher, active, nav = active, keys = true, ch
       }
     : undefined;
 
-  // ← → whenever nothing covers the stage; PageUp and PageDown always. Never in a field or on a slider.
+  // ← → whenever nothing covers the stage; PageUp and PageDown always. Never in a field, or on a slider, radio or tab.
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
-      if (!keys || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || busyTarget(e.target)) return;
+      // A focused slider, radio or field moves with these keys itself (← → on Brightness never switch photo)
+      if (!keys || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || takesArrows(e.target)) return;
       const step = e.key === "PageDown" || (nav && e.key === "ArrowRight") ? 1 : e.key === "PageUp" || (nav && e.key === "ArrowLeft") ? -1 : undefined;
       if (!step) return;
       e.preventDefault();

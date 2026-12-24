@@ -3,7 +3,8 @@ import "./print.css";
 import { buildDescription, categoryName, type Listing } from "../listing/listing";
 import { useListings } from "../listing/listings";
 import { itemStem } from "../studio/saveAll";
-import { finishedPhoto, stillProcessing } from "../studio/saveAllRun";
+import { bothWhy, upToThree } from "../studio/saveAll";
+import { finishedPhoto, NotDrawn, stillProcessing } from "../studio/saveAllRun";
 import { usePhotos, type StudioPhoto } from "../studio/photos";
 import { Button, Chip } from "../studio/ui";
 import {
@@ -42,10 +43,20 @@ function itemsOf(photos: StudioPhoto[], setup: PrintSetup, drafts: Record<string
   return all.map((e, i) => ({ e, i })).sort((a, b) => (rank.get(a.e.key) ?? 1e6 + a.i) - (rank.get(b.e.key) ?? 1e6 + b.i)).map((x) => x.e);
 }
 
+type Why = "edits" | "server" | "both" | "picture";
+/** Under the page's buttons, one line per reason: "Not printed: Front, Back. We can't reach the server." */
+export function missingLine(titles: string[], why: Why): string {
+  const its = titles.length === 1 ? "its" : "their";
+  return `Not printed: ${upToThree(titles)}. ${why === "server" ? "We can't reach the server." : why === "both" ? bothWhy(titles.length).replace("save.", "print.")
+    : why === "edits" ? `We couldn't load ${its} edits.` : `We couldn't load ${its} ${titles.length === 1 ? "picture" : "pictures"}.`}`;
+}
+
 /** Finished pictures, made one at a time in this browser and kept for the page's life. */
 function usePictures(entries: Entry[]) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const made = useRef(new Map<string, string>());
+  const [round, setRound] = useState(0);
+  const why = useRef(new Map<string, Why>());
   const wanted = entries.map((e) => `${e.key}:${e.photo.stamp ?? 0}`).join("|");
   useEffect(() => {
     let live = true;
@@ -56,7 +67,8 @@ function usePictures(entries: Entry[]) {
         try {
           const url = URL.createObjectURL(await finishedPhoto(e.photo));
           made.current.set(id, url);
-        } catch {
+        } catch (err) {
+          why.current.set(id, err instanceof NotDrawn ? err.why : "picture");
           made.current.set(id, "");
         }
         if (!live) return;
@@ -66,11 +78,20 @@ function usePictures(entries: Entry[]) {
     })();
     return () => { live = false; };
     // eslint-disable-next-line
-  }, [wanted]);
+  }, [wanted, round]);
   useEffect(() => () => { for (const url of made.current.values()) if (url) URL.revokeObjectURL(url); }, []);
   const ids = (e: Entry) => `${e.key}:${e.photo.stamp ?? 0}`;
   const waiting = entries.filter((e) => urls[ids(e)] === undefined).length;
-  return { urlOf: (e: Entry) => urls[ids(e)] || undefined, waiting };
+  // Not made, for example because its edits couldn't be read: named on the page, never a silent gap
+  const missing = (["server", "edits", "both", "picture"] as const)
+    .map((reason) => ({ reason, titles: entries.filter((e) => urls[ids(e)] === "" && why.current.get(ids(e)) === reason).map((e) => e.title) }))
+    .filter((m) => m.titles.length > 0);
+  const again = () => {
+    for (const [id, url] of made.current) if (!url) made.current.delete(id);
+    setUrls(Object.fromEntries(made.current));
+    setRound((n) => n + 1);
+  };
+  return { urlOf: (e: Entry) => urls[ids(e)] || undefined, waiting, missing, again };
 }
 
 const field = "w-full min-h-11 rounded-control border border-control bg-panel px-3 text-base outline-none focus-visible:ring-2 ring-accent";
@@ -102,7 +123,7 @@ export function PrintScreen() {
   }, [keys]);
   const items = all.filter((e) => !setup.off.includes(e.key));
   const featured = pickFeatured(items, setup.featured);
-  const { urlOf, waiting } = usePictures(mode === "catalog" ? items : featured);
+  const { urlOf, waiting, missing, again } = usePictures(mode === "catalog" ? items : featured);
   const d = setup.details;
   const setDetails = (patch: Partial<SaleDetails>) => change((s) => ({ ...s, details: { ...s.details, ...patch } }));
   const toggle = (list: "off" | "featured", key: string) =>
@@ -132,6 +153,12 @@ export function PrintScreen() {
             {waiting > 0 ? `Getting photos… ${waiting} left` : mode === "catalog" ? "Print catalog" : "Print flyer"}
           </Button>
         </div>
+        {missing.length > 0 && (
+          <div role="alert" className="max-w-5xl mx-auto px-4 sm:px-8 pb-2 flex flex-wrap items-center gap-x-3 text-sm text-warn">
+            <span>{missing.map((m) => <span key={m.reason} className="block">{missingLine(m.titles, m.reason)}</span>)}</span>
+            <button type="button" className="min-h-11 min-w-11 underline underline-offset-2 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={again}>Try again</button>
+          </div>
+        )}
         <p className="max-w-5xl mx-auto px-4 sm:px-8 pb-3 text-sm text-muted">
           In the print window, choose Save as PDF to keep a file. Letter paper, any printer.
         </p>
@@ -275,7 +302,7 @@ function ItemRow({ item, src }: { item: Entry; src?: string }) {
   const price = priceText(item.price);
   return (
     <article className="item">
-      {src ? <img className="pic" src={src} alt="" /> : <span className="pic empty">Photo</span>}
+      {src ? <img className="pic" src={src} alt="" /> : <span className="pic empty">{item.title}</span>}
       <div>
         <h2>{item.title}</h2>
         {item.description && <p>{item.description}</p>}

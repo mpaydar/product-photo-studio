@@ -14,8 +14,12 @@ from backend.routers.common import Lib, Owner
 from backend.services.library import _iso
 
 
+def items_enabled() -> bool:
+    return os.environ.get("STUDIO_ITEMS", "0") == "1"
+
+
 def items_on() -> None:
-    if os.environ.get("STUDIO_ITEMS", "0") != "1":
+    if not items_enabled():
         raise ApiError(404, "not_found", "Not found.")
 
 

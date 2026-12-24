@@ -4,14 +4,14 @@ const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-h",{recursive:true,force:true});
-const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port=9351","--user-data-dir="+D+"/prof-h","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const CDP=process.env.CDP||"9351";const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+CDP,"--user-data-dir="+D+"/prof-h","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
 const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
-let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9351/json/version")).json()}catch{}}
-const open=async()=>{const t=await(await fetch("http://127.0.0.1:9351/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
+const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
@@ -51,7 +51,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const rows=new Set(steps.map(s=>s.y)).size,cols=new Set(steps.map(s=>s.x)).size;ok(`${touch?"two by two":"one row"} (${cols} x ${rows})`,touch?rows===2&&cols===2:rows===1&&cols===4);
  const buttons=await ev("JSON.stringify(Object.fromEntries([...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>[b.textContent.trim(),b.getBoundingClientRect()]).map(([t,r])=>[t,[r.left,r.top,r.right,r.bottom].map(Math.round)])))").then(JSON.parse);
  const add=buttons["Add your photos"],take=buttons["Take photos"];console.log(W,"Add your photos at",JSON.stringify(add),"Take photos at",JSON.stringify(take));
- ok("Add your photos on the first screen",add&&add[3]<=(touch?Math.min(660,H):H-80));
+ ok("Add your photos on the first screen",add&&add[3]<=(touch?(W<380?550:Math.min(660,H)):H-80));
+ const sharp=await ev(`JSON.stringify([...document.querySelectorAll("${STEPS} img")].map(i=>i.naturalWidth))`).then(JSON.parse);ok("the example is sharp on a 3x phone: "+sharp,sharp.every(w=>w>=640));
  ok(touch?"Take photos right under it, as wide":"no Take photos on a computer",touch?take&&add&&take[1]>=add[3]&&take[1]-add[3]<=16&&take[0]===add[0]&&take[2]===add[2]:!take);
  ok("first visit: no page overflow",!(await overflow()));{const tiny=await small();ok("first visit: small targets: "+tiny,!tiny)}
  await files(["laptop","headphones"]);await sleep(1500);
@@ -60,6 +61,27 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await ev("[...document.querySelectorAll('button')].find(b=>/^Select…?$/.test(b.textContent.trim()))?.click()");await sleep(300);
  await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Select all')?.click()");await sleep(300);
  await clickStart("Make a collage");await sleep(2500);
+ // A returning seller never sees the welcome while the list loads, in a browser that knows them or a new one
+ const {identifier}=await c("Page.addScriptToEvaluateOnNewDocument",{source:`window.saw=[];const look=()=>{const t=document.querySelector('main')?.innerText??'';for(const [n,x] of [['welcome','look worth buying'],['photos','Your photos'],['opening','Opening your photos']])if(t.includes(x)&&!window.saw.includes(n))window.saw.push(n);requestAnimationFrame(look)};look()`});
+ await c("Network.enable");await c("Network.emulateNetworkConditions",{offline:false,latency:400,downloadThroughput:-1,uploadThroughput:-1});
+ const seen=async(name)=>{await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(500);await shot("3-loading-"+name);await sleep(3400);return ev("window.saw.join()")};
+ const known=await seen("known");ok("returning, known here: "+known,known==="photos");
+ const kept=await ev("JSON.stringify(localStorage)");await ev("localStorage.clear()");const fresh=await seen("new");ok("returning, new browser: "+fresh,fresh==="opening,photos");
+ await ev(`localStorage.clear();Object.entries(JSON.parse(${JSON.stringify("")}+${"${JSON.stringify(kept)}"})).forEach(([k,v])=>localStorage.setItem(k,v))`);
+ await c("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});await c("Page.removeScriptToEvaluateOnNewDocument",{identifier});
+ await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(2500);
+ // A slow server, or one that never answers: the buttons are there and work from the first moment, never move, and the welcome shows after 2 s
+ const slow=async(ms,store)=>{const{identifier:i}=await c("Page.addScriptToEvaluateOnNewDocument",{source:`{const real=window.fetch;window.fetch=(u,o)=>new RegExp('/api/(images|collages)([?].*)?$').test(String(u))&&(o?.method??'GET')==='GET'?new Promise(r=>${ms===Infinity?"0":`setTimeout(()=>r(real(u,o)),${ms})`}):real(u,o)}`});
+  await ev("localStorage.clear()");await c("Page.reload");await sleep(700);return()=>c("Page.removeScriptToEvaluateOnNewDocument",{identifier:i})};
+ const addAt=()=>ev("(()=>{const b=[...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Add your photos'&&b.checkVisibility({visibilityProperty:true}));if(!b)return'none';const r=b.getBoundingClientRect(),at=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return[r.x,r.y,r.width,r.height].map(Math.round).join()+(b.contains(at)?'':' covered')})()");
+ const lum=`(e=>{const n=getComputedStyle(e).outlineColor.match(/[\\d.]+/g).map(Number).slice(0,3).map(v=>(v/=255)<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*n[0]+.7152*n[1]+.0722*n[2]})`;
+ {const stop=await slow(3000);const at0=await addAt();ok("3 s: Add your photos at once: "+at0,/^[\d,]+$/.test(at0));ok("3 s: no welcome yet",!(await text()).includes("look worth buying"));await shot("4-slow-waiting");
+  const seenAs=await ev(`(()=>{const l=${lum},p=document.querySelector('main .waiting-place');const b=document.createElement('i');b.style.outline='1px solid '+getComputedStyle(document.body).backgroundColor;document.body.append(b);const x=l(p),y=l(b);b.remove();return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)})()`);console.log(W,"placeholder edge against the page:",seenAs);ok("the placeholders can be seen: "+seenAs,seenAs>1.25);
+  await sleep(1700);ok("3 s: the welcome after 2 s",(await text()).includes("look worth buying"));ok("3 s: the button hasn't moved",(await addAt())===at0);await sleep(2500);
+  ok("3 s: late photos are listed",await ev("!!document.querySelector('#your-photos li')"));const at1=await addAt();ok(`3 s: and the button hasn't moved (${at0} → ${at1})`,at1===at0);await shot("5-slow-late");{const tiny=await small();ok("late: small targets: "+tiny,!tiny)}ok("late: no page overflow",!(await overflow()));
+  await clickStart("Your photos ›");ok("3 s: Your photos goes to the photo page",!(await text()).includes("look worth buying")&&await ev("!!document.querySelector('#your-photos li')"));await stop()}
+ {const stop=await slow(Infinity);const at0=await addAt();ok("no answer: Add your photos at once: "+at0,/^[\d,]+$/.test(at0));await sleep(2000);ok("no answer: the welcome",(await text()).includes("look worth buying"));ok("no answer: the button hasn't moved",(await addAt())===at0);await shot("6-no-answer");
+  await files(["laptop"]);await sleep(1500);ok("no answer: a photo opens in the editor",(await ev("location.hash")).startsWith("#/photo/"));await stop()}
  await c("Page.navigate",{url:U+"/#/"});await sleep(300);await c("Page.reload");await sleep(2500);
  const t=await text();
  ok("returning: no welcome",!t.includes("Make your item look worth buying."));

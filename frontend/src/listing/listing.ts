@@ -215,10 +215,10 @@ export function buildDescription(l: Listing): string {
   const item = lower(itemWord(l)) || "item";
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const out: string[] = [];
-  // What the title no longer says comes first here
+  // It opens with the item, but for parts says so first: buyers skim the first line (previews show only that)
   if (forParts) out.push("For parts / not working.");
-  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   if (name) out.push(`${name.charAt(0).toUpperCase()}${name.slice(1)}.`);
+  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   const condition = CONDITIONS.find((c) => c.value === l.condition);
   if (condition && !forParts) out.push(`Condition: ${lower(condition.label)}.`);
   if (l.tested === "yes") {

@@ -4,14 +4,14 @@ const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-e",{recursive:true,force:true});
-const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port=9359","--user-data-dir="+D+"/prof-e","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const CDP=process.env.CDP||"9359";const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+CDP,"--user-data-dir="+D+"/prof-e","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
 const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
-let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9359/json/version")).json()}catch{}}
-const open=async()=>{const t=await(await fetch("http://127.0.0.1:9359/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
+const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
@@ -54,6 +54,11 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const rev=async()=>(await api("/api/images/"+iid+"/edit"))?.state?.source?.cutoutRevision??null;
  const stageBox=async()=>ev("(()=>{const r=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0].getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
  await click("Fix");await sleep(600);
+ // The four modes on one line each, whichever is chosen, on the narrower iPhones too
+ await has("Bring back",4000);{const modes=()=>ev("JSON.stringify([...document.querySelectorAll('[aria-label=\"How to fix the cutout\"] button')].map(b=>{const r=document.createRange();r.selectNodeContents(b);const box=b.getBoundingClientRect();return{t:b.textContent,h:Math.round(box.height),w:Math.round(box.width),lines:new Set([...r.getClientRects()].map(x=>Math.round(x.top))).size,over:b.scrollWidth>b.clientWidth}}))").then(JSON.parse);
+  for(const w of touch&&H>W?[W,375,360]:[W]){if(w!==W){await c("Emulation.setDeviceMetricsOverride",{width:w,height:H,deviceScaleFactor:2,mobile:true});await sleep(300)}
+   for(const m of["Bring back","Tap"]){await click(m);await sleep(200);const q=await modes();ok(`modes at ${w} with ${m} chosen: `+JSON.stringify(q),q.length===4&&q.every(b=>b.lines===1&&!b.over&&b.h>=44&&b.h<50&&b.w>=44))}}
+  if(touch&&H>W){await shot("0-modes-360");await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:2,mobile:true});await sleep(300)}}
  for(let i=0;i<60&&(await has("Getting ready",100));i++)await sleep(250);
  ok("Edge mode offered",await has("Edge",3000));
  await click("Edge");

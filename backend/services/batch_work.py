@@ -22,7 +22,7 @@ from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.private_metadata import strip_location
 from backend.services.image_io import check_upload, flatten, load_image, save_plain
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
-from backend.services.library import MESSAGES, Library, get_library, safe_name
+from backend.services.library import MESSAGES, Library, LibraryClosed, get_library, safe_name
 from backend.services.render import Sources, encode, render
 
 logger = logging.getLogger(__name__)
@@ -172,7 +172,14 @@ def _finish(library: Library, job, predicted, started: float) -> None:
 
 
 def process_next_photo(library: Library) -> bool:
-    """Process one waiting photo. Returns False if there was nothing to do, or not enough memory."""
+    """Process one waiting photo. Returns False if there was nothing to do, not enough memory, or no pinned model."""
+    problem = bg_removal.model_problem()
+    if problem:  # nothing downloaded, nothing failed: the photos wait until the file is set up and the server restarts
+        waiting = library.has_waiting()
+        if waiting and library.waiting_reason != "model_unavailable":  # once, not at every check
+            logger.error("Photos wait: %s", problem)
+        library.waiting_reason = "model_unavailable" if waiting else None
+        return False
     if not fake_models.enabled() and not model_process.models.has_memory():
         wait_finished()  # short of memory: the photo being finished frees its buffers first
     if not fake_models.enabled() and not model_process.models.has_memory():
@@ -202,7 +209,7 @@ def process_next_photo(library: Library) -> bool:
         library.fail(job, "source_unreadable")
         return True
     try:
-        predicted = bg_removal.predict(job.source, model=job.model)
+        predicted = bg_removal.predict(job.source, model=bg_removal.public_model(job.model))
         library.set_stage(job.photo_id, "edges")
         wait_finished()  # the photo before: never more than one being finished
         if OVERLAP:
@@ -390,6 +397,8 @@ async def run_forever(pool: worker.Pool, step: Callable[[Library], bool]) -> Non
     while True:
         try:
             busy = await pool.run(step, get_library(), always_queue=True)
+        except LibraryClosed:
+            return
         except Exception:
             logger.exception("Batch work failed")
             busy = False

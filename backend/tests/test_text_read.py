@@ -52,7 +52,7 @@ def test_a_label_gives_brand_model_and_covers_without_keeping_what_they_hide():
 
 def test_a_summary_and_where_text_could_not_be_read():
     result, _ = analyse(LABEL, None, SECRET)
-    assert result["summary"] == {"lines": 7, "personal": True}, "Alex's iPhone: a name"
+    assert result["summary"] == {"lines": 7, "personal": True, "check_serials": True}, "a name; a serial-like line"
     assert result["unread"] == [], "one badly read line is not a region"
     blurry = [line("S/N C?0K", [400, 300, 520, 320], conf=0.2), line("IME? 49", [400, 326, 540, 346], conf=0.3),
               line("..", [900, 900, 920, 920], conf=0.1), line("x", [960, 900, 980, 920], conf=0.1),
@@ -62,7 +62,7 @@ def test_a_summary_and_where_text_could_not_be_read():
         "largest first, padded by half a line; the lone badly read line on the label is not one"
     assert "C?0K" not in json.dumps(result), "never the text"
     result, _ = analyse([line("Hello there", [0, 0, 100, 20])], None, SECRET)
-    assert result["summary"] == {"lines": 1, "personal": False}
+    assert result["summary"] == {"lines": 1, "personal": False, "check_serials": False}
 
 
 def test_keys_and_values_on_a_screen():
@@ -156,6 +156,45 @@ def test_a_retake_is_read_again(client, upload, library, ocr):
     assert client.get(f"/api/images/{image_id}/text").json()["status"] == "done"
 
 
+@pytest.mark.parametrize("same_stamp", [False, True])
+def test_a_retake_through_the_app_drops_the_old_read(client, upload, library, ocr, monkeypatch, same_stamp):
+    """The old photo's boxes and serial hashes never stand for the new one, even if the new file happened to get
+    the same size and time stamp (a coarse clock): the read goes with the retake, and a fresh one runs."""
+    image_id = upload(png(product_photo()))
+    url = f"/api/images/{image_id}/text"
+    assert client.post(url).status_code == 202 and batch_work.process_next_text(library, idle=False)
+    old = client.get(url).json()
+    assert old["status"] == "done" and old["cover"]
+    if same_stamp:
+        monkeypatch.setattr(library, "_text_source", lambda photo: (
+            library._path(photo["batch_id"], library._file_name(photo, "original")), "same"))
+        library._db.execute("UPDATE text_reads SET source = 'same'")
+    res = client.post(f"/api/images/{image_id}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    assert client.get(url).json()["status"] == "none", "not the old photo's boxes"
+    assert library._one("SELECT COUNT(*) n FROM text_reads")["n"] == 0, "nor its serial hashes"
+    monkeypatch.setattr(text_read, "read_lines", lambda rgb, turns, stop_when=None: [
+        line("S/N: CN0K4X2D7499", [10, 10, 200, 30])])
+    assert batch_work.process_next_text(library, idle=True)
+    new = client.get(url).json()
+    assert new["status"] == "done" and new["cover"] != old["cover"], "the new photo's own boxes"
+
+
+def test_a_read_running_during_a_retake_is_stopped_and_not_kept(client, upload, library, ocr):
+    image_id = upload(png(product_photo()))
+    url = f"/api/images/{image_id}/text"
+    client.post(url)
+    claimed = library.claim_text(idle=False)
+    assert claimed and claimed[0] == image_id
+    client.post(f"/api/images/{image_id}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                data={"base_revision": "0"})
+    assert image_id in library.text_cancelled, "the running read stops"
+    library.finish_text(image_id, claimed[2], {"cover": [[0, 0, 1, 1]]}, ["old"])  # it ended anyway
+    assert client.get(url).json()["status"] == "none"
+    assert library._one("SELECT COUNT(*) n FROM text_reads")["n"] == 0
+
+
 def test_photos_waiting_for_a_cutout_go_first(client, upload, library, ocr):
     image_id = upload(png(product_photo()))
     client.post(f"/api/images/{image_id}/cutout")
@@ -207,13 +246,14 @@ def _font():
 
 
 @pytest.mark.model
+@pytest.mark.smoke
 def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     if not os.environ.get("STUDIO_OCR_DIR"):
         pytest.skip("STUDIO_OCR_DIR is not set")
     text_read.OCR_DIR = os.environ["STUDIO_OCR_DIR"]
     from backend.services import model_worker
 
-    rgb = _label(["DELL", "Model: P26S", "S/N: CN0K4X2D7486", "IMEI 490154203237518"])
+    rgb = _label(["DELL", "Model: P26S", "S/N: CN0K4X2D7486", "IMEI 356938035643800"])
     lines = json.loads(model_worker.execute("ocr", {"turns": False}, [rgb]).tobytes())
     result, hashes = analyse(lines, rgb, SECRET)
     assert result["brand"]["value"] == "Dell" and result["model"]["value"] == "P26S"
@@ -231,7 +271,7 @@ def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     out = np.asarray(render(state, Sources(photo=tmp_path / "label.png")).convert("RGB"))
     again = json.loads(model_worker.execute("ocr", {"turns": False}, [out]).tobytes())
     read = " ".join(x["text"] for x in again if x["conf"] >= 0.5).replace(" ", "")
-    assert "CN0K4X2D7486" not in read and "490154203237518" not in read and "P26S" in read
+    assert "CN0K4X2D7486" not in read and "356938035643800" not in read and "P26S" in read
 
 
 def test_idle_reads_wait_while_a_seller_is_active(client, upload, library, ocr, monkeypatch):
@@ -355,3 +395,32 @@ def test_cancel_stops_a_running_read_and_keeps_nothing(client, upload, library, 
     assert stopped == [True]
     assert client.get(f"/api/images/{a}/text").json()["status"] == "none"
     assert not library.text_cancelled
+
+
+@pytest.mark.parametrize("text", ["No. 004732", "N 51836 27", "№ 1234567", "Nr. 4711-2209", "NO: 88213"])
+def test_a_number_after_no_is_covered_as_a_serial(text):
+    result, hashes = analyse([line(text, [10, 10, 200, 30])], None, b"k" * 32)
+    assert [(c["kind"], c["conf"], c["apply"]) for c in result["cover"]] == [("serial", "high", True)], text
+    assert len(hashes) == 1
+
+
+def test_letters_then_a_long_number_are_offered_to_check():
+    result, _ = analyse([line("Y 0274519", [10, 10, 200, 30])], None, b"k" * 32)
+    assert [(c["kind"], c["conf"], c["apply"], c["why"]) for c in result["cover"]] == [
+        ("serial-like", "medium", False, "check for serial numbers")]
+    assert result["summary"]["check_serials"] is True, "the line says check, never clear"
+
+
+@pytest.mark.parametrize("text", ["HAC-001", "E6430", "Model No. 004732", "Patent No. 1234567", "No. 12", "N 1234",
+                                  "MADE IN CHINA", "Latitude E6430", "Model: P26S", "Input 19.5V 3.34A"])
+def test_model_numbers_and_plain_words_are_left_alone(text):
+    result, _ = analyse([line(text, [10, 10, 200, 30])], None, b"k" * 32)
+    assert result["cover"] == [], text
+    assert result["summary"]["check_serials"] is False
+
+
+def test_the_model_itself_is_never_offered_as_a_serial():
+    result, _ = analyse([line("Model: AB 123456", [10, 10, 300, 30]), line("AB 123456", [10, 40, 200, 60])],
+                        None, b"k" * 32)
+    assert result["model"] and result["model"]["value"] == "AB 123456"
+    assert result["cover"] == []
