@@ -28,15 +28,27 @@ export function coverChanges(before: PictureState | undefined, after: PictureSta
  * A cover the seller took off a collage layer, if it was one of the server's finds, is told to the server as shown, or
  * it would cover it again in the collage's file; one put back (Undo) as hidden again. Matched as the server makes
  * them (Backend: the same maths, within 1e-6). The seller's own covers match no find, so nothing is sent for them.
+ * A cover gained any other way (from the photo, the server's merge, or a collage opened with it) says nothing: it
+ * would undo a Show the seller made in another collage.
  */
+/** Per photo, the covers this page told the server were shown: only their return is a "hidden again". */
+const toldShown = new Map<string, Set<string>>();
+
 export async function reportCoverChanges(changes: ReturnType<typeof coverChanges>, sizeOf: (imageId: string) => { width: number; height: number } | undefined) {
-  await Promise.all([...changes].map(async ([imageId, { shown, hidden }]) => {
+  await Promise.all([...changes].map(async ([imageId, { shown, hidden: gained }]) => {
+    let hidden = gained;
     const size = sizeOf(imageId);
-    if (!size) return;
+    const told = toldShown.get(imageId) ?? new Set<string>();
+    hidden = hidden.filter((c) => told.has(key(c)));
+    if (!size || (!shown.length && !hidden.length)) return;
     const text = await readText(imageId).catch(() => undefined);
     if (text?.status !== "done" || !text.cover?.length) return;
     const ids = (covers: Cover[]) => coversOnPhoto(text.cover!, size, { covers }).map((c) => c.id);
     const off = ids(shown), on = ids(hidden);
+    const matched = (covers: Cover[]) => covers.filter((c) => ids([c]).length > 0);
+    for (const c of matched(shown)) told.add(key(c));
+    for (const c of hidden) told.delete(key(c));
+    toldShown.set(imageId, told);
     if (off.length) await markShown(imageId, off, true);
     if (on.length) await markShown(imageId, on, false);
   }));

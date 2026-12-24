@@ -30,11 +30,13 @@ it("tells the server the find taken off is shown, one put back is hidden, and no
     return new Response(JSON.stringify(init?.method === "POST" ? { shown: [] } : { status: "done", cover: finds }), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
   const c1 = coverOf(finds[0]), c2 = coverOf(finds[1]);
+  // c1 taken off; c2 gained without a Show here (from the photo, the merge, or on opening): nothing said for c2
   await reportCoverChanges(coverChanges(pic([c1, byHand]), pic([c2])), () => size);
-  expect(calls).toEqual([
-    ["/api/images/img1/text/shown", { ids: ["c1"], shown: true }],
-    ["/api/images/img1/text/shown", { ids: ["c2"], shown: false }],
-  ]);
+  expect(calls).toEqual([["/api/images/img1/text/shown", { ids: ["c1"], shown: true }]]);
+  calls.length = 0;
+  // Undo puts c1 back: hidden again
+  await reportCoverChanges(coverChanges(pic([c2]), pic([c1, c2])), () => size);
+  expect(calls).toEqual([["/api/images/img1/text/shown", { ids: ["c1"], shown: false }]]);
   calls.length = 0;
   await reportCoverChanges(coverChanges(pic([byHand]), pic([])), () => size);
   expect(calls).toEqual([]);
