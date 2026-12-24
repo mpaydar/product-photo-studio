@@ -14,9 +14,9 @@ import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
-import { setPhotosUpToDate, useCollages } from "./collages";
+import { useCollages } from "./collages";
+import { upToDate } from "./upToDate";
 import { freshRevision, syncScreen, type ScreenSeen } from "./openScreen";
-import { freshenEdits } from "./freshen";
 import { withArrivedCutouts } from "./arrived";
 import { asLeft } from "./asLeft";
 import { erasedLine, erasedOn, needsOriginal, showsErased } from "./erased";
@@ -113,36 +113,6 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
  * photo retaken there), each photo's newest edit, and a retaken photo's new size and cutout. True when this
  * browser's collage was replaced by the server's: an open collage then starts again from it.
  */
-/**
- * A collage's photos brought up to date: each one's newest edit, and a retaken one's new cutout (`retaken`, image ids),
- * also those a met copy still waits on. Before the collage is replaced, so nothing draws the old one meanwhile.
- */
-async function photosUpToDate(collageKey: string, retaken: string[] = []) {
-  const collage = useCollages.getState().collages.find((c) => c.key === collageKey);
-  const all = usePhotos.getState().photos;
-  const photosOf = (imageIds: string[]) => imageIds.flatMap((id) => { const p = all.find((x) => x.imageId === id); return p ? [{ key: p.key, imageId: id }] : []; });
-  const waiting = new Set(collage?.picture ? serialsOf(collage.picture).waiting : []);
-  const stillMet = collage?.picture?.layers.filter((l) => collage.merged?.retaken.includes(l.id) && waiting.has(l.id)).map((l) => l.photo.imageId) ?? [];
-  const edited = await freshenEdits(photosOf([...new Set(collage?.picture?.layers.map((l) => l.photo.imageId) ?? [])]));
-  const keys = new Set([...edited, ...photosOf([...retaken, ...stillMet]).map((p) => p.key)]);
-  await Promise.all([...keys].map((k) => usePhotos.getState().retakenElsewhere(k)));
-}
-setPhotosUpToDate(photosUpToDate);
-
-/** The newest copy of a collage and its photos, before it opens or saves. Answers whether it was replaced. */
-async function upToDate(collageKey: string): Promise<boolean> {
-  const was = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed;
-  let done = false;
-  const before = async (retaken: string[]) => { await photosUpToDate(collageKey, retaken); done = true; };
-  try {
-    await useCollages.getState().refresh(collageKey, before);
-    if (!done) await photosUpToDate(collageKey);
-  } catch {
-    // The server couldn't be asked: what's here stays
-  }
-  return useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed !== was;
-}
-
 const CHANGED_ELSEWHERE = "This collage was changed on another device, so it shows the newest copy. Check it, then save.";
 
 function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: string; start: PictureState; changedElsewhere?: boolean }) {
@@ -1051,6 +1021,8 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
     if (open) sessionStorage.removeItem("studio.openSave");
     return open;
   });
+  // Save couldn't ask the server for a newer copy (no answer in time): the sheet says so before anything is saved
+  const [unverified, setUnverified] = useState(false);
 
   // ---- Marketplace notes while editing (ux-marketplace-rules §1, §2A, §5) ----
   const [market, setMarketState] = useState<Market | undefined>(() => lastMarket());
@@ -1086,7 +1058,12 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   const save = (_force = false) => {
     setSaveWhenReady(false);
     savingSince.current = undefined;
-    void upToDate(collageKey).then((replaced) => { if (!replaced) setSheet(true); });
+    // Not answered in time: the sheet says so, and nothing is saved before the seller taps through
+    void upToDate(collageKey).then((answer) => {
+      if (answer === "replaced") return;
+      setUnverified(answer === "unchecked");
+      setSheet(true);
+    });
   };
   // Back to this tab or app: the same look, so what's on screen is the newest copy
   useEffect(() => {
@@ -1440,6 +1417,7 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
       </div>
       {sheet && (
         <SaveCollageSheet
+          unverified={unverified}
           collageKey={collageKey} photoName={photos.find((p) => p.imageId === picture.layers.find((l) => l.kind === "photo")?.photo.imageId)?.name ?? "photo"} picture={picture} pictures={pictures} sizes={sizes}
           waiting={removing.filter((l) => !failedCut(l)).length + picture.layers.filter((l) => !removing.includes(l) && !loaded[urls.find((u) => u.id === l.id)?.url ?? ""]).length}
           onResize={(output) => setHistory((h) => mapHistory(h, (p) => ({ ...p, output })))}

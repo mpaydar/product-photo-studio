@@ -54,7 +54,11 @@ interface Made {
   safe: boolean;
 }
 
-export function SaveCollageSheet({ collageKey, photoName, picture, pictures, sizes, waiting, serials, erased, onResize, onWait, onSaved, onClose }: {
+export const NOT_CHECKED = "Couldn't check for a newer copy of this collage, so it may not have changes made on another device.";
+
+export function SaveCollageSheet({ unverified, collageKey, photoName, picture, pictures, sizes, waiting, serials, erased, onResize, onWait, onSaved, onClose }: {
+  /** The server's newest copy couldn't be checked: nothing is saved until the seller says to go on with this one. */
+  unverified?: boolean;
   collageKey: string;
   /** The first photo's name, for the file's: collage-laptop-ebay.jpg. */
   photoName: string;
@@ -75,6 +79,7 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
   onClose: () => void;
 }) {
   const { collages, sync } = useCollages();
+  const [goOn, setGoOn] = useState(false);
   // Which collage led by this photo it is, oldest first (the list is newest first)
   const lead = (p?: PictureState) => p?.layers.find((l) => l.kind === "photo")?.photo.imageId;
   const same = collages.filter((c) => c.key === collageKey || (lead(c.picture) !== undefined && lead(c.picture) === lead(picture))).reverse();
@@ -277,7 +282,12 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
                 </div>
               </div>
             )}
-            {checking ? (
+            {unverified && !goOn ? (
+              <div className="rounded-control bg-paper p-3 space-y-2">
+                <p role="status" className="text-warn">{NOT_CHECKED}</p>
+                <Button kind="primary" className="w-full" onClick={() => setGoOn(true)}>Save this copy</Button>
+              </div>
+            ) : checking ? (
               <div className="rounded-control bg-paper p-3 space-y-2">
                 <p role="status">{serials.slow ? `Still checking ${waitingNames} for serial numbers.` : "Checking for serial numbers…"}</p>
                 {serials.slow && (
