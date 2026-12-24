@@ -44,7 +44,7 @@ const choose = async (...names) => {
   await c("DOM.setFileInputFiles", { nodeId: q.nodeIds.at(-1), files: names.map((f) => P + f) });
   ok("the collage opens", await until(() => ev("!!document.querySelector('[data-collage]')"), 20000));
 };
-const point = async (i) => { const f = (await picture()).layers[i].frame, r = await ev("(()=>{const r=document.querySelector('[data-collage]').getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()"); return { x: r.x + r.w * (f.x + f.width / 2), y: r.y + r.h * (f.y + f.height / 2) }; };
+const point = async (i, u = 0.5, v = 0.5) => { const f = (await picture()).layers[i].frame, r = await ev("(()=>{const r=document.querySelector('[data-collage]').getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()"); return { x: r.x + r.w * (f.x + f.width * u), y: r.y + r.h * (f.y + f.height * v) }; };
 const pointer = (type, p) => (touch
   ? c("Input.dispatchTouchEvent", { type: { down: "touchStart", move: "touchMove", up: "touchEnd" }[type], touchPoints: type === "up" ? [] : [p] })
   : c("Input.dispatchMouseEvent", { type: { down: "mousePressed", move: "mouseMoved", up: "mouseReleased" }[type], button: "left", buttons: type === "up" ? 0 : 1, clickCount: 1, ...p }));
@@ -70,8 +70,11 @@ const collageOf = async (keys) => {
 await c("Page.addScriptToEvaluateOnNewDocument", { source: "window.__files=[];const make=URL.createObjectURL.bind(URL);URL.createObjectURL=(b)=>{if(b instanceof File)window.__files.push(b);return make(b)}" });
 
 const files = () => ev("window.__files.length");
-/** The stand-ins have a yellow mark in the middle of a blue item. */
-const yellow = (a) => { const [r, g, b] = String(a).split(",").map(Number); return r > 150 && g > 150 && b < 150; };
+/** The collage's own white, within 3: what an erased part shows. Any other colour is the item. Neither stand-in set has a
+ * special mark, so each point is first proved to be on the item, before anything is erased (or "erased" could never fail). */
+const rgb = (a) => String(a).split(",").map(Number);
+const white = (a) => { const c = rgb(a); return c.length === 3 && c.every((x) => x >= 252); };
+const shown = (a) => { const c = rgb(a); return c.length === 3 && c.every((x) => Number.isFinite(x)) && !white(a); };
 const send = (url, method, body) => ev(`fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers:{'Content-Type':'application/json'}${body ? `,body:${JSON.stringify(JSON.stringify(body))}` : ""}}).then(async r=>({status:r.status,body:await r.json().catch(()=>null)}))`);
 const made = () => until(() => ev("!!document.querySelector('[data-collage]')"), 20000);
 const layers = async () => (await picture()).layers;
@@ -87,7 +90,7 @@ const savedMiddle = async (...is) => {
   await until(async () => (await files()) > 0, 40000);
   await sleep(600);
   const out = [];
-  for (const i of is) out.push(await inFile(await point(i)));
+  for (const i of is) out.push(await inFile(await at(i)));
   return out;
 };
 
@@ -100,6 +103,29 @@ const photos = await ev("JSON.parse(localStorage['studio.photos']).map(p=>({key:
 const by = (n) => photos.find((p) => p.name.startsWith(n));
 const [brushed, tapped, plain] = [by("laptop"), by("headphones"), by("watch")];
 ok("three photos with cutouts", photos.length === 3 && brushed && tapped && plain, JSON.stringify(photos.map((p) => p.revision)));
+
+// Before anything is erased: a point on each item, so "erased" below can fail. The middle of the laptop is its screen;
+// the headphones' middle is empty, so the first point on the item, nearest the middle, inside where the strokes erase.
+await collageOf([brushed.key, tapped.key, plain.key]);
+await made();
+const CANDIDATES = [[0.5, 0.5], [0.4, 0.5], [0.6, 0.5], [0.5, 0.55], [0.4, 0.55], [0.6, 0.55], [0.35, 0.55], [0.65, 0.55], [0.35, 0.6], [0.65, 0.6]];
+const sample = async () => [await onScreen(await point(0)), ...(await Promise.all(CANDIDATES.map(async ([u, v]) => onScreen(await point(1, u, v)))))].join(" ");
+// Both drawn as cutouts, and the picture settled: the whole photo can be drawn first, and its background isn't the item
+let grid = "";
+await until(async () => {
+  const cut = (await layers()).slice(0, 2).every((x) => x.edit.source.removeBackground);
+  const now = await sample(), same = cut && now === grid;
+  grid = now;
+  if (!same) await sleep(600);
+  return same;
+}, 20000);
+const read = grid.split(" ");
+console.log(W, "before erasing, laptop", read[0], "headphones", CANDIDATES.map(([u, v], k) => `${u},${v}=${read[k + 1]}`).join(" "));
+const AT = [[0.5, 0.5]];
+CANDIDATES.forEach((c, k) => { if (!AT[1] && shown(read[k + 1])) AT[1] = c; });
+const at = (i) => point(i, ...(AT[i] ?? [0.5, 0.5]));
+const before = [await onScreen(await at(0)), await onScreen(await at(1))];
+ok("before erasing, each point is on the item", before.every(shown) && !!AT[1], `${before.join(" ")} at ${JSON.stringify(AT)}`);
 
 // Erased by brush: strokes in the edit. By tap: a new version of the cutout, here made by the server's own tap route
 const erase = [{ mode: "erase", size: 0.45, points: [0.3, 0.5, 0.7, 0.5] }];
@@ -126,11 +152,11 @@ const l = await layers();
 ok("both start cut out, the third whole", l.map((x) => x.edit.source.removeBackground).join() === "true,true,false", l.map((x) => x.edit.source.removeBackground).join());
 ok("with the tap's own version", l[1].edit.source.cutoutRevision === next);
 ok("the third as it was cropped and turned", l[2].edit.crop.width === 0.4 && l[2].edit.orient.rotate === 90);
-const seen = [await onScreen(await point(0)), await onScreen(await point(1))];
-ok("what was erased isn't on the screen", !seen.some(yellow), seen.join(" "));
+const seen = [await onScreen(await at(0)), await onScreen(await at(1))];
+ok("what was erased isn't on the screen", seen.every(white), seen.join(" "));
 await shot("start");
 const filed = await savedMiddle(0, 1);
-ok("nor in the file, made on the server", !filed.some(yellow) && !filed.includes("no file") && byServer, filed.join(" "));
+ok("nor in the file, made on the server", filed.every(white) && !filed.includes("no file") && byServer, filed.join(" "));
 ok("and nothing is said about it", !(await ev("document.body.innerText.includes('shown whole now')")));
 await click("Close");
 await sleep(400);
@@ -140,8 +166,8 @@ await click("Group");
 await sleep(1200);
 await click("Layout");
 await sleep(1200);
-const after = [await onScreen(await point(0)), await onScreen(await point(1))];
-ok("nor after Group and Layout", !after.some(yellow), after.join(" "));
+const after = [await onScreen(await at(0)), await onScreen(await at(1))];
+ok("nor after Group and Layout", after.every(white), after.join(" "));
 
 // The background switched on: it shows, and that's said here and before the file goes out
 const tapPhoto = async (i) => { const p = await point(i); await pointer("down", p); await pointer("up", p); await sleep(500); };
@@ -152,7 +178,7 @@ await ev(`[...document.querySelectorAll('button')].find(b=>/background|cut out/i
 const line = `${name} is shown whole now, so what you erased on it shows again.`;
 ok("switched on, it's said", await says(line, 5000), cutLabel);
 await sleep(1200);
-ok("and it does show", yellow(await onScreen(await point(0))));
+ok("and it does show", shown(await onScreen(await at(0))), await onScreen(await at(0)));
 await shot("whole");
 await click("Save");
 ok("also in the Save sheet", await until(() => ev(`document.querySelector('[role=dialog]')?.innerText.includes(${JSON.stringify(line)})`), 5000));
@@ -160,16 +186,16 @@ await sleep(500);
 await shot("sheet");
 await click("Remove background");
 await sleep(1500);
-ok("one tap takes it away, line and all", !(await ev(`document.body.innerText.includes(${JSON.stringify(line)})`)) && !yellow(await onScreen(await point(0))));
-ok("in the file too", !yellow(await inFile(await point(0))), await inFile(await point(0)));
+ok("one tap takes it away, line and all", !(await ev(`document.body.innerText.includes(${JSON.stringify(line)})`)) && white(await onScreen(await at(0))), await onScreen(await at(0)));
+ok("in the file too", white(await inFile(await at(0))), await inFile(await at(0)));
 
 // Erased, then brought back by hand: painted from the photo itself
 ok("brought back in the editor", (await put(brushed, { source: source(brushed.revision), brush: [...erase, { mode: "restore", size: 0.12, points: [0.45, 0.5, 0.55, 0.5] }] })) === 200);
 await collageOf([brushed.key, tapped.key]);
 await made();
-ok("shows in the collage", await until(async () => yellow(await onScreen(await point(0))), 8000), await onScreen(await point(0)));
+ok("shows in the collage", await until(async () => shown(await onScreen(await at(0))), 8000), await onScreen(await at(0)));
 const [back] = await savedMiddle(0);
-ok("and in the file", yellow(back), back);
+ok("and in the file", shown(back), back);
 
 // Changed differently on two devices: neither is picked
 await ev(`localStorage['studio.edit.${brushed.key}']=JSON.stringify({state:{version:1,source:${JSON.stringify(source(1))},brush:[]},base:1,unsent:true})`);
