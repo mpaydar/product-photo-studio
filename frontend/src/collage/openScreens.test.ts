@@ -133,3 +133,22 @@ it("FINDING 5: refused twice in a row, it reloads, meets and sends again; refuse
   expect(puts.length).toBe(1);
   expect(store.useCollages.getState().collages[0].serverProblem).toBe(store.KEPT_CHANGING);
 });
+
+it("retaken on another device, met here, then undone there while this one has changes of its own: the earlier cutout comes back", async () => {
+  put(collage());
+  const before = JSON.parse(JSON.stringify((server.state as PictureState).layers[0].edit));
+  let list: number | undefined = 5;
+  const a = await screen(await openTab(), "k", () => list);
+  (server.state as { layers: { edit: { source: unknown } }[] }).layers[0].edit.source = { removeBackground: true };
+  server.revision++;
+  list = undefined;
+  a.change("#111111"); await a.save();
+  expect(a.first().edit.source.cutoutRevision).toBeNull();
+  // The server puts the layer back as it was; the photo list has the earlier cutout again
+  (server.state as PictureState).layers[0].edit = before;
+  server.revision++;
+  list = 5;
+  a.change("#222222"); await a.save();
+  a.photosChanged(); await a.save();
+  expect(a.first().edit.source.cutoutRevision).toBe(5);
+});
