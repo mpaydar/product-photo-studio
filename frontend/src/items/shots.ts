@@ -61,10 +61,16 @@ const listKey = (category: string | null | undefined): ListKey | undefined =>
 
 export const isWear = (shot: Shot) => shot.id.endsWith(".flaw");
 
-/** Every shot in file order, wear last. An unknown category gets the general four. */
+/** The server's newer categories, without a list of their own yet: the general one and their label. */
+const PARTS = ["ram", "ssd", "graphics_card", "desktop", "charger"];
+const LABEL: Shot = {
+  id: "general.label", title: "Label", chip: "Label", hint: "Get close to the sticker with the model and size.", required: false, angle: "closeup",
+};
+
+/** Every shot in file order, wear last. An unknown category gets the general four; a newer one also its label. */
 export function listFor(category: string | null | undefined): Shot[] {
   const key = listKey(category);
-  const shots = key ? FILE[key] : GENERAL;
+  const shots = key ? FILE[key] : category && PARTS.includes(category) ? [...GENERAL, LABEL] : GENERAL;
   return [...shots.filter((s) => !isWear(s)), ...shots.filter(isWear)];
 }
 

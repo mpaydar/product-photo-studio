@@ -6,13 +6,11 @@ import { AngleDrawing } from "./AngleDrawing";
 import { CategoryPicker, categoryLabel } from "./CategoryPicker";
 import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
 import { HowToSheet } from "./HowToSheet";
+import { PRIVACY, PRIVACY_WORKS } from "./privacy";
 import { request } from "../lib/http";
 import { canSendAgain, whyNot } from "./problems";
 import { isWear, kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
 
-const PRIVACY = "Anything on the screen can be read by buyers. Show a blank or plain screen, not your email or accounts.";
-// A screen that shows it works can't be blank
-const PRIVACY_WORKS = "Anything on the screen can be read by buyers. Check that your name, email and accounts aren't on it.";
 const LIGHT = "Use soft, even light, and no flash.";
 
 /** A photo taken here, shown in the strip while it uploads. */

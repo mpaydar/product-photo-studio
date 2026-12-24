@@ -36,3 +36,12 @@ it("after the last: what's done and what's missing; Take the missing goes throug
   expect(angleCard(item(most), new Set(), [walk[3].id])).toMatchObject({ kind: "next", shot: walk[3] });
   expect(angleCard(item(walk.slice(1).map((s) => s.id)))).toMatchObject({ kind: "summary", missing: [] });
 });
+
+it("the server's newer categories: the general list and their label, before wear", () => {
+  for (const c of ["ram", "ssd", "graphics_card", "desktop", "charger"]) {
+    const ids = walkFor(c).map((s) => s.id);
+    expect(ids.at(-1)).toBe("general.label");
+    expect(ids).toEqual([...walkFor(null).map((s) => s.id), "general.label"]);
+  }
+  expect(walkFor(null).map((s) => s.id)).not.toContain("general.label");
+});

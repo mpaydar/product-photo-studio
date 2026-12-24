@@ -71,6 +71,13 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Skip this one");await sleep(300);
  ok("Skip moves on: Shot 4",/Shot 4 of \d+/.test(await card()));
  ok("no page overflow after",!(await overflow()));
+ // Opened again: the card starts as the summary of done and missing
+ const photoKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");
+ await c("Page.navigate",{url:U+"/"});await sleep(1200);await c("Page.navigate",{url:U+"/#/photo/"+photoKey});
+ let t2="";for(let t=0;t<6000;t+=200){t2=await ev("document.querySelector('[data-angles=summary]')?.innerText||''");if(t2)break;await sleep(200)}
+ ok("reopened: the summary: "+JSON.stringify(t2.slice(0,200)),/\d+ of \d+ shots/.test(t2)&&t2.includes("Missing ones are optional")&&t2.includes("Missing"));
+ ok("reopened: Take the missing",/Take the \d+ missing/.test(t2));
+ await shot("3-summary");
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
  return problems.length};
