@@ -63,7 +63,13 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  ok("the cover is still on after the move: "+await covers(),await coversAre(1));ok("no undone note",!(await missing()));
  // 2. The save has it: compared with a save where the seller showed it on purpose
  const withCover=await save();ok("saved with the cover",!!withCover);
- await click("Show");await click("Show it");ok("shown on purpose: no undone note",!(await missing()));
+ const btns=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>(b.ariaLabel||b.textContent.trim()).slice(0,24)+(b.disabled?'(off)':'')).filter(t=>/show|undo|redo|cover/i.test(t)).join('|')");
+ console.log(W,"before Show:",await btns(),"covers",await covers());
+ await click("Show");await sleep(300);console.log(W,"after Show:",await btns());
+ if(await has("Show it",300))await click(await has("Show it anyway",100)?"Show it anyway":"Show it");
+ await sleep(600);console.log(W,"after Show it:",await btns(),"covers",await covers());
+ ok("Show takes the cover off",await coversAre(0));
+ ok("shown on purpose: no undone note",!(await missing()));
  const without=await save();ok("saved without, after Show",!!without);
  let d={};if(withCover&&without){try{d=JSON.parse(execFileSync(process.env.PYTHON||"python",[here+"coverdiff.py",withCover,without,".jpg"]).toString())}catch(e){d={error:String(e).slice(0,200)}}}
  console.log(W,"saved with vs without the cover:",JSON.stringify(d));const [bx0,by0,bx1,by1]=d.box||[0,0,0,0];
@@ -73,6 +79,7 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600);
  ok("Undo of Show brings the cover back",await coversAre(1));
  for(let i=0;i<6&&!(await missing());i++){await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600)}
+ console.log(W,"after the Undos:",await btns(),"covers",await covers());
  ok("an undone cover is said",await has("A serial number cover was undone.",2000));await shot("2-undone");
  await click("Save");await sleep(1200);
  ok("Save asks first",await ev("!!document.querySelector('[role=dialog] [data-missing-cover]')"));
