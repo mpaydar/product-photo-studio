@@ -1093,6 +1093,7 @@ class Library:
                 self._put(folder, new_files[0], prepared.data)
                 self._put(folder, new_files[1], prepared.thumb)
                 state, dropped = _keep_look(json.loads(old_text))
+                self._drop_text_read(db, photo_id)
                 collages = self._retake_collages(db, photo_id, prepared, stamp, moved)
                 until = time.time() + REPLACED_KEPT
                 fields = ("ext", "width", "height", "taken_at", "upload_bytes", "state", "error", "cutout", "review",
@@ -1745,6 +1746,14 @@ class Library:
         path = self._path(photo["batch_id"], self._file_name(photo, "original"))
         st = path.stat()
         return path, f"{st.st_size}:{st.st_mtime_ns}"
+
+    def _drop_text_read(self, db: sqlite3.Connection, photo_id: str) -> None:
+        """A retake: the old photo's boxes and serial hashes never stand for the new one (the source stamp alone
+        could match on a coarse clock), and a read of it still running stops. A fresh read runs when idle."""
+        row = self._one("SELECT state FROM text_reads WHERE photo_id = ?", photo_id)
+        if row is not None and row["state"] == "working":
+            self.text_cancelled.add(photo_id)
+        db.execute("DELETE FROM text_reads WHERE photo_id = ?", (photo_id,))
 
     def text_info(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
         """status: none (not read yet: read when the server is idle), queued, running, done, failed, or
