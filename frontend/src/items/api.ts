@@ -8,7 +8,7 @@ const json = (method: string, body: unknown): RequestInit => ({ method, headers:
 
 export const getItem = async (id: string): Promise<Item> => (await request(`/api/items/${id}`)).json();
 
-type ItemChange = { title?: string; category?: string | null; photo_ids?: string[]; no_wear?: boolean };
+type ItemChange = { title?: string; category?: string | null; photo_ids?: string[]; no_wear?: boolean; custom_order?: boolean };
 
 /** An order asked for on an older copy, laid over the item as it is now: photos since gone are left out, new ones go last. */
 export const orderOnto = (wanted: string[], now: string[]) => [...wanted.filter((id) => now.includes(id)), ...now.filter((id) => !wanted.includes(id))];

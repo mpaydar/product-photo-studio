@@ -11,6 +11,8 @@ import { isGone } from "./problems";
 import { SaveAllBar } from "../studio/SaveAllBar";
 import { usePhotos } from "../studio/photos";
 import { PhoneDialog } from "./PhoneDialog";
+import { FolderGrid } from "./FolderGrid";
+import { FolderName } from "./FolderName";
 import { ShotWalk } from "./ShotWalk";
 
 const TIP_SEEN = (id: string) => `studio.item.tip.${id}`;
@@ -28,6 +30,8 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   const [barHeight, setBarHeight] = useState(0);
   const studioPhotos = usePhotos((st) => st.photos);
   const [phone, setPhone] = useState(false);
+  // A move or rename that didn't reach the server
+  const [unsaved, setUnsaved] = useState<string>();
   const onComputer = useState(() => !window.matchMedia("(pointer: coarse)").matches)[0];
   // The turn-on tip, once per item
   const [tipShown] = useState(() => {
@@ -149,18 +153,34 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
       <div className="lg:flex-1 lg:min-w-0 lg:p-6">
         <div className="flex items-center gap-2 p-2 lg:p-0 lg:mb-4">
           <a href="#/" className="min-h-11 px-3 grid place-items-center rounded-control text-sm font-semibold outline-none focus-visible:ring-2 ring-accent">‹ Home</a>
-          <h1 className="flex-1 truncate text-lg font-bold">{item.title || categoryLabel(item.category)}</h1>
+          <FolderName name={item.title || categoryLabel(item.category)} count={order.length}
+            onRename={(title) => {
+              setServed({ ...item, title });
+              patchItem(item, { title }).then(setServed, () => {
+                setUnsaved("The new name wasn't saved. Check your connection and try again.");
+                void load();
+              });
+            }} />
           <span className="text-sm text-muted tabular-nums pr-3" aria-label={`${ready.done} of ${ready.total} required shots`}>{ready.done}/{ready.total}</span>
           {/* The user's ask by name: the whole folder, straight to Downloads (or shared on a phone) */}
           <Button kind={saving ? "plain" : "primary"} icon={saving ? undefined : "download"} className="min-h-11 shrink-0" aria-expanded={saving} data-save-folder
             onClick={() => setSaving((on) => !on)}>{saving ? "Done" : "Save folder"}</Button>
         </div>
         {main && <img src={photoUrl(main, { preview: true })} alt="Main photo" className="w-full max-h-[50dvh] lg:max-h-[70dvh] object-contain bg-panel lg:rounded-sheet" />}
-        {order.length > 1 && (
-          <ol aria-label="Photos in listing order" className="flex gap-2 overflow-x-auto p-3">
-            {order.map((id, i) => <li key={id}><img src={photoUrl(id, { preview: true })} alt={i === 0 ? "Main photo" : `Photo ${i + 1}`} className="size-16 rounded-control object-cover" /></li>)}
-          </ol>
-        )}
+        {unsaved && <p role="alert" className="px-3 pt-2 text-sm">{unsaved}</p>}
+        <FolderGrid order={order} arranged={!!item.custom_order}
+          onArrange={(photo_ids) => {
+            setUnsaved(undefined);
+            setServed({ ...item, photo_ids, custom_order: true });
+            patchItem(item, { photo_ids, custom_order: true }).then(setServed, () => {
+              setUnsaved("The new order wasn't saved. Check your connection and try again.");
+              void load();
+            });
+          }}
+          onShotOrder={() => {
+            setUnsaved(undefined);
+            patchItem(item, { custom_order: false }).then(setServed, () => setUnsaved("That didn't reach the server. Try again."));
+          }} />
       </div>
       <aside className="space-y-3 p-3 lg:w-[456px] lg:shrink-0 lg:border-l lg:bg-panel lg:h-dvh lg:overflow-y-auto thin-scroll">
         {cutouts && cutouts.queued > 0 && <p role="status" className="text-sm text-muted">Cleaning {cutouts.done} of {cutouts.done + cutouts.queued} photos…</p>}

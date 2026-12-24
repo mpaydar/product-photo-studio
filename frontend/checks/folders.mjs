@@ -131,7 +131,43 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
   ok("the first folder untouched, a second beside it",keys2.filter(k=>k.startsWith(name+"/")).length===2&&keys2.filter(k=>k.startsWith(name+"-2/")).length===2);
  }
  ok("the progress card showed",await ev("window.__sawCard"));await shot("6-saved");
- await click("Done");await ev("location.hash=''");await sleep(1200);
+ // Inside a folder: rename, arrange by drag (mouse, or a long press on a phone) and by keyboard, back to shot order
+ await ev("document.querySelector('[data-save-folder]')?.click(),1");await sleep(500);
+ const itemNow=()=>ev(`fetch('/api/items/${again}').then(r=>r.json())`);
+ ok("N photos under the name",await has("2 photos",3000));
+ await ev(`document.querySelector('button[aria-label$=". Rename"]').click(),1`);await sleep(300);
+ const renamed="Renamed "+W;
+ await ev(`(()=>{const f=document.querySelector('#folder-name');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(f,${JSON.stringify(renamed)});f.dispatchEvent(new Event('input',{bubbles:true}));f.form.requestSubmit();return 1})()`);
+ let got;for(let i=0;i<20&&got?.title!==renamed;i++){await sleep(250);got=await itemNow()}
+ ok("renamed on the server: "+got?.title,got?.title===renamed);ok("renamed on screen",await has(renamed,2000));
+ const before=got.photo_ids;
+ const rects=async()=>JSON.parse(await ev("JSON.stringify([...document.querySelectorAll('[data-tile]')].map(t=>{t.scrollIntoView({block:'center'});const r=t.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]}))"));
+ let r=await rects();ok("a numbered tile per photo",r.length===2&&await has("01",500)&&await has("02",500));
+ await shot("7-inside");
+ if(touch){
+  // a long press, then the finger moves: the page doesn't scroll, the photo moves
+  const tp=(type,[x,y])=>c("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x,y}]});
+  await tp("touchStart",r[1]);await sleep(500);for(let k=1;k<=6;k++){await tp("touchMove",[r[1][0]+(r[0][0]-r[1][0])*k/6,r[1][1]+(r[0][1]-r[1][1])*k/6]);await sleep(40)}
+  await tp("touchEnd",r[0]);
+ }else{
+  const m=(type,[x,y])=>c("Input.dispatchMouseEvent",{type,x,y,button:"left",buttons:type==="mouseReleased"?0:1,clickCount:1});
+  await m("mousePressed",r[1]);for(let k=1;k<=6;k++){await m("mouseMoved",[r[1][0]+(r[0][0]-r[1][0])*k/6,r[1][1]+(r[0][1]-r[1][1])*k/6]);await sleep(40)}
+  await m("mouseReleased",r[0]);
+ }
+ for(let i=0;i<20&&!got?.custom_order;i++){await sleep(250);got=await itemNow()}
+ ok("dragged: the second is first on the server: "+JSON.stringify(got.photo_ids),got.custom_order===true&&got.photo_ids[0]===before[1]&&got.photo_ids[1]===before[0]);
+ ok("Back to shot order shows",await has("Back to shot order",2000));await shot("8-arranged");
+ // the keyboard: Space picks up, an arrow moves, Space puts down
+ await ev(`document.querySelector('[data-tile]').focus(),1`);
+ const press=(k,code,kc)=>c("Input.dispatchKeyEvent",{type:"keyDown",key:k,code,windowsVirtualKeyCode:kc}).then(()=>c("Input.dispatchKeyEvent",{type:"keyUp",key:k,code,windowsVirtualKeyCode:kc}));
+ await press(" ","Space",32);await sleep(150);await press("ArrowRight","ArrowRight",39);await sleep(150);await press(" ","Space",32);
+ for(let i=0;i<20&&got.photo_ids[0]!==before[0];i++){await sleep(250);got=await itemNow()}
+ ok("keyboard: moved back: "+JSON.stringify(got.photo_ids),got.photo_ids[0]===before[0]);
+ ok("a screen reader hears where it went",await ev("document.querySelector('[aria-live]')?.textContent?.includes('Moved to')"));
+ await click("Back to shot order");for(let i=0;i<20&&got.custom_order;i++){await sleep(250);got=await itemNow()}
+ ok("back to shot order on the server",got.custom_order===false);
+ ok("44 px inside a folder: "+await small(),!(await small()));ok("no sideways scroll inside a folder",!(await overflow()));
+ await ev("location.hash=''");await sleep(1200);
  ok("no page errors: "+bad.join(" | "),bad.length===0);
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
