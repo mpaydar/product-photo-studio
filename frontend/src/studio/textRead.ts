@@ -13,6 +13,9 @@ export interface TextRead {
   /** Every line on a screen, only after asking with { screen: true }. Boxes already padded by half a line. */
   screen?: { box: Box4; conf: number; line_height: number }[];
   error?: string | null;
+  /** While queued or running: seconds left from the moment of this answer (the server's own measure). */
+  estimate_seconds?: number;
+  started_at?: string | null;
 }
 
 type Box4 = [number, number, number, number];
@@ -37,6 +40,22 @@ export async function readText(imageId: string): Promise<TextRead> {
 /** Ask for a read now, first in line; with screen, every line on a screen too. */
 export async function askText(imageId: string, screen = false): Promise<TextRead> {
   return (await (await postJson(url(imageId), screen ? { screen: true } : {})).json()) as TextRead;
+}
+
+/** Stop a read the seller asked for: out of the queue, or stopped. Answers the read as it is then ("none"). */
+export async function cancelText(imageId: string): Promise<TextRead> {
+  return (await (await request(url(imageId), { method: "DELETE" })).json()) as TextRead;
+}
+
+/**
+ * How long a read has left, as the app says it: "about 30 s", "about a minute", "about 3 min". Rounded up to 5 s
+ * so it doesn't flicker; past the estimate, honest that it's longer (photos being cut out go first).
+ */
+export function waitText(left: number): string {
+  if (!(left > 0)) return "taking a little longer";
+  if (left < 55) return `about ${Math.max(5, Math.ceil(left / 5) * 5)} s`;
+  const minutes = Math.round(left / 60);
+  return minutes <= 1 ? "about a minute" : `about ${minutes} min`;
 }
 
 export const reading = (t: TextRead | undefined) => t?.status === "queued" || t?.status === "running";

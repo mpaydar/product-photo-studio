@@ -80,10 +80,11 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   ok(`Undo goes back (${r2})`,r2===rev0);
   // Its Undo is for the refine only, so the line goes at the next edit
   await drag(line(mid(.86,.35),mid(.86,.65)));
-  const again=await has("Edge refined",40000)||await has("Quick refine",100);ok("refined again",again);
-  await click("Erase");ok("the result stays in another mode",/Edge refined|Quick refine/.test(await text()));
+  // The same stroke on the same cutout: the same result, or the refine that was undone is still in it
+  ok("refined again, with the same result",await has(seen,40000));
+  await click("Erase");ok("the result stays in another mode",(await text()).includes(seen));
   await drag(line(mid(.45,.5),mid(.55,.5)));await sleep(500);
-  ok("the result goes at the next edit",!/Edge refined|Quick refine/.test(await text()));
+  ok("the result goes at the next edit",!(await text()).includes(seen));
  } else ok("nothing changed when undecided",(await rev())===rev0);
  ok("no page overflow",!(await overflow()));
  console.log(W,"page errors:",JSON.stringify(bad.slice(0,4)));

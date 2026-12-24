@@ -5,7 +5,7 @@ import { ProgressBar } from "../studio/ProgressBar";
 import { photoUrl } from "../studio/server";
 import { Button, Chip } from "../studio/ui";
 import {
-  BRANDS, CARDS, categoryName, categoryOfGuess, CONDITIONS, firstCard, INCLUDED, MAIN_CATEGORIES, MORE_CATEGORIES, ONLY_ITEM, readiness, TESTED,
+  BRANDS, CARDS, categoryName, categoryOfGuess, CONDITIONS, firstCard, INCLUDED, nextCard, MAIN_CATEGORIES, MORE_CATEGORIES, ONLY_ITEM, readiness, TESTED,
   type Category, type Listing,
 } from "./listing";
 import { FIELD } from "./field";
@@ -38,12 +38,13 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   const save = (changes: ListingChanges, done = true) => {
     const cards_done = done && card && !listing.cards_done.includes(card) ? [...listing.cards_done, card] : listing.cards_done;
     answer(photo.key, photo.imageId, { ...changes, cards_done });
-    if (done) next();
+    if (done) next({ ...listing, ...changes, cards_done });
   };
-  const next = () => {
+  // Past what's answered already, when the seller came back for the rest
+  const next = (answered: Listing) => {
     setNote(undefined);
-    const following = step + 1;
-    if (following >= CARDS.length) finish(false);
+    const following = nextCard(answered, step);
+    if (following === undefined) finish(false);
     else setStep(following);
   };
   const finish = (notNow: boolean) => {

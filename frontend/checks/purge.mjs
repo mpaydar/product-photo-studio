@@ -37,6 +37,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const text=()=>ev("document.querySelector('[role=alertdialog]')?.innerText||''");
  const api=async(path,init)=>{const r=await fetch(U+path,init);return{status:r.status,body:r.status===204?null:await r.json().catch(()=>null)}};
  for(const x of (await api("/api/collages")).body.collages)await fetch(U+"/api/collages/"+x.id,{method:"DELETE"});
+ // And the photos of an earlier size's run: its Undo brought "laptop.jpg" back, and two tiles of one name would
+ // have this run delete the other one
+ for(const x of (await api("/api/images")).body.images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  // A collage of three stand-ins, made on the collage screen
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
