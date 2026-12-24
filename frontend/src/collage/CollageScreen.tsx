@@ -14,8 +14,9 @@ import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
-import { useCollages } from "./collages";
+import { KEPT_CHANGING, useCollages } from "./collages";
 import { upToDate } from "./upToDate";
+import { startsUnverified, type CheckAnswer } from "./saveHold";
 import { freshRevision, syncScreen, type ScreenSeen } from "./openScreen";
 import { withArrivedCutouts } from "./arrived";
 import { asLeft } from "./asLeft";
@@ -71,11 +72,13 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   // the new one, read for serial numbers before anything is saved, and never with the old one's covers or cutout
   const [opened, setOpened] = useState<string>();
   const openedAt = useRef(0);
+  // Its answer: an unchecked opening starts the Save sheet with its warning (also one opened at once)
+  const openAnswer = useRef<CheckAnswer>(undefined);
   const hasPicture = !!saved?.picture;
   useEffect(() => {
     if (!hasPicture || opened === collageKey) return;
     let gone = false;
-    void upToDate(collageKey).finally(() => {
+    void upToDate(collageKey).then((answer) => { openAnswer.current = answer; }).finally(() => {
       if (gone) return;
       openedAt.current = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed ?? 0;
       setOpened(collageKey);
@@ -105,17 +108,12 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
     );
   }
   if (opened !== collageKey) return <div className="h-dvh grid place-items-center p-6"><p role="status" className="text-muted">Opening the collage…</p></div>;
-  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} />;
+  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} opened={openAnswer.current} />;
 }
 
-/**
- * Brings the collage and its photos up to date with the server: its newer copy (changed on another device, or a
- * photo retaken there), each photo's newest edit, and a retaken photo's new size and cutout. True when this
- * browser's collage was replaced by the server's: an open collage then starts again from it.
- */
 const CHANGED_ELSEWHERE = "This collage was changed on another device, so it shows the newest copy. Check it, then save.";
 
-function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: string; start: PictureState; changedElsewhere?: boolean }) {
+function CollageScreen({ collageKey, start, changedElsewhere, opened }: { collageKey: string; start: PictureState; changedElsewhere?: boolean; opened?: CheckAnswer }) {
   const { update, setThumb } = useCollages();
   const { photos, retry } = usePhotos();
   const [history, setHistory] = useState<History<PictureState>>(() => startHistory(start));
@@ -1022,7 +1020,9 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
     return open;
   });
   // Save couldn't ask the server for a newer copy (no answer in time): the sheet says so before anything is saved
-  const [unverified, setUnverified] = useState(false);
+  const [unverified, setUnverified] = useState(() => startsUnverified(opened));
+  // While Save asks (CHECK_MS at most)
+  const [checkingCopy, setCheckingCopy] = useState(false);
 
   // ---- Marketplace notes while editing (ux-marketplace-rules §1, §2A, §5) ----
   const [market, setMarketState] = useState<Market | undefined>(() => lastMarket());
@@ -1059,7 +1059,9 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
     setSaveWhenReady(false);
     savingSince.current = undefined;
     // Not answered in time: the sheet says so, and nothing is saved before the seller taps through
+    setCheckingCopy(true);
     void upToDate(collageKey).then((answer) => {
+      setCheckingCopy(false);
       if (answer === "replaced") return;
       setUnverified(answer === "unchecked");
       setSheet(true);
@@ -1076,7 +1078,9 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   const offered = picture.kind === "layout" ? suggest(shapes, design.shape, { inset: true }) : [];
   const covered = layer?.edit.covers?.length ?? 0;
 
-  const message = problem
+  const message = (stored?.keptChanging ? KEPT_CHANGING : undefined)
+    ?? problem
+    ?? (checkingCopy ? "Checking for a newer copy…" : undefined)
     ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
     ?? (saveWhenReady ? "Finishing the photos. Save opens again when they're ready." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
@@ -1294,7 +1298,7 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
         )}
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
-        <Button kind="primary" className="ml-1" onClick={() => save()}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={checkingCopy} aria-busy={checkingCopy} onClick={() => save()}>Save</Button>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">

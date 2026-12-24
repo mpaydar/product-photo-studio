@@ -9,7 +9,7 @@ import { meetServer } from "./retaken";
 
 /** Refused this many times in a row (another device saving all the while), the seller is told instead. */
 const MEET_ROUNDS = 3;
-export const KEPT_CHANGING = "This collage kept changing on another device while saving. Close it there, then change anything here to save it.";
+export const KEPT_CHANGING = "This collage keeps changing on another device. Close it there and try again.";
 
 /**
  * Brings a collage's photos up to date (each one's newest edit, a retaken one's new cutout) before a copy that met a
@@ -44,6 +44,11 @@ export interface SavedCollage {
   stale?: Record<string, number[]>;
   /** Why the server refused it; kept here meanwhile, never sent again in a loop. */
   serverProblem?: string;
+  /**
+   * Refused every time (MEET_ROUNDS) while another device kept saving: its changes stay unsent here, nothing is sent
+   * by itself until the seller changes something or taps Save, and the screen says KEPT_CHANGING.
+   */
+  keptChanging?: boolean;
   /** Photos taken out for good: sent with the next save so the server deletes its copies at once. */
   purge?: string[];
 }
@@ -76,6 +81,10 @@ const fileJob = (key: string) => `studio.collageFile.${key}`;
 /** How soon after the last change a collage goes to the server. */
 export const SYNC_MS = 1500;
 const RETRY_MS = 10_000;
+/** Tries after a failure wait longer each time, up to this; and never come closer together than RETRY_MS. */
+const MAX_RETRY_MS = 5 * 60_000;
+const RETRIES = 20;
+const backoff = (n: number) => Math.min(RETRY_MS * 2 ** Math.max(0, n - 1), MAX_RETRY_MS);
 
 const LIST = "studio.collages";
 
@@ -180,6 +189,8 @@ export const useCollages = create<CollagesState>((set, get) => {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const sending = new Map<string, Promise<string | undefined>>();
   const attempts = new Map<string, number>();
+  /** When each collage was last sent (ms). */
+  const lastTry = new Map<string, number>();
   const later = (key: string, ms = SYNC_MS) => {
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => void get().sync(key).catch(() => undefined), ms));
@@ -224,6 +235,7 @@ export const useCollages = create<CollagesState>((set, get) => {
     }
     if (c.serverProblem && !c.unsent) throw new ApiError(c.serverProblem, 422);
     let sent = JSON.stringify(c.picture);
+    lastTry.set(key, Date.now());
     if (!attempts.has(key)) show("saving");
     try {
       let saved: ServerCollage;
@@ -236,12 +248,16 @@ export const useCollages = create<CollagesState>((set, get) => {
             saved = await api.put(c.serverId, base, revision, c.purge);
             break;
           } catch (err) {
-            if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
+            // picture_changed (#182): a layer is of a picture its photo no longer shows. The same as edit_conflict:
+            // reloaded, its photos too, and met, so the old photo's hidden parts never go onto the new one
+            const pictureChanged = err instanceof ApiError && err.code === "picture_changed";
+            if (!(err instanceof ApiError && (err.code === "edit_conflict" || pictureChanged))) throw err;
             if (round + 1 >= MEET_ROUNDS) throw new ApiError(KEPT_CHANGING, 409, { code: "edit_conflict" });
             const there = await api.get(c.serverId);
             const server = readPictureState(there.state);
             revision = there.revision;
             if (!server) continue;
+            if (pictureChanged && photosUpToDate) await photosUpToDate(key, []).catch(() => undefined);
             const met = meetServer(base, there.state, server, true);
             if (met.picture === base) {
               const fields = metFields(key, base, met, server);
@@ -257,28 +273,41 @@ export const useCollages = create<CollagesState>((set, get) => {
       attempts.delete(key);
       show();
       const now = get().collages.find((x) => x.key === key);
-      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined, purge: undefined });
+      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined, keptChanging: undefined, purge: undefined });
       if (now && JSON.stringify(now.picture) !== sent) later(key);
       return saved.id;
     } catch (err) {
+      // Never a final refusal: what was changed here (a part hidden here too) stays unsent, so no refresh replaces it
+      if (err instanceof ApiError && err.message === KEPT_CHANGING) {
+        attempts.delete(key);
+        patch(key, { keptChanging: true });
+        show("unsaved");
+        return c.serverId;
+      }
       if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
         // Refused (a photo gone, or out of range): kept here, and said once
         patch(key, { unsent: false, serverProblem: err.message });
         show();
         return c.serverId;
       }
-      // Offline or restarting: tried again later, a limited number of times
+      // Offline or restarting: tried again later, each time later, a limited number of times
       const n = (attempts.get(key) ?? 0) + 1;
       attempts.set(key, n);
       show("unsaved");
-      if (n <= 20) later(key, RETRY_MS);
+      if (n <= RETRIES) later(key, backoff(n));
       throw err;
     }
   };
   // Sent when back online, and anything left unsent from an earlier visit (also collages from before the server kept them)
-  const waiting = () => get().collages.filter((c) => c.picture && !c.serverProblem && (c.unsent || !c.serverId));
-  window.addEventListener("online", () => waiting().forEach((c) => later(c.key, 0)));
-  onBack(() => waiting().forEach((c) => later(c.key, 0)));
+  const waiting = () => get().collages.filter((c) => c.picture && !c.serverProblem && !c.keptChanging && (c.unsent || !c.serverId));
+  // Back: soon, but never sooner than RETRY_MS after the last try, nor past RETRIES. Any request that succeeds says
+  // "back", so a save that fails while others succeed would otherwise be sent again at each of them (Akil: ~1,500)
+  const soon = () => waiting().forEach((c) => {
+    if ((attempts.get(c.key) ?? 0) > RETRIES) return;
+    later(c.key, Math.max(0, (lastTry.get(c.key) ?? 0) + RETRY_MS - Date.now()));
+  });
+  window.addEventListener("online", soon);
+  onBack(soon);
   setTimeout(() => waiting().forEach((c) => later(c.key, 0)), 0);
   return {
     collages: read(),
