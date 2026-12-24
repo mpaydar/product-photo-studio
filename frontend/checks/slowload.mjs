@@ -1,4 +1,4 @@
-// node slowload.mjs <base url> <WxH...>: a second device with a slow server: opening writes and sends nothing, Save waits for the server's edit, which then shows whole; a failed load holds Save; leaving while loading writes nothing
+// node slowload.mjs <base url> <WxH...>: a second device with a slow server: opening writes and sends nothing, Save waits for the server's edit, which then shows whole; a failed load holds Save; leaving while loading writes nothing; two tabs: an unchanged or only-turned tab never writes over the other tab's hidden parts
 import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
@@ -56,6 +56,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let hold="delay";await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/*/edit",requestStage:"Request"}]});
  globalThis.onPaused=(p)=>{if(p.request.method!=="GET")return c("Fetch.continueRequest",{requestId:p.requestId});
   setTimeout(()=>hold==="fail"?c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:503,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from('{"detail":"busy"}').toString("base64")}):c("Fetch.continueRequest",{requestId:p.requestId}),3000)};
+ const open2=async()=>{const t=await(await fetch("http://127.0.0.1:9365/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={};ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m)};
+  const c2=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});await c2("Page.enable");await c2("Page.navigate",{url:U+"/"});await sleep(1500);
+  return{ev:async x=>{const r=await c2("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true});return r.result?.value},close2:async()=>{await c2("Page.close").catch(()=>{});ws.close()}}};
  const open=async()=>{await ev("Object.keys(localStorage).filter(k=>k.startsWith('studio.edit.')).forEach(k=>localStorage.removeItem(k))");await c("Page.navigate",{url:U+"/"+route});await sleep(1800)};
  // A. Slow, then in: nothing written or sent while loading, Save waits; then the server's edit whole
  await open();
@@ -79,7 +82,27 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await c("Page.navigate",{url:U+"/"});await sleep(4000);
  ok("C: nothing written on leaving",(await localNow())==="");
  const sc=await serverNow();ok("C: nothing sent: revision "+sc.revision,sc.revision===rev);
- await c("Fetch.disable");
+ await c("Fetch.disable");hold="none";
+ // D and E, Akil's: two tabs of this browser. Tab 2 hides a part (as its saver does: server, then the shared copy)
+ const tab2=await open2();
+ const hideIn2=async(x)=>{const g=await tab2.ev(`fetch("/api/images/${iid}/edit").then(r=>r.json())`);const st={...g.state,version:Math.max(2,g.state.version||1),covers:[...(g.state.covers||[]),{x,y:0.6,width:0.08,height:0.05,color:"#14161a"}]};
+  const r=await tab2.ev(`fetch("/api/images/${iid}/edit",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:${"STATE"},base_revision:${"BASE"}})}).then(r=>r.json())`.replace('${"STATE"}',JSON.stringify(st)).replace('${"BASE"}',String(g.revision)));
+  await tab2.ev(`localStorage['studio.edit.${key}']=JSON.stringify({state:${JSON.stringify(st)},base:${"R"},unsent:false})`.replace('${"R"}',String(r.revision)));return st.covers.length};
+ // D: tab 1 open and changed nothing; tab 2 hides; tab 1 goes Home
+ await c("Page.navigate",{url:U+"/"+route});await sleep(2500);
+ const n1=await hideIn2(0.1);
+ await ev("location.hash='#/'");await sleep(2500);
+ const dl=JSON.parse((await localNow())||"null"),ds=await serverNow();
+ ok("D: tab 1 unchanged, Home: the other tab's hidden parts stay ("+n1+"): here "+dl?.state?.covers?.length+", server "+ds.state?.covers?.length,dl?.state?.covers?.length===n1&&ds.state?.covers?.length===n1);
+ // E: tab 1 open; tab 2 hides another; tab 1 only turns the photo
+ await ev(`location.hash=${JSON.stringify(route)}`);await sleep(2500);
+ const n2=await hideIn2(0.3);
+ await click("Crop");await has("Turn",4000);await sleep(300);await click("Turn");await sleep(400);if(touch&&await has("Done",300))await click("Done");
+ await sleep(2500);await ev("location.hash='#/'");await sleep(2500);
+ const el=JSON.parse((await localNow())||"null"),es=await serverNow();
+ ok("E: tab 1 turned only: turned, and the hidden parts stay ("+n2+"): here "+el?.state?.covers?.length+"/"+el?.state?.orient?.rotate+", server "+es.state?.covers?.length+"/"+es.state?.orient?.rotate,
+  el?.state?.covers?.length===n2&&es.state?.covers?.length===n2&&el?.state?.orient?.rotate!==0&&es.state?.orient?.rotate!==0);
+ await tab2.close2();
  const real=bad.filter(b=>!/503|busy|Failed to load resource/i.test(b));ok("no page errors: "+real.join("|"),real.length===0);
  }finally{
   globalThis.onPaused=undefined;

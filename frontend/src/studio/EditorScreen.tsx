@@ -13,7 +13,7 @@ import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, loadLocalEdit, meetSince, startState } from "./edits";
+import { EditSaver, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -71,9 +71,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   // Whether this browser had its own copy when the editor opened: without one, Save waits for the server's
   const hadLocal = useRef<boolean>(undefined);
   const [history, setHistory] = useState(() => {
-    const local = loadLocalEdit(photo.key);
-    hadLocal.current = local !== undefined;
-    return startHistory<EditState>(local ?? startState());
+    const local = localEdit(photo.key);
+    // A start look the old autosave left unsent is not this browser's copy of anything
+    hadLocal.current = local !== undefined && !(local.unsent && isPlainLook(local.state));
+    return startHistory<EditState>(loadLocalEdit(photo.key) ?? startState());
   });
   /** What the editor opened with: a change since then is the seller's, anything else is the server's to give. */
   const opened = useRef(history.present);
@@ -297,6 +298,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
     saver.current = next;
+    // Another tab saved this photo: taken whole when nothing changed here, else met; hidden anywhere stays hidden
+    next.onMet = (met, whole, note) => {
+      opened.current = met;
+      if (note) setTwoPlaces(note);
+      setHistory((h) => (whole ? startHistory(met) : change(h, met)));
+    };
     let current = true;
     setEditsLoad("loading");
     void next.load(hadLocal.current).then(({ state: newer, server, note, failed }) => {

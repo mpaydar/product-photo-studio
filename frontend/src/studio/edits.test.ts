@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, newEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { COMBINED, EditSaver, forgetEdit, KEPT_HERE, loadLocalEdit, localEdit, meetEdits, meetSince, restartEdit, RETAKEN, RETRY_MS, sendUnsent, setSavedEdit } from "./edits";
+import { COMBINED, EditSaver, forgetEdit, KEPT_HERE, isPlainLook, loadLocalEdit, localEdit, meetEdits, meetSince, restartEdit, RETAKEN, RETRY_MS, sendUnsent, setSavedEdit, startState } from "./edits";
 import { useSaves, worstSave } from "./saves";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
@@ -428,5 +428,76 @@ describe("opening is never a change (a slow or failed load)", () => {
     const many = (y: number) => Array.from({ length: 20 }, (_, i) => ({ x: i / 40, y, width: 0.01, height: 0.01, color: "#14161a" as const }));
     const opened = newEditState(1);
     expect(meetSince(opened, edit(opened, { covers: many(0.1) }), edit(opened, { covers: many(0.6) }))).toBeUndefined();
+  });
+});
+
+describe("hidden anywhere stays hidden (Moe's and Akil's cases)", () => {
+  const cover = (x: number) => ({ x, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" as const });
+  const crop = (x: number, width: number) => ({ x, y: 0, width, height: 1 });
+  const base = edit(newEditState(2), { source: { removeBackground: true, originalRevision: null, cutoutRevision: 2 } });
+  const theirs = edit(base, { crop: crop(0.2, 0.6), brush: [{ mode: "erase" as const, size: 0.05, points: [0.1, 0.5] }], covers: [cover(0.5)] });
+
+  it("a start look the old autosave left unsent, base 0, never beats the server's crop and erases", async () => {
+    setSavedEdit("k", startState(), 0, true);
+    server.getEdit.mockResolvedValue({ revision: 4, state: theirs });
+    const got = await saver().load(false);
+    expect(got.state).toEqual(theirs);
+    await settle();
+    expect(server.putEdit).not.toHaveBeenCalled();
+    expect(localEdit("k")).toMatchObject({ base: 4, unsent: false });
+    // Also with automatic Richer darks on
+    expect(isPlainLook(edit(startState(), { adjust: { brightness: 0, contrast: 0, richerDarks: true } }))).toBe(true);
+    expect(meetEdits(startState(), theirs)).toEqual({ state: theirs });
+  });
+  it("crops with nothing in common, or on a differently turned photo: asked, never the whole photo", () => {
+    const opened = base;
+    const right = edit(base, { crop: crop(0.85, 0.15) });
+    expect(meetSince(opened, right, theirs)).toBeUndefined();
+    expect(meetEdits(right, theirs)).toBeUndefined();
+    const turned = edit(base, { orient: { rotate: 90, flip: false } });
+    expect(meetSince(opened, turned, theirs)).toBeUndefined();
+    // Turned here, nothing cropped on either: fine
+    const plainThere = edit(base, { covers: [cover(0.5)] });
+    expect(meetSince(opened, turned, plainThere)!.state.orient.rotate).toBe(90);
+  });
+  it("a Tap erase on the other device lives in its cutout version: that version is kept", () => {
+    const tapped = edit(theirs, { source: { ...theirs.source, cutoutRevision: 3 } });
+    const lighter = edit(base, { adjust: { ...base.adjust, brightness: 0.3 } });
+    const met = meetSince(base, lighter, tapped)!;
+    expect(met.state.source.cutoutRevision).toBe(3);
+    expect(met.state.adjust.brightness).toBe(0.3);
+    // A new cutout here too, a different one: asked
+    expect(meetSince(base, edit(lighter, { source: { ...base.source, cutoutRevision: 4 } }), tapped)).toBeUndefined();
+    // No record of the start: the newer version
+    expect(meetEdits(lighter, tapped)!.state.source.cutoutRevision).toBe(3);
+  });
+  it("two tabs: the other tab hid a part; this one changed nothing and leaves: nothing written over it", async () => {
+    setSavedEdit("k", base, 3);
+    const tab1 = saver();
+    server.getEdit.mockResolvedValue({ revision: 3, state: base });
+    await tab1.load();
+    const met = vi.fn();
+    tab1.onMet = met;
+    // Tab 2 hides a part and saves
+    setSavedEdit("k", edit(base, { covers: [cover(0.5)] }), 4);
+    tab1.save(base);
+    await settle();
+    expect(localEdit("k")!.state.covers).toHaveLength(1);
+    expect(server.putEdit).not.toHaveBeenCalled();
+    expect(met).toHaveBeenCalledWith(localEdit("k")!.state, true);
+  });
+  it("two tabs: this one only turned the photo: turned, and the other tab's hidden part stays", async () => {
+    setSavedEdit("k", base, 3);
+    const tab1 = saver();
+    server.getEdit.mockResolvedValue({ revision: 3, state: base });
+    await tab1.load();
+    setSavedEdit("k", edit(base, { covers: [cover(0.5)] }), 4);
+    server.putEdit.mockResolvedValue(5);
+    tab1.save(edit(base, { orient: { rotate: 90, flip: false } }));
+    await settle();
+    const now = localEdit("k")!;
+    expect(now.state.covers).toHaveLength(1);
+    expect(now.state.orient.rotate).toBe(90);
+    expect(server.putEdit).toHaveBeenCalledWith("id", now.state, 4);
   });
 });

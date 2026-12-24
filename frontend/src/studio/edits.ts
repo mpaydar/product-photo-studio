@@ -4,59 +4,105 @@ import { ApiError } from "../lib/http";
 import { setSave } from "./saves";
 import { getEdit, putEdit } from "./server";
 import { pause } from "./wake";
-import { mergeCovers, sameCovers } from "./mergeCovers";
+import { mergeCovers } from "./mergeCovers";
 
 /** Said once when the photo was also changed on another device or in another window. */
 export const COMBINED = "This photo was also changed on another device. What was hidden in either place stays hidden; the rest is as it is here.";
 export const KEPT_HERE = "This photo was also changed on another device. It is kept as it is here.";
 export const RETAKEN = "This photo was retaken on another device, so the new photo shows. Changes made here to the old one aren't kept.";
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const FULL = { x: 0, y: 0, width: 1, height: 1 };
+
+/**
+ * An edit with nothing in it that hides or shows part of the photo, or changes its light: the start look, as the
+ * editor's old autosave left it in some browsers before the server's edit came in. Such a copy is never a change.
+ */
+export function isPlainLook(s: EditState): boolean {
+  return same(s.crop, FULL) && s.orient.rotate === 0 && !s.orient.flip && s.brush.length === 0 && !(s.covers?.length) && s.texts.length === 0
+    && s.adjust.brightness === 0 && s.adjust.contrast === 0;
+}
+
+/**
+ * Two crops of the same photo: what both show. Undefined when that's empty, or when the photo is turned differently
+ * (crops are of the turned photo, so they don't compare): only the seller can choose then.
+ */
+function bothShow(a: EditState, b: EditState): EditState["crop"] | undefined {
+  if (same(a.crop, b.crop)) return a.crop;
+  if (!same(a.orient, b.orient)) return undefined;
+  const x = Math.max(a.crop.x, b.crop.x), y = Math.max(a.crop.y, b.crop.y);
+  const r = Math.min(a.crop.x + a.crop.width, b.crop.x + b.crop.width), bottom = Math.min(a.crop.y + a.crop.height, b.crop.y + b.crop.height);
+  return r - x > 0.01 && bottom - y > 0.01 ? { x, y, width: r - x, height: bottom - y } : undefined;
+}
+
 /**
  * An editor changed on screen while the server's edit came in: `opened` is what it opened with. What the seller
- * changed since then is kept; everything else is the server's. Neither side's hidden parts or erased strokes are lost,
- * and where both cropped, only what both crops show is shown. Undefined when the hidden parts don't fit in one edit.
+ * changed since then is kept; everything else is the server's. Neither side's hidden parts, erased strokes or Tap
+ * erases (they live in the cutout version) are lost, and where both cropped, only what both crops show is shown.
+ * Undefined when it can't be done without showing something: too many hidden parts, crops with nothing in common or
+ * on a differently turned photo, or two new cutout versions. The caller holds Save and asks.
  */
 export function meetSince(opened: EditState, here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
   if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (same(here, opened)) return { state: server };
   const covers = mergeCovers(here.covers, server.covers);
   if (!covers) return undefined;
   const changed = (k: keyof EditState) => !same(here[k], opened[k]);
   const out = { ...server } as Record<string, unknown>;
   for (const k of Object.keys({ ...here, ...server }) as (keyof EditState)[]) {
-    if (k === "covers" || k === "brush" || k === "crop" || k === "version") continue;
+    if (k === "covers" || k === "brush" || k === "crop" || k === "orient" || k === "source" || k === "version") continue;
     if (changed(k)) out[k] = here[k];
   }
   // Strokes painted here since opening go on top of the server's
   const added = here.brush.length >= opened.brush.length && same(here.brush.slice(0, opened.brush.length), opened.brush)
     ? here.brush.slice(opened.brush.length) : here.brush;
   const brush = changed("brush") ? [...server.brush, ...added] : server.brush;
-  // Both cropped: what both show, so nothing cropped away on either comes back
-  let crop = changed("crop") ? here.crop : server.crop;
-  if (changed("crop") && !same(server.crop, opened.crop)) {
-    const x = Math.max(here.crop.x, server.crop.x), y = Math.max(here.crop.y, server.crop.y);
-    const r = Math.min(here.crop.x + here.crop.width, server.crop.x + server.crop.width), b = Math.min(here.crop.y + here.crop.height, server.crop.y + server.crop.height);
-    crop = r > x && b > y ? { x, y, width: r - x, height: b - y } : server.crop;
+  // The cutout version holds Tap erases: the server's, unless a new one was made here (and not there too)
+  const cutHere = here.source.cutoutRevision !== opened.source.cutoutRevision;
+  const cutThere = server.source.cutoutRevision !== opened.source.cutoutRevision;
+  if (cutHere && cutThere && here.source.cutoutRevision !== server.source.cutoutRevision) return undefined;
+  const source = {
+    ...(cutHere ? here.source : server.source),
+    removeBackground: here.source.removeBackground !== opened.source.removeBackground ? here.source.removeBackground : server.source.removeBackground,
+  };
+  // Turned or cropped on either: the crop must mean the same on both, or it's asked
+  const orient = changed("orient") ? here.orient : server.orient;
+  let crop = server.crop;
+  if (changed("crop") || changed("orient")) {
+    const theirsMoved = !same(server.crop, opened.crop) || !same(server.orient, opened.orient);
+    if (!theirsMoved) crop = here.crop;
+    else {
+      const both = bothShow({ ...here, orient }, server);
+      if (!both) return undefined;
+      crop = both;
+    }
   }
-  const state = readEditState({ ...out, brush, crop, covers, version: Math.max(here.version, server.version) });
+  const state = readEditState({ ...out, source, orient, brush, crop, covers, version: Math.max(here.version, server.version) });
   if (same(state, server)) return { state: server };
   return { state, note: same(state, here) ? KEPT_HERE : COMBINED };
 }
 
 /**
- * This device's edit and a newer one from the server, both changed since they last met: what the photo becomes.
- * What was hidden in either stays hidden (mergeCovers); everything else stays as it is here, and the seller is
- * told. Across a retake the hidden parts don't fit the new pixels, so the server's photo wins, as a retake does.
- * Undefined when the hidden parts don't fit in one edit: the caller must not save over either.
+ * This device's unsent edit and a newer one from the server, with no record of what they both started from. What was
+ * hidden in either stays hidden (mergeCovers), strokes from both are kept, the newer cutout version (with its Tap
+ * erases) is used, and only what both crops show; everything else stays as it is here, and the seller is told. Across
+ * a retake the hidden parts don't fit the new pixels, so the server's photo wins, as a retake does. Undefined when
+ * that can't be done without showing something: the caller must not save over either.
  */
 export function meetEdits(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
-  if (JSON.stringify(here) === JSON.stringify(server)) return { state: server };
+  if (same(here, server)) return { state: server };
   if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
+  // Today's start look, left unsent by the old autosave: never a change
+  if (isPlainLook(here)) return { state: server };
   const covers = mergeCovers(here.covers, server.covers);
   if (!covers) return undefined;
-  const added = !sameCovers(covers, here.covers);
-  const state = added ? { ...here, covers } : here;
-  return { state, note: added ? COMBINED : KEPT_HERE };
+  const crop = bothShow(here, server);
+  if (!crop) return undefined;
+  const brush = [...server.brush.filter((s) => !here.brush.some((h) => same(h, s))), ...here.brush];
+  const newer = (here.source.cutoutRevision ?? 0) >= (server.source.cutoutRevision ?? 0) ? here.source.cutoutRevision : server.source.cutoutRevision;
+  const state = readEditState({ ...here, covers, crop, brush, source: { ...here.source, cutoutRevision: newer } });
+  if (same(state, here)) return { state: here, note: KEPT_HERE };
+  return { state, note: COMBINED };
 }
 
 /**
@@ -148,11 +194,19 @@ export class EditSaver {
   private readonly key: string;
   private readonly imageId: string;
   private readonly onProblem: (message: string) => void;
+  /**
+   * The stored edit this editor's look came from. Another tab of this browser saving since is never written over:
+   * with no change here its edit is taken whole; with one, they meet (meetSince).
+   */
+  private seen?: EditState;
+  /** Another tab's edit came in: `whole` when nothing had changed here. */
+  onMet?: (state: EditState, whole: boolean, note?: string) => void;
 
   constructor(key: string, imageId: string, onProblem: (message: string) => void) {
     this.key = key;
     this.imageId = imageId;
     this.onProblem = onProblem;
+    this.seen = readLocal(key)?.state;
   }
 
   /** Edits saved from another window or device since this browser last saved, if any. */
@@ -173,6 +227,7 @@ export class EditSaver {
     try {
       const { revision, state } = await getEdit(this.imageId);
       const local = readLocal(this.key);
+      this.seen = local?.state;
       if (revision === (local?.base ?? 0)) {
         void this.send();
         return { failed: false };
@@ -180,18 +235,21 @@ export class EditSaver {
       if (state === null) return { failed: false };
       const newer = readEditState(state);
       // Changed here too, and not sent yet: never one side dropped in silence
-      if (local?.unsent && JSON.stringify(local.state) !== JSON.stringify(newer)) {
+      if (local?.unsent && !isPlainLook(local.state) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
         const met = meetEdits(local.state, newer);
         // Too many hidden parts to keep both: nothing is saved over either until the seller has looked
         if (!met) return { failed: true };
         writeLocal(this.key, { state: met.state, base: revision, unsent: true });
+        this.seen = met.state;
         void this.send();
         return { state: met.state, server: newer, note: met.note, failed: false };
       }
       writeLocal(this.key, { state: newer, base: revision, unsent: false });
+      this.seen = newer;
       return { state: newer, server: newer, failed: false };
     } catch (err) {
       // A server without saved edits (404) has none to miss; offline with this browser's copy: that copy is used
+      this.seen = readLocal(this.key)?.state;
       if (err instanceof ApiError && err.status === 404) return { failed: false };
       return { failed: !hadLocal || !readLocal(this.key) };
     }
@@ -235,11 +293,37 @@ export class EditSaver {
   }
 
   save(state: EditState) {
+    if (this.blocked) return;
     const local = readLocal(this.key);
-    if (local && JSON.stringify(local.state) === JSON.stringify(state)) return;
+    if (local && same(local.state, state)) {
+      this.seen = local.state;
+      return;
+    }
+    // Another tab saved this photo since this editor's look came from storage: never written over in silence
+    if (local && !same(local.state, this.seen ?? startState())) {
+      const from = this.seen ?? startState();
+      if (same(state, from)) {
+        this.seen = local.state;
+        this.onMet?.(local.state, true);
+        return;
+      }
+      const met = meetSince(from, state, local.state);
+      if (!met) {
+        this.blocked = true;
+        this.onProblem("This photo was changed in another tab. Reload the page to continue from there.");
+        return;
+      }
+      writeLocal(this.key, { state: met.state, base: local.base, unsent: true });
+      this.seen = met.state;
+      this.onMet?.(met.state, false, met.note);
+      void this.send();
+      return;
+    }
     writeLocal(this.key, { state, base: local?.base ?? 0, unsent: true });
+    this.seen = state;
     void this.send();
   }
+
 
   /** Sends what is waiting, if anything. */
   async send() {
