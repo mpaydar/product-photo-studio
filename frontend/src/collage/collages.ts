@@ -8,8 +8,16 @@ import { arrange } from "./build";
 import { meetServer } from "./retaken";
 import { readAgain } from "./serials";
 
-/** The server copy each collage last met after a 409, kept in memory only: the open screen meets its steps with it. */
-export const mergedWith = new Map<string, { at: number; raw: unknown; server: PictureState }>();
+/** Refused this many times in a row (another device saving all the while), the seller is told instead. */
+const MEET_ROUNDS = 3;
+export const KEPT_CHANGING = "This collage kept changing on another device while saving. Close it there, then change anything here to save it.";
+
+/**
+ * Brings a collage's photos up to date (each one's newest edit, a retaken one's new cutout) before a copy that met a
+ * retake is stored: set by the app (CollageScreen), so the store itself stays free of the photo list.
+ */
+let photosUpToDate: ((collageKey: string, retakenImageIds: string[]) => Promise<unknown>) | undefined;
+export const setPhotosUpToDate = (f: typeof photosUpToDate) => { photosUpToDate = f; };
 
 export interface SavedCollage {
   key: string;
@@ -28,8 +36,13 @@ export interface SavedCollage {
   unsent?: boolean;
   /** When the server's newer copy last replaced this one: an open collage starts again from it. */
   refreshed?: number;
-  /** When send() last met this collage with a newer server copy after a 409: see mergedWith. */
-  merged?: number;
+  /**
+   * The layers the last met copy had retaken (a refused save, or a refresh): an open screen, in this tab or another,
+   * meets its older steps with the stored copy, these layers coming from it (openScreen.ts). Kept while they wait.
+   */
+  merged?: { at: number; retaken: string[] };
+  /** By photo: the cutouts of pictures it no longer shows (retaken). Never put on a layer, whatever the list says. */
+  stale?: Record<string, number[]>;
   /** Why the server refused it; kept here meanwhile, never sent again in a loop. */
   serverProblem?: string;
   /** Photos taken out for good: sent with the next save so the server deletes its copies at once. */
@@ -171,6 +184,24 @@ export const useCollages = create<CollagesState>((set, get) => {
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => void get().sync(key).catch(() => undefined), ms));
   };
+  /** What a met copy leaves for open screens (merged) and for cutouts arriving later (stale), from the copy it replaces. */
+  const metFields = (key: string, before: PictureState | undefined, met: { retaken: string[] }): Partial<SavedCollage> => {
+    if (!met.retaken.length) return {};
+    const now = get().collages.find((x) => x.key === key);
+    const stale: Record<string, number[]> = { ...now?.stale };
+    for (const l of before?.layers ?? []) {
+      const revision = l.edit.source.cutoutRevision;
+      if (!met.retaken.includes(l.id) || revision === null) continue;
+      stale[l.photo.imageId] = [...new Set([...(stale[l.photo.imageId] ?? []), revision])];
+    }
+    return { merged: { at: Date.now(), retaken: [...new Set([...(now?.merged?.retaken ?? []), ...met.retaken])] }, stale };
+  };
+  /** A copy met after a refusal is stored: a retake's photos first, so nothing draws the old cutout meanwhile. */
+  const storeMet = async (key: string, before: PictureState, met: { picture: PictureState; retaken: string[] }) => {
+    const imageIds = [...new Set(before.layers.filter((l) => met.retaken.includes(l.id)).map((l) => l.photo.imageId))];
+    if (imageIds.length && photosUpToDate) await photosUpToDate(key, imageIds).catch(() => undefined);
+    patch(key, { picture: met.picture, thumb: undefined, ...metFields(key, before, met) });
+  };
   const send = async (key: string): Promise<string | undefined> => {
     const c = get().collages.find((x) => x.key === key);
     const show = (state?: SaveState) => setSave(`collage:${key}`, state);
@@ -185,24 +216,25 @@ export const useCollages = create<CollagesState>((set, get) => {
       let saved: ServerCollage;
       if (!c.serverId) saved = await api.create(c.picture);
       else {
-        try {
-          saved = await api.put(c.serverId, c.picture, c.revision ?? 0, c.purge);
-        } catch (err) {
-          // Changed on another device meanwhile: what the seller sees here wins, as for listings, except a layer whose
-          // photo was retaken there: the old one's covers would hide the wrong place, so it's the server's, read again
-          if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
-          const there = await api.get(c.serverId);
-          const server = readPictureState(there.state);
-          const met = server ? meetServer(c.picture, there.state, server, true).picture : c.picture;
-          if (met !== c.picture) {
-            // `merged`: an open collage takes the same meeting into each of its steps, so its next change, or an Undo,
-            // never writes the older copy back (the Mac review's A)
-            const at = Date.now();
-            mergedWith.set(key, { at, raw: there.state, server: server! });
-            patch(key, { picture: met, thumb: undefined, merged: at });
-            sent = JSON.stringify(met);
+        // Refused (changed on another device meanwhile): reloaded and met, then sent again, a few times
+        let base = c.picture, revision = c.revision ?? 0;
+        for (let round = 0; ; round++) {
+          try {
+            saved = await api.put(c.serverId, base, revision, c.purge);
+            break;
+          } catch (err) {
+            if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
+            if (round + 1 >= MEET_ROUNDS) throw new ApiError(KEPT_CHANGING, 409, { code: "edit_conflict" });
+            const there = await api.get(c.serverId);
+            const server = readPictureState(there.state);
+            revision = there.revision;
+            if (!server) continue;
+            const met = meetServer(base, there.state, server, true);
+            if (met.picture === base) continue;
+            await storeMet(key, base, met);
+            base = met.picture;
+            sent = JSON.stringify(base);
           }
-          saved = await api.put(c.serverId, met, there.revision, c.purge);
         }
       }
       attempts.delete(key);
@@ -309,10 +341,11 @@ export const useCollages = create<CollagesState>((set, get) => {
       if (before) await before(imageIds).catch(() => undefined);
       const latest = get().collages.find((x) => x.key === key);
       if (!latest) return { asked: true, retaken: imageIds };
-      const { picture, retaken } = latest.picture === now.picture ? met : meetServer(latest.picture, there.state, server, !!latest.unsent);
+      const latestMet = latest.picture === now.picture ? met : meetServer(latest.picture, there.state, server, !!latest.unsent);
+      const { picture, retaken } = latestMet;
       // Sent back with the layers marked for reading, so the next device doesn't need to work it out again
       // `refreshed`: an open collage starts again from this copy, never writing its older one back over it
-      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!latest.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now() });
+      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!latest.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now(), ...metFields(key, latest.picture, latestMet) });
       if (latest.unsent || retaken.length > 0) later(key, 0);
       return { asked: true, retaken: imageIds };
     },

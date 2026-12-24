@@ -3,7 +3,7 @@ import { loadLocalEdit } from "../studio/edits";
 import { useMedia, WIDE } from "../lib/screen";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RuleWhy } from "./RuleBox";
-import { edit, MAX_COVERS, withCutout, type Cover, type EditState, type Rect } from "../editor/editState";
+import { edit, MAX_COVERS, type Cover, type EditState, type Rect } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import { FONT_FAMILY, loadFonts, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo, type History } from "../lib/history";
@@ -14,8 +14,8 @@ import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
-import { mergedWith, useCollages } from "./collages";
-import { meetServer } from "./retaken";
+import { setPhotosUpToDate, useCollages } from "./collages";
+import { syncScreen, withNewCutouts, type ScreenSeen } from "./openScreen";
 import { freshenEdits } from "./freshen";
 import { hiddenParts } from "./hiddenParts";
 import { findSerials, namesOf, serialsOf, withFound } from "./serials";
@@ -109,24 +109,30 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
  * photo retaken there), each photo's newest edit, and a retaken photo's new size and cutout. True when this
  * browser's collage was replaced by the server's: an open collage then starts again from it.
  */
+/**
+ * A collage's photos brought up to date: each one's newest edit, and a retaken one's new cutout (`retaken`, image ids),
+ * also those a met copy still waits on. Before the collage is replaced, so nothing draws the old one meanwhile.
+ */
+async function photosUpToDate(collageKey: string, retaken: string[] = []) {
+  const collage = useCollages.getState().collages.find((c) => c.key === collageKey);
+  const all = usePhotos.getState().photos;
+  const photosOf = (imageIds: string[]) => imageIds.flatMap((id) => { const p = all.find((x) => x.imageId === id); return p ? [{ key: p.key, imageId: id }] : []; });
+  const waiting = new Set(collage?.picture ? serialsOf(collage.picture).waiting : []);
+  const stillMet = collage?.picture?.layers.filter((l) => collage.merged?.retaken.includes(l.id) && waiting.has(l.id)).map((l) => l.photo.imageId) ?? [];
+  const edited = await freshenEdits(photosOf([...new Set(collage?.picture?.layers.map((l) => l.photo.imageId) ?? [])]));
+  const keys = new Set([...edited, ...photosOf([...retaken, ...stillMet]).map((p) => p.key)]);
+  await Promise.all([...keys].map((k) => usePhotos.getState().retakenElsewhere(k)));
+}
+setPhotosUpToDate(photosUpToDate);
+
+/** The newest copy of a collage and its photos, before it opens or saves. Answers whether it was replaced. */
 async function upToDate(collageKey: string): Promise<boolean> {
   const was = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed;
-  const photosOf = (imageIds: string[]) => {
-    const all = usePhotos.getState().photos;
-    return imageIds.flatMap((id) => { const p = all.find((x) => x.imageId === id); return p ? [{ key: p.key, imageId: id }] : []; });
-  };
-  const retake = (keys: Iterable<string>) => Promise.all([...new Set(keys)].map((k) => usePhotos.getState().retakenElsewhere(k)));
-  const layerPhotos = () => photosOf([...new Set(useCollages.getState().collages.find((c) => c.key === collageKey)?.picture?.layers.map((l) => l.photo.imageId) ?? [])]);
-  // Each photo's newest edit, and a retaken one's new cutout: before the collage is replaced, so nothing draws the old
   let done = false;
-  const photosUpToDate = async (retaken: string[] = []) => {
-    const edited = await freshenEdits(layerPhotos());
-    await retake([...edited, ...photosOf(retaken).map((p) => p.key)]);
-    done = true;
-  };
+  const before = async (retaken: string[]) => { await photosUpToDate(collageKey, retaken); done = true; };
   try {
-    await useCollages.getState().refresh(collageKey, photosUpToDate);
-    if (!done) await photosUpToDate();
+    await useCollages.getState().refresh(collageKey, before);
+    if (!done) await photosUpToDate(collageKey);
   } catch {
     // The server couldn't be asked: what's here stays
   }
@@ -200,24 +206,14 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   })));
   const commit = (next: PictureState, group?: string) => { setRemoved(undefined); setHistory((h) => change(h, next, group)); };
 
-  // Saved as it changes, in this browser (the same picture again sends nothing)
+  // Saved as it changes, in this browser; a copy stored by anyone else (another tab, a refused save) is taken in
+  const stored = useCollages((s) => s.collages.find((c) => c.key === collageKey));
+  const written = useRef<ScreenSeen>({ written: JSON.stringify(start) });
   useEffect(() => {
-    const stored = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
-    if (stored !== picture && JSON.stringify(stored) === JSON.stringify(picture)) return;
-    update(collageKey, picture);
-  }, [collageKey, picture, update]);
-
-  // A save here met another device's newer copy (409): each step takes the same meeting, so the next change, or an
-  // Undo, never writes the older copy back over it
-  const merged = useCollages((s) => s.collages.find((c) => c.key === collageKey)?.merged);
-  const mergedSeen = useRef(merged);
-  useEffect(() => {
-    if (merged === mergedSeen.current) return;
-    mergedSeen.current = merged;
-    const met = mergedWith.get(collageKey);
-    if (!met || met.at !== merged) return;
-    setHistory((h) => mapHistory(h, (p) => meetServer(p, met.raw, met.server, true).picture));
-  }, [collageKey, merged]);
+    const { history: next, write } = syncScreen(history, stored, written.current);
+    if (next !== history) setHistory(next);
+    if (write) update(collageKey, write);
+  }, [collageKey, history, stored, update]);
 
   useEffect(() => {
     void loadFonts().then(() => {
@@ -233,18 +229,9 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
 
   // A cutout that arrives is used by the layers that want it, without an undo step
   useEffect(() => {
-    setHistory((h) => mapHistory(h, (p) => {
-      let changed = false;
-      const layers = p.layers.map((l) => {
-        const revision = photos.find((ph) => ph.key === designOf(p).photoKeys[l.id])?.cutoutRevision;
-        if (!revision || l.edit.source.cutoutRevision === revision) return l;
-        changed = true;
-        const removeBackground = l.edit.source.removeBackground || (p.kind === "group" && l.kind === "photo" && l.edit.source.cutoutRevision === null);
-        return { ...l, edit: edit(withCutout(l.edit, revision), { source: { ...l.edit.source, cutoutRevision: revision, removeBackground } }) };
-      });
-      return changed ? { ...p, layers } : p;
-    }));
-  }, [photos]);
+    const stale = useCollages.getState().collages.find((c) => c.key === collageKey)?.stale;
+    setHistory((h) => mapHistory(h, (p) => withNewCutouts(p, (l) => photos.find((ph) => ph.key === designOf(p).photoKeys[l.id])?.cutoutRevision, stale)));
+  }, [photos, collageKey]);
 
   // Pictures: previews, except screenshots, which stay sharp from their full file
   const [loaded, setLoaded] = useState<Record<string, Picture>>({});
