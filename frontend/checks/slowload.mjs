@@ -48,7 +48,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await ev("location.hash='#/'");await sleep(2500);
  // The first device's work, on the server: cropped, a part hidden, brighter
  const got=await api("/api/images/"+iid+"/edit");
- const mine={...(got.state||{}),version:2,crop:{x:0.2,y:0.1,width:0.6,height:0.8},covers:[{x:0.4,y:0.4,width:0.1,height:0.05,color:"#14161a"}],adjust:{...(got.state?.adjust||{}),brightness:0.3}};
+ // As a real first device's edit: the cutout already applied (the editor would otherwise apply it, a change of its own)
+ const mine={...(got.state||{}),source:{removeBackground:true,originalRevision:null,cutoutRevision:st.version_revisions.nobg},subject:got.state?.subject?.mode==="fit"?got.state.subject:{mode:"fit",padding:0.05},version:2,crop:{x:0.2,y:0.1,width:0.6,height:0.8},covers:[{x:0.4,y:0.4,width:0.1,height:0.05,color:"#14161a"}],adjust:{...(got.state?.adjust||{}),brightness:0.3}};
  const put=await ev(`fetch("/api/images/${iid}/edit",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({state:${JSON.stringify(mine)},base_revision:${got.revision??0}})}).then(r=>r.json())`);
  const rev=put?.revision;ok("first device's edit saved: "+JSON.stringify(put).slice(0,120),typeof rev==="number");
  // Straight from the server, not through the page: the page's edit reads are held back on purpose
