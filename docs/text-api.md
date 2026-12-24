@@ -48,6 +48,8 @@ text = {
             "box": [x0, y0, x1, y1]} | null,
   "cover": [{"id": "c1",
              "kind": "serial" | "imei" | "name" | "address" | "contact" | "barcode" | "serial-like",
+             // serial: after S/N, Serial, IMEI… or "No." / "№" / "Nr." / "N" with 5+ digits (No. 004732);
+             // serial-like (medium, not applied): letters and digits shaped like one (Y 0274519)
              "conf": "high" | "medium",
              "apply": true,        // cover by default (high, and barcodes); false: offer "Also hide 3 more?"
              "why": "serial on a label",
@@ -55,7 +57,9 @@ text = {
              "line_height": 20.0}],     // text height in px, for the mosaic's "line"; null for barcodes
   "screen": [{"box": [...], "conf": 0.93, "line_height": 21.4}],  // only after POST {"screen": true}
   "summary": {"lines": 7,          // lines read well (conf >= 0.5): 3 or more, "Buyers can read what's on the screen"
-              "personal": true} | null,  // an applied cover is a name, contact or address
+              "personal": true,          // an applied cover is a name, contact or address
+              "check_serials": true} | null,  // a serial-like line was offered, not applied: say "check for
+                                              // serial numbers", never "clear"
   "unread": [{"box": [...], "lines": 3}],  // text found but read badly (blurry, angled), largest first: "Label photo:
                                            // we couldn't check it for serials. Look before you post."
   "error": null | "processing_failed" | "model_unavailable"

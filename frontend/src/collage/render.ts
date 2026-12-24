@@ -1,3 +1,4 @@
+import { NOT_HIDDEN, notShown } from "./fileJob";
 import { FONT_ASCENT, FONT_DESCENT } from "../editor/geometry";
 import {
   drawBackground, drawText, FONT_FAMILY, loadFonts, MAX_CANVAS_PIXELS, pixelShadow, Renderer, type FileFormat, type Picture,
@@ -143,6 +144,7 @@ const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
 /** The finished file, drawn from the collage, never from the photos' own files: covers are always in it. */
 export async function exportCollage(picture: PictureState, pictures: CollagePictures, format: FileFormat, quality = 0.92): Promise<Blob> {
   await loadFonts();
+  if (notShown(picture, pictures)) throw new Error(NOT_HIDDEN);
   const canvas = document.createElement("canvas");
   new CollageRenderer().render(canvas, picture, pictures, { maxSide: collageSideLimit(picture) });
   if (format === "jpg") {
