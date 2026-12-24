@@ -36,7 +36,8 @@ async def _store(library: Library, owner: str, file: UploadFile, kind: str = "si
     def work() -> tuple[str, int, int]:
         prepared = prepare_upload(data)
         name = (file.filename or "image")[:255]
-        image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot, client_id)
+        image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot, client_id,
+                                     held=kind == "single")
         if kind == "single":  # the listing cards' first question, in about a second
             guess.queue(library, image_id, prepared.data)
         return image_id, prepared.width, prepared.height
@@ -97,13 +98,16 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
             failure = failure or exc
             errors.append({"filename": f.filename, "code": exc.code, "message": exc.detail})
             continue
-        if one_item and item_id is None:
-            item_id = library.single_batch(owner, image_id)
-        if real_background or screenshot:
-            library.keep_real_background(image_id)
-        elif remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
-            library.queue_cutout(owner, image_id, DEFAULT_MODEL)
-        results.append(_entry(library, owner, image_id, f.filename))
+        try:  # held since add_image: not moved to another item before this is done
+            if one_item and item_id is None:
+                item_id = library.single_batch(owner, image_id)
+            if real_background or screenshot:
+                library.keep_real_background(image_id)
+            elif remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
+                library.queue_cutout(owner, image_id, DEFAULT_MODEL)
+            results.append(_entry(library, owner, image_id, f.filename))
+        finally:
+            library.release_hold(f"upload:{image_id}")
     if failure and not results:
         raise failure
     return {"images": results, "errors": errors}

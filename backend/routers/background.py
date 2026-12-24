@@ -6,9 +6,9 @@ from typing import Annotated, Optional
 
 from backend.errors import ApiError
 from backend.limits import Colour, ImageIds
-from backend.routers.common import Lib, Owner, edit_response, save_edit
+from backend.routers.common import Lib, Owner, edit_response, held_lookup, save_edit
 from backend.services import fake_models, model_process, worker
-from backend.services.bg_removal import remove_background, AVAILABLE_MODELS, DEFAULT_MODEL
+from backend.services.bg_removal import remove_background, PUBLIC_MODELS, DEFAULT_MODEL
 from backend.services.library import MESSAGES, Library
 
 logger = logging.getLogger(__name__)
@@ -17,8 +17,8 @@ router = APIRouter(prefix="/api", tags=["background"])
 
 
 def _check_model(name: str) -> str:
-    if name not in AVAILABLE_MODELS:
-        raise ValueError(f"model must be one of: {', '.join(AVAILABLE_MODELS)}")
+    if name not in PUBLIC_MODELS:  # never another: they would download an unchecked file (bg_removal.PUBLIC_MODELS)
+        raise ValueError(f"model must be one of: {', '.join(PUBLIC_MODELS)}")
     return name
 
 
@@ -39,14 +39,19 @@ class RemoveBgBatchRequest(BaseModel):
 
 @router.get("/models/bg")
 async def list_bg_models():
-    return {"models": AVAILABLE_MODELS, "default": DEFAULT_MODEL}
+    return {"models": PUBLIC_MODELS, "default": DEFAULT_MODEL}
 
 
 async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgRequest | RemoveBgBatchRequest,
                    always_queue: bool = False) -> dict:
-    path = library.image_path(owner, image_id)
+    held, path = held_lookup(library, [image_id], lambda: library.image_path(owner, image_id))
     bgcolor = tuple(req.bgcolor) if req.bgcolor else None
-    library.set_processing(owner, image_id, True)
+    try:
+        library.set_processing(owner, image_id, True)
+    except BaseException:
+        for token in held:
+            library.release_hold(token)
+        raise
 
     def cut_out(*args, **kwargs) -> bytes:
         models = model_process.models
@@ -60,7 +65,7 @@ async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgReq
 
     try:
         result = await save_edit(worker.models, library, owner, image_id, "nobg", cut_out, path,
-                                 model=req.model, bgcolor=bgcolor, always_queue=always_queue)
+                                 model=req.model, bgcolor=bgcolor, always_queue=always_queue, held=held)
     except Exception as exc:
         code = exc.code if isinstance(exc, ApiError) and exc.code in MESSAGES else "processing_failed"
         try:

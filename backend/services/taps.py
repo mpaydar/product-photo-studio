@@ -183,19 +183,26 @@ class Taps:
 
     def prepare(self, owner: str, photo_id: str, batch_id: Optional[str] = None, ahead: bool = False) -> dict:
         """ahead: the photo is open in the editor, so prepare it once the computer has nothing else to do."""
-        original = self._original(owner, photo_id, batch_id)
-        with self._lock:
-            if ahead and photo_id not in self._prepared:
-                if available():  # without the tap model nothing is prepared ahead, nor held in memory for it
-                    self._ahead = (owner, photo_id, batch_id)  # only one: the photo open now
-                return {"status": "waiting", "error": None, "checks": None}
-            prep = self._prepared.get(photo_id)
-            if prep is None or prep.status == "failed":
-                prep = self._prepared[photo_id] = Preparation(photo_id=photo_id, folder=original.parent.name)
-                self._preparing.submit(self._prepare, prep, original)
-            self._prepared.move_to_end(photo_id)
-            while len(self._prepared) > KEPT_FEATURES:
-                self._prepared.popitem(last=False)
+        token = self.lib.hold(photo_id)  # not moved to another item until it is read (Library.move_photos)
+        submitted = False
+        try:
+            original = self._original(owner, photo_id, batch_id)
+            with self._lock:
+                if ahead and photo_id not in self._prepared:
+                    if available():  # without the tap model nothing is prepared ahead, nor held in memory for it
+                        self._ahead = (owner, photo_id, batch_id)  # only one: the photo open now
+                    return {"status": "waiting", "error": None, "checks": None}
+                prep = self._prepared.get(photo_id)
+                if prep is None or prep.status == "failed":
+                    prep = self._prepared[photo_id] = Preparation(photo_id=photo_id, folder=original.parent.name)
+                    self._preparing.submit(self._prepare, prep, original, token)
+                    submitted = True
+                self._prepared.move_to_end(photo_id)
+                while len(self._prepared) > KEPT_FEATURES:
+                    self._prepared.popitem(last=False)
+        finally:
+            if not submitted:
+                self.lib.release_hold(token)
         return self._status(prep)
 
     def forget(self, photo_id: str) -> None:
@@ -236,7 +243,7 @@ class Taps:
         # "checks" is for the check after each photo (smart camera, stage 1), filled from this preparation later
         return {"status": prep.status, "error": prep.error, "checks": prep.checks}
 
-    def _prepare(self, prep: Preparation, original: Path) -> None:
+    def _prepare(self, prep: Preparation, original: Path, token: Optional[str] = None) -> None:
         prep.status = "working"
         model_process.models.taps_waiting += 1
         try:
@@ -257,6 +264,8 @@ class Taps:
             prep.status, prep.error = "failed", "processing_failed"
         finally:
             model_process.models.taps_waiting -= 1
+            if token:
+                self.lib.release_hold(token)
             prep.done.set()
 
     # --- the check around the item (smart camera, stage 1)
@@ -406,6 +415,14 @@ class Taps:
 
     def apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
               instead_of: Optional[int], batch_id: Optional[str] = None) -> int:
+        token = self.lib.hold(photo_id)  # its files stay where they are until the new cutout is saved
+        try:
+            return self._apply(owner, photo_id, selection_id, area, brush, instead_of, batch_id)
+        finally:
+            self.lib.release_hold(token)
+
+    def _apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
+               instead_of: Optional[int], batch_id: Optional[str]) -> int:
         original = self._original(owner, photo_id, batch_id)  # the photo and its owner first
         selection = self._selections.get(selection_id)
         if selection is None or (selection.owner, selection.photo_id, selection.batch_id) != (owner, photo_id, batch_id):

@@ -5,7 +5,7 @@ from typing import Literal, Optional
 
 from backend.errors import ApiError
 from backend.limits import Colour, ImageIds, Offset, Side
-from backend.routers.common import Lib, Owner, save_edit
+from backend.routers.common import Lib, Owner, held_lookup, save_edit
 from backend.services import worker
 from backend.services.image_utils import PLATFORM_PRESETS, crop_and_resize, export_image, export_zip, marketplace_enhance
 from backend.services.library import PIXEL_EDITS, not_found
@@ -74,7 +74,8 @@ async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
     # Default to the latest product edit, never an already framed image
     picture = library.picture(req.image_id)
     version = req.version or library.latest_version(owner, req.image_id, among=PIXEL_EDITS)
-    path = library.image_path(owner, req.image_id, version, req.revision, to_edit=True)
+    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, version,
+                                                                                 req.revision, to_edit=True))
 
     # Apply platform preset if specified
     output_size, padding_pct, shadow = req.output_size, req.padding_pct, req.shadow
@@ -86,15 +87,17 @@ async def enhance(req: EnhanceRequest, owner: Owner, library: Lib):
 
     return await save_edit(worker.images, library, owner, req.image_id, "enhanced", marketplace_enhance, path,
                            output_size=output_size, padding_pct=padding_pct,
-                           bgcolor=bgcolor, shadow=shadow, picture=picture)
+                           bgcolor=bgcolor, shadow=shadow, held=held, picture=picture)
 
 
 @router.post("/crop")
 async def crop(req: CropRequest, owner: Owner, library: Lib):
     picture = library.picture(req.image_id)
-    path = library.image_path(owner, req.image_id, req.version, req.revision, to_edit=True)
+    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, req.version,
+                                                                                 req.revision, to_edit=True))
     return await save_edit(worker.images, library, owner, req.image_id, "cropped", crop_and_resize, path,
-                           req.x, req.y, req.width, req.height, req.output_width, req.output_height, picture=picture)
+                           req.x, req.y, req.width, req.height, req.output_width, req.output_height, held=held,
+                           picture=picture)
 
 
 @router.post("/export")

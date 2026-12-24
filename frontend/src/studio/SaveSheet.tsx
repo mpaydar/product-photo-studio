@@ -10,6 +10,8 @@ import { fileName, fileState, photoMarket, safeName, saveCheck, chooseSize, SIZE
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
 import { RuleBox } from "../collage/RuleBox";
+import { hiddenElsewhere } from "./hiddenElsewhere";
+import { unaskedLine } from "./saveAll";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
 interface Finished {
@@ -50,7 +52,7 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, checkingWait, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, tooMany, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
@@ -58,6 +60,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   checking?: boolean;
   /** "about 30 s", when the server said how long the check has left. */
   checkingWait?: string;
+  /** The parts found didn't fit, so none were hidden: held until the seller chooses to save as it is. */
+  tooMany?: string;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -77,6 +81,33 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   useEffect(() => void readRules().then(setRules), []);
   const broken = brokenTexts(state.texts.map((t) => t.text), rules, photoMarket(state, lastMarket())).filter((b) => b.rule.source === "official");
   const [safeSaved, setSafeSaved] = useState(false);
+  // Hidden in another window or on another device, and still showing here: the seller hears it before the file goes out
+  const [warned, setWarned] = useState<{ go: () => void }>();
+  const knows = useRef(false);
+  // Saved while the server couldn't be asked: said with the save, never left out
+  const unasked = useRef(false);
+  const [unaskedSaved, setUnaskedSaved] = useState(false);
+  useEffect(() => {
+    setWarned(undefined);
+    setUnaskedSaved(false);
+  }, [state]);
+  /** Runs `go` unless there is something the seller has to know first; then `go` waits for their tap. */
+  const unlessHidden = async (go: () => void) => {
+    const stored = photos.find((p) => p.key === key);
+    const found = await hiddenElsewhere({ key, imageId, cutoutRevision: stored?.cutoutRevision, stopped: stored?.stopped }, state);
+    unasked.current = found === "unasked";
+    if (found === "hidden") {
+      setWarned({ go });
+      return;
+    }
+    goAhead(go);
+  };
+  /** For this one save: the next one looks again. */
+  const goAhead = (go: () => void) => {
+    knows.current = true;
+    go();
+    knows.current = false;
+  };
   const saveSafe = async () => {
     try {
       const copy = await makeFile({ ...state, texts: [] }, imageId, name, format, photoWidth && photoHeight ? { width: photoWidth, height: photoHeight } : undefined);
@@ -86,6 +117,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
       a.click();
       setTimeout(() => URL.revokeObjectURL(copy.url), 60_000);
       setSafeSaved(true);
+      setUnaskedSaved(unasked.current);
     } catch (err) {
       setProblem((err as Error).message);
     }
@@ -118,9 +150,11 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   const [skipCheck, setSkipCheck] = useState(false);
   const [settled, setSettled] = useState(false);
   const downloadLink = useRef<HTMLAnchorElement>(null);
-  const holding = checking && !skipCheck;
+  const holding = (checking || !!tooMany) && !skipCheck;
+  // Too many parts to hide: nothing is being checked, so no "when checked" button and no Share; only the note
+  const held = !!tooMany && !checking && !skipCheck;
   useEffect(() => {
-    if (!waiting || checking) return setSettled(false);
+    if (!waiting || checking || (tooMany && !skipCheck)) return setSettled(false);
     // A moment for the covers it found to reach the edit, and the file to be made again
     if (!settled) {
       const t = setTimeout(() => setSettled(true), 800);
@@ -130,14 +164,16 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
       setWaiting(false);
       downloadLink.current?.click();
     }
-  }, [waiting, checking, settled, finished]);
+  }, [waiting, checking, tooMany, skipCheck, settled, finished]);
 
   // Browsers only offer sharing on secure (https) addresses
   const shareable = finished && navigator.canShare?.({ files: [finished.file] });
   const share = async () => {
+    setWarned(undefined);
     try {
       await navigator.share({ files: [finished!.file] });
       markSaved(key);
+      setUnaskedSaved(unasked.current);
     } catch (err) {
       if (!(err instanceof DOMException && err.name === "AbortError")) setProblem("Sharing didn't work. Please download the photo instead.");
     }
@@ -165,6 +201,12 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
               {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh] sm:max-h-[26dvh]" : "max-h-[30dvh] sm:max-h-[38dvh]"} checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
+            {warned && (
+              <div role="alert" className="text-sm text-warn">
+                <p>Not saved yet. This photo was changed in another window or on another device, and something hidden there may show here.</p>
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => goAhead(warned.go)}>Save it as it is here</button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 *:flex-auto *:px-2" role="group" aria-label="Size">
               {SIZES.filter((s) => s.common || s === sizeOf(state)).map((size) => (
                 <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>{size.name}</Chip>
@@ -184,34 +226,48 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {/* The save buttons stay in view at the sheet's bottom, however long the notes above are */}
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
-              {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
-              {holding ? (
+              {shareable && !holding && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void unlessHidden(() => void share())}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+              {holding && !held ? (
                 <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
                   {waiting ? "Saving when the check is done…" : "Download when checked"}
                 </Button>
               ) : null}
               {finished ? (
-                <a ref={downloadLink} hidden={holding} href={finished.url} download={finished.file.name} onClick={() => {
+                <a ref={downloadLink} hidden={holding} style={holding ? { display: "none" } : undefined} href={finished.url} download={finished.file.name} onClick={(e) => {
+                  if (!knows.current) {
+                    e.preventDefault();
+                    void unlessHidden(() => downloadLink.current?.click());
+                    return;
+                  }
+                  setWarned(undefined);
                   setDownloaded(true);
+                  setUnaskedSaved(unasked.current);
                   markSaved(key);
                 }} className={`${buttonClass(shareFirst ? "plain" : "primary")} min-h-13`}>
                   <Icon name="download" className="size-5" />
                   {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
-              ) : (
+              ) : holding ? null : (
                 <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
               )}
             </div>
-            {holding && (
+            {holding && tooMany && !checking && (
+              <p role="alert" className="text-sm text-warn text-center">
+                {tooMany}{" "}
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save as it is</button>
+              </p>
+            )}
+            {holding && checking && (
               <p role="status" className="text-sm text-muted text-center">
                 Still checking this photo for serials…{checkingWait && <span aria-hidden> {checkingWait}.</span>}{" "}
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
-            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}
+            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void unlessHidden(() => void saveSafe())}>Make an eBay-safe copy</Button>}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
+            {unaskedSaved && <p role="status" className="text-sm text-center">{unaskedLine(1, 1)}</p>}
             {isSaved && next && (
               <a href={`#/photo/${next.key}`} className={`${buttonClass("quiet")} w-full text-accent`}>Next photo</a>
             )}

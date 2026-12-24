@@ -78,9 +78,11 @@ Deleting a photo also deletes the copies a retake kept in collages for its Undo.
 
 ## Covers on single photos
 
-Saved edits may be version 2: version 1 plus `covers`. Saving a version 1 edit over a stored version 2 is
-refused with 409 `covers_would_be_lost`, so an app that doesn't know covers can't remove them. Deleting the
-edit (`state: null`) is still possible.
+Saved edits may be version 2: version 1 plus `covers`; version 3 adds mosaics. Saving an edit with a lower
+version than the stored one is refused with 409 `covers_would_be_lost`, so an app that doesn't know covers or
+mosaics can't remove them. An edit therefore keeps its version once reached: to take covers away, also with
+Undo, send the stored version or a higher one with `covers: []`. Deleting the edit (`state: null`) is still
+possible.
 
 ## Marketplace rules
 
