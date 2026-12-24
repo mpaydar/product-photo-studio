@@ -1,3 +1,4 @@
+import { readEdge, type Edge } from "./straightEdge";
 import type { History } from "../lib/history";
 /**
  * Everything done to one photo, as plain JSON. The photo itself is never changed: the browser and the
@@ -10,7 +11,7 @@ export interface EditState {
    * 2 when it has covers, or had them; 3 when one is a mosaic, or was. Older apps and servers then refuse it
    * rather than lose them.
    */
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   /** Which version of the photo's pixels to use. Erase and Repair create new revisions on the server. */
   source: {
     /** False shows the original photo. The cutout is kept, so switching back loses nothing. */
@@ -64,6 +65,11 @@ export interface Stroke {
   size: number;
   /** x, y, x, y… as fractions of the photo before turning, so turning and cropping don't move them. */
   points: number[];
+  /**
+   * Version 4. The Straight edge it was painted with: x1, y1, x2, y2 in the same fractions. The stroke paints only
+   * on the side of that line where its first point is (straightEdge.ts; the server draws the same).
+   */
+  edge?: Edge;
 }
 
 export interface Rect {
@@ -217,17 +223,20 @@ export function copyLook(from: EditState, to: EditState, withTexts = false): Edi
  */
 export function readEditState(value: unknown): EditState {
   const v = asObject(value);
-  if (v.version !== undefined && v.version !== 1 && v.version !== 2 && v.version !== 3) throw new Error("This photo was edited in a newer version of the app.");
+  if (v.version !== undefined && v.version !== 1 && v.version !== 2 && v.version !== 3 && v.version !== 4) throw new Error("This photo was edited in a newer version of the app.");
   const covers = Array.isArray(v.covers) ? v.covers.flatMap(readCover).slice(0, MAX_COVERS) : [];
   // Once it had covers it stays version 2 (3 with mosaics), so the server can refuse a save that would lose them
-  const styled = v.version === 3 || covers.some((c) => c.style !== undefined || c.line !== undefined);
+  const brush = Array.isArray(v.brush) ? withinLimit(v.brush.flatMap(readStroke)) : [];
+  // Strokes with a Straight edge make it version 4, and it stays so: an older app can't open it and lose the edges
+  const edged = v.version === 4 || brush.some((s) => s.edge);
+  const styled = edged || v.version === 3 || covers.some((c) => c.style !== undefined || c.line !== undefined);
   const withCovers = styled || v.version === 2 || covers.length > 0;
   const source = asObject(v.source);
   const orient = asObject(v.orient);
   const adjust = asObject(v.adjust);
   const cutoutRevision = revision(source.cutoutRevision);
   return {
-    version: styled ? 3 : withCovers ? 2 : 1,
+    version: edged ? 4 : styled ? 3 : withCovers ? 2 : 1,
     source: {
       removeBackground: cutoutRevision !== null && source.removeBackground !== false,
       originalRevision: revision(source.originalRevision),
@@ -238,7 +247,7 @@ export function readEditState(value: unknown): EditState {
       flip: orient.flip === true,
     },
     crop: readCrop(v.crop),
-    brush: Array.isArray(v.brush) ? withinLimit(v.brush.flatMap(readStroke)) : [],
+    brush,
     background: readBackground(v.background),
     subject: readPlacement(v.subject),
     adjust: {
@@ -309,7 +318,8 @@ function readStroke(value: unknown): Stroke[] {
   if (points.length < 2 || points.length % 2 !== 0 || !points.every((n) => Number.isFinite(n))) return [];
   // Four decimals are finer than a pixel of a phone photo and keep saved states small
   const point = (n: number) => Math.round(number(n, 0, -1, 2) * 1e4) / 1e4;
-  return [{ mode: v.mode, size: number(v.size, 0.05, 0.001, 1), points: points.map(point) }];
+  const edge = readEdge(v.edge);
+  return [{ mode: v.mode, size: number(v.size, 0.05, 0.001, 1), points: points.map(point), ...(edge && { edge }) }];
 }
 
 export const brushPoints = (brush: Stroke[]) => brush.reduce((sum, stroke) => sum + stroke.points.length / 2, 0);

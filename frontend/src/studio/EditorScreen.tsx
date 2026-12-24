@@ -89,8 +89,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => noteTool(tool), [tool]);
   const [comparing, setComparing] = useState(false);
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
-  const [brush, setBrush] = useState<BrushSettings>(() => carriedSetting("brush", { mode: "erase", size: 36 }));
-  useEffect(() => noteSetting("brush", brush), [brush]);
+  const [brush, setBrush] = useState<BrushSettings>(() => ({ ...carriedSetting<BrushSettings>("brush", { mode: "erase", size: 36 }), edge: undefined }));
+  // The Straight edge belongs to this photo while it's open: never carried to the next
+  useEffect(() => noteSetting("brush", { mode: brush.mode, size: brush.size }), [brush.mode, brush.size]);
+  useEffect(() => setBrush((b) => (b.edge ? { ...b, edge: undefined } : b)), [photo.key]);
   const [cropShape, setCropShape] = useState<number>();
   const [selectedText, setSelectedText] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -381,6 +383,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       case "edge":
         if (tool !== "touchup" || !taps.canTap) return;
         onFixMode("edge");
+        break;
+      case "straight":
+        if (tool !== "touchup" || (taps.canTap && (fixMode === "tap" || fixMode === "edge"))) return;
+        setBrush((b) => ({ ...b, edge: b.edge ? undefined : "place" }));
         break;
       case "close":
         // The listing in the panel closes first, by itself; its questions hide the tool
@@ -772,7 +778,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} margin={desk ? 40 : undefined} bottom={desk ? DESK_BARS : 0} swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} margin={desk ? 40 : undefined} bottom={desk ? DESK_BARS : 0} swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} onEdge={(line) => setBrush((b) => ({ ...b, edge: line }))} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
