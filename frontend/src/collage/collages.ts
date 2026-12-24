@@ -122,7 +122,7 @@ interface CollagesState {
    * retaken there (its layers then hold the new photo, and are read for serial numbers before anything is saved).
    * Done before the collage opens. False when the server couldn't be asked.
    */
-  refresh: (key: string) => Promise<{ asked: boolean; retaken: string[] }>;
+  refresh: (key: string, before?: (retaken: string[]) => Promise<void>) => Promise<{ asked: boolean; retaken: string[] }>;
   /**
    * A photo was retaken: its layers lose what fitted the old pixels (the cutout, brush strokes and covers),
    * as the server does for its collages; frames and labels stay. The layers before are kept for Undo.
@@ -281,7 +281,7 @@ export const useCollages = create<CollagesState>((set, get) => {
       }
     },
 
-    refresh: async (key) => {
+    refresh: async (key, before) => {
       const c = get().collages.find((x) => x.key === key);
       if (!c?.serverId) return { asked: true, retaken: [] };
       let there: ServerCollage;
@@ -293,12 +293,18 @@ export const useCollages = create<CollagesState>((set, get) => {
       const now = get().collages.find((x) => x.key === key);
       const server = readPictureState(there.state);
       if (!now || !server || there.revision <= (now.revision ?? 0)) return { asked: true, retaken: [] };
-      const { picture, retaken } = fromServer(now.picture, server, retakenOnServer(there.state), !!now.unsent);
+      const met = fromServer(now.picture, server, retakenOnServer(there.state), !!now.unsent);
+      const imageIds = [...new Set(met.picture.layers.filter((l) => met.retaken.includes(l.id)).map((l) => l.photo.imageId))];
+      // Its photos are brought up to date first (a retaken one's new cutout), so nothing draws the old one meanwhile
+      if (before) await before(imageIds).catch(() => undefined);
+      const latest = get().collages.find((x) => x.key === key);
+      if (!latest) return { asked: true, retaken: imageIds };
+      const { picture, retaken } = latest.picture === now.picture ? met : fromServer(latest.picture, server, retakenOnServer(there.state), !!latest.unsent);
       // Sent back with the layers marked for reading, so the next device doesn't need to work it out again
       // `refreshed`: an open collage starts again from this copy, never writing its older one back over it
-      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!now.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now() });
-      if (now.unsent || retaken.length > 0) later(key, 0);
-      return { asked: true, retaken: [...new Set(picture.layers.filter((l) => retaken.includes(l.id)).map((l) => l.photo.imageId))] };
+      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!latest.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now() });
+      if (latest.unsent || retaken.length > 0) later(key, 0);
+      return { asked: true, retaken: imageIds };
     },
 
     retake: (imageId, until) => {

@@ -110,17 +110,22 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
  */
 async function upToDate(collageKey: string): Promise<boolean> {
   const was = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed;
-  try {
-    const { retaken } = await useCollages.getState().refresh(collageKey);
-    const now = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
+  const photosOf = (imageIds: string[]) => {
     const all = usePhotos.getState().photos;
-    const keyed = [...new Set(now?.layers.map((l) => l.photo.imageId) ?? [])].flatMap((id) => {
-      const p = all.find((x) => x.imageId === id);
-      return p ? [{ key: p.key, imageId: id }] : [];
-    });
-    const edited = await freshenEdits(keyed);
-    const keys = new Set([...edited, ...keyed.filter((p) => retaken.includes(p.imageId)).map((p) => p.key)]);
-    await Promise.all([...keys].map((k) => usePhotos.getState().retakenElsewhere(k)));
+    return imageIds.flatMap((id) => { const p = all.find((x) => x.imageId === id); return p ? [{ key: p.key, imageId: id }] : []; });
+  };
+  const retake = (keys: Iterable<string>) => Promise.all([...new Set(keys)].map((k) => usePhotos.getState().retakenElsewhere(k)));
+  const layerPhotos = () => photosOf([...new Set(useCollages.getState().collages.find((c) => c.key === collageKey)?.picture?.layers.map((l) => l.photo.imageId) ?? [])]);
+  // Each photo's newest edit, and a retaken one's new cutout: before the collage is replaced, so nothing draws the old
+  let done = false;
+  const photosUpToDate = async (retaken: string[] = []) => {
+    const edited = await freshenEdits(layerPhotos());
+    await retake([...edited, ...photosOf(retaken).map((p) => p.key)]);
+    done = true;
+  };
+  try {
+    await useCollages.getState().refresh(collageKey, photosUpToDate);
+    if (!done) await photosUpToDate();
   } catch {
     // The server couldn't be asked: what's here stays
   }
