@@ -23,6 +23,8 @@ class SaveCollage(NewCollage):
     base_revision: Annotated[int, Ge(0)]
     # Photos taken out of the collage for good: their copies go now, not after the 24 hours kept for undo
     purge: Annotated[list[Annotated[str, Len(1, 100)]], Len(0, 20)] = []
+    # Layers the seller has seen are without the covers a retake removed (layers_covers_dropped)
+    ack_covers_dropped: Annotated[list[Annotated[str, Len(1, 64)]], Len(0, 100)] = []
 
 
 @router.post("/collages", status_code=201)
@@ -42,7 +44,8 @@ async def get_collage(collage_id: str, owner: Owner, store: Store):
 
 @router.put("/collages/{collage_id}")
 async def save_collage(collage_id: str, req: SaveCollage, owner: Owner, store: Store):
-    return store.save(owner, collage_id, req.state, req.base_revision, req.title, req.purge)
+    return store.save(owner, collage_id, req.state, req.base_revision, req.title, req.purge,
+                      req.ack_covers_dropped)
 
 
 @router.delete("/collages/{collage_id}")
@@ -77,13 +80,14 @@ class MakeFile(BaseModel):
     marketplace: Optional[Literal["ebay", "facebook", "poshmark", "amazon"]] = None  # for its rule notes
     safe: bool = False  # an eBay-safe copy: no text, labels or coloured panels; covers stay
     accept_outdated_covers: bool = False  # the seller chose to save without a photo's newer hidden parts
+    accept_dropped_covers: bool = False  # ... or without the collage's own covers a retake removed
 
 
 @router.post("/collages/{collage_id}/exports", status_code=202)
 async def make_file(collage_id: str, req: MakeFile, owner: Owner, store: Store):
     """The full-quality file, made in the background. Follow its status, then download it."""
     return store.create_file(owner, collage_id, req.format, req.quality, req.marketplace, req.safe,
-                             req.accept_outdated_covers)
+                             req.accept_outdated_covers, req.accept_dropped_covers)
 
 
 @router.get("/collages/{collage_id}/exports/{export_id}")

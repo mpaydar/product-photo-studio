@@ -55,7 +55,13 @@ class Collages:
         row = self._collage(owner, collage_id)
         state = json.loads(row["state"])
         return {**self._json(row), "state": state, "layers": self._layer_news(owner, collage_id, state),
-                "layers_covers_outdated": self.covers_outdated(owner, state)}
+                "layers_covers_outdated": self.covers_outdated(owner, state),
+                "layers_covers_dropped": self.covers_dropped(collage_id)}
+
+    def covers_dropped(self, collage_id: str) -> list[str]:
+        """Layers whose own covers a retake cleared, until the seller acknowledges it or the retake is undone."""
+        return [r["layer_id"] for r in self.lib._all(
+            "SELECT layer_id FROM collage_dropped WHERE collage_id = ? ORDER BY layer_id", collage_id)]
 
     def covers_outdated(self, owner: str, state: dict) -> list[str]:
         """Layers whose photo has hidden parts its copy in the collage lacks: added to the photo after the photo
@@ -102,7 +108,7 @@ class Collages:
         return self._json(self._collage(owner, collage_id))
 
     def save(self, owner: str, collage_id: str, state: dict, base_revision: int, title: Optional[str] = None,
-             purge: Optional[list[str]] = None) -> dict:
+             purge: Optional[list[str]] = None, ack_covers_dropped: Optional[list[str]] = None) -> dict:
         """`purge`: photos removed for good, such as one that shows something private. Their copies, previews
         and every finished file of this collage are deleted at once; there is no undo for them."""
         picture = self._read(state)
@@ -114,6 +120,10 @@ class Collages:
             if row["revision"] != base_revision:
                 raise ApiError(409, "edit_conflict", "This collage was changed somewhere else. Load it again.")
             self._keep_copies(db, owner, collage_id, picture)
+            # Only the seller's acknowledgement ends it (or Undo of the retake): covers added since, such as the
+            # photo's own from "Hide them too", needn't hide what only the collage hid
+            for layer_id in sorted(set(ack_covers_dropped or [])):
+                db.execute("DELETE FROM collage_dropped WHERE collage_id = ? AND layer_id = ?", (collage_id, layer_id))
             files = []
             if purge:
                 marks = ",".join("?" * len(purge))
@@ -224,9 +234,13 @@ class Collages:
     # --- finished files, made as a queued job so a locked phone loses nothing
 
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
-                    safe: bool, accept_outdated_covers: bool = False) -> dict:
+                    safe: bool, accept_outdated_covers: bool = False, accept_dropped_covers: bool = False) -> dict:
         row = self._collage(owner, collage_id)
         state = json.loads(row["state"])
+        dropped = self.covers_dropped(collage_id)
+        if dropped and not accept_dropped_covers:  # parts hidden only in the collage, gone with a retake
+            raise ApiError(409, "layer_covers_dropped", "A retake removed parts hidden in this collage.",
+                           extra={"layers": dropped})
         outdated = self.covers_outdated(owner, state)
         if outdated and not accept_outdated_covers:  # asked first, never left out silently
             raise ApiError(409, "layer_covers_outdated", "A photo in this collage has newer hidden parts.",

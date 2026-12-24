@@ -121,6 +121,12 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+-- Collage layers whose own covers a retake cleared (they hid the old pixels): asked about until the seller
+-- acknowledges it (PUT ack_covers_dropped) or the retake is undone. A table of its own, so older code simply doesn't see it
+CREATE TABLE IF NOT EXISTS collage_dropped (
+    collage_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, layer_id TEXT NOT NULL, covers INTEGER NOT NULL,
+    PRIMARY KEY (collage_id, layer_id)
+);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 -- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
 -- source stamps the original it was read from (size and time), so a retake reads again.
@@ -1205,6 +1211,8 @@ class Library:
                         edit["brush"] = []
                         if edit.get("covers"):
                             covers += len(edit["covers"])
+                            db.execute("INSERT INTO collage_dropped VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET"
+                                       " covers = covers + excluded.covers", (cid, layer["id"], len(edit["covers"])))
                             edit["covers"] = []  # its version 2 stays
                         layer["edit"] = edit
                 db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
@@ -1231,6 +1239,8 @@ class Library:
                 for layer in state.get("layers") or []:
                     if layer.get("id") in saved["layers"] and (layer.get("photo") or {}).get("imageId") == photo_id:
                         layer["edit"] = saved["layers"][layer["id"]]
+                        db.execute("DELETE FROM collage_dropped WHERE collage_id = ? AND layer_id = ?",
+                                   (cid, layer["id"]))  # its covers are back
                 db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
                            (json.dumps(state, separators=(",", ":")), time.time(), cid))
             restored.append(cid)

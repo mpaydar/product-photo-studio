@@ -414,3 +414,63 @@ def test_after_a_retake_the_layer_draws_the_new_picture_and_asks_about_its_cover
     s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}  # "Hide them too"
     assert client.put(url, json={"state": s, "base_revision": body["revision"]}).status_code == 200
     assert client.get(url).json()["layers_covers_outdated"] == []
+
+
+def _collage_with_own_cover(client, photos):
+    s = state(*photos)
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}  # hidden in the collage only
+    return client.post("/api/collages", json={"state": s}).json()["id"]
+
+
+def _retake(client, image_id):
+    res = client.post(f"/api/images/{image_id}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_covers_a_retake_removed_from_a_layer_are_asked_about_until_seen(client, library, photos):
+    collage = _collage_with_own_cover(client, photos)
+    url = f"/api/collages/{collage}"
+    assert client.get(url).json()["layers_covers_dropped"] == []
+    _retake(client, photos[0])
+    body = client.get(url).json()
+    assert body["layers_covers_dropped"] == ["l0"] and body["layers_covers_outdated"] == []
+    res = client.post(f"{url}/exports", json={})
+    assert_error(res, 409, "layer_covers_dropped")
+    assert res.json()["error"]["layers"] == ["l0"]
+    assert make_file(client, library, collage, accept_dropped_covers=True)["status"] == "done"
+    # An ordinary save doesn't end it; only the seller's acknowledgement does
+    assert client.put(url, json={"state": body["state"], "base_revision": body["revision"]}).status_code == 200
+    assert client.get(url).json()["layers_covers_dropped"] == ["l0"]
+    assert client.put(url, json={"state": body["state"], "base_revision": body["revision"] + 1,
+                                 "ack_covers_dropped": ["l0"]}).status_code == 200
+    assert client.get(url).json()["layers_covers_dropped"] == []
+    assert make_file(client, library, collage)["status"] == "done"
+
+
+def test_undoing_the_retake_ends_it(client, photos):
+    collage = _collage_with_own_cover(client, photos)
+    url = f"/api/collages/{collage}"
+    replaced = _retake(client, photos[0])
+    undo = client.post(f"/api/images/{photos[0]}/replace/undo", json={"base_revision": replaced["edit"]["revision"]})
+    assert undo.status_code == 200, undo.text
+    body = client.get(url).json()
+    assert body["layers_covers_dropped"] == [], "the undo brought its covers back"
+    assert body["state"]["layers"][0]["edit"]["covers"] == [COVER]
+
+
+def test_new_covers_and_the_apps_own_sync_do_not_end_it(client, photos):
+    collage = _collage_with_own_cover(client, photos)
+    url = f"/api/collages/{collage}"
+    _retake(client, photos[0])
+    body = client.get(url).json()
+    # The browser saves the cleared layer it was told about (the retake's answer): still asked
+    assert client.put(url, json={"state": body["state"], "base_revision": body["revision"]}).status_code == 200
+    assert client.get(url).json()["layers_covers_dropped"] == ["l0"]
+    # "Hide them too" adds the photo's covers: they don't hide what only the collage hid
+    body = client.get(url).json()
+    s = body["state"]
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [{**COVER, "x": 0.4}]}
+    assert client.put(url, json={"state": s, "base_revision": body["revision"]}).status_code == 200
+    assert client.get(url).json()["layers_covers_dropped"] == ["l0"]

@@ -39,6 +39,10 @@ Collages combine several photos in one picture. The saved format (PictureState v
 - `layers_covers_outdated` (beside `layers`): ids of layers whose photo got hidden parts (covers) after it went
   into the collage. The layer's edit is a copy, so a file drawn now would show what they hide: ask before
   Download, Share or a file, and offer to update the layer.
+- `layers_covers_dropped` (beside `layers`): ids of layers whose own covers a retake of their photo removed (they
+  hid the old pixels, and the photo's covers don't include them). It stays until `PUT` with
+  `"ack_covers_dropped": [ids]` (the seller has seen it) or the retake is undone; a save or new covers don't end
+  it. `POST …/exports` is 409 `layer_covers_dropped` (`error.layers`) meanwhile, unless `accept_dropped_covers`.
 - `edit_revision`: the photo's current saved edit revision. Higher than the layer's `copiedFrom` means the
   photo was edited elsewhere: offer "Update it here".
 - `cutout_ready`: the newest cutout the collage has a copy of, or null. A cutout finished after the photo was
