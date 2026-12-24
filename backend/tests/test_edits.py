@@ -37,7 +37,7 @@ def test_edit_is_returned_unchanged_and_conflicts_are_refused(client, photo):
 
 
 def test_unusable_edits_are_refused(client, photo, monkeypatch):
-    assert_error(put(client, photo, {"version": 4}, 0), 422, "unknown_edit_version")
+    assert_error(put(client, photo, {"version": 5}, 0), 422, "unknown_edit_version")
     assert_error(put(client, photo, {}, 0), 422, "unknown_edit_version")
     res = client.put(f"{photo}/edit", content='{"state": {"version": 1, "x": NaN}, "base_revision": 0}',
                      headers={"content-type": "application/json"})
