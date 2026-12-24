@@ -54,8 +54,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const localNow=()=>ev(`localStorage['studio.edit.${key}']||''`);
  const saveDisabled=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Save'&&b.offsetParent).every(b=>b.disabled)");
  // Each time: this browser as a second device (no copy of the edit), and the edit's GET answered late or not at all
- let hold="delay";await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/*/edit",requestStage:"Request"}]});
- globalThis.onPaused=(p)=>{if(p.request.method!=="GET")return c("Fetch.continueRequest",{requestId:p.requestId});
+ const T0s=Date.now();let hold="delay";await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/*/edit",requestStage:"Request"}]});
+ const puts=[];globalThis.onPaused=(p)=>{if(p.request.method!=="GET"){try{const b=JSON.parse(p.request.postData||"{}");const st=b.state||{};puts.push({at:Date.now()-T0s,base:b.base_revision,v:st.version,covers:(st.covers||[]).length,crop:st.crop&&[st.crop.x,st.crop.width].join("/"),br:st.adjust?.brightness,orig:st.source?.originalRevision,cut:st.source?.cutoutRevision,bg:st.background?.kind,texts:(st.texts||[]).length,brush:(st.brush||[]).length})}catch{}return c("Fetch.continueRequest",{requestId:p.requestId})}
   setTimeout(()=>hold==="fail"?c("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:503,responseHeaders:[{name:"Content-Type",value:"application/json"}],body:Buffer.from('{"detail":"busy"}').toString("base64")}):c("Fetch.continueRequest",{requestId:p.requestId}),3000)};
  const open2=async()=>{const t=await(await fetch("http://127.0.0.1:9365/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={};ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m)};
   const c2=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});await c2("Page.enable");await c2("Page.navigate",{url:U+"/"});await sleep(1500);
@@ -71,7 +71,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("A: the server's edit, whole: "+JSON.stringify(a?.state?.crop),a&&JSON.stringify(a.state.crop)===JSON.stringify(mine.crop)&&a.state.covers?.length===1&&a.state.adjust.brightness===0.3&&a.unsent===false);
  ok("A: Save open once in",!(await saveDisabled()));
  await sleep(1500);
- const sa=await serverNow();ok("A: nothing sent over it: revision "+sa.revision,sa.revision===rev);
+ const sa=await serverNow();ok("A: nothing sent over it: revision "+sa.revision+" puts "+JSON.stringify(puts)+" server "+JSON.stringify({v:sa.state?.version,adjust:sa.state?.adjust,bg:sa.state?.background,src:sa.state?.source}),sa.revision===rev);puts.length=0;
  await shot("a-loaded");
  // B. The load fails, with no copy here: Save stays held, with the reason
  hold="fail";await open();await sleep(2500);
