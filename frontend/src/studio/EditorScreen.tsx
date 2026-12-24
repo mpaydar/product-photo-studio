@@ -278,12 +278,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   );
 
   const saver = useRef<EditSaver>(null);
+  // The server's edits couldn't be read and none are kept here: what shows may lack its hidden parts, so Save waits
+  const [editsFailed, setEditsFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
     saver.current = next;
     let current = true;
-    void next.newer().then((newer) => {
+    void next.load().then(({ state: newer, failed }) => {
+      if (current) setEditsFailed(failed);
       // Someone who has already started editing keeps what they see
       // Richer darks put on by itself doesn't count as starting: the newer edit comes in, and gets it if its Light is untouched
       if (newer && current) setHistory((h) => {
@@ -298,7 +302,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return () => {
       current = false;
     };
-  }, [key, imageId]);
+  }, [key, imageId, loadTry]);
 
   // Saves the edits and a small picture for the start screen, shortly after the last change
   const thumbRenderer = useRef<Renderer>(null);
@@ -422,7 +426,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, []);
 
   // ---- "Is this your item?" (first photo): once its cutout is in, when nothing else is open ----
-  const due = photo.itemCheck === "pending" && photo.status === "ready" && Boolean(imageId && cutoutRevision && cutout) && usesCutout;
+  // Not while its edits couldn't be loaded: what shows may not be the cutout as it is
+  const due = !editsFailed && photo.itemCheck === "pending" && photo.status === "ready" && Boolean(imageId && cutoutRevision && cutout) && usesCutout;
   /** After No: Fix > Tap with Start over running. Keep answers the question, Cancel goes back to it. */
   const [tapItem, setTapItem] = useState(false);
   const question = due && !tapItem && tool === "looks" && !cardsShown && !draftOpen && !saving;
@@ -453,7 +458,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     taps.startOver();
   };
   const openSave = () => {
-    if (!pictures || !imageId) return;
+    if (!pictures || !imageId || editsFailed) return;
     if (due && !tapItem) {
       logCheck(imageId, "save_unanswered", dueSince.current);
       answer("implied");
@@ -703,6 +708,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const messages = (
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
+      {editsFailed && (
+        <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
+          <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setLoadTry((n) => n + 1)}>Try again</Button>
+        </div>
+      )}
       {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} wait={privacy.wait} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} onCancel={() => void privacy.cancel()} />}
       {privacy.hiding && <ReadingNote what="Reading the photo for serials" wait={privacy.wait} onCancel={() => void privacy.cancel()} />}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
@@ -781,7 +792,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
         </>}
-        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={openSave}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId || editsFailed} aria-describedby={editsFailed ? "edits-failed" : undefined} onClick={openSave}>Save</Button>
       </header>
 
       {cardsShown && !wide && due && <RemovedLine onCheck={() => setCardsHidden(true)} />}
@@ -890,7 +901,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
