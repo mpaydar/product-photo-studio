@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
 import {
-  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound,
+  askText, autoCovers, coversOnPhoto, hideAgain, HIDE_SAID, type HideSaid, cancelText, waitText, coveredLine, reading, readText, screenCovers, screenHasText, textMemory, unreadLabel, withCovers, withoutCovers, TOO_MANY_LINE, hideFound, markShown,
   type CoverFound, type TextRead,
 } from "./textRead";
 
@@ -189,6 +189,7 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     showCovered: () => {
       if (!size) return;
       apply(withoutCovers(latest.current.state, autoCovers({ status: "done", cover: onPhoto }, size, new Set(), true).covers));
+      if (imageId) void markShown(imageId, onPhoto.map((c) => c.id));
     },
     coveredKinds: onPhoto.map((c) => c.kind) as CoverFound["kind"][],
     /** The screen note, until answered. */
@@ -238,6 +239,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
       if (next) setHideSaid(asked.said);
       memory.current = textMemory(photoKey);
       apply(next);
+      // Told to the server only once hidden here, so its collages hide them again too
+      if (next && imageId) void markShown(imageId, asked.ids, false);
     },
   };
 }
