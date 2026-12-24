@@ -19,7 +19,8 @@ export async function freshenEdits(photos: { key: string; imageId: string }[], g
     const other = here.state.source.originalRevision !== theirs.source.originalRevision;
     // Changed here and not sent: it stays, unless it's of the old photo (as the editor does: a retake wins)
     if (here.unsent && !other) return;
-    if (!other && here.base === saved.revision) return;
+    // Not newer than what this browser has: an answer to a read made before a save here can arrive after it (Arshia)
+    if (!other && saved.revision <= here.base) return;
     setSavedEdit(key, theirs, saved.revision);
     if (other) retaken.push(key);
   }));

@@ -184,23 +184,36 @@ export const useCollages = create<CollagesState>((set, get) => {
     clearTimeout(timers.get(key));
     timers.set(key, setTimeout(() => void get().sync(key).catch(() => undefined), ms));
   };
-  /** What a met copy leaves for open screens (merged) and for cutouts arriving later (stale), from the copy it replaces. */
-  const metFields = (key: string, before: PictureState | undefined, met: { retaken: string[] }): Partial<SavedCollage> => {
-    if (!met.retaken.length) return {};
+  /**
+   * What a met copy leaves for open screens (merged) and for cutouts arriving later (stale), from the copy it replaces.
+   * A cutout the server's copy uses again is no longer stale: a retake undone there (Arshia's finding 3).
+   */
+  const metFields = (key: string, before: PictureState | undefined, met: { retaken: string[] }, server?: PictureState): Partial<SavedCollage> => {
     const now = get().collages.find((x) => x.key === key);
     const stale: Record<string, number[]> = { ...now?.stale };
+    let changed = false;
+    for (const l of server?.layers ?? []) {
+      const revision = l.edit.source.cutoutRevision, list = stale[l.photo.imageId];
+      if (revision === null || !list?.includes(revision)) continue;
+      stale[l.photo.imageId] = list.filter((r) => r !== revision);
+      changed = true;
+    }
     for (const l of before?.layers ?? []) {
       const revision = l.edit.source.cutoutRevision;
       if (!met.retaken.includes(l.id) || revision === null) continue;
       stale[l.photo.imageId] = [...new Set([...(stale[l.photo.imageId] ?? []), revision])];
+      changed = true;
     }
-    return { merged: { at: Date.now(), retaken: [...new Set([...(now?.merged?.retaken ?? []), ...met.retaken])] }, stale };
+    return {
+      ...(changed && { stale }),
+      ...(met.retaken.length > 0 && { merged: { at: Date.now(), retaken: [...new Set([...(now?.merged?.retaken ?? []), ...met.retaken])] } }),
+    };
   };
   /** A copy met after a refusal is stored: a retake's photos first, so nothing draws the old cutout meanwhile. */
-  const storeMet = async (key: string, before: PictureState, met: { picture: PictureState; retaken: string[] }) => {
+  const storeMet = async (key: string, before: PictureState, met: { picture: PictureState; retaken: string[] }, server: PictureState) => {
     const imageIds = [...new Set(before.layers.filter((l) => met.retaken.includes(l.id)).map((l) => l.photo.imageId))];
     if (imageIds.length && photosUpToDate) await photosUpToDate(key, imageIds).catch(() => undefined);
-    patch(key, { picture: met.picture, thumb: undefined, ...metFields(key, before, met) });
+    patch(key, { picture: met.picture, thumb: undefined, ...metFields(key, before, met, server) });
   };
   const send = async (key: string): Promise<string | undefined> => {
     const c = get().collages.find((x) => x.key === key);
@@ -230,8 +243,12 @@ export const useCollages = create<CollagesState>((set, get) => {
             revision = there.revision;
             if (!server) continue;
             const met = meetServer(base, there.state, server, true);
-            if (met.picture === base) continue;
-            await storeMet(key, base, met);
+            if (met.picture === base) {
+              const fields = metFields(key, base, met, server);
+              if (fields.stale) patch(key, fields);
+              continue;
+            }
+            await storeMet(key, base, met, server);
             base = met.picture;
             sent = JSON.stringify(base);
           }
@@ -347,7 +364,7 @@ export const useCollages = create<CollagesState>((set, get) => {
       const { picture, retaken } = latestMet;
       // Sent back with the layers marked for reading, so the next device doesn't need to work it out again
       // `refreshed`: an open collage starts again from this copy, never writing its older one back over it
-      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!latest.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now(), ...metFields(key, latest.picture, latestMet) });
+      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!latest.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now(), ...metFields(key, latest.picture, latestMet, server) });
       if (latest.unsent || retaken.length > 0) later(key, 0);
       return { asked: true, retaken: imageIds };
     },
