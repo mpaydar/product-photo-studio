@@ -501,3 +501,36 @@ describe("hidden anywhere stays hidden (Moe's and Akil's cases)", () => {
     expect(server.putEdit).toHaveBeenCalledWith("id", now.state, 4);
   });
 });
+
+describe("a retake in another tab (Arshia's case, the part #143 owns)", () => {
+  const cover = (x: number) => ({ x, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" as const });
+  const oldPhoto = edit(newEditState(2), { source: { removeBackground: true, originalRevision: 1, cutoutRevision: 2 }, covers: [cover(0.5)], crop: { x: 0.1, y: 0, width: 0.8, height: 1 } });
+  const newPhoto = edit(newEditState(5), { source: { removeBackground: true, originalRevision: 4, cutoutRevision: 5 } });
+
+  it("a tab still on the old photo, unchanged: never puts the old hidden parts or look over the new photo", async () => {
+    setSavedEdit("k", oldPhoto, 3);
+    const tab2 = saver();
+    server.getEdit.mockResolvedValue({ revision: 3, state: oldPhoto });
+    await tab2.load();
+    // Tab 1 retakes: the new photo's copy, written by retake.ts
+    setSavedEdit("k", newPhoto, 6);
+    tab2.save(oldPhoto);
+    await settle();
+    expect(localEdit("k")).toEqual({ state: newPhoto, base: 6, unsent: false });
+    expect(server.putEdit).not.toHaveBeenCalled();
+  });
+  it("a tab still on the old photo, changed: the new photo stays, without the old one's hidden parts", async () => {
+    setSavedEdit("k", oldPhoto, 3);
+    const tab2 = saver();
+    server.getEdit.mockResolvedValue({ revision: 3, state: oldPhoto });
+    await tab2.load();
+    setSavedEdit("k", newPhoto, 6);
+    server.putEdit.mockResolvedValue(7);
+    tab2.save(edit(oldPhoto, { adjust: { ...oldPhoto.adjust, brightness: 0.5 } }));
+    await settle();
+    const now = localEdit("k")!.state;
+    expect(now.source.originalRevision).toBe(4);
+    expect(now.covers ?? []).toEqual([]);
+    expect(now.crop).toEqual(newPhoto.crop);
+  });
+});
