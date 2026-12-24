@@ -7,22 +7,30 @@ a time, and its job hooks take moeserver's shared lock for the whole job, so CI 
 
 `ci-ok` is the one check that sums up a run. Pull requests and merges to main run only the jobs
 for the areas they touch; manual runs, the weekly run and any change to `ci.yml` run everything
-(on pull requests and merges, without the real models).
+(the real models have their own rule, below).
 
-## The real models: once a day, and by hand before a change to them
+## The real models: once a day, and around every change to them
 
 `models-smoke` reads one drawn label and makes one cutout with the real models. It needs over 2 GB of
-memory, so it doesn't run after each merge. It runs:
+memory, so it runs only:
 
 - **once a day** at 06:17 UTC (01:17 in New York in winter, 02:17 in summer). On Mondays it is part of
   the weekly run; on the other days it runs alone. GitHub can start a timed run late.
-- **in every run started by hand.** Do this before merging a change to the models, the code that runs
-  them, or their packages (`backend/requirements-server.*`), as every merge goes live at once:
-  `gh workflow run ci.yml --ref <branch>`, then see that `models-smoke` passed. It tests the branch
-  as it is, with the branch's own `ci.yml`, so merge the current main into the branch first.
+  **CI/CD checks this run each morning** and reports any failure to the supervisor.
+- **on merges that touch the models:** `bg_removal.py`, `model_*.py` and `text_read.py` in
+  `backend/services`, `backend/requirements-server*`, or `ci.yml`.
+- **in runs started by hand with `models=true`.** Do this before merging such a change, as every merge
+  goes live at once and the run on the merge comes after that:
+  `gh workflow run ci.yml --ref <branch> -f models=true`. It tests the branch as it is, with the
+  branch's own `ci.yml`, so merge the current main into the branch first.
+
+Every run's summary says "Real models: tested, passed" or "Real models: NOT RUN". A green run that says
+NOT RUN, such as a batch started without `models=true`, is no test of the models.
 
 Nothing starts the run by hand for you: whoever merges checks that it was done. If another change breaks
-the models by accident, the next daily run shows it, which can be after it went live.
+the models by accident, the next daily run shows it, which can be after it went live. The model files
+themselves are not in git: replacing one on moeserver starts nothing, so start a run with
+`models=true` then too.
 
 ## Security: this runner is only safe while the repository stays private
 
