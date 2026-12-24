@@ -3,6 +3,7 @@ into the photo's layers by the server too (a device that never opened the photo,
 import io
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from backend.services import batch_work
@@ -66,7 +67,8 @@ def retaken_collage(client, upload, library):
     return image, collage, res.json()
 
 
-def test_a_retake_then_its_read_never_shows_the_serial_in_a_collage_file(client, upload, library, ocr):
+@pytest.mark.usefixtures("ocr")
+def test_a_retake_then_its_read_never_shows_the_serial_in_a_collage_file(client, upload, library):
     image, collage, _ = retaken_collage(client, upload, library)
     pending = client.post(f"/api/collages/{collage}/exports", json={})
     assert_error(pending, 409, "text_pending")
@@ -85,7 +87,8 @@ def test_a_retake_then_its_read_never_shows_the_serial_in_a_collage_file(client,
     assert inked(collage_file(client, library, collage)) == 0, "no readable serial"
 
 
-def test_the_same_find_is_merged_once(client, upload, library, ocr):
+@pytest.mark.usefixtures("ocr")
+def test_the_same_find_is_merged_once(client, upload, library):
     image, collage, _ = retaken_collage(client, upload, library)
     read_all(library)
     covers = client.get(f"/api/collages/{collage}").json()["state"]["layers"][0]["edit"]["covers"]
@@ -94,7 +97,8 @@ def test_the_same_find_is_merged_once(client, upload, library, ocr):
     assert again == covers and len({(c["x"], c["y"]) for c in covers}) == len(covers)
 
 
-def test_a_find_the_seller_showed_stays_shown(client, upload, library, ocr):
+@pytest.mark.usefixtures("ocr")
+def test_a_find_the_seller_showed_stays_shown(client, upload, library):
     image, collage, _ = retaken_collage(client, upload, library)
     read_all(library)
     serial = next(c for c in client.get(f"/api/images/{image}/text").json()["cover"] if c["kind"] == "serial")
@@ -112,7 +116,8 @@ def test_a_find_the_seller_showed_stays_shown(client, upload, library, ocr):
     assert inked(collage_file(client, library, collage)) == 0, "hidden again: covered"
 
 
-def test_undo_of_the_retake_gives_the_old_layer_back(client, upload, library, ocr):
+@pytest.mark.usefixtures("ocr")
+def test_undo_of_the_retake_gives_the_old_layer_back(client, upload, library):
     image, collage, res = retaken_collage(client, upload, library)
     old = client.get(f"/api/collages/{collage}").json()["state"]["layers"][0]
     read_all(library)
