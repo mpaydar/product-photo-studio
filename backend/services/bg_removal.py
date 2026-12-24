@@ -22,17 +22,31 @@ AVAILABLE_MODELS = [
     "birefnet-general",
     "birefnet-portrait",
 ]
+# What requests from outside may ask for: only the pinned lite file, whose sha256 is checked and whose memory check
+# (MIN_MEMORY_MB) is measured. The others are rembg's unchecked downloads, several times larger: kept for tests and
+# trials run from code, never chosen by a request, nor by a batch stored before requests were limited.
+PUBLIC_MODELS = [DEFAULT_MODEL]
+
+
+def public_model(name: str) -> str:
+    """The model a job may run: a stored name that isn't public (from before requests were limited) runs as lite."""
+    return name if name in PUBLIC_MODELS else DEFAULT_MODEL
 
 # Exported from the author's BiRefNet_lite (commit 2ae66b9) at ONNX opset 22 with native deformable convolutions:
 # it matches the author's PyTorch output (checked on 5 public photos: no pixel changes side) and needs about 2.1 GB
 # per photo instead of 6.4 GB for rembg's file, whose emulated convolutions drift slightly (IoU 0.964 on one).
-# Kept out of git; set STUDIO_MODEL_FILE to its path. Without it rembg's own, larger file is used.
+# Kept out of git; set STUDIO_MODEL_FILE to its path. Without it, or with another file, no cutout runs: photos wait
+# and the log says why. Never rembg's own download instead (unchecked, larger, a different file).
 LITE_FILE = os.environ.get("STUDIO_MODEL_FILE") or None
 MODEL_UNAVAILABLE = "Background removal isn't set up correctly on this computer."
 LITE_SHA256 = "80427554304ad7ff373b9efa69a97ed2d78106332a0ef82d812d75681cdbb954"
 
 _sessions: dict[str, object] = {}
 logger = logging.getLogger(__name__)
+# Tests replace rembg with a fake (conftest.py) and run it without the pinned file: only they set this
+UNPINNED_FOR_TESTS = False
+_problem_for: Optional[tuple] = None  # (path, size, mtime) the answer below is for: hashing 187 MB once, not per photo
+_problem: Optional[str] = None
 
 
 def _checked(path: Path, expected: str = "") -> str:
@@ -54,9 +68,31 @@ def describe_model() -> str:
     """For the start-up log: which cutout model file will be used."""
     if LITE_FILE:
         return f"Cutout model: {LITE_FILE} (must have sha256 {LITE_SHA256}; checked when loaded)"
-    home = os.environ.get("U2NET_HOME") or os.path.join(os.path.expanduser("~"), ".u2net")
-    return (f"Cutout model: STUDIO_MODEL_FILE is not set, so rembg's own {DEFAULT_MODEL} download in {home} "
-            "is used: a different, larger file than the one tested, not checked. Set STUDIO_MODEL_FILE in production")
+    return ("Cutout model: STUDIO_MODEL_FILE is not set, so no cutout runs: photos wait. "
+            f"Set it to the pinned {DEFAULT_MODEL} file (sha256 {LITE_SHA256}) in production")
+
+
+def model_problem() -> Optional[str]:
+    """Why cutouts can't run now, or None. The pinned file is checked once per change of the file, not per photo."""
+    global _problem_for, _problem
+    if fake_models.enabled() or UNPINNED_FOR_TESTS:
+        return None
+    if not LITE_FILE:
+        return f"STUDIO_MODEL_FILE is not set: cutouts need the pinned {DEFAULT_MODEL} file (sha256 {LITE_SHA256})"
+    path = Path(LITE_FILE)
+    try:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        return f"The model file {path} (STUDIO_MODEL_FILE) does not exist"
+    if key != _problem_for:
+        try:
+            _checked(path)
+            _problem = None
+        except ApiError:
+            _problem = f"{path} (STUDIO_MODEL_FILE) is not the pinned {DEFAULT_MODEL} file (sha256 {LITE_SHA256})"
+        _problem_for = key
+    return _problem
 
 
 def _lite_session(options):
@@ -87,6 +123,9 @@ def get_session(model_name: str):
         options.enable_mem_pattern = False
         if model_name == DEFAULT_MODEL and LITE_FILE:
             _sessions[model_name] = _lite_session(options)
+        elif model_name == DEFAULT_MODEL and not UNPINNED_FOR_TESTS:  # never rembg's own lite download instead
+            logger.error("STUDIO_MODEL_FILE is not set, so the cutout model is not loaded")
+            raise ApiError(503, "model_unavailable", MODEL_UNAVAILABLE)
         else:
             _sessions[model_name] = new_session(model_name, sess_opts=options)
             _log_rembg_file(model_name)

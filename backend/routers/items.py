@@ -7,7 +7,7 @@ import os
 from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.errors import ApiError
 from backend.routers.common import Lib, Owner
@@ -35,6 +35,39 @@ class ItemPatch(BaseModel):
     no_wear: Optional[bool] = None
 
 
+PhotoIds = Annotated[list[str], Field(min_length=1, max_length=100)]
+
+
+class MovePhotos(BaseModel):
+    photo_ids: PhotoIds
+    base_revision: int
+
+
+class NewItem(BaseModel):
+    title: Optional[Annotated[str, Field(max_length=200)]] = None
+    photo_ids: PhotoIds
+
+
+class MovedPhoto(BaseModel):
+    id: str
+    position: Annotated[int, Field(ge=0)]
+    shot_id: Optional[str] = None
+    shot_index: Optional[int] = None
+
+
+class MovedFrom(BaseModel):
+    item_id: str
+    item_revision: int
+    emptied: bool
+    photos: Annotated[list[MovedPhoto], Field(min_length=1, max_length=100)]
+
+
+class MoveBack(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    moved_from: Annotated[list[MovedFrom], Field(alias="from", min_length=1, max_length=100)]
+    base_revision: int
+
+
 class PhotoPatch(BaseModel):
     shot_id: Optional[str] = None
     shot_index: Optional[int] = None
@@ -50,6 +83,12 @@ async def list_items(owner: Owner, library: Lib, request: Request):
     if etag in [tag.strip() for tag in (request.headers.get("if-none-match") or "").split(",")]:
         return Response(status_code=304, headers=headers)
     return Response(text, media_type="application/json", headers=headers)
+
+
+@router.post("", status_code=201)
+async def new_item(req: NewItem, owner: Owner, library: Lib):
+    """A new item of these photos, moved from their items as POST /{id}/photos does; the first is its main photo."""
+    return library.move_photos(owner, None, req.photo_ids, title=req.title)
 
 
 @router.get("/{item_id}")
@@ -71,6 +110,20 @@ async def patch_photo(item_id: str, photo_id: str, req: PhotoPatch, owner: Owner
     if fields.get("real_background") is None:
         fields.pop("real_background", None)
     return library.patch_photo(owner, item_id, photo_id, fields)
+
+
+@router.post("/{item_id}/photos")
+async def move_photos(item_id: str, req: MovePhotos, owner: Owner, library: Lib):
+    """Move photos (of any of the seller's items) to the end of this one, shots cleared. "from" is what
+    POST /{id}/photos/back needs to undo it. An item left without photos is deleted, with undo."""
+    return library.move_photos(owner, item_id, req.photo_ids, req.base_revision)
+
+
+@router.post("/{item_id}/photos/back")
+async def move_photos_back(item_id: str, req: MoveBack, owner: Owner, library: Lib):
+    """Undo a move: body {"from": the move's "from", "base_revision": this item's revision after the move}.
+    409 if any item changed since."""
+    return library.move_photos_back(owner, item_id, [m.model_dump() for m in req.moved_from], req.base_revision)
 
 
 @router.post("/{item_id}/clean")

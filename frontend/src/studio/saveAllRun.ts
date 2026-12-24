@@ -1,4 +1,3 @@
-import { readEditState, type EditState } from "../editor/editState";
 import { withAutoRicher } from "./richerAuto";
 import type { FileFormat } from "../editor/render";
 import { makeZip, type ZipEntry } from "../lib/zip";
@@ -6,18 +5,17 @@ import type { Listing } from "../listing/listing";
 import { getListing } from "../listing/listings";
 import { useListings } from "../listing/listings";
 import { listingText } from "../listing/listingText";
-import { loadLocalEdit, startState } from "./edits";
-import { withCutout } from "../editor/editState";
+import { currentEdit, drawnFrom, type DrawnFrom } from "./currentEdit";
 import type { StudioPhoto } from "./photos";
 import { isDraft, itemStem, PER_LISTING, slug, zipName } from "./saveAll";
 export { extraNote, PER_LISTING } from "./saveAll";
+import { useConnection } from "../lib/connection";
 import { makeFile } from "./SaveSheet";
 import { SIZES, sizeOf, withSize } from "./saving";
 import { edit } from "../editor/editState";
 
 /** Where Save all is for: each photo is made at that marketplace's size, and named for it. */
 export type SaveAllTarget = "ebay" | "facebook";
-import { getEdit } from "./server";
 import { COVER_WAIT_MS, coverDeps, withSerialCovers, type CoverDeps } from "./saveAllCovers";
 
 /** One item's photos, in grid order, and its listing text. */
@@ -46,6 +44,20 @@ export interface SaveAllResult {
   checking: string[];
   /** Saved, but their serial-number check failed or can't run here: the seller looks before posting (photo keys). */
   unchecked: string[];
+  /** Not saved: more parts found than one photo can hide, so none were (photo keys). */
+  tooMany: string[];
+  /** Left out because their edits couldn't be read, so a hidden part might have shown (photo keys). */
+  unread: string[];
+  /** Left out because they were changed in two places that haven't been brought together (photo keys). */
+  both: string[];
+  /** Saved from this browser's edits while the server couldn't be asked for newer ones (photo keys). */
+  unasked: string[];
+  /** Left out right before saving: changed after their files were made (photo keys). */
+  changed: string[];
+  /** Each photo's file and its place, so one can still be left out (leaveOut). */
+  placed: Map<string, { file: File; place: Place }>;
+  /** What each file was drawn from, to look again right before the files leave (changedSince). */
+  drawn: DrawnFrom;
   /** Photos saved with serial-number covers Save all added. */
   covered: number;
   /** Where each photo still being checked belongs, kept from this Save all, so Save it / Save them fills the gaps. */
@@ -58,24 +70,6 @@ export type LatePlan = Map<string, Place>;
 
 /** Still being uploaded or processed, so there is nothing to save yet. */
 export const stillProcessing = (photo: StudioPhoto) => !photo.imageId || ["uploading", "waiting", "removing"].includes(photo.status);
-
-/**
- * The photo as it would be saved: this browser's edit, else the server's, else what the editor would show on
- * first opening it (the start look, with its cutout when there is one).
- */
-/** The photo's edit, with Richer darks when its check fired and it was never opened since. */
-async function editOf(photo: StudioPhoto): Promise<EditState> {
-  return withAutoRicher(photo.key, await storedEdit(photo));
-}
-
-async function storedEdit(photo: StudioPhoto): Promise<EditState> {
-  const local = loadLocalEdit(photo.key);
-  if (local) return local;
-  const saved = photo.imageId ? await getEdit(photo.imageId).catch(() => undefined) : undefined;
-  if (saved && saved.revision > 0) return readEditState(saved.state);
-  const start = startState();
-  return photo.cutoutRevision && !photo.stopped ? withCutout(start, photo.cutoutRevision) : start;
-}
 
 /** True when the seller started a listing draft for the photo here. */
 export function hasDraft(photo: StudioPhoto): boolean {
@@ -106,6 +100,17 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
   let leftOut = 0;
   const checking: string[] = [];
   const unchecked: string[] = [];
+  const tooMany: string[] = [];
+  const unread: string[] = [];
+  const both: string[] = [];
+  const unasked: string[] = [];
+  const drawn: DrawnFrom = new Map();
+  // Not saved, but its place is kept: the photos after it keep their numbers, and it fills the gap later
+  const keepPlace = async (photo: StudioPhoto) => {
+    if (late) return;
+    const listing = await listingOf(photo);
+    made.push({ key: photo.key, ...placeOf(photo, listing, target), format: "jpg", listing });
+  };
   let covered = 0;
   // Serial numbers are covered as the editor would on opening the photo; reads still running get one wait in all
   const until = covers.now() + COVER_WAIT_MS;
@@ -115,14 +120,29 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     if (stillProcessing(photo)) {
       leftOut++;
     } else {
-      const check = await withSerialCovers(photo, await editOf(photo), until, covers);
+      const now = await currentEdit(photo);
+      if (now.kind !== "edit") {
+        (now.kind === "unread" ? unread : both).push(photo.key);
+        await keepPlace(photo);
+        onProgress(i + 1, photos.length);
+        continue;
+      }
+      if (now.unasked) unasked.push(photo.key);
+      drawn.set(photo.key, drawnFrom(photo, now.state));
+      const check = await withSerialCovers(photo, withAutoRicher(photo.key, now.state), until, covers);
       if (check.kind === "reading") {
         checking.push(photo.key);
-        // Not saved, but its place is kept: the photos after it keep their numbers, and it fills the gap later
-        if (!late) {
-          const listing = await listingOf(photo);
-          made.push({ key: photo.key, ...placeOf(photo, listing, target), format: "jpg", listing });
-        }
+        drawn.delete(photo.key);
+        if (now.unasked) unasked.pop();
+        await keepPlace(photo);
+        onProgress(i + 1, photos.length);
+        continue;
+      }
+      if (check.kind === "tooMany") {
+        // Never saved with only some parts hidden: left out, and the seller is told which
+        tooMany.push(photo.key);
+        drawn.delete(photo.key);
+        if (now.unasked) unasked.pop();
         onProgress(i + 1, photos.length);
         continue;
       }
@@ -139,8 +159,9 @@ export async function prepareSaveAll(photos: StudioPhoto[], { target, withText, 
     }
     onProgress(i + 1, photos.length);
   }
-  if (late) return { ...placeLate(made, late), leftOut, checking, unchecked, covered, late: new Map([...late].filter(([k]) => checking.includes(k))) };
-  return { ...groupItems(made, target, withText), leftOut, checking, unchecked, covered };
+  const rest = { leftOut, checking, unchecked, unread, both, unasked, changed: [], drawn, tooMany, covered };
+  if (late) return { ...placeLate(made, late), ...rest, late: new Map([...late].filter(([k]) => [...checking, ...unread, ...both].includes(k))) };
+  return { ...groupItems(made, target, withText), ...rest };
 }
 
 /** By the item when there is a draft, else by the photo's own name, as Save does. */
@@ -153,16 +174,33 @@ function placeOf(photo: StudioPhoto, listing: Listing | undefined, target: SaveA
 }
 
 /** Save it / Save them: each photo named and placed as the first Save all planned, into its item's folder. */
-export function placeLate(made: MadeFile[], late: LatePlan): Pick<SaveAllResult, "items" | "files" | "extra"> {
+export function placeLate(made: MadeFile[], late: LatePlan): Pick<SaveAllResult, "items" | "files" | "extra" | "placed"> {
+  const placed: SaveAllResult["placed"] = new Map();
   const items: SavedItem[] = [];
   for (const m of made) {
     const place = m.key ? late.get(m.key) : undefined;
     if (!place || !m.file) continue;
     let item = items.find((i) => i.folder === place.folder);
     if (!item) items.push((item = { folder: place.folder, label: place.label, files: [], extra: [] }));
-    (place.extra ? item.extra : item.files).push(new File([m.file], place.name, { type: m.file.type }));
+    const file = new File([m.file], place.name, { type: m.file.type });
+    (place.extra ? item.extra : item.files).push(file);
+    placed.set(m.key!, { file, place });
   }
-  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra) };
+  return { placed, items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra) };
+}
+
+/** The same Save all without these photos, changed since: the others are saved, and these keep their places for later. */
+export function leaveOut(result: SaveAllResult, keys: string[]): SaveAllResult {
+  const gone = new Set(keys.map((k) => result.placed.get(k)?.file));
+  const kept = (list: File[]) => list.filter((f) => !gone.has(f));
+  const items = result.items.map((i) => ({ ...i, files: kept(i.files), extra: kept(i.extra) })).filter((i) => i.files.length > 0 || i.extra.length > 0);
+  const late = new Map(result.late);
+  for (const k of keys) if (result.placed.has(k)) late.set(k, result.placed.get(k)!.place);
+  const others = (list: string[]) => list.filter((k) => !keys.includes(k));
+  return {
+    ...result, items, files: kept(result.files), extra: kept(result.extra), late, changed: [...result.changed, ...keys],
+    unchecked: others(result.unchecked), unasked: others(result.unasked), drawn: new Map([...result.drawn].filter(([k]) => !keys.includes(k))),
+  };
 }
 
 /** One photo made for Save all, before it's put in its item's folder. */
@@ -172,7 +210,8 @@ export interface MadeFile { key?: string; /** None while its serial check runs: 
  * One folder per item, in the grid's order; photos numbered inside it, main photo first. The marketplace's photos per
  * listing (Facebook 7, eBay 24) are the item's files; the rest are its extra, never dropped.
  */
-export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Omit<SaveAllResult, "leftOut" | "checking" | "unchecked" | "covered"> {
+export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: boolean): Pick<SaveAllResult, "items" | "files" | "extra" | "late" | "placed"> {
+  const placed: SaveAllResult["placed"] = new Map();
   const late: LatePlan = new Map();
   const groups = [...new Set(made.map((m) => m.group))];
   const used = new Map<string, number>();
@@ -190,14 +229,17 @@ export function groupItems(made: MadeFile[], target: SaveAllTarget, withText: bo
     mine.forEach((m, j) => {
       const name = `${two(j + 1)}-${stem}-${slug(m.look)}.${m.format}`;
       const isExtra = j >= PER_LISTING[target];
-      if (!m.file) return void (m.key && late.set(m.key, { folder, label: mine[0].label, name, extra: isExtra }));
-      (isExtra ? extra : files).push(new File([m.file], name, { type: m.file.type }));
+      const place: Place = { folder, label: mine[0].label, name, extra: isExtra };
+      if (!m.file) return void (m.key && late.set(m.key, place));
+      const file = new File([m.file], name, { type: m.file.type });
+      (isExtra ? extra : files).push(file);
+      if (m.key) placed.set(m.key, { file, place });
     });
     const listing = mine.find((m) => m.listing && m.item)?.listing;
     return { folder, label: mine[0].label, files, extra, text: withText && listing ? listingText(listing, target) : undefined };
     // An item whose photos are all still being checked keeps its number; its folder comes with them
   }).filter((item) => item.files.length > 0 || item.extra.length > 0);
-  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra), late };
+  return { items, files: items.flatMap((item) => item.files), extra: items.flatMap((item) => item.extra), late, placed };
 }
 
 /** One item flat at the root, named after it; several items one folder each. */
@@ -226,9 +268,21 @@ export function download(file: File) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+/** The photo wasn't drawn: its newest edit isn't known, and an older one could show a hidden part. */
+export class NotDrawn extends Error {
+  readonly why: "edits" | "server" | "both";
+  constructor(why: NotDrawn["why"]) {
+    super("The photo's newest edit isn't known.");
+    this.why = why;
+  }
+}
+
 /** One photo as it would be saved for Facebook (square), for pages that show the finished picture. Revoke nothing: the file is the caller's. */
 export async function finishedPhoto(photo: StudioPhoto): Promise<File> {
-  const saved = await editOf(photo);
+  // Without the photo's own edits nothing is drawn: its hidden parts would show
+  const now = await currentEdit(photo);
+  if (now.kind !== "edit") throw new NotDrawn(now.kind === "both" ? "both" : useConnection.getState().down ? "server" : "edits");
+  const saved = withAutoRicher(photo.key, now.state);
   const size = SIZES.find((s) => s.slug === "facebook")!;
   const state = sizeOf(saved)?.slug === "facebook" ? saved : edit(saved, withSize(saved, size.output));
   const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
