@@ -246,13 +246,14 @@ def _font():
 
 
 @pytest.mark.model
+@pytest.mark.smoke
 def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     if not os.environ.get("STUDIO_OCR_DIR"):
         pytest.skip("STUDIO_OCR_DIR is not set")
     text_read.OCR_DIR = os.environ["STUDIO_OCR_DIR"]
     from backend.services import model_worker
 
-    rgb = _label(["DELL", "Model: P26S", "S/N: CN0K4X2D7486", "IMEI 490154203237518"])
+    rgb = _label(["DELL", "Model: P26S", "S/N: CN0K4X2D7486", "IMEI 356938035643800"])
     lines = json.loads(model_worker.execute("ocr", {"turns": False}, [rgb]).tobytes())
     result, hashes = analyse(lines, rgb, SECRET)
     assert result["brand"]["value"] == "Dell" and result["model"]["value"] == "P26S"
@@ -270,7 +271,7 @@ def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     out = np.asarray(render(state, Sources(photo=tmp_path / "label.png")).convert("RGB"))
     again = json.loads(model_worker.execute("ocr", {"turns": False}, [out]).tobytes())
     read = " ".join(x["text"] for x in again if x["conf"] >= 0.5).replace(" ", "")
-    assert "CN0K4X2D7486" not in read and "490154203237518" not in read and "P26S" in read
+    assert "CN0K4X2D7486" not in read and "356938035643800" not in read and "P26S" in read
 
 
 def test_idle_reads_wait_while_a_seller_is_active(client, upload, library, ocr, monkeypatch):

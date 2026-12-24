@@ -4,6 +4,7 @@ pythonpath = [".."]
 markers = [
     "model: runs a real AI model; may download weights (excluded by default)",
     "detector: needs ai-edge-litert and STUDIO_DETECTOR_FILE (excluded by default; requirements-detector.txt)",
+    "smoke: the real-models smoke check CI runs on main (also marked model; needs STUDIO_MODEL_FILE and STUDIO_OCR_DIR)",
 ]
 addopts = "-m 'not model and not detector' --strict-markers"
 

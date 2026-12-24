@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../listing/listings", () => ({ getListing: vi.fn(), useListings: { getState: vi.fn() } }));
 vi.mock("./SaveSheet", () => ({ makeFile: vi.fn() }));
 vi.mock("./server", () => ({ getEdit: vi.fn() }));
-vi.mock("./edits", () => ({ loadLocalEdit: vi.fn(), startState: vi.fn() }));
+vi.mock("./edits", () => ({ localEdit: vi.fn(), startState: vi.fn() }));
 const zipped: { name: string }[][] = [];
 vi.mock("../lib/zip", () => ({ makeZip: (entries: { name: string }[]) => (zipped.push(entries), new Uint8Array()) }));
 

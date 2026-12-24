@@ -82,15 +82,45 @@ Owner = Annotated[str, Depends(current_owner)]
 Lib = Annotated[Library, Depends(get_library)]
 
 
+def held_lookup(library: Library, photo_ids: list[str], lookup: Callable[[], Any]) -> tuple[list[str], Any]:
+    """Holds the photos, then looks up their paths: a move waits for, or is refused by, the hold, so the paths stay
+    right until save_edit releases them. Looking up first would leave a gap where a move sends the work to a folder
+    the files have left."""
+    tokens = [library.hold(photo_id) for photo_id in dict.fromkeys(photo_ids)]
+    try:
+        return tokens, lookup()
+    except BaseException:
+        for token in tokens:
+            library.release_hold(token)
+        raise
+
+
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
-                    fn: Callable[..., bytes], *args: Any, always_queue: bool = False, **kwargs: Any) -> dict:
-    """Run an edit off the event loop, save the result, and return the response body."""
-    picture = library.picture(image_id)  # the edit's input was chosen now: refused if the photo is retaken meanwhile
+                    fn: Callable[..., bytes], *args: Any, held: list[str], always_queue: bool = False,
+                    **kwargs: Any) -> dict:
+    """Run an edit off the event loop, save the result, and return the response body. held: the holds taken by
+    held_lookup() before the paths in args were looked up; released here, whatever happens."""
+    started: list[bool] = []
+
+    def release() -> None:
+        for token in held:
+            library.release_hold(token)
 
     def work() -> int:
-        return library.save_revision(owner, image_id, name, fn(*args, **kwargs), picture=picture)
+        started.append(True)
+        try:
+            return library.save_revision(owner, image_id, name, fn(*args, **kwargs), picture=picture)
+        finally:
+            release()
 
-    revision = await pool.run(work, always_queue=always_queue)
+    try:
+        # The edit's input was chosen now: refused if the photo is retaken meanwhile
+        picture = library.picture(image_id)
+        revision = await pool.run(work, always_queue=always_queue)
+    except BaseException:
+        if not started:  # refused (overloaded) or cancelled before it ran: work() never releases it
+            release()
+        raise
     return edit_response(library, owner, image_id, name, revision)
 
 

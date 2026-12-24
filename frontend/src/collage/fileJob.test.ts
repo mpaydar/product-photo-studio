@@ -4,7 +4,7 @@ import { newCollage, placeLabels } from "./build";
 import { edit } from "../editor/editState";
 import { readPictureState, type PictureState } from "./pictureState";
 
-const photo = (n: number) => ({ key: `k${n}`, imageId: `i${n}`, width: 1200, height: 900, cutoutRevision: 1, editRevision: 0, screenshot: false });
+const photo = (n: number) => ({ key: `k${n}`, imageId: `i${n}`, width: 1200, height: 900, cutoutRevision: 1, editRevision: 0, screenshot: false, covers: [] });
 const plain = newCollage([photo(1), photo(2)]);
 const hiding = (p: PictureState): PictureState => ({
   ...p, layers: p.layers.map((l, i) => (i ? l : { ...l, edit: edit(l.edit, { covers: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.1, color: "#14161a" }] }) })),

@@ -114,6 +114,7 @@ class Job:
     method: Optional[str] = None  # "refine" (the model), or "quick" (snap) when the model couldn't run
     seconds: Optional[float] = None
     used_base: Optional[int] = None
+    hold: Optional[str] = None  # Library.hold() until the job ends
 
     def json(self, ahead: int) -> dict:
         return {"job_id": self.id, "state": self.state, "ahead": ahead if self.state == "queued" else 0,
@@ -141,13 +142,18 @@ class EdgeJobs:
 
     def submit(self, owner: str, photo_id: str, revision: int, strokes: list[Stroke],
                batch_id: Optional[str] = None) -> dict:
-        original, cutout = self._cutout(owner, photo_id, revision, batch_id)
-        size = load_image(cutout).size
-        band = band_of(strokes, size)
-        if not band.any():
-            raise ApiError(422, "invalid_strokes", "Paint along the edge inside the photo.")
+        token = self.lib.hold(photo_id)  # not moved to another item until the job ends (Library.move_photos)
+        try:
+            original, cutout = self._cutout(owner, photo_id, revision, batch_id)
+            size = load_image(cutout).size
+            band = band_of(strokes, size)
+            if not band.any():
+                raise ApiError(422, "invalid_strokes", "Paint along the edge inside the photo.")
+        except BaseException:
+            self.lib.release_hold(token)
+            raise
         job = Job(secrets.token_urlsafe(12), owner, photo_id, batch_id, revision, strokes, next(self._seq),
-                  box=_box_json(band))
+                  box=_box_json(band), hold=token)
         with self._lock:
             job.after = frozenset(j.seq for j in self._jobs.values() if j.state in ("queued", "running")
                                   and (j.owner, j.photo_id, j.batch_id) == (owner, photo_id, batch_id))
@@ -220,6 +226,8 @@ class EdgeJobs:
             logger.exception("Edge refine failed")
             job.state, job.error = "failed", "processing_failed"
         finally:
+            if job.hold:
+                self.lib.release_hold(job.hold)
             with self._lock:
                 model_process.models.taps_waiting -= 1
 

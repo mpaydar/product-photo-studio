@@ -13,7 +13,9 @@ export type CoverCheck =
   | { kind: "covered"; state: EditState; count: number }
   | { kind: "clear"; state: EditState }
   | { kind: "reading" }
-  | { kind: "unchecked"; state: EditState };
+  | { kind: "unchecked"; state: EditState }
+  /** More parts found than one photo can hide: not saved, never with only some of them hidden. */
+  | { kind: "tooMany" };
 
 export interface CoverDeps {
   read: (imageId: string) => Promise<TextRead>;
@@ -66,7 +68,9 @@ export async function withSerialCovers(
   if (text.status !== "done") return { kind: "unchecked", state };
   const found = autoCovers(text, { width, height }, deps.applied(photo.key));
   if (found.covers.length === 0) return { kind: "clear", state };
-  return { kind: "covered", state: withCovers(state, found.covers), count: found.covers.length };
+  const covered = withCovers(state, found.covers);
+  if (!covered) return { kind: "tooMany" };
+  return { kind: "covered", state: covered, count: found.covers.length };
 }
 
 /** Still being checked, so not saved (normal note style); a Save it / Save them button follows. */
@@ -76,6 +80,11 @@ export function checkingLine(count: number): string {
 }
 
 /** Saved, but couldn't be checked (warning colour); a Show button follows. */
+export function tooManyLine(count: number): string {
+  return count === 1 ? "1 photo has too many parts to hide automatically, so it wasn't saved. Check it."
+    : `${count} photos have too many parts to hide automatically, so they weren't saved. Check them.`;
+}
+
 export function uncheckedLine(count: number): string {
   return count === 1 ? "1 photo couldn't be checked for serial numbers. Look for any before you post."
     : `${count} photos couldn't be checked for serial numbers. Look for any before you post.`;
