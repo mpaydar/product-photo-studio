@@ -2,6 +2,7 @@
 RapidOCR reads drawn labels for real. Never the text of a covered line is kept."""
 import json
 import os
+import re
 
 import numpy as np
 import pytest
@@ -847,3 +848,118 @@ def test_an_order_number_split_from_its_key_and_read_in_pieces_is_hidden():
     result, _ = analyse(rows, None, SECRET)
     covers = [c["box"] for c in result["cover"] if c["apply"]]
     assert any(_inside([174, 100, 290, 124], c) for c in covers), result["cover"]
+
+
+@pytest.mark.parametrize("key, value", [("Order No. (web)", "4471009"), ("Order No. Customer", "91AB3C001K7"),
+                                        ("ORDER NO. (APP)", "AB-20931177")])
+def test_an_order_numbers_label_word_or_bracket_doesnt_end_the_search(key, value):
+    """Moe's cases (made up): the value in the next piece after a label's own word."""
+    rows = [line(key, [50, 100, 230, 124]), line(value, [244, 100, 380, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    assert any(_inside(rows[1]["box"], c["box"]) for c in result["cover"] if c["apply"]), (key, result["cover"])
+
+
+def test_a_letters_only_order_number_in_its_keys_piece_is_hidden():
+    result, _ = analyse([line("Order No. ABCQWE", [50, 100, 300, 124])], None, SECRET)
+    assert [c["apply"] for c in result["cover"]] == [True], result["cover"]
+
+
+@pytest.mark.parametrize("text", ["Money order no Fee", "Order no fee", "in order no (sic) parts", "Money order no FEES"])
+def test_ordinary_words_after_order_no_still_stay_readable(text):
+    result, _ = analyse([line(text, [50, 100, 400, 124])], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (text, result["cover"])
+    assert result["summary"]["check_serials"] is False, text
+
+
+# Moe's order lines, rounds 2 and 3 (made up): order numbers hidden, product names and plain words left alone
+
+@pytest.mark.parametrize("rows", [
+    [("ORDER NO REFUNDS", [50, 100, 300, 124])],
+    [("Order ID Card", [50, 100, 250, 124])],
+    [("ORDER NO MINIMUM", [50, 100, 300, 124]), ("Bose QC45", [50, 130, 200, 154])],
+    [("ORDER NUMBER LABEL", [50, 100, 300, 124]), ("SONY WH-1000XM4", [314, 100, 520, 124])],
+])
+def test_words_and_product_names_after_order_stay_readable(rows):
+    result, _ = analyse([line(text, box) for text, box in rows], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (rows, result["cover"])
+    alone, _ = analyse([line(text, box) for text, box in rows[1:]], None, SECRET)
+    assert result["summary"]["check_serials"] is alone["summary"]["check_serials"], "the order words add nothing"
+
+
+@pytest.mark.parametrize("key, value", [("Order No. Customer", "Sony"), ("Order No. (web)", "Bose QC45"),
+                                        ("Order No. Customer", "SONY WH-1000XM4"), ("Order # Shop", "Galaxy S23")])
+def test_a_product_name_next_to_an_order_key_isnt_hidden_but_says_check(key, value):
+    rgb, lines, inks = _drawn([(key, 60, 100), (value, 300, 100)], size=(700, 220), bg=(60, 60, 64),
+                              ink=(10, 10, 10), label=([40, 70, 660, 160], (244, 244, 240)))
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert not covers or not _all_under(inks[1], covers), (key, value, result["cover"])
+    assert result["summary"]["check_serials"] is True
+
+
+def test_the_model_read_on_the_photo_isnt_an_order_number():
+    rows = [line("Model: QC45X2", [50, 50, 250, 74]), line("Order No. Customer", [50, 100, 160, 124]),
+            line("QC45X2", [174, 100, 260, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    assert not any(_inside(rows[2]["box"], c["box"]) for c in result["cover"] if c["apply"]), result["cover"]
+
+
+def test_an_order_number_split_after_its_first_part_is_hidden_whole():
+    rows = [line("Order No. 4821", [50, 100, 220, 124]), line("3377", [230, 100, 282, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    assert any(_inside([174, 100, 282, 124], c["box"]) for c in result["cover"] if c["apply"]), result["cover"]
+
+
+# Moe's lines against live 8e97912 (made up): "|" the next piece, "/" the row below. A plain key keeps the live
+# rule; after a word or bracket, only a value like an order number
+
+ORDER_HIDDEN = ["Order No. | ABC-QWE", "Order No. ABCQWE", "Your order number is 4471009", "Order No. / Date 4471009 12-24",
+                "Order No. (web) | 4471009", "Order No.: PO 4471009", "Order No. Customer | 91AB3C001K7",
+                "Sales-Order No. 4471009", "E-Order No. 4471009", "- Order No. 4471009", "-Order No. 4471009",
+                "Order No. (web shop) // 4471009", "Order No. | AB 4471 009", "Order No. | 4471 0098",
+                "Order No. | 4471 | 0098", "Order No. // 4471 0098", "Order No. Customer | 113-4471009 2231884",
+                "Order No. | 447", "Order No. | ABCQWE"]
+ORDER_READABLE = ["Pre-order number 1 bestseller", "ORDER NO REFUNDS", "Order No Returns | Model WH-1000XM4",
+                  "Order ID Card", "ORDER NUMBER LABEL | SONY WH-1000XM4", "ORDER NO MINIMUM // Bose QC45",
+                  "Order No. Customer | Model WH-1000XM4", "Order No. Customer | Sony"]
+ORDER_KEY = re.compile(r"^.*?(?:order\s*(?:no|number|id)\.?:?|order\s*#)(?:\s*(?:\([^)]*\)|Customer))?\s*", re.I)
+
+
+def _order_card(spec):
+    """The line drawn on a label as Moe wrote it: the pieces, the reader's lines, and the value's printed pixels
+    (what follows the key and its word: the pieces after the first, or the rest of a lone piece)."""
+    font = ImageFont.truetype(str(_font()), 20)
+    pieces, x, y = [], 60, 90
+    rows = spec.split(" // ")
+    for r, row in enumerate(rows):
+        x = 60
+        for part in row.split(" | "):
+            pieces.append((part, x, y + 34 * r))
+            x += int(font.getlength(part)) + 16
+    rgb, lines, inks = _drawn(pieces, size=(900, 220), bg=(60, 60, 64), ink=(10, 10, 10),
+                              label=([40, 70, 860, 180], (244, 244, 240)))
+    if len(pieces) > 1:
+        value = np.concatenate(inks[1:])
+    else:
+        text, px, py = pieces[0]
+        key = ORDER_KEY.match(text).group(0) if ORDER_KEY.match(text) else ""
+        mask = Image.new("L", (900, 220), 0)
+        ImageDraw.Draw(mask).text((px + font.getlength(key), py), text[len(key):], fill=255, font=font)
+        value = np.argwhere(np.asarray(mask) > 0)
+    return rgb, lines, value
+
+
+@pytest.mark.parametrize("spec", ORDER_HIDDEN)
+def test_moes_order_numbers_are_hidden(spec):
+    rgb, lines, value = _order_card(spec)
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert covers and _all_under(value, covers), (spec, result["cover"])
+
+
+@pytest.mark.parametrize("spec", ORDER_READABLE)
+def test_moes_order_words_and_product_names_stay_readable(spec):
+    rgb, lines, value = _order_card(spec)
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert not any(c[0] <= x < c[2] and c[1] <= y < c[3] for c in covers for y, x in value), (spec, result["cover"])
