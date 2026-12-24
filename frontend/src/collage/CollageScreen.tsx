@@ -15,6 +15,7 @@ import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/u
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
+import { freshenEdits } from "./freshen";
 import { hiddenParts } from "./hiddenParts";
 import { findSerials, namesOf, serialsOf, withFound } from "./serials";
 import { COVER_WAIT_MS, coveredPart } from "../studio/saveAllCovers";
@@ -63,6 +64,27 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       setUnread({ names, full });
     }, () => setUnread({ names: ready.map((p) => p.name), full: false }));
   });
+  // Opened from the server's newest copy, with each photo's newest edit: a photo retaken on another device shows as
+  // the new one, read for serial numbers before anything is saved, and never with the old one's covers or cutout
+  const [opened, setOpened] = useState<string>();
+  const hasPicture = !!saved?.picture;
+  useEffect(() => {
+    if (!hasPicture || opened === collageKey) return;
+    let gone = false;
+    void (async () => {
+      const { retaken } = await useCollages.getState().refresh(collageKey);
+      const now = useCollages.getState().collages.find((c) => c.key === collageKey)?.picture;
+      const all = usePhotos.getState().photos;
+      const keyed = [...new Set(now?.layers.map((l) => l.photo.imageId) ?? [])].flatMap((id) => {
+        const p = all.find((x) => x.imageId === id);
+        return p ? [{ key: p.key, imageId: id }] : [];
+      });
+      const edited = await freshenEdits(keyed);
+      const keys = new Set([...edited, ...keyed.filter((p) => retaken.includes(p.imageId)).map((p) => p.key)]);
+      await Promise.all([...keys].map((k) => usePhotos.getState().retakenElsewhere(k)));
+    })().catch(() => undefined).finally(() => { if (!gone) setOpened(collageKey); });
+    return () => { gone = true; };
+  }, [collageKey, hasPicture, opened]);
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
     const failed = chosen.length < (pending?.length ?? 0) || chosen.some((p) => p.status === "failed" && !p.imageId);
@@ -83,7 +105,8 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       </div>
     );
   }
-  return <CollageScreen collageKey={collageKey} start={saved.picture} />;
+  if (opened !== collageKey) return <div className="h-dvh grid place-items-center p-6"><p role="status" className="text-muted">Opening the collage…</p></div>;
+  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} />;
 }
 
 function CollageScreen({ collageKey, start }: { collageKey: string; start: PictureState }) {

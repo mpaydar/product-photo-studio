@@ -347,6 +347,11 @@ interface PhotosState {
   replaced: (key: string, file: File, answer: { width: number; height: number; cutout: "queued" | "none"; undoUntil: number }) => void;
   /** After Undo of a retake: the earlier photo, from the server, with its own cutout. */
   unreplaced: (key: string, answer: { width: number; height: number; cutoutRevision: number | null }) => void;
+  /**
+   * Retaken on another device (seen when a collage of it opens here): the new photo's size and cutout, never the old
+   * one's, which would show the old picture with its covers gone.
+   */
+  retakenElsewhere: (key: string) => Promise<void>;
   /** The earlier photo is no longer kept on the server. */
   forgetUndo: (key: string) => void;
   /** A picked file that can't be opened as a picture. */
@@ -898,6 +903,20 @@ export const usePhotos = create<PhotosState>((set, get) => {
         file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
         error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
       });
+    },
+
+    retakenElsewhere: async (key) => {
+      const photo = find(key);
+      if (!photo?.imageId) return;
+      const image = ((await listImages().catch(() => [])) as ServerPhoto[]).find((i) => i.image_id === photo.imageId);
+      const stamp = Date.now();
+      setOriginalStamp(photo.imageId, stamp);
+      const cutout = image && !image.processing ? image.version_revisions?.nobg : undefined;
+      patch(key, {
+        ...(image?.width && image.height && { width: image.width, height: image.height }), stamp, file: undefined, thumb: undefined, heldCutout: undefined,
+        cutoutRevision: cutout ?? undefined, status: cutout || photo.stopped ? "ready" : "waiting", finishedAt: undefined, guess: undefined,
+      });
+      if (!cutout && !photo.stopped) startRemoval(key);
     },
 
     forgetUndo: (key) => patch(key, { undoUntil: undefined }),

@@ -5,6 +5,8 @@ import { readEditState, type EditState } from "../editor/editState";
 import { ApiError, postJson, request } from "../lib/http";
 import { readPictureState, type PictureState } from "./pictureState";
 import { arrange } from "./build";
+import { fromServer, retakenOnServer } from "./retaken";
+import { readAgain } from "./serials";
 
 export interface SavedCollage {
   key: string;
@@ -21,6 +23,8 @@ export interface SavedCollage {
   revision?: number;
   /** Changed here and not yet on the server. */
   unsent?: boolean;
+  /** When the server's newer copy last replaced this one: an open collage starts again from it. */
+  refreshed?: number;
   /** Why the server refused it; kept here meanwhile, never sent again in a loop. */
   serverProblem?: string;
   /** Photos taken out for good: sent with the next save so the server deletes its copies at once. */
@@ -111,8 +115,14 @@ interface CollagesState {
   remove: (key: string) => void;
   /** Sends a collage's changes to the server now (before an export reads it). Answers its server id. */
   sync: (key: string) => Promise<string | undefined>;
-  /** Collages saved from another device or before storage was cleared. */
+  /** Collages saved from another device or before storage was cleared, and newer copies of the ones here. */
   pull: () => Promise<void>;
+  /**
+   * The server's copy of this collage when it is newer than this browser's: changed on another device, or a photo
+   * retaken there (its layers then hold the new photo, and are read for serial numbers before anything is saved).
+   * Done before the collage opens. False when the server couldn't be asked.
+   */
+  refresh: (key: string) => Promise<{ asked: boolean; retaken: string[] }>;
   /**
    * A photo was retaken: its layers lose what fitted the old pixels (the cutout, brush strokes and covers),
    * as the server does for its collages; frames and labels stay. The layers before are kept for Undo.
@@ -164,7 +174,7 @@ export const useCollages = create<CollagesState>((set, get) => {
       return c?.serverId;
     }
     if (c.serverProblem && !c.unsent) throw new ApiError(c.serverProblem, 422);
-    const sent = JSON.stringify(c.picture);
+    let sent = JSON.stringify(c.picture);
     if (!attempts.has(key)) show("saving");
     try {
       let saved: ServerCollage;
@@ -173,9 +183,17 @@ export const useCollages = create<CollagesState>((set, get) => {
         try {
           saved = await api.put(c.serverId, c.picture, c.revision ?? 0, c.purge);
         } catch (err) {
-          // Changed on another device meanwhile: what the seller sees here wins, as for listings
+          // Changed on another device meanwhile: what the seller sees here wins, as for listings, except a layer whose
+          // photo was retaken there: the old one's covers would hide the wrong place, so it's the server's, read again
           if (!(err instanceof ApiError && err.code === "edit_conflict")) throw err;
-          saved = await api.put(c.serverId, c.picture, (await api.get(c.serverId)).revision, c.purge);
+          const there = await api.get(c.serverId);
+          const server = readPictureState(there.state);
+          const met = server ? fromServer(c.picture, server, retakenOnServer(there.state), true).picture : c.picture;
+          if (met !== c.picture) {
+            patch(key, { picture: met, thumb: undefined });
+            sent = JSON.stringify(met);
+          }
+          saved = await api.put(c.serverId, met, there.revision, c.purge);
         }
       }
       attempts.delete(key);
@@ -246,6 +264,11 @@ export const useCollages = create<CollagesState>((set, get) => {
       } catch {
         return; // Offline or an older server: this browser's collages are all there is
       }
+      // Newer there: changed on another device, or one of its photos retaken there
+      for (const s of server) {
+        const here = get().collages.find((c) => c.serverId === s.id);
+        if (here && s.revision > (here.revision ?? 0)) await get().refresh(here.key).catch(() => undefined);
+      }
       const known = new Set(get().collages.map((c) => c.serverId).filter(Boolean));
       for (const s of server.filter((c) => !known.has(c.id))) {
         try {
@@ -256,6 +279,26 @@ export const useCollages = create<CollagesState>((set, get) => {
           // Saved by a newer app, or gone meanwhile: skipped
         }
       }
+    },
+
+    refresh: async (key) => {
+      const c = get().collages.find((x) => x.key === key);
+      if (!c?.serverId) return { asked: true, retaken: [] };
+      let there: ServerCollage;
+      try {
+        there = await api.get(c.serverId);
+      } catch {
+        return { asked: false, retaken: [] };
+      }
+      const now = get().collages.find((x) => x.key === key);
+      const server = readPictureState(there.state);
+      if (!now || !server || there.revision <= (now.revision ?? 0)) return { asked: true, retaken: [] };
+      const { picture, retaken } = fromServer(now.picture, server, retakenOnServer(there.state), !!now.unsent);
+      // Sent back with the layers marked for reading, so the next device doesn't need to work it out again
+      // `refreshed`: an open collage starts again from this copy, never writing its older one back over it
+      patch(key, { picture, revision: there.revision, thumb: undefined, unsent: !!now.unsent || retaken.length > 0, updatedAt: Date.now(), refreshed: Date.now() });
+      if (now.unsent || retaken.length > 0) later(key, 0);
+      return { asked: true, retaken: [...new Set(picture.layers.filter((l) => retaken.includes(l.id)).map((l) => l.photo.imageId))] };
     },
 
     retake: (imageId, until) => {
@@ -274,8 +317,9 @@ export const useCollages = create<CollagesState>((set, get) => {
           });
           return { ...l, edit };
         });
-        // Its old thumbnail shows the old photo
-        return { ...c, picture: { ...c.picture, layers }, thumb: undefined, updatedAt: Date.now() };
+        // Its old thumbnail shows the old photo; the new photo is read for serial numbers before anything is saved
+        const again = c.picture.layers.filter((l) => l.photo.imageId === imageId).map((l) => l.id);
+        return { ...c, picture: readAgain({ ...c.picture, layers }, again), thumb: undefined, updatedAt: Date.now() };
       }));
       try {
         localStorage.setItem(retakeKey(imageId), JSON.stringify(before));
