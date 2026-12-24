@@ -117,12 +117,18 @@ def test_a_stale_revision_changes_nothing(client, library):
     assert snapshot(library) == before
 
 
+def in_folder(library, folder, photo_id):
+    return sorted(p.name for p in (library.root / folder).iterdir() if p.name.startswith(photo_id))
+
+
 def test_busy_photos_are_not_moved(client, library):
     a, a_ids = new_item(client, 2, remove_bg="true")  # both queued for their cutout
     b, _ = new_item(client, 1)
+    library._db.execute("UPDATE photos SET state = 'working' WHERE id = ?", (a_ids[1],))  # claimed by the worker
     before = snapshot(library)
     assert_error(move(client, b, [a_ids[1]]), 409, "busy")
     assert snapshot(library) == before
+    library._db.execute("UPDATE photos SET state = 'waiting' WHERE id = ?", (a_ids[1],))
     run(library)
     library._db.execute("INSERT INTO text_reads (photo_id, source, state, updated) VALUES (?, 'x', 'working', 0)",
                         (a_ids[1],))
@@ -284,3 +290,60 @@ def test_listings_stay_with_their_item(client):
     move(client, b, [a_ids[1]])
     assert client.get(f"/api/items/{a}/listing").json()["brand"] == "Lenovo"
     assert client.get(f"/api/items/{b}/listing").json()["brand"] != "Lenovo"
+
+
+def test_a_queued_photo_moves_with_its_place_in_the_queue(client, library):
+    a, a_ids = new_item(client, 2, remove_bg="true")  # both queued, neither claimed
+    b, b_ids = new_item(client, 1)
+    run(library)  # b's own photo done; a's run too, so queue a's again for this test
+    library._db.execute("DELETE FROM revisions WHERE photo_id = ? AND name = 'nobg'", (a_ids[1],))
+    library._db.execute("UPDATE photos SET state = 'waiting' WHERE id = ?", (a_ids[1],))
+    library._db.execute("UPDATE batches SET mode = 'active' WHERE id = ?", (a,))
+    assert move(client, b, [a_ids[1]]).status_code == 200
+    assert library._one("SELECT state FROM photos WHERE id = ?", a_ids[1])["state"] == "waiting", "still queued"
+    run(library)
+    assert cutouts(client, [a_ids[1]]) == [True], "the cutout ran after the move"
+    assert len(in_folder(library, b, a_ids[1])) > 1, "the original and its new cutout, in the new folder"
+    assert in_folder(library, a, a_ids[1]) == [], "nothing left behind in the old folder"
+    assert item(client, b)["cutouts"]["queued"] == 0
+
+
+def test_queued_move_then_undo_the_cutout_lands_back_home(client, library):
+    a, a_ids = new_item(client, 2, remove_bg="true")
+    b, _ = new_item(client, 1)
+    run(library)
+    library._db.execute("DELETE FROM revisions WHERE photo_id = ? AND name = 'nobg'", (a_ids[1],))
+    library._db.execute("UPDATE photos SET state = 'waiting' WHERE id = ?", (a_ids[1],))
+    library._db.execute("UPDATE batches SET mode = 'active' WHERE id = ?", (a,))
+    moved = move(client, b, [a_ids[1]]).json()
+    assert back(client, b, moved["from"], moved["item"]["revision"]).status_code == 200
+    assert library._one("SELECT state, batch_id FROM photos WHERE id = ?", a_ids[1])["state"] == "waiting"
+    run(library)
+    assert cutouts(client, [a_ids[1]]) == [True]
+    assert in_folder(library, b, a_ids[1]) == [] and in_folder(library, a, a_ids[1])
+
+
+def test_an_edit_holds_its_photo_before_looking_up_the_path(client, library, monkeypatch):
+    """A move between an edit's path lookup and its work would send the work to a folder the files have left."""
+    a, a_ids = new_item(client, 2)
+    b, _ = new_item(client, 1)
+    run(library)
+    owner = library._one("SELECT owner FROM batches WHERE id = ?", a)["owner"]
+    real, tried = library.image_path, []
+
+    def lookup_then_a_move(*args, **kwargs):
+        path = real(*args, **kwargs)
+        rev = library._one("SELECT item_revision r FROM batches WHERE id = ?", b)["r"]
+        try:
+            library.move_photos(owner, b, [a_ids[1]], rev)
+            tried.append("moved")
+        except Exception as exc:  # noqa: BLE001
+            tried.append(getattr(exc, "code", repr(exc)))
+        return path
+
+    monkeypatch.setattr(library, "image_path", lookup_then_a_move)
+    res = client.post("/api/crop", json={"image_id": a_ids[1], "x": 0, "y": 0, "width": 10, "height": 10})
+    assert tried == ["busy"], tried
+    assert res.status_code == 200, res.text
+    monkeypatch.setattr(library, "image_path", real)
+    assert move(client, b, [a_ids[1]]).status_code == 200, "free again once the edit is saved"
