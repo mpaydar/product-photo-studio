@@ -10,3 +10,7 @@ addopts = "-m 'not model and not detector' --strict-markers"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Habibi's barcode finder B13 (#183), kept byte for byte as frozen (sha256 b4e7d18c...12397b): its compact style only
+"services/bars_b13.py" = ["E401", "E701", "E702", "E731", "E741", "F841"]
