@@ -68,8 +68,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const found = itemOf(items, photo.imageId);
   const item = itemNow && itemNow.id === found?.id ? itemNow : found;
   const [anglesClosed, setAnglesClosed] = useState(false);
-  const angles = item && item.photo_ids[0] === photo.imageId && !anglesClosed
-    ? <AnglesCard item={item} onItem={setItemNow} onClose={() => setAnglesClosed(true)} /> : null;
+  const anglesFor = item && item.photo_ids[0] === photo.imageId && !anglesClosed;
+  const angles = anglesFor ? <AnglesCard item={item} onItem={setItemNow} onClose={() => setAnglesClosed(true)} /> : null;
+  // Opened again with the questions closed: the summary sits atop the tool panel
+  const anglesSummary = anglesFor ? <AnglesCard summaryOnly item={item} onItem={setItemNow} onClose={() => setAnglesClosed(true)} /> : null;
   const [draftOpen, setDraftOpen] = useState(false);
   const listingInPanel = desk && draftOpen;
   // Back to the tool, and focus back on the Listing pill
@@ -742,6 +744,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         {original && !(cardsShown && wide) && !listingInPanel && (
           <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
+            {!cardsShown && anglesSummary}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>

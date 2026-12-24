@@ -25,7 +25,13 @@ const wasStarted = (itemId: string) => {
  * and what's missing, which is also what shows when the item is opened again. Only for a photo in an item, so
  * only with Items on. The walk's rules: the screen privacy line, and the pale and dark retake lines.
  */
-export function AnglesCard({ item, onItem, onClose }: { item: Item; onItem: (item: Item) => void; onClose: () => void }) {
+export function AnglesCard({ item, onItem, onClose, summaryOnly = false }: {
+  item: Item;
+  onItem: (item: Item) => void;
+  onClose: () => void;
+  /** Away from the listing's questions: only the summary, when the item is opened again. */
+  summaryOnly?: boolean;
+}) {
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [only, setOnly] = useState<string[]>();
   const [added, setAdded] = useState<string>();
@@ -130,6 +136,7 @@ export function AnglesCard({ item, onItem, onClose }: { item: Item; onItem: (ite
     }} />
   );
 
+  if (summaryOnly && !(reopened && card.kind === "summary")) return null;
   // Nothing taken here, and nothing to take: no card
   if (card.kind === "summary" && first && !reopened && card.missing.length === 0) return null;
   if (card.kind === "summary") {
