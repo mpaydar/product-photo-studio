@@ -226,6 +226,36 @@ def test_a_zip_leaves_out_an_old_look_saved_before_this_check(client, library, b
     assert body["skipped"] == [{"photo_id": photo, "reason": "edit_not_drawn"}] and len(files) == 2
 
 
+# --- a retake in the moment between choosing the files and noting the picture (it runs in another thread)
+
+def _retake_after(monkeypatch, library, name, client, image, base):
+    """The library's method `name` answers, and the photo is retaken right after it."""
+    real, done = getattr(library, name), []
+
+    def and_retake(*args, **kwargs):
+        answer = real(*args, **kwargs)
+        if not done:
+            done.append(True)
+            _replace(client, image, base, NEW)
+        return answer
+    monkeypatch.setattr(library, name, and_retake)
+
+
+def test_no_file_when_retaken_right_after_its_sources_were_chosen(client, upload, library, monkeypatch):
+    image, cut = _cut_out_photo(client, upload, library)
+    _retake_after(monkeypatch, library, "edit_sources", client, image, 0)
+    assert_error(client.post(f"/api/images/{image}/render", json={"state": _look(cut)}), 409, "picture_changed")
+
+
+@pytest.mark.parametrize("route,more", [("inpaint", {"mask": _mask(), "mode": "fill"}), ("enhance", {}),
+                                        ("crop", {"x": 0, "y": 0, "width": 50, "height": 50})])
+def test_no_edit_when_retaken_right_after_its_input_was_chosen(client, upload, library, monkeypatch, route, more):
+    image, _ = _cut_out_photo(client, upload, library)
+    _retake_after(monkeypatch, library, "image_path", client, image, 0)
+    body = {"image_id": image, "version": "nobg", **more}
+    assert_error(client.post(f"/api/{route}", json=body), 409, "picture_changed")
+
+
 # --- collages, which keep their own copies of a photo and its cutouts
 
 def _collage(client, layout):

@@ -68,8 +68,9 @@ class RenderEdit(BaseModel):
 async def render_edit(library: Library, owner: str, req: RenderEdit, photo_id: str,
                       batch_id: Optional[str] = None) -> Response:
     state = read_edit_state(req.state)
-    sources = library.edit_sources(owner, photo_id, state, batch_id)
+    # Before the files are chosen: a retake in between is noticed below
     picture = library.picture(photo_id) if req.picture is None else req.picture
+    sources = library.edit_sources(owner, photo_id, state, batch_id)
     library.check_picture(photo_id, picture)
 
     def work() -> tuple[bytes, str]:
@@ -88,9 +89,12 @@ Lib = Annotated[Library, Depends(get_library)]
 
 
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
-                    fn: Callable[..., bytes], *args: Any, always_queue: bool = False, **kwargs: Any) -> dict:
-    """Run an edit off the event loop, save the result, and return the response body."""
-    picture = library.picture(image_id)  # the edit's input was chosen now: refused if the photo is retaken meanwhile
+                    fn: Callable[..., bytes], *args: Any, always_queue: bool = False,
+                    picture: Optional[int] = None, **kwargs: Any) -> dict:
+    """Run an edit off the event loop, save the result, and return the response body. Refused if the photo is
+    retaken meanwhile. `picture`: library.picture from before the input was chosen, when a retake could change that."""
+    if picture is None:
+        picture = library.picture(image_id)
 
     def work() -> int:
         return library.save_revision(owner, image_id, name, fn(*args, **kwargs), picture=picture)
