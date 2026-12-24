@@ -30,8 +30,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await sleep(1500);if(await has("Not now",300))await click("Not now ×");
  await click("Select…");await sleep(400);await click("Select all");await sleep(800);
  // Where the bar's top is, and the last row's bottom, at the page's end and as it scrolls
- const measure=()=>ev(`(()=>{const bars=[...document.querySelectorAll('body *')].filter(e=>{const s=getComputedStyle(e);return s.position==='fixed'&&e.offsetHeight>40&&e.getBoundingClientRect().bottom>=innerHeight-2&&e.innerText.includes('Save')});
-  const bar=bars.sort((a,b)=>b.offsetHeight-a.offsetHeight)[0];const top=bar?.getBoundingClientRect().top??innerHeight;
+ const measure=()=>ev(`(()=>{const del=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Delete'&&b.offsetParent);let bar=del;while(bar&&getComputedStyle(bar).position!=='fixed')bar=bar.parentElement;const top=bar?.getBoundingClientRect().top??innerHeight;
   const tiles=[...document.querySelectorAll('#your-photos li')];const last=tiles.at(-1)?.getBoundingClientRect();
   const hidden=tiles.filter(t=>{const r=t.getBoundingClientRect();return r.top<top&&r.bottom>top+1&&r.top>=0}).length;
   return {barTop:Math.round(top),lastBottom:Math.round(last?.bottom??0),tiles:tiles.length,cutByBar:hidden,scrollY:Math.round(scrollY),max:Math.round(document.documentElement.scrollHeight-innerHeight)}})()`);
@@ -42,6 +41,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  // And the footer text below the grid, at the end, isn't under the bar
  const foot=await ev(`(()=>{const p=[...document.querySelectorAll('main p')].at(-1);return p?Math.round(p.getBoundingClientRect().bottom):0})()`);
  console.log(W,"last paragraph bottom",foot);
+ ok("at the end the licences line is above the bar: "+foot+" ≤ "+atEnd.barTop,foot>0&&foot<=atEnd.barTop);
  for(const f of[.25,.5,.75]){await ev(`scrollTo(0,Math.round((document.documentElement.scrollHeight-innerHeight)*${f}))`);await sleep(300);console.log(W,"at",f,JSON.stringify(await measure()))}
  await shot("2-mid");
  console.log(`${W}x${H}: `+(problems.length?"PROBLEMS: "+problems.join("; "):"all ok"));if(bad.length)console.log("page errors",bad.join(" | "));
