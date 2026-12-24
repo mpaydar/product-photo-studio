@@ -40,7 +40,7 @@ export function ItemCards({ items }: { items: Item[] }) {
               </span>
               <span className="block px-3 py-2.5 text-sm">
                 <span className="block truncate font-medium">{name(i)}</span>
-                <span className="block text-muted">{progress(i).done} of {progress(i).total} shots</span>
+                <span className="block text-muted">{i.photo_ids.length} {i.photo_ids.length === 1 ? "photo" : "photos"} · {progress(i).done} of {progress(i).total} shots</span>
               </span>
             </a>
           </li>
