@@ -23,6 +23,9 @@ being listed is not. A photo that is queued or running is never deleted.
 {
   "image_id": "...", "filename": "mug.jpg", "url": "/api/images/...",
   "versions": ["nobg"], "version_revisions": {"nobg": 1},
+  "cutout_sources": {"1": {"source": "model", "based_on": null}, "4": {"source": "tap", "based_on": 1}},
+    // every kept cutout version: "model", "tap" (Tap to erase) or "edge_brush", and the version it was made on
+    // (follow based_on to see whether a chain began with a model cutout); both null for versions made before
   "width": 3840, "height": 5120,   // full size, whichever size is downloaded
   "processing": false,             // true while the background is being removed
   "waiting_reason": null, "ahead": 0, "started_at": null,  // see "Removing the background"
@@ -111,9 +114,12 @@ the retake brings the old answer back), `yes` (the button), `implied` (Save, a l
 that existed before the question (they never ask).
 
 - `PUT /api/images/{id}/item-check` `{"answer": "yes" | "implied" | "no_tapped" | "skipped", "cutout_revision"?}`
-  → `{"item_check": …}`. With `cutout_revision` (the cutout the question was shown on), 409 `cutout_changed`
-  (`error.cutout_revision`: the current one, or null) if the photo was retaken or cut out again since;
-  the value kept: `implied` only answers a `pending` question and never replaces an explicit answer.
+  → `{"item_check": …}`, the value kept: `implied` only answers a `pending` question and never replaces an explicit
+  answer. With `cutout_revision` (the cutout the question was shown on), 409 `cutout_changed` if that cutout is of
+  another picture than the photo shows now, because it was retaken since (`error.cutout_revision`: the newest cutout
+  of the picture it shows, or null). Another cutout of the same picture, from a tap, the edge brush or a new run,
+  doesn't refuse the answer. An answer doesn't change the item's `revision`, so it never makes a `PATCH` of the item
+  conflict.
 - `POST /api/images/{id}/item-check/events` `{"event", "reason"?, "seconds"?}` → 204. `event`: `yes`, `no`,
   `save_unanswered`, `fix_after_yes` or `variant_fired`; `reason` (`a-z 0-9 _`, up to 40) only and always with
   `variant_fired`; `seconds` (0 to 86400) from the cutout to the answer. Kept on this server only, for tuning
@@ -157,7 +163,8 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 
 ```
 { "revision", "updated_at",
-  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"other"|null,
+  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"ram"|"ssd"|
+              "graphics_card"|"desktop"|"charger"|"other"|null,
   "category_other": ≤40, "guess_label": ≤40, "guess_confirmed": true|false|null,
   "brand": ≤40, "model": ≤80,
   "condition": "new_sealed"|"open_box"|"used_like_new"|"used_good"|"used_fair"|"for_parts"|null,

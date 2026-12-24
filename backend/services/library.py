@@ -52,6 +52,7 @@ SCHEMA_VERSION = 10
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
+CUTOUT_SOURCES = ("model", "tap", "edge_brush")  # what made a cutout version (revision_sources)
 REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file describes it, for Undo
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
@@ -127,6 +128,12 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+-- What made each cutout version: model, tap (Tap to erase) or edge_brush, and the version it was made on. A table
+-- of its own, so older code doesn't see it; versions from before it have none (null)
+CREATE TABLE IF NOT EXISTS revision_sources (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, source TEXT NOT NULL,
+    based_on INTEGER, PRIMARY KEY (photo_id, number)
+);
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 -- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
 -- source stamps the original it was read from (size and time), so a retake reads again.
@@ -211,6 +218,10 @@ _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id 
 CLIENT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")  # the app sends 128 random bits as hex
 
 
+class LibraryClosed(RuntimeError):
+    """The library was closed (shutdown): work still running stops here instead of using a closed connection."""
+
+
 class AlreadyUploaded(Exception):
     """This client_id's photo is here already: its id, nothing new was made."""
 
@@ -258,6 +269,7 @@ class Library:
         root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._in_tx = False
+        self._closed = False
         self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
         self.short_of_memory: set[str] = set()  # single photos waiting for it
         self.text_cancelled: set[str] = set()  # photos whose running text read the seller cancelled
@@ -268,13 +280,20 @@ class Library:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         self.made_before_colours = 0 < version < 7  # its small copies of P3 photos have the wrong colours
         if self._db.execute("SELECT 1 FROM sqlite_master").fetchone():
-            if version in _UPGRADES:
-                self._keep_copy(root, version)
+            copy = self._keep_copy(root, version) if version in _UPGRADES else None
+            found = version
             while version in _UPGRADES:
                 script = _UPGRADES[version]
                 if version == 9 and self._has_column("photos", "item_check"):  # upgraded before, then rolled back
                     script = script.replace("ALTER TABLE photos ADD COLUMN item_check TEXT NOT NULL DEFAULT 'pending';", "")
-                self._db.executescript(f"BEGIN; {script} PRAGMA user_version = {version + 1}; COMMIT;")
+                try:
+                    self._db.executescript(f"BEGIN; {script} PRAGMA user_version = {version + 1}; COMMIT;")
+                except BaseException:
+                    if self._db.in_transaction:
+                        self._db.execute("ROLLBACK")
+                    if version == found:  # library.db is as it was: without this every restart would add a copy
+                        copy.unlink(missing_ok=True)
+                    raise
                 version += 1
             if version != SCHEMA_VERSION:
                 raise RuntimeError(f"{root / 'library.db'} was made by another version of this app")
@@ -284,14 +303,16 @@ class Library:
     def _has_column(self, table: str, column: str) -> bool:
         return any(r["name"] == column for r in self._db.execute(f"PRAGMA table_info({table})"))
 
-    def _keep_copy(self, root: Path, version: int) -> None:
+    def _keep_copy(self, root: Path, version: int) -> Path:
         """Before upgrading: a consistent copy of the database as the older version left it, for a rollback
-        (docs/deployment.md). Kept once per version; photos themselves aren't in it. It is the seller's data:
-        only beside library.db, never in a temp folder, and with library.db's permissions from the start."""
-        copy = root / f"library.db.before-v{version}"
-        if copy.exists():
-            return
-        part = copy.with_name(copy.name + ".part")
+        (docs/deployment.md). A new one for every upgrade, never in place of an earlier one; photos themselves
+        aren't in it. It is the seller's data: only beside library.db, never in a temp folder, and with
+        library.db's permissions from the start."""
+        name = f"library.db.before-v{version}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+        copy, again = root / name, 2
+        while copy.exists():
+            copy, again = root / f"{name}-{again}", again + 1
+        part = root / "library.db.before.part"  # one name: what a crash left is overwritten the next time
         mode = (root / "library.db").stat().st_mode & 0o777
         os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode))
         os.chmod(part, mode)  # whatever the umask
@@ -302,9 +323,19 @@ class Library:
             target.close()
         os.replace(part, copy)
         logger.info("Upgrading the library from version %d; the old database is kept as %s", version, copy.name)
+        return copy
 
     def close(self) -> None:
-        self._db.close()
+        """Waits for a transaction or query in progress (the lock), then closes. Later use raises LibraryClosed:
+        closing the connection under a running query would crash the process (SQLite is used from threads)."""
+        with self._lock:
+            self._closed = True
+            self._db.close()
+
+    def _open(self) -> sqlite3.Connection:
+        if self._closed:
+            raise LibraryClosed("The library is closed.")
+        return self._db
 
     # --- helpers
 
@@ -315,7 +346,7 @@ class Library:
             if self._in_tx:
                 yield self._db
                 return
-            self._db.execute("BEGIN IMMEDIATE")
+            self._open().execute("BEGIN IMMEDIATE")
             self._in_tx = True
             try:
                 yield self._db
@@ -330,11 +361,11 @@ class Library:
 
     def _one(self, sql: str, *args: Any) -> Optional[sqlite3.Row]:
         with self._lock:
-            return self._db.execute(sql, args).fetchone()
+            return self._open().execute(sql, args).fetchone()
 
     def _all(self, sql: str, *args: Any) -> list[sqlite3.Row]:
         with self._lock:
-            return self._db.execute(sql, args).fetchall()
+            return self._open().execute(sql, args).fetchall()
 
     def _batch(self, owner: str, batch_id: str) -> sqlite3.Row:
         row = self._one("SELECT * FROM batches WHERE id = ? AND owner = ? AND kind = 'batch'", batch_id, owner)
@@ -440,16 +471,19 @@ class Library:
             removed = [] if full else self._all(
                 "SELECT photo_id FROM removed_photos WHERE batch_id = ? AND revision > ?", batch_id, after)
             ahead = self._batch_queue(batch_id) if photos else {}
+            sources = self._batch_cutout_sources(batch_id) if photos else {}
         return {
             **batch, "items": items, "full": full,
-            "photos": [_photo_json(p, ahead.get(p["id"]), batch["status"] == "active") for p in photos],
+            "photos": [{**_photo_json(p, ahead.get(p["id"]), batch["status"] == "active"),
+                        "cutout_sources": sources.get(p["id"], {})} for p in photos],
             "removed_ids": [r["photo_id"] for r in removed],
         }
 
     def _photo_out(self, row: sqlite3.Row) -> dict:
         """One batch photo in API responses, with its place in the queue."""
         active = self._one("SELECT mode FROM batches WHERE id = ?", row["batch_id"])["mode"] == "active"
-        return _photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active)
+        return {**_photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active),
+                "cutout_sources": self.cutout_sources(row["id"])}
 
     def _batch_queue(self, batch_id: str) -> dict[str, int]:
         """How many photos the worker takes before each waiting photo of this batch: those running, single
@@ -865,13 +899,32 @@ class Library:
                    (json.dumps(review.codes) if review else None, review.doubt if review else None, photo_id))
 
     def _add_revision(self, db: sqlite3.Connection, photo_id: str, name: str, file: str, size: int,
-                      edges: Optional[str] = None) -> int:
+                      edges: Optional[str] = None, source: str = "model", based_on: Optional[int] = None) -> int:
         number = db.execute(
             "UPDATE photos SET last_number = last_number + 1, stored_bytes = stored_bytes + ? WHERE id = ?"
             " RETURNING last_number", (size, photo_id)).fetchone()[0]
         db.execute("INSERT INTO revisions (photo_id, number, name, file, bytes, edge_check) VALUES (?, ?, ?, ?, ?, ?)",
                    (photo_id, number, name, file, size, edges))
+        if name == "nobg":
+            assert source in CUTOUT_SOURCES
+            db.execute("INSERT OR REPLACE INTO revision_sources VALUES (?, ?, ?, ?)", (photo_id, number, source, based_on))
         return number
+
+    def _batch_cutout_sources(self, batch_id: str) -> dict[str, dict[str, dict]]:
+        """cutout_sources for every photo of a batch, in one query."""
+        out: dict[str, dict[str, dict]] = {}
+        for r in self._all("SELECT r.photo_id, r.number, s.source, s.based_on FROM revisions r JOIN photos p ON"
+                           " p.id = r.photo_id LEFT JOIN revision_sources s ON s.photo_id = r.photo_id AND"
+                           " s.number = r.number WHERE p.batch_id = ? AND r.name = 'nobg' ORDER BY r.number", batch_id):
+            out.setdefault(r["photo_id"], {})[str(r["number"])] = {"source": r["source"], "based_on": r["based_on"]}
+        return out
+
+    def cutout_sources(self, photo_id: str) -> dict[str, dict]:
+        """Each kept cutout version: what made it and the version it was made on (both null from before)."""
+        rows = self._all("SELECT r.number, s.source, s.based_on FROM revisions r LEFT JOIN revision_sources s"
+                         " ON s.photo_id = r.photo_id AND s.number = r.number WHERE r.photo_id = ? AND r.name = 'nobg'"
+                         " ORDER BY r.number", photo_id)
+        return {str(r["number"]): {"source": r["source"], "based_on": r["based_on"]} for r in rows}
 
     def release(self, job: Job) -> None:
         """Put a claimed photo back, without counting it as an attempt."""
@@ -1062,7 +1115,8 @@ class Library:
         return self._path(image["batch_id"], row["file"])
 
     def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
-                      thumb: Optional[bytes] = None, review: Optional[Review] = None) -> int:
+                      thumb: Optional[bytes] = None, review: Optional[Review] = None, source: str = "model",
+                      based_on: Optional[int] = None) -> int:
         """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
         assert batch is None or (name == "nobg" and thumb is not None)
         photo = self._editable(owner, image_id, batch)
@@ -1080,7 +1134,7 @@ class Library:
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 dropped = self._make_room(batch_id, image_id, size)
                 self._drop(db, dropped)
-                number = self._add_revision(db, image_id, name, file, size, edges)
+                number = self._add_revision(db, image_id, name, file, size, edges, source, based_on)
                 if name == "nobg":
                     self._share_cutout(db, image_id, number, self._path(batch_id, file))
                 revision = self._bump(batch_id)
@@ -1135,6 +1189,7 @@ class Library:
                 self._put(folder, new_files[0], prepared.data)
                 self._put(folder, new_files[1], prepared.thumb)
                 state, dropped = _keep_look(json.loads(old_text))
+                self._drop_text_read(db, photo_id)
                 collages = self._retake_collages(db, photo_id, prepared, stamp, moved)
                 until = time.time() + REPLACED_KEPT
                 fields = ("ext", "width", "height", "taken_at", "upload_bytes", "state", "error", "cutout", "review",
@@ -1371,28 +1426,34 @@ class Library:
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
                 **_review_json(image), "edge_check": self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
-                "shot_id": image["shot_id"], "shot_index": image["shot_index"], "item_check": image["item_check"]}
+                "shot_id": image["shot_id"], "shot_index": image["shot_index"], "item_check": image["item_check"],
+                "cutout_sources": self.cutout_sources(image_id)}
 
     def set_item_check(self, owner: str, image_id: str, answer: str, cutout_revision: Optional[int] = None) -> str:
         """The seller answered the first-photo question (or skipped it). implied (Save, a look, another tool) only
-        answers a pending question: it never turns an explicit answer into an implicit one. Returns the answer kept."""
+        answers a pending question: it never turns an explicit answer into an implicit one. Returns the answer kept.
+        cutout_revision is the cutout the question was shown on: refused if it is of another picture than the photo
+        shows now. Another cutout of the same picture (a tap, the edge brush) doesn't make the answer stale."""
         if answer not in ITEM_CHECK_ANSWERS:
             raise ApiError(422, "invalid_answer", f"answer: one of {', '.join(ITEM_CHECK_ANSWERS)}.")
-        image = self._image(owner, image_id)
         with self._tx() as db:
-            if cutout_revision is not None:  # the cutout the seller answered about: a retake since makes it stale
-                # A cutout made since the last retake (its Undo row is newer than the old picture's cutouts)
-                current = self._one(
-                    "SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = 'nobg' AND number >"
-                    " COALESCE((SELECT MAX(number) FROM revisions WHERE photo_id = ? AND name = ?), 0)",
-                    image_id, image_id, REPLACED)["n"]
-                if current != cutout_revision:
+            image = self._image(owner, image_id)
+            if cutout_revision is not None:
+                # The retake's row is newer than every cutout of the picture before it.
+                # Not covered yet: a retake whose Undo has ended or was used (its row is gone by then)
+                retake = self._one("SELECT COALESCE(MAX(number), 0) n FROM revisions WHERE photo_id = ? AND name = ?",
+                                   image_id, REPLACED)["n"]
+                named = self._one("SELECT name FROM revisions WHERE photo_id = ? AND number = ?", image_id,
+                                  cutout_revision)  # None: an older cutout that is no longer kept
+                if not retake < cutout_revision <= image["last_number"] or (named and named["name"] != "nobg"):
+                    current = self._one("SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = 'nobg'"
+                                        " AND number > ?", image_id, retake)["n"]
                     raise ApiError(409, "cutout_changed", "This photo changed since the question was asked.",
                                    extra={"cutout_revision": current})
             if answer == "implied" and image["item_check"] != "pending":
                 return image["item_check"]
             db.execute("UPDATE photos SET item_check = ? WHERE id = ?", (answer, image_id))
-            self._bump(image["batch_id"], seller=True)
+            self._bump(image["batch_id"])  # not seller=True: sent along with Save, it would refuse their own edit
         return answer
 
     def note_item_check_event(self, owner: str, image_id: str, event: str, reason: Optional[str],
@@ -1822,6 +1883,14 @@ class Library:
         st = path.stat()
         return path, f"{st.st_size}:{st.st_mtime_ns}"
 
+    def _drop_text_read(self, db: sqlite3.Connection, photo_id: str) -> None:
+        """A retake: the old photo's boxes and serial hashes never stand for the new one (the source stamp alone
+        could match on a coarse clock), and a read of it still running stops. A fresh read runs when idle."""
+        row = self._one("SELECT state FROM text_reads WHERE photo_id = ?", photo_id)
+        if row is not None and row["state"] == "working":
+            self.text_cancelled.add(photo_id)
+        db.execute("DELETE FROM text_reads WHERE photo_id = ?", (photo_id,))
+
     def text_info(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
         """status: none (not read yet: read when the server is idle), queued, running, done, failed, or
         unavailable (no OCR on this server)."""
@@ -2081,6 +2150,8 @@ class Library:
                 continue
             if finished or row["last_activity"] < now - UNFINISHED_RETENTION:
                 self.delete_batch(row["owner"], row["id"])
+        with self._tx() as db:
+            db.execute("DELETE FROM item_check_events WHERE at < ?", (now - EVENTS_DAYS * 86400,))
         with self._lock:  # so no batch can be created during the scan
             known = {r["id"] for r in self._all("SELECT id FROM batches")}
             for folder in self.root.iterdir():

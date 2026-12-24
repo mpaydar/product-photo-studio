@@ -1,8 +1,19 @@
 """The first-photo question ("Is this the item?"): its answer per photo and the app's event log."""
+import re
+import sqlite3
+
+import pytest
+
 from backend.services import library as library_module
 
 from .conftest import png, product_photo
+from .test_replace import _cut_out_photo, _replace
 from .test_safety import assert_error
+
+
+def copies(root):
+    """The databases kept before upgrades, oldest first."""
+    return sorted(p for p in root.iterdir() if "before" in p.name)
 
 
 def status(client, image):
@@ -101,16 +112,15 @@ def test_photos_from_before_the_question_never_ask(client, upload, library):
         assert lib._one("SELECT COUNT(*) n FROM item_check_events")["n"] == 0
     finally:
         lib.close()
-    import sqlite3
-
-    kept = sqlite3.connect(library.root / "library.db.before-v9")
+    [copy] = copies(library.root)
+    assert re.fullmatch(r"library\.db\.before-v9-\d{8}T\d{6}Z", copy.name)
+    kept = sqlite3.connect(copy)
     try:
         assert kept.execute("PRAGMA user_version").fetchone()[0] == 9, "the old database, for a rollback"
         assert kept.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 1
     finally:
         kept.close()
-    assert (library.root / "library.db.before-v9").stat().st_mode & 0o777 == 0o600, "as private as library.db"
-    assert [p.name for p in library.root.iterdir() if "before" in p.name] == ["library.db.before-v9"]
+    assert copy.stat().st_mode & 0o777 == 0o600, "as private as library.db"
 
 
 def test_rolled_back_to_schema_9_and_upgraded_again(client, upload, library):
@@ -151,3 +161,108 @@ def test_an_answer_about_an_earlier_cutout_is_refused_after_a_retake(client, upl
     current = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
     assert client.put(url, json={"answer": "yes", "cutout_revision": current}).json() == {"item_check": "yes"}
     assert answer(client, image, "skipped").json() == {"item_check": "skipped"}, "without it: as before"
+
+
+def test_an_answer_about_an_older_cutout_of_the_same_picture_counts(client, upload, library):
+    """A tap, the edge brush or a new cutout doesn't change what the photo shows: only a retake does."""
+    image, first = _cut_out_photo(client, upload, library)
+    cutout = library.image_path("local", image, "nobg").read_bytes()
+    tapped = library.save_revision("local", image, "nobg", cutout, source="tap", based_on=first)
+    url = f"/api/images/{image}/item-check"
+    for revision in (first, tapped):
+        res = client.put(url, json={"answer": "no_tapped", "cutout_revision": revision})
+        assert res.status_code == 200, res.text
+    # Also when that cutout itself is no longer kept
+    library.drop_cutout("local", image, tapped)
+    library._db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (image, first))
+    assert client.put(url, json={"answer": "yes", "cutout_revision": first}).status_code == 200
+
+
+def test_a_revision_that_is_no_cutout_of_the_photo_is_refused(client, upload, library):
+    image, first = _cut_out_photo(client, upload, library)
+    other = library.save_revision("local", image, "inpainted", png(product_photo()))
+    for revision in (0, other, other + 1):
+        res = client.put(f"/api/images/{image}/item-check", json={"answer": "yes", "cutout_revision": revision})
+        assert_error(res, 409, "cutout_changed")
+        assert res.json()["error"]["cutout_revision"] == first
+    assert status(client, image) == "pending"
+
+
+def test_after_a_retakes_undo_the_picture_shown_again_can_be_answered(client, upload, library):
+    image, first = _cut_out_photo(client, upload, library)
+    retake = _replace(client, image, 0).json()
+    client.post("/api/remove-bg", json={"image_id": image})  # the retaken picture's own cutout, a newer one
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": retake["edit"]["revision"]})
+    assert undo.status_code == 200, undo.text
+    assert library._one("SELECT last_number n FROM photos WHERE id = ?", image)["n"] > first + 1
+    res = client.put(f"/api/images/{image}/item-check", json={"answer": "yes", "cutout_revision": first})
+    assert res.status_code == 200, res.text
+
+
+def test_an_answer_never_makes_the_sellers_own_item_edit_conflict(client, upload, monkeypatch):
+    monkeypatch.setenv("STUDIO_ITEMS", "1")
+    image = upload(png(product_photo()))
+    item = f"/api/items/{client.get('/api/images').json()['images'][0]['item_id']}"
+    revision = client.get(item).json()["revision"]
+    assert answer(client, image, "implied").status_code == 200  # sent along with Save
+    res = client.patch(item, json={"base_revision": revision, "title": "Mug"})
+    assert res.status_code == 200, res.text
+
+
+def test_an_implied_yes_sent_at_the_same_moment_as_the_button_loses(client, upload, library, monkeypatch):
+    image = upload(png(product_photo()))
+    real, in_transaction = library._image, []
+
+    def read(*args, **kwargs):
+        in_transaction.append(library._in_tx)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(library, "_image", read)
+    library.set_item_check("local", image, "implied")
+    assert in_transaction == [True], "read and written in one transaction: no other answer fits in between"
+
+
+def test_old_events_go_also_when_no_new_one_comes(client, upload, library, monkeypatch):
+    image = upload(png(product_photo()))
+    client.post(f"/api/images/{image}/item-check/events", json={"event": "yes"})
+    library.cleanup_expired()
+    assert library._one("SELECT COUNT(*) n FROM item_check_events")["n"] == 1
+    library._db.execute("UPDATE item_check_events SET at = at - ?", ((library_module.EVENTS_DAYS + 1) * 86400,))
+    library.cleanup_expired()
+    assert library._one("SELECT COUNT(*) n FROM item_check_events")["n"] == 0
+
+
+def _names_in(path):
+    db = sqlite3.connect(path)
+    try:
+        return [name for (name,) in db.execute("SELECT name FROM photos")]
+    finally:
+        db.close()
+
+
+def test_every_upgrade_keeps_its_own_copy(client, upload, library):
+    """Upgraded, rolled back, used, upgraded again: the second copy has what changed in between."""
+    upload(png(product_photo()))
+    db = library
+    for name in ("first", "second"):  # within the same second: still a name of its own
+        db._db.execute("UPDATE photos SET name = ?", (name,))
+        db._db.execute("PRAGMA user_version = 9")
+        db.close()
+        db = library_module.Library(library.root)
+    db.close()
+    assert sorted(_names_in(p) for p in copies(library.root)) == [["first"], ["second"]]
+    library_module.Library(library.root).close()
+    assert len(copies(library.root)) == 2, "nothing to upgrade: no copy"
+
+
+def test_an_upgrade_that_keeps_failing_does_not_fill_the_disk(client, upload, library, monkeypatch):
+    upload(png(product_photo()))
+    library._db.execute("PRAGMA user_version = 9")
+    library.close()
+    monkeypatch.setitem(library_module._UPGRADES, 9, "UPDATE photos SET no_such_column = 1;")
+    for _ in range(3):
+        with pytest.raises(sqlite3.OperationalError):
+            library_module.Library(library.root)
+    assert copies(library.root) == [], "library.db is still as it was"
+    assert len(_names_in(library.root / "library.db")) == 1
+    monkeypatch.undo()

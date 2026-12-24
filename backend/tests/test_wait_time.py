@@ -220,3 +220,37 @@ def test_mercari_and_swappa_and_older_poshmark_drafts(client, upload):
     assert listing["title"]["mercari"] == "Dell Latitude 7490" and listing["title"]["swappa"] == "Dell Latitude 7490 i5"
     assert listing["description"]["poshmark"] == "kept from before"
     assert client.patch(url, json={"title": {"offerup": "x"}}).status_code == 422, "OfferUp uses Facebook's text"
+
+
+NEW_CATEGORIES = ["ram", "ssd", "graphics_card", "desktop", "charger"]
+OLD_CATEGORIES = ["laptop", "phone", "tablet", "console", "camera", "headphones", "watch", "monitor", "other"]
+
+
+@pytest.mark.parametrize("category", NEW_CATEGORIES + OLD_CATEGORIES)
+def test_every_category_is_kept_through_the_library(client, upload, library, category):
+    image = upload(png(product_photo()))
+    url = f"/api/images/{image}/listing"
+    assert client.patch(url, json={"category": category}).json()["listing"]["category"] == category
+    assert client.get(url).json()["category"] == category
+    reopened = library_module.Library(library.root)  # as stored, read again from disk
+    try:
+        assert reopened.listing("local", image_id=image)["category"] == category
+    finally:
+        reopened.close()
+
+
+def test_desktop_is_the_same_word_as_the_sold_search(client):
+    import json
+    from pathlib import Path
+
+    sold = json.loads((Path(__file__).parents[2] / "frontend/src/listing/soldSearch.json").read_text())
+    assert "desktop" in json.dumps(sold)
+
+
+def test_a_stored_draft_with_an_unknown_category_still_loads(client, upload, library):
+    image = upload(png(product_photo()))
+    url = f"/api/images/{image}/listing"
+    client.patch(url, json={"brand": "Dell"})
+    library._db.execute("UPDATE listings SET state = json_set(state, '$.category', 'toaster')")
+    assert client.get(url).json()["category"] == "toaster", "kept as stored, as before"
+    assert client.patch(url, json={"brand": "HP"}).json()["listing"]["category"] == "toaster"

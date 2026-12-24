@@ -63,12 +63,15 @@ after a rollback to schema 4 code, `PRAGMA user_version = 4` with the server sto
 time: progress steps, the first guess, listing drafts) only adds columns and a table: `PRAGMA user_version = 5`
 for schema 5 code.
 
-Before any upgrade the app keeps a copy of the database as the older version left it, `library.db.before-vN`
-(once per version, with `library.db`'s permissions; the photos are files beside it and aren't copied). It is
-the sellers' data like `library.db`: leave it out of anything copied off the computer, and delete it once the
-new version has run well. Schema 10 (the first-photo question) only
-adds a column with a default and a table, and the app names its columns when it writes: after a rollback to
-schema 9 code, `PRAGMA user_version = 9` with the server stopped is enough, and a later upgrade works again
-(every photo then counts as from before the question). To undo everything instead, stop the server and put
-`library.db.before-v9` back as `library.db`, removing `library.db-wal` and `library.db-shm`; photos added since
-are then missing from the library.
+Before every upgrade the app keeps a copy of the database as the older version left it, beside `library.db` in the
+library folder: `library.db.before-vN-<UTC time>`, such as `library.db.before-v9-20261224T021500Z`. A copy is never
+overwritten; an upgrade that fails without changing anything removes its own. The photos are files in the same folder
+and aren't copied. The copies are the sellers' data like `library.db` and have its permissions: leave them out of
+anything copied off the computer. Each takes about as much space as `library.db`, and the app never deletes them:
+delete one by hand once the new version has run well and you won't go back to before it.
+
+Schema 10 (the first-photo question) only adds a column with a default and a table, and the app names its columns when
+it writes: after a rollback to schema 9 code, `PRAGMA user_version = 9` with the server stopped is enough, and a later
+upgrade works again (every photo then counts as from before the question). To undo everything instead, stop the server
+and put the newest `library.db.before-v9-…` back as `library.db`, removing `library.db-wal` and `library.db-shm`;
+photos added since that upgrade are then missing from the library.
