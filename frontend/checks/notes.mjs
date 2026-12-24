@@ -36,7 +36,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
 
 
  const DL=`${D}/dl-notes-${W}`;fs.rmSync(DL,{recursive:true,force:true});fs.mkdirSync(DL);await c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:DL});
- const waitFile=async(name,ms=10000)=>{for(let t=0;t<ms;t+=200){if(fs.existsSync(DL+"/"+name)&&fs.statSync(DL+"/"+name).size>0)return true;await sleep(200)}return false};
+ const waitFile=async(name,ms=10000)=>{for(let t=0;t<ms;t+=200){const f=typeof name==="string"?(fs.existsSync(DL+"/"+name)?name:undefined):fs.readdirSync(DL).find(n=>name.test(n));if(f&&fs.statSync(DL+"/"+f).size>0)return true;await sleep(200)}return false};
  const body=()=>ev("document.body.innerText");
  const markers=()=>ev("document.querySelectorAll('[data-rule-marker]').length");
  await c("Page.navigate",{url:U+"/"});await sleep(900);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
@@ -75,7 +75,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   const name=await ev("[...document.querySelectorAll('a[href^=\"#/collage/\"]')].find(a=>a.innerText.startsWith('Collage')&&a.innerText.includes('ready'))?.innerText.split('\\n')[0]");console.log(W,"tile:",name);const num=String(name?.match(/\d+/)?.[0]).padStart(2,"0");
   await ev("[...document.querySelectorAll('a[href^=\"#/collage/\"]')].find(a=>a.innerText.includes('Save it'))?.click()");await sleep(2500);
   t=await ev("document.querySelector('[role=dialog]')?.innerText||''");ok("sheet opens with the file after the tap: "+t.slice(-80),t.includes("Your collage is ready"));await shot("5-ready-sheet");
-  await click("Download");ok(`collage_${num}.jpg matches ${name}`,await waitFile(`collage_${num}.jpg`));
+  await click("Download");ok(`collage-….jpg saved for ${name}`,await waitFile(/^collage-[a-z]+(-\d+)?-[a-z0-9]+\.jpg$/));
   await click("Close");await c("Page.navigate",{url:U+"/#/"});await sleep(1500);ok("ready line gone after saving",!(await body()).includes("Your collage is ready"));
  } else ok("expected the server path at eBay 1600",false);
  const s2=await small();console.log(W,"small targets:",s2);

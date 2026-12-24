@@ -7,6 +7,7 @@ import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
 import { coveredPart, uncheckedLine } from "../studio/saveAllCovers";
 import { namesOf } from "./serials";
+import { collageFileName } from "./fileName";
 import { isCurrent, JOB, keptJob, pictureMark, type FileJob, type ServerFile } from "./fileJob";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
@@ -25,10 +26,6 @@ const MARKETS: { id: Market; name: string }[] = [
   { id: "other", name: "Other sizes" },
 ];
 
-/** collage_01.jpg, collage_02.jpg… in the order the collages were made; "-ebay-safe" for the safe copy. */
-export function collageFileName(number: number, format: Format, safe: boolean) {
-  return `collage_${String(number).padStart(2, "0")}${safe ? "-ebay-safe" : ""}.${format}`;
-}
 
 /**
  * True when a photo would be drawn larger than the phone's 1600 px preview has pixels for, so the computer
@@ -57,8 +54,10 @@ interface Made {
   safe: boolean;
 }
 
-export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, serials, onResize, onWait, onSaved, onClose }: {
+export function SaveCollageSheet({ collageKey, photoName, picture, pictures, sizes, waiting, serials, onResize, onWait, onSaved, onClose }: {
   collageKey: string;
+  /** The first photo's name, for the file's: collage-laptop-ebay.jpg. */
+  photoName: string;
   picture: PictureState;
   pictures: CollagePictures;
   sizes: Record<string, { width: number; height: number }>;
@@ -74,8 +73,10 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   onClose: () => void;
 }) {
   const { collages, sync } = useCollages();
-  // The same number as its tile under "Your collages" (newest first there)
-  const number = Math.max(1, collages.length - collages.findIndex((c) => c.key === collageKey));
+  // Which collage led by this photo it is, oldest first (the list is newest first)
+  const lead = (p?: PictureState) => p?.layers.find((l) => l.kind === "photo")?.photo.imageId;
+  const same = collages.filter((c) => c.key === collageKey || (lead(c.picture) !== undefined && lead(c.picture) === lead(picture))).reverse();
+  const nth = Math.max(1, same.findIndex((c) => c.key === collageKey) + 1);
   const [market, setMarket] = useState<Market>(() => lastMarket() ?? "facebook");
   const [format, setFormat] = useState<Format>("jpg");
   const [rules, setRules] = useState<RulesList>();
@@ -90,6 +91,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
 
   // The chosen marketplace's size, on the collage itself
   const size = market === "other" ? picture.output : saveSize(picture.output, market);
+  const place = market === "other" ? `${size.width}x${size.height}` : market;
   useEffect(() => {
     if (size.width !== picture.output.width || size.height !== picture.output.height) onResize(size);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -112,7 +114,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
     try {
       const blob = await exportCollage(safe ? safeCopy(picture) : picture, pictures, format);
       if (!safe && n !== making.current) return undefined;
-      const file = new File([blob], collageFileName(number, format, safe), { type: blob.type });
+      const file = new File([blob], collageFileName(photoName, place, format, safe, nth), { type: blob.type });
       const next = { url: URL.createObjectURL(file), file, safe };
       // The safe copy is a file beside the collage's own, never in its place
       if (safe) {
@@ -195,7 +197,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
     let gone = false;
     void request(job.file.download_url).then((r) => r.blob()).then((blob) => {
       if (gone) return;
-      const file = new File([blob], collageFileName(number, format, job.file.safe), { type: blob.type || "image/jpeg" });
+      const file = new File([blob], collageFileName(photoName, place, format, job.file.safe, nth), { type: blob.type || "image/jpeg" });
       setFetched({ url: URL.createObjectURL(file), file, safe: job.file.safe });
     }, () => setProblem("The finished collage couldn't be fetched. Please try again."));
     return () => { gone = true; };

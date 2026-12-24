@@ -1341,7 +1341,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       </div>
       {sheet && (
         <SaveCollageSheet
-          collageKey={collageKey} picture={picture} pictures={pictures} sizes={sizes}
+          collageKey={collageKey} photoName={photos.find((p) => p.imageId === picture.layers.find((l) => l.kind === "photo")?.photo.imageId)?.name ?? "photo"} picture={picture} pictures={pictures} sizes={sizes}
           waiting={removing.filter((l) => !failedCut(l)).length + picture.layers.filter((l) => !removing.includes(l) && !loaded[urls.find((u) => u.id === l.id)?.url ?? ""]).length}
           onResize={(output) => setHistory((h) => mapHistory(h, (p) => ({ ...p, output })))}
           serials={{ waiting: serials.waiting.map((id) => photoOf(picture.layers.find((l) => l.id === id)!)?.name ?? ""), unchecked: serials.unchecked.length, covered: coveredOn, slow: slowCheck }}
