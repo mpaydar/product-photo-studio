@@ -16,7 +16,7 @@ if [ $build = 1 ] || [ ! -f frontend/dist/index.html ]; then (cd frontend && npx
 for i in $(seq 40); do ss -ltn | grep -q "127.0.0.1:$PORT " || break; sleep .5; done
 if ss -ltn | grep -q "127.0.0.1:$PORT "; then echo "PORT $PORT BUSY"; exit 1; fi
 rm -rf "$CHECK_DATA" "$OUT"; mkdir -p "$CHECK_DATA" "$OUT"
-case $check in cards) export FAKE_GUESS=${FAKE_GUESS:-laptop};; items) export STUDIO_ITEMS=1;; esac
+case $check in cards) export FAKE_GUESS=${FAKE_GUESS:-laptop};; items|angles) export STUDIO_ITEMS=1;; esac
 python frontend/checks/serve.py > "$OUT/server.log" 2>&1 & server=$!
 trap 'kill $server 2>/dev/null; wait $server 2>/dev/null' EXIT
 for i in $(seq 120); do curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null && break; sleep .5; done

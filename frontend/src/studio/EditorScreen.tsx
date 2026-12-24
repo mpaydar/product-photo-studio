@@ -1,4 +1,7 @@
 import { useTextRead } from "./useTextRead";
+import { AnglesCard } from "../items/AnglesCard";
+import type { Item } from "../items/shots";
+import { itemOf, useItems } from "../items/useItems";
 import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
@@ -59,6 +62,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const desk = useMedia(DESK);
   const tipShowing = useEbayTipShowing();
   const [cardsHidden, setCardsHidden] = useState(false);
+  // Angles while the first cutout runs: only for an item's main photo, so only with Items on
+  const items = useItems();
+  const [itemNow, setItemNow] = useState<Item>();
+  const found = itemOf(items, photo.imageId);
+  const item = itemNow && itemNow.id === found?.id ? itemNow : found;
+  const [anglesClosed, setAnglesClosed] = useState(false);
+  const angles = item && item.photo_ids[0] === photo.imageId && !anglesClosed
+    ? <AnglesCard item={item} onItem={setItemNow} onClose={() => setAnglesClosed(true)} /> : null;
   const [draftOpen, setDraftOpen] = useState(false);
   const listingInPanel = desk && draftOpen;
   // Back to the tool, and focus back on the Listing pill
@@ -712,12 +723,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       </header>
 
       {cardsShown && !wide ? (
-        <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+        <>{angles}<Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} /></>
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
         {cardsShown && wide && !listingInPanel && (
           <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto thin-scroll bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
             {notesInPanel && <div className="-mx-4 -mt-3 mb-3">{messages}</div>}
+            {angles}
             <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
           </aside>
         )}
