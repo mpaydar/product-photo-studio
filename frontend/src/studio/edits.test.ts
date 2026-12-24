@@ -309,3 +309,26 @@ describe("when this browser can't keep an edit", () => {
     expect(loadLocalEdit("k")).toBeUndefined();
   });
 });
+
+describe("load: the server's edits couldn't be read", () => {
+  it("offline with no copy here: failed, so the editor holds Save", async () => {
+    server.getEdit.mockRejectedValue(new ApiError("offline", 0));
+    expect(await saver().load()).toEqual({ failed: true });
+    server.getEdit.mockRejectedValue(new ApiError("server error", 500));
+    expect(await saver().load()).toEqual({ failed: true });
+  });
+  it("offline with this browser's copy: not failed (that copy is used)", async () => {
+    setSavedEdit("k", bright(0.2), 3);
+    server.getEdit.mockRejectedValue(new ApiError("offline", 0));
+    expect(await saver().load()).toEqual({ failed: false });
+  });
+  it("a server without saved edits (404): nothing to miss", async () => {
+    server.getEdit.mockRejectedValue(new ApiError("not found", 404));
+    expect(await saver().load()).toEqual({ failed: false });
+  });
+  it("Try again that works: the server's edit, not failed", async () => {
+    server.getEdit.mockRejectedValueOnce(new ApiError("offline", 0)).mockResolvedValue({ revision: 2, state: bright(0.5) });
+    expect((await saver().load()).failed).toBe(true);
+    expect(await saver().load()).toEqual({ state: bright(0.5), failed: false });
+  });
+});

@@ -22,7 +22,7 @@ from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.private_metadata import strip_location
 from backend.services.image_io import check_upload, flatten, load_image, save_plain
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
-from backend.services.library import MESSAGES, Library, get_library, safe_name
+from backend.services.library import MESSAGES, Library, LibraryClosed, get_library, safe_name
 from backend.services.render import Sources, encode, render
 
 logger = logging.getLogger(__name__)
@@ -390,6 +390,8 @@ async def run_forever(pool: worker.Pool, step: Callable[[Library], bool]) -> Non
     while True:
         try:
             busy = await pool.run(step, get_library(), always_queue=True)
+        except LibraryClosed:
+            return
         except Exception:
             logger.exception("Batch work failed")
             busy = False
