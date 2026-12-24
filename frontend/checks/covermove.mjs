@@ -27,7 +27,8 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  // The photo open in the editor, else the newest (the server may hold photos from an earlier size's run)
  // A different stand-in at each size, so neither is taken for one uploaded before
  const stand=touch?"console":"laptop";
- const photo=()=>ev("(()=>{const ps=JSON.parse(localStorage['studio.photos']||'[]');const k=decodeURIComponent(location.hash.split('/').pop());return ps.find(p=>p.key===k)||ps.find(p=>p.name===NAME)||ps[0]})()".replace("NAME",JSON.stringify(stand+".jpg")));
+ let old=[];
+ const photo=()=>ev("(()=>{const ps=JSON.parse(localStorage['studio.photos']||'[]');const k=decodeURIComponent(location.hash.split('/').pop());const mine=ps.filter(p=>!OLD.includes(p.imageId));return ps.find(p=>p.key===k)||mine.find(p=>p.name===NAME)||mine[0]})()".replace("NAME",JSON.stringify(stand+".jpg")).replace("OLD",JSON.stringify(old)));
  const covers=()=>ev("(()=>{const ps=JSON.parse(localStorage['studio.photos']||'[]');const k=decodeURIComponent(location.hash.split('/').pop());const p=ps.find(p=>p.key===k)||ps[0];const e=JSON.parse(localStorage['studio.edit.'+p.key]||'null');return (e?.state?.covers||[]).length})()");
  // The edit is written to storage a moment after it changes: wait for it
  // On the photo: the stored edit, or the editor's own "Serial covered" chip (the store can lag on a phone)
@@ -40,6 +41,8 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const save=async()=>{const before=fs.readdirSync(DL);await click("Save");for(let i=0;i<60;i++){if(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"))break;await sleep(250)}
   await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${++saves}-${f}`;fs.copyFileSync(DL+"/"+f,kept);fs.unlinkSync(DL+"/"+f);await closeSheet();return kept}await closeSheet();return undefined};
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
+ // Photos already on the server (an earlier size's): never taken for this size's upload
+ old=((await (await fetch(U+"/api/images")).json()).images||[]).map(i=>i.image_id);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+stand+".jpg"]});
  for(let i=0;i<60&&!(await photo())?.imageId;i++)await sleep(250);
  const p=await photo();for(let i=0;i<160;i++){const st=await (await fetch(U+"/api/images/"+p.imageId+"/status")).json();if(st?.version_revisions?.nobg)break;await sleep(250)}
