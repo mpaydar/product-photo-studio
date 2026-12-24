@@ -1438,6 +1438,10 @@ class Library:
         if gone or (picture is not None and picture != self.picture(photo_id)):
             raise ApiError(409, "picture_changed", "This photo was retaken. Load it again.")
 
+    def check_picture(self, photo_id: str, picture: int) -> None:
+        """409 picture_changed if the photo shows another picture than this one (see picture())."""
+        self._check_picture(photo_id, None, picture)
+
     def _check_edit_picture(self, photo_id: str, source: Any) -> None:
         """An edit that names a cutout or original of a picture the photo no longer shows is refused: another
         device had the old photo open. Its covers fit the old pixels, and drawing it would show the old photo."""

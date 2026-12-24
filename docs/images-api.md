@@ -196,13 +196,13 @@ to a retake and its Undo. Compare it before `revision`: a photo with no saved ed
 retake, so no `edit_conflict` comes.
 
 409 `picture_changed`: the edit is of a picture the photo no longer shows, and nothing is stored or drawn. It comes
-from a PUT whose `picture` (optional) is another one, and from a PUT, a `/render`, `/inpaint`, `/enhance` or `/crop`
+from a PUT or `/render` whose `picture` (optional) is another one, and from a PUT, a `/render`, `/inpaint`, `/enhance` or `/crop`
 that names a cutout or original of the earlier picture. Load the edit again; never combine the two.
 
 ## Drawing an edit
 
 `POST /api/images/{id}/render` and `POST /api/batches/{id}/photos/{pid}/render` with
-`{"state": {...}, "format": "jpg"|"png"|"webp", "quality": 92}` return the finished file, up to
+`{"state": {...}, "format": "jpg"|"png"|"webp", "quality": 92, "picture": 0}` return the finished file, up to
 5000 px a side. The saved edit is not used or changed; send the state to draw.
 
 The rules are those of the editor (`geometry.ts`), checked with the same cases. Missing values get

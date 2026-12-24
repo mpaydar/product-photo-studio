@@ -62,12 +62,15 @@ class RenderEdit(BaseModel):
     state: dict[str, Any]
     format: Literal["png", "jpg", "webp"] = "jpg"
     quality: Annotated[int, Ge(1), Le(100)] = 92
+    picture: Optional[int] = None  # as in SaveEdit
 
 
 async def render_edit(library: Library, owner: str, req: RenderEdit, photo_id: str,
                       batch_id: Optional[str] = None) -> Response:
     state = read_edit_state(req.state)
     sources = library.edit_sources(owner, photo_id, state, batch_id)
+    picture = library.picture(photo_id) if req.picture is None else req.picture
+    library.check_picture(photo_id, picture)
 
     def work() -> tuple[bytes, str]:
         try:
@@ -76,6 +79,7 @@ async def render_edit(library: Library, owner: str, req: RenderEdit, photo_id: s
             raise not_found("Image") from None
 
     data, media_type = await worker.images.run(work)
+    library.check_picture(photo_id, picture)  # retaken meanwhile: the old covers on the new photo
     return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
