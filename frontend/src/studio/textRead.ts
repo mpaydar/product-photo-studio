@@ -42,6 +42,20 @@ export async function askText(imageId: string, screen = false): Promise<TextRead
   return (await (await postJson(url(imageId), screen ? { screen: true } : {})).json()) as TextRead;
 }
 
+/**
+ * Tells the server the seller showed these finds again (shown) or hid them again (false), so it stops, or goes back
+ * to, hiding them in collages by itself. It never takes a cover away. Best effort: if it doesn't arrive, the server
+ * keeps hiding them, the safe side, and the seller can take that cover off in the collage.
+ */
+export async function markShown(imageId: string, ids: string[], shown = true): Promise<void> {
+  if (ids.length === 0) return;
+  try {
+    await postJson(`${url(imageId)}/shown`, { ids, shown });
+  } catch {
+    // The safe side: see above
+  }
+}
+
 /** Stop a read the seller asked for: out of the queue, or stopped. Answers the read as it is then ("none"). */
 export async function cancelText(imageId: string): Promise<TextRead> {
   return (await (await request(url(imageId), { method: "DELETE" })).json()) as TextRead;

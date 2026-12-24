@@ -35,6 +35,28 @@ describe("a collage layer hides what its photo hides (the tester's Bring back ca
   });
 });
 
+describe("a collage met with the server's copy keeps the server's covers", () => {
+  it("adds them to the same layer, keeps its own, and nothing for another photo", async () => {
+    const { withServerCovers } = await import("./photoCovers");
+    const here = picture(layer("a", "img1", edit(newEditState(2), { covers: [byHand] })), layer("b", "img2"));
+    const there = picture(layer("a", "img1", edit(newEditState(2), { covers: [serial] })), layer("b", "imgX", edit(newEditState(2), { covers: [serial] })));
+    const { picture: met, tooMany } = withServerCovers(here, there);
+    expect(met.layers[0].edit.covers).toHaveLength(2);
+    expect(met.layers[1].edit.covers ?? []).toEqual([]);
+    expect(tooMany).toEqual([]);
+    expect(withServerCovers(met, there).picture).toBe(met);
+  });
+  it("too many together: the server's covers whole, never some of them", async () => {
+    const { withServerCovers } = await import("./photoCovers");
+    const many = (n: number, y: number) => Array.from({ length: n }, (_, i) => ({ ...serial, x: i * 0.04, y }));
+    const here = picture(layer("a", "img1", edit(newEditState(2), { covers: many(15, 0.1) })));
+    const there = picture(layer("a", "img1", edit(newEditState(2), { covers: many(10, 0.8) })));
+    const { picture: met, tooMany } = withServerCovers(here, there);
+    expect(tooMany).toEqual(["a"]);
+    expect(met.layers[0].edit.covers).toEqual(there.layers[0].edit.covers);
+  });
+});
+
 describe("the open collage draws and saves its photos' covers (the tester's gap 3)", () => {
   it("after a retake, the screen's own copy takes the new photo's cover, in every step, so no Undo shows it", async () => {
     const { historyWithPhotoCovers } = await import("./photoCovers");
