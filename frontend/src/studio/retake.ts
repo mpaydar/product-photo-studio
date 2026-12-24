@@ -112,7 +112,7 @@ export function retakeText(line: RetakeLine, cutting = false): { strong?: string
   if (line.kind === "problem") return { text: line.text };
   const n = line.collages.length;
   const inCollages = n === 0 ? "" : line.collageCovers > 0
-    ? ` It's also updated in ${n === 1 ? "1 collage" : `${n} collages`}. Covers there were removed too; check ${n === 1 ? "it" : "them"} before saving.`
+    ? ` It's also updated in ${n === 1 ? "1 collage" : `${n} collages`}. Parts you hid aren't hidden on the new photo. Check them before saving.`
     : ` It's also updated in ${n === 1 ? "1 collage" : `${n} collages`}.`;
   if (line.coversDropped > 0) {
     // A privacy point (UX): what the seller hid shows again in the new photo

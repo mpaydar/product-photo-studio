@@ -60,7 +60,7 @@ export const HOW_TO: Record<string, HowTo[]> = {
 export const howToFor = (shotId: string, hint: string): HowTo[] => HOW_TO[shotId] ?? [{ device: "", show: hint }];
 
 export const PHOTO_LINE = "A photo with the edges of the device in view shows buyers it's this one.";
-export const COVER_LINE = "Serial numbers and your name are covered automatically. Check before you post.";
+export const COVER_LINE = "We'll try to hide serial numbers and your name. Check before you post.";
 
 const deviceKey = (itemId: string, shotId: string) => `studio.item.device.${itemId}.${shotId.split(".")[0]}`;
 export function rememberedDevice(itemId: string, shotId: string): string | undefined {

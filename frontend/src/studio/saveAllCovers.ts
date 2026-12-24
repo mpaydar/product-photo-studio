@@ -82,7 +82,7 @@ export function uncheckedLine(count: number): string {
 }
 
 /** In the saved line itself, neutral: the saved files differ from what the seller shot. */
-export const coveredPart = (photos: number) => (photos ? `Serial numbers covered on ${photos}` : undefined);
+export const coveredPart = (photos: number) => (photos ? `Serial numbers hidden on ${photos}` : undefined);
 
 /** The button after the still-checking line: dimmed until every one of them has been read. */
 export const saveCheckingLabel = (count: number) => (count === 1 ? "Save it" : "Save them");

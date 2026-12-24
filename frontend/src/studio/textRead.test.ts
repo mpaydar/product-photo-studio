@@ -45,10 +45,10 @@ describe("text found on a photo", () => {
     expect(screenHasText({ status: "done", screen: [line, line, line] })).toBe(true);
   });
   it("names what was covered", () => {
-    expect(coveredLine(["serial"])).toBe("Serial covered");
-    expect(coveredLine(["serial", "name"])).toBe("Serial and device name covered");
-    expect(coveredLine(["serial", "serial-like", "imei", "barcode"])).toBe("Serial, IMEI and barcode covered");
-    expect(coveredLine(["serial", "contact", "imei"])).toBe("Serial, contact details and IMEI covered");
+    expect(coveredLine(["serial"])).toBe("Serial hidden");
+    expect(coveredLine(["serial", "name"])).toBe("Serial and device name hidden");
+    expect(coveredLine(["serial", "serial-like", "imei", "barcode"])).toBe("Serial, IMEI and barcode hidden");
+    expect(coveredLine(["serial", "contact", "imei"])).toBe("Serial, contact details and IMEI hidden");
   });
   it("adds and takes away only its own covers, keeping the seller's", () => {
     const own = { x: 0.5, y: 0.5, width: 0.1, height: 0.1, color: "#ffffff" as const };

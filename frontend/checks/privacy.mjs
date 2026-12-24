@@ -68,7 +68,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const covers=async()=>(await api("/api/images/"+iid+"/edit"))?.state;
  let s;for(let i=0;i<80;i++){s=await covers();if((s?.covers||[]).length>=2)break;await sleep(250)}
  ok(`covered by default: version 3 with 2 mosaics (${s?.version}, ${(s?.covers||[]).length})`,s?.version===3&&(s?.covers||[]).filter(c=>c.style==="mosaic").length===2);
- ok("the chip names them",await has("Serial and device name covered",3000));
+ ok("the chip names them",await has("Serial and device name hidden",3000));
  ok("the screen note",await has("Buyers can read what's on the screen.",3000));
  // A button inside the note that says `note`: two notes can both have Look now
  const inNote=async(note,label)=>{const r=await ev(`(()=>{const n=[...document.querySelectorAll('[data-keep]')].find(e=>e.textContent.includes(${JSON.stringify(note)})&&e.offsetParent);const b=n&&[...n.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});b?.click();return !!b})()`);ok(`no ${label} in "${note}"`,r);await sleep(300)};
@@ -82,14 +82,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok(`Blur the text adds the 2 screen lines (${(s?.covers||[]).length})`,(s?.covers||[]).length===4&&asked>0);
  ok("the screen note is answered",!(await has("Buyers can read what's on the screen.",800)));
  // Look now zooms to the label, and the note is answered
- await inNote("Label photo:","Look now");
- ok("Look now answers the label note",!(await has("Label photo:",800)));
+ await inNote("Label photo:","Show the text");
+ ok("Show the text answers the label note",!(await has("Label photo:",800)));
  await click("Show");
  ok("Show asks first",await has("eBay doesn't allow personal information in photos, and buyers rarely need it.",2000));
  await click("Show it anyway");
  for(let i=0;i<40;i++){s=await covers();if((s?.covers||[]).length<=2)break;await sleep(250)}
  ok(`Show takes away only those two (${(s?.covers||[]).length})`,(s?.covers||[]).length===2);
- ok("the chip goes",!(await has("covered",800)));
+ ok("the chip goes",!(await has("Serial and device name hidden",800)));
  // After a reload, the seller's choice holds: not covered again, not asked again
  await c("Page.reload");await sleep(2500);
  s=await covers();

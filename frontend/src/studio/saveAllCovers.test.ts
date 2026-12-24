@@ -125,7 +125,7 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(saveCheckingLabel(2)).toBe("Save them");
     expect(uncheckedLine(1)).toBe("1 photo couldn't be checked for serial numbers. Look for any before you post.");
     expect(uncheckedLine(3)).toBe("3 photos couldn't be checked for serial numbers. Look for any before you post.");
-    expect(coveredPart(2)).toBe("Serial numbers covered on 2");
+    expect(coveredPart(2)).toBe("Serial numbers hidden on 2");
     expect(coveredPart(0)).toBeUndefined();
   });
 });

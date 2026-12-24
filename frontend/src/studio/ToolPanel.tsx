@@ -100,7 +100,7 @@ function BackgroundPanel(props: PanelProps) {
 
   return (
     <div className="space-y-2.5">
-      <Switch label="Background removed" checked={source.removeBackground || pending} onChange={(on) => {
+      <Switch label="Remove background" checked={source.removeBackground || pending} onChange={(on) => {
         if (source.cutoutRevision !== null) onEdit(edit(state, { source: { ...source, removeBackground: on } }));
         else if (on) onRemoveBackground();
         else onKeepBackground();

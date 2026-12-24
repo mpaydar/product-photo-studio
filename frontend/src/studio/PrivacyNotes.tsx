@@ -54,11 +54,11 @@ export function ScreenTextNote({ note, compact = false, onRetake, onBlur, onKeep
 }
 
 /** "Serial covered · Show": showing it again asks once, since eBay doesn't allow it. */
-export function CoveredChip({ text, onShow }: { text: string; onShow: () => void }) {
-  const [asking, setAsking] = useState(false);
+export function CoveredChip({ text, onShow, startAsking = false }: { text: string; onShow: () => void; startAsking?: boolean }) {
+  const [asking, setAsking] = useState(startAsking);
   if (asking) {
     return (
-      <div data-keep role="alertdialog" aria-label="Show what's covered?" className={line}>
+      <div data-keep role="alertdialog" aria-label="Show what's hidden?" className={line}>
         <span className="mr-auto py-1.5"><span className="font-semibold">Show it?</span> eBay doesn't allow personal information in photos, and buyers rarely need it.</span>
         <Button kind="primary" className={small} onClick={() => setAsking(false)}>Keep hidden</Button>
         <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={() => { setAsking(false); onShow(); }}>Show it anyway</Button>
@@ -73,12 +73,12 @@ export function CoveredChip({ text, onShow }: { text: string; onShow: () => void
   );
 }
 
-/** UX Items §4.1: a label was found but couldn't be read, so it wasn't checked. Look now zooms to it. */
+/** UX Items §4.1: a label was found but couldn't be read, so it wasn't checked. Show the text zooms to it. */
 export function LabelNote({ onLook, onDone }: { onLook: () => void; onDone: () => void }) {
   return (
     <div data-keep role="status" className={line}>
       <span className="mr-auto py-1.5"><span className="font-semibold">Label photo: we couldn't check it for serials.</span> Look before you post.</span>
-      <Button className={small} onClick={onLook}>Look now</Button>
+      <Button className={small} onClick={onLook}>Show the text</Button>
       <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onDone}>Got it</Button>
     </div>
   );

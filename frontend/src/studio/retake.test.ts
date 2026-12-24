@@ -19,6 +19,6 @@ it("uses UX's words", () => {
   expect(retakeText({ ...done, collages: ["a"] }).text).toBe("It's also updated in 1 collage.");
   expect(retakeText({ ...done, coversDropped: 2 })).toEqual({ strong: "New photo in. Your 2 hidden parts are showing again because the photo changed. Check them for private details.", text: undefined });
   expect(retakeText({ ...done, coversDropped: 1 })).toEqual({ strong: "New photo in. Your hidden part is showing again because the photo changed. Check it for private details.", text: undefined });
-  expect(retakeText({ ...done, collages: ["a", "b"], collageCovers: 1 }).text).toBe("It's also updated in 2 collages. Covers there were removed too; check them before saving.");
+  expect(retakeText({ ...done, collages: ["a", "b"], collageCovers: 1 }).text).toBe("It's also updated in 2 collages. Parts you hid aren't hidden on the new photo. Check them before saving.");
   expect(retakeText({ kind: "undone" }).text).toBe("Earlier photo back, with its edits.");
 });

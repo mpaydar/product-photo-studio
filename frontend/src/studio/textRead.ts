@@ -104,7 +104,7 @@ export function coveredLine(kinds: CoverFound["kind"][]): string {
   // Lower case after the first, except an acronym (IMEI)
   const lower = (n: string) => (n === n.toUpperCase() ? n : n.toLowerCase());
   const list = names.length === 1 ? names[0] : `${[names[0], ...names.slice(1, -1).map(lower)].join(", ")} and ${lower(names.at(-1)!)}`;
-  return `${list[0].toUpperCase()}${list.slice(1)} covered`;
+  return `${list[0].toUpperCase()}${list.slice(1)} hidden`;
 }
 
 /** The edit with these covers added on top of the seller's own, as one step. */

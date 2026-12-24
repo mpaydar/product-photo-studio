@@ -52,7 +52,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const here=new URL(".",import.meta.url).pathname;
  const coveredCheck=async(where,again)=>{
   const first=fs.readdirSync(dl).find(f=>f.endsWith(".zip"));const keep=D+"/cover-with-"+W+".zip";if(first)fs.copyFileSync(dl+"/"+first,keep);
-  ok(where+": the saved line says covered on 1",await has("Serial numbers covered on 1",3000));
+  ok(where+": the saved line says hidden on 1",await has("Serial numbers hidden on 1",3000));
   fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});serialOn=false;await again();
   const second=await zipWait();serialOn=true;
   // The pixels: only a small strip, wider than tall like the serial's line, changed; inside it the serial save
@@ -64,7 +64,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
   ok(where+": the changed place is a line, wider than tall",(x1-x0)>(y1-y0)*1.5);
   ok(where+": inside it, a mosaic ("+d.detail_with+" vs "+d.detail_without+")",d.detail_with<d.detail_without*0.6);
   ok(where+": outside it, the same picture ("+d.outside_p999+")",d.outside_p999<=20);
-  ok(where+": no covered line when nothing was found",!(await body()).includes("Serial numbers covered"));
+  ok(where+": no covered line when nothing was found",!(await body()).includes("Serial numbers hidden"));
   fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});await again();await zipWait()};
  // the fake model cuts one photo at a time: wait for the first two
  for(let i=0;i<240;i++){if(await ev("JSON.parse(localStorage['studio.photos']||'[]').every(p=>p.cutoutRevision)"))break;await sleep(250)}
