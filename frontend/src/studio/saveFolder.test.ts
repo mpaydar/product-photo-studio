@@ -41,7 +41,7 @@ describe("Save folder: where the files go, said before the tap", () => {
     expect(whereLine("Dell 7490", { ...at, folders: true })).toBe("Saves a folder named Dell 7490 in a folder you pick in Downloads.");
     expect(whereLine("Dell 7490", { ...at, folders: true, picked: "eBay photos" })).toBe("Saves a folder named Dell 7490 in eBay photos.");
     expect(whereLine("Dell 7490", at)).toBe("Saves Dell 7490.zip to Downloads. Open it to get the folder.");
-    expect(whereLine("Dell 7490", { ...at, phone: true })).toBe("Then choose Save to Files › Downloads.");
+    expect(whereLine("Dell 7490", { ...at, phone: true })).toBe("Saves Dell 7490.zip to Files › Downloads. Tap it there to open the folder.");
     expect(whereLine("Dell 7490", { ...at, phone: true, android: true })).toBe("Saves Dell 7490.zip to Downloads.");
   });
 });

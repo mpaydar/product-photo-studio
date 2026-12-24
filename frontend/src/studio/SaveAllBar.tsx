@@ -32,6 +32,7 @@ const savedLine = (result: SaveAllResult) => {
 };
 /** Save folder on Android: the ZIP is in Downloads; Files opens it. */
 const ANDROID_ZIP = "Open the Files app › Downloads and tap the ZIP to see the photos.";
+const IPHONE_ZIP = "Open the Files app › Downloads and tap the ZIP to open the folder.";
 
 /** Save folder's done line: where it went, then the serials hidden, as Save all says it. */
 const folderLine = (where: string, result: SaveAllResult) => {
@@ -173,19 +174,20 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, a
   };
 
   /** Phones: share sheet, else a ZIP. Computers without folder saving: a ZIP. */
-  const saveFiles = async (to: SaveAllTarget, photos = chosen, late?: Late) => {
+  /** share: Save folder's Add to Photos. Otherwise Save folder is the ZIP on every phone (it lands in Downloads). */
+  const saveFiles = async (to: SaveAllTarget, photos = chosen, late?: Late, share = false) => {
     try {
       let result = await prepare(to, photos, "files", late);
       if (!result) return;
       result = await onlyCurrent(result);
       // Sharing needs a fresh tap, so the phone asks once more when the files are ready. Save folder on Android
       // downloads the ZIP instead: it lands in Downloads, which the share sheet there doesn't offer
-      if (sharesFiles(result.files) && !(asFolder && android)) return setStep({ kind: "share", result, to, photos, late });
+      if (sharesFiles(result.files) && (!asFolder || share)) return setStep({ kind: "share", result, to, photos, late });
       if (!result.files.length && !result.extra.length) return setStep({ kind: "idle", checks: checksOf(result, photos, to, "files", late) });
       const zip = await zipOf(result, late ? moreZipName(result) : asFolder ? `${folderSafe(asFolder)}.zip` : undefined);
       // The late ones: a second small ZIP, with the same listing numbers inside
       download(zip);
-      setStep({ kind: "idle", unasked: unaskedOf(result), saved: asFolder && !late ? folderLine(`Saved ${folderSafe(asFolder)}.zip to Downloads`, result) : savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? (asFolder && android ? ANDROID_ZIP : undefined) : zipNote()].filter(Boolean).join(" ") });
+      setStep({ kind: "idle", unasked: unaskedOf(result), saved: asFolder && !late ? folderLine(`Saved ${folderSafe(asFolder)}.zip to ${phone && !android ? "Files › Downloads" : "Downloads"}`, result) : savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? (asFolder ? (android ? ANDROID_ZIP : IPHONE_ZIP) : undefined) : zipNote()].filter(Boolean).join(" ") });
     } catch (err) {
       failed(err);
     }
@@ -239,7 +241,12 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, a
       const where = result.items.length === 1 ? result.items[0].label : `${result.items.length} item folders`;
       const part = coveredPart(result.covered);
       const count = result.files.length + result.extra.length;
-      const line = late ? `Added ${count} photo${count === 1 ? "" : "s"} to ${where}` : `Saved to ${to.name} \u203a ${where}`;
+      // Never over an earlier save: a second one is "Test folder-2", and Save folder says so plainly
+      const planned = result.items[0]?.folder;
+      const onDisk = planned ? written.current.done.dirs.get(planned) : undefined;
+      const line = late ? `Added ${count} photo${count === 1 ? "" : "s"} to ${where}`
+        : asFolder && onDisk && onDisk !== planned ? `Saved as ${onDisk} (${planned} was already there)`
+        : `Saved to ${to.name} \u203a ${where}`;
       const dirs = new Map([...(late?.dirs ?? []), ...written.current.done.dirs]);
       setStep({ kind: "idle", inFolder: true, unasked: unaskedOf(result), saved: `${line}${part ? ` \u00b7 ${part}` : ""}`, checks: checksOf(result, photos, target, "folder", late, dirs), note: [leftOutNote(result.leftOut, false), extraNote(result, target)].filter(Boolean).join(" ") || undefined });
       // As written: a second save of the item is "01-laptop-2"
@@ -267,7 +274,7 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, a
     try {
       await navigator.share({ files: result.files });
       // The phone shares only the listing's photos (Facebook 7); it says what stayed in the app
-      setStep({ kind: "idle", unasked: unaskedOf(result), saved: asFolder ? folderLine(`Shared ${result.files.length} photo${result.files.length === 1 ? "" : "s"} of ${asFolder}. If you chose Save to Files › Downloads, they're there`, result) : savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
+      setStep({ kind: "idle", unasked: unaskedOf(result), saved: asFolder ? folderLine(`Shared ${result.files.length} photo${result.files.length === 1 ? "" : "s"} of ${asFolder}`, result) : savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
       if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
@@ -335,7 +342,7 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, a
         <div className="flex items-center gap-3">
           <p role="status" className="flex-1 text-sm">
             {step.result.files.length} photo{step.result.files.length === 1 ? " is" : "s are"} ready.
-            {asFolder && <span className="block text-muted">To put them in Downloads, choose Save to Files › Downloads.</span>}
+            {asFolder && <span className="block text-muted">To put them in Photos, choose Save Images.</span>}
           </p>
           <Button kind="primary" icon="share" className="min-h-11" onClick={() => void share(step.result, step.to, step.photos, step.late)}>Save {step.result.files.length} to Photos</Button>
         </div>
@@ -398,6 +405,8 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, a
               {putInFolder && <Button className="min-h-11 basis-full" disabled={none} onClick={putInFolder}>Put in folder</Button>}
               <Button kind="primary" className="min-h-11" disabled={none} onClick={() => void saveFiles("ebay")}>{asFolder ? "Save folder" : "Save all"} for eBay</Button>
               <Button className="min-h-11" disabled={none} onClick={() => void saveFiles("facebook")}>{asFolder ? "Save folder" : "Save all"} for Facebook</Button>
+              {/* Save folder: the ZIP goes to Downloads; this puts the photos in Photos instead, through the share sheet */}
+              {asFolder && <Button className="min-h-11 basis-full" disabled={none} onClick={() => void saveFiles("ebay", chosen, undefined, true)}>Add to Photos</Button>}
               {onDelete && <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>}
               {collage && <Button className="min-h-11" onClick={collage.onClick}>{collage.label}</Button>}
             </div>

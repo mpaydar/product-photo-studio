@@ -97,16 +97,24 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("no Delete on Save folder's bar",!(await ev("[...document.querySelectorAll('[aria-label=\"Selected photos\"] button')].some(b=>b.textContent.trim()==='Delete')")));
  ok("44 px targets on Save folder: "+await small(),!(await small()));ok("no sideways scroll on Save folder",!(await overflow()));await shot("5-save-folder");
  if(touch){
-  await click("Save folder for eBay");ok("2 photos are ready",await has("2 photos are ready",30000));
-  ok("iPhone: the Downloads hint",await has("choose Save to Files › Downloads",1000));
-  await click("Save 2 to Photos");ok("shared: "+name,await has("Shared 2 photos of "+name,8000));
-  const sent=await ev("window.__shared");ok("both shared: "+sent,Array.isArray(sent)&&sent.length===2&&sent[0]==="01-"+name.toLowerCase().replace(/ /g,"-")+"-ebay.jpg");
-  // Android: the share sheet there has no Downloads, so Save folder downloads the ZIP, which lands there
+  // Phones: the ZIP is the main button (it lands in Downloads); Add to Photos is the share
   const dl=D+"/dl-"+W;fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});
   await c("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:dl}).catch(()=>c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:dl}));
+  const zipNow=async()=>{let z;for(let i=0;i<120&&!z;i++){await sleep(250);z=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}return z};
+  ok("iPhone: says where before the tap",await has("Saves "+name+".zip to Files › Downloads",1000));
+  await click("Save folder for eBay");let zip=await zipNow();
+  ok("iPhone: "+name+".zip downloaded: "+zip,zip===name+".zip");
+  ok("iPhone: where it went",await has("Saved "+name+".zip to Files › Downloads",5000));
+  await click("Add to Photos");ok("Add to Photos: 2 photos are ready",await has("2 photos are ready",30000));
+  ok("the Photos hint",await has("To put them in Photos, choose Save Images.",1000));
+  await click("Save 2 to Photos");ok("shared: "+name,await has("Shared 2 photos of "+name,8000));
+  const sent=await ev("window.__shared");ok("both shared: "+sent,Array.isArray(sent)&&sent.length===2&&sent[0]==="01-"+name.toLowerCase().replace(/ /g,"-")+"-ebay.jpg");
+  // Android: the same ZIP to Downloads, and how to open it in Files
+  fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});
   await c("Emulation.setUserAgentOverride",{userAgent:"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"});
   await click("Done");await sleep(300);await click("Save folder");await sleep(400);
-  await click("Save folder for eBay");let zip;for(let i=0;i<120&&!zip;i++){await sleep(250);zip=fs.readdirSync(dl).find(f=>f.endsWith(".zip"))}
+  ok("Android: says where before the tap",await has("Saves "+name+".zip to Downloads.",1000));
+  await click("Save folder for eBay");zip=await zipNow();
   ok("Android: "+name+".zip downloaded: "+zip,zip===name+".zip");
   ok("Android: where it went",await has("Saved "+name+".zip to Downloads",5000)&&await has("Files app",1000));
   await c("Emulation.setUserAgentOverride",{userAgent:""});
@@ -115,6 +123,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
   ok("the picker opens in Downloads",await ev("window.__startIn")==="downloads");
   const keys=await ev("JSON.stringify(Object.keys(window.__files))").then(JSON.parse);
   ok("one folder named "+name+": "+keys.join(", "),keys.length===2&&keys.every(k=>k.startsWith(name+"/")));
+  // Saving again never writes over the first: a second folder, said plainly
+  await click("Save to eBay photos");ok("again: said plainly",await has("Saved as "+name+"-2 ("+name+" was already there)",30000));
+  const keys2=await ev("JSON.stringify(Object.keys(window.__files))").then(JSON.parse);
+  ok("the first folder untouched, a second beside it",keys2.filter(k=>k.startsWith(name+"/")).length===2&&keys2.filter(k=>k.startsWith(name+"-2/")).length===2);
  }
  ok("the progress card showed",await ev("window.__sawCard"));await shot("6-saved");
  await click("Done");await ev("location.hash=''");await sleep(1200);
