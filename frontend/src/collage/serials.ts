@@ -64,7 +64,8 @@ export async function findSerials(
   });
   while (!gone()) {
     const check = await withSerialCovers(photo, newEditState(), deps.now() + COVER_WAIT_MS, { ...deps, now, read: known(deps.read), ask: known(deps.ask) });
-    if (check.kind === "unchecked") return null;
+    // Too many parts to hide on one photo: as one that can't be checked, so the seller looks
+    if (check.kind === "unchecked" || check.kind === "tooMany") return null;
     if (check.kind === "reading") continue;
     const found = check.state.covers ?? [];
     // The editor hid one itself, and it's left out above. Still hidden there: here too. Shown again there: it stays shown

@@ -110,6 +110,15 @@ export async function undoRetake(key: string, saver: EditSaver | null) {
   }
 }
 
+/**
+ * What the editor's Undo does: its own last step; with none, just after a retake, the retake (the earlier photo
+ * comes back with its hidden parts); else nothing.
+ */
+export function undoTarget(steps: number, undoUntil: number | undefined, now = Date.now()): "step" | "retake" | "none" {
+  if (steps > 0) return "step";
+  return undoUntil !== undefined && undoUntil > now ? "retake" : "none";
+}
+
 /** The line's words, as UX wrote them. `cutting`: the new photo's cutout hasn't landed yet. */
 export function retakeText(line: RetakeLine, cutting = false): { strong?: string; text?: string } {
   if (line.kind === "sending") return { text: "Replacing the photo…" };

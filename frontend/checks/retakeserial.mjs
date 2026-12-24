@@ -97,8 +97,11 @@ ok("its serial is hidden in the editor", await hidden("0.10,0.10", 20000), at(aw
 await shot("retaken");
 answer = { status: "running" };
 await cut();
-await menu("Bring back the earlier photo");
-ok("undone", await says("Earlier photo back", 15000));
+// The tester's case: the editor's own Undo (not the line's), once. It undoes the retake, never the new photo's hidden serial
+const editorUndo = "[...document.querySelectorAll('button[aria-label=Undo]')].find(b=>b.offsetParent&&!b.disabled)";
+ok("the editor's Undo is offered just after the retake", await until(() => ev(`!!${editorUndo}`), 5000));
+await ev(`${editorUndo}?.click()`);
+ok("the editor's Undo brought back the earlier photo", await says("Earlier photo back", 15000));
 await sleep(3000);
 ok("hidden as before", at(await covers()) === "0.30,0.40", at(await covers()));
 

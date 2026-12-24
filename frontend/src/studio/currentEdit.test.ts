@@ -75,6 +75,29 @@ describe("right before the files leave", () => {
       expect((await changedSince(files, 20)).changed).toEqual(["k"]);
     }
   });
+  it("one photo changed here: the others are still asked about", async () => {
+    for (const key of ["a", "b", "c"]) here.set(key, { state: newEditState(1), base: 2, unsent: false });
+    const files = new Map(["a", "b", "c"].map((key) => [key, drawnFrom(photo(key), newEditState(1))]));
+    here.set("a", { state: cover(0.1), base: 2, unsent: true });
+    server.set("a", { revision: 2, state: newEditState(1) });
+    server.set("b", { revision: 3, state: cover(0.2) });
+    server.set("c", "down");
+    const found = await changedSince(files);
+    expect(found.changed.sort()).toEqual(["a", "b"]);
+    expect(found.unasked).toEqual(["c"]);
+  });
+  it("a part hidden here while the server is being asked", async () => {
+    here.set("k", { state: newEditState(1), base: 2, unsent: false });
+    server.set("k", "slow");
+    const found = changedSince(drawn(newEditState(1)), 40);
+    here.set("k", { state: cover(0.1), base: 2, unsent: true });
+    expect((await found).changed).toEqual(["k"]);
+  });
+  it("time runs out before a change in both places is certain: it stays behind", async () => {
+    here.set("k", { state: newEditState(1), base: 2, unsent: true });
+    server.set("k", { revision: 3, state: cover(0.1) });
+    expect((await changedSince(drawn(newEditState(1)), 50)).changed).toEqual(["k"]);
+  });
   it("drawn from a newer edit on the server than the copy here: not a change", async () => {
     here.set("k", { state: newEditState(1), base: 2, unsent: false });
     server.set("k", "down");
