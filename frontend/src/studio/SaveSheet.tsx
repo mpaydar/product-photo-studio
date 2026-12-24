@@ -188,7 +188,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {/* The save buttons stay in view at the sheet's bottom, however long the notes above are */}
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
-              {shareable && !held && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
+              {shareable && !holding && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share()}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
               {holding && !held ? (
                 <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
                   {waiting ? "Saving when the check is done…" : "Download when checked"}

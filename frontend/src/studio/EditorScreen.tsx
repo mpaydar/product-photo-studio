@@ -415,6 +415,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
   const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd });
+  // Save never offers a file before the photo is read: opening it asks for the read if it hasn't started
+  const readForSave = privacy.readForSave;
+  useEffect(() => {
+    if (saving) readForSave();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saving]);
   // Edge in Fix cutout: bands refined on the server, one undo step each
   // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
   const stretchLight = photo.edgeCheck?.revision === state.source.cutoutRevision ? photo.edgeCheck.stretches[0]?.luminance : undefined;
@@ -835,7 +841,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }

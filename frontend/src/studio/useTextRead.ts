@@ -158,6 +158,13 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     hiding,
     /** The line when the parts found didn't fit (none were added), until the photo changes. */
     tooMany: tooMany ? TOO_MANY_LINE : undefined,
+    /** Not read yet (the server reads on its own only when idle): a single Save waits for it, and asks for it. */
+    unread: !!imageId && (text === undefined || text.status === "none"),
+    /** Save opened: the read is asked for now if it hasn't started, so Save never offers a file before it. */
+    readForSave: () => {
+      if (!imageId || asking || (text !== undefined && text.status !== "none")) return;
+      void askNow(false);
+    },
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,

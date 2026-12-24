@@ -54,8 +54,16 @@ await sleep(1200);
 // Phones that can share: the Share button is offered as on a real phone
 await c("Page.addScriptToEvaluateOnNewDocument", { source: "navigator.share = async () => {}; navigator.canShare = () => true;" });
 await c("Page.reload"); await sleep(1500);
-let answer = { status: "running" };
-onPaused = (p) => void c("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: Buffer.from(JSON.stringify(answer)).toString("base64") });
+// As the real server: not read ("none", it reads by itself only when idle) until the app asks; then running a while
+let answer = { status: "none" }, result, asked = 0;
+onPaused = (p) => {
+  if (p.request.method === "POST" && result) {
+    asked++;
+    answer = { status: "running" };
+    setTimeout(() => { answer = result; }, 3000);
+  }
+  void c("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: Buffer.from(JSON.stringify(answer)).toString("base64") });
+};
 await c("Fetch.enable", { patterns: [{ urlPattern: "*/api/images/*/text*", requestStage: "Request" }] });
 const give = async (selector, file) => { const doc = await c("DOM.getDocument", { depth: -1 }), q = await c("DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector }); await c("DOM.setFileInputFiles", { nodeId: q.nodeIds[0], files: [P + file] }); };
 const photo = () => ev("JSON.parse(localStorage['studio.photos']||'[]')[0]");
@@ -67,9 +75,21 @@ try {
   await until(async () => (await photo())?.imageId, 15000);
   await until(async () => { const p = await photo(); return p?.cutoutRevision && p.status !== "removing"; }, 40000);
   const p = await photo();
-  answer = finds(p.width, p.height, 21);
+  result = finds(p.width, p.height, 21);
   await ev(`location.hash=${JSON.stringify("/photo/" + p.key)}`);
-  // Phones open on the first listing card: the privacy line is pinned above it, and a tap opens the photo
+  await sleep(3000);
+  ok("not read yet: nothing said, nothing hidden", !(await says("Too many parts", 300)) && (await covers()).length === 0);
+  // Save before the read: held, and the read is asked for
+  await click("Save");
+  ok("Save waits for the check", await says("Still checking this photo for serials", 3000));
+  ok("while checking: no Share, no Download", !(await shown("Share or save to Photos")) && !(await shown("Share")) && !(await shown("Download")));
+  ok("Save asks for the read", await until(async () => asked > 0, 3000), String(asked));
+  ok("then the sheet says too many", await says("Too many parts to hide automatically; check this photo.", 15000));
+  ok("with Save as it is, and still no file", (await shown("Save as it is")) && !(await shown("Share")) && !(await shown("Share or save to Photos")) && !(await shown("Download")));
+  await c("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await c("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(600);
+  // Phones show the listing card first: the privacy line is pinned above it, and a tap opens the photo
   if (touch) {
     ok("phone: the line is pinned above the listing card", await until(() => ev("document.querySelector('[data-privacy-pin]')?.textContent.includes('Too many parts')"), 20000));
     await ev("document.querySelector('[data-privacy-pin]')?.click()");
@@ -77,7 +97,7 @@ try {
     ok("phone: a tap opens the photo", !(await shown("Not now ×")));
   } else if (await until(() => shown("Not now ×"), 3000)) await click("Not now ×");
   const lineShown = await says("Too many parts to hide automatically; check this photo.", 20000);
-  ok("the editor says so, without tapping Save", lineShown, lineShown ? "" : JSON.stringify(String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 700)) + " in DOM: " + await ev("document.body.textContent.includes('Too many parts')"));
+  ok("the editor says so", lineShown, lineShown ? "" : JSON.stringify(String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 700)) + " in DOM: " + await ev("document.body.textContent.includes('Too many parts')"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.txt`, String(await ev("document.body.innerText")).slice(0, 3000));
   await sleep(1500);
