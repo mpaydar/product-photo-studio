@@ -87,6 +87,18 @@ def test_undo_brings_back_the_photo_and_its_edit_exactly(client, upload, library
     assert again.status_code == 410 and again.json()["error"]["code"] == "replace_expired", "one level only"
 
 
+def test_a_retaken_photo_with_mosaics_can_still_be_saved_and_undone(client, upload, library):
+    """A lower version is refused, so a retake and its Undo must keep the version."""
+    image = upload(png(product_photo((200, 160))))
+    old_state = {**EDIT, "version": 3, "covers": [{**EDIT["covers"][0], "style": "mosaic", "line": 0.02}]}
+    kept = _replace(client, image, _save(client, image, old_state, 0)).json()["edit"]
+    assert kept["state"]["version"] == 3 and kept["state"]["covers"] == []
+    revision = _save(client, image, kept["state"], kept["revision"])
+    undone = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": revision}).json()["edit"]
+    assert undone["state"] == old_state
+    assert _save(client, image, undone["state"], undone["revision"]) > undone["revision"]
+
+
 def test_a_photo_without_an_edit_or_cutout_is_simply_swapped(client, upload, library):
     image = upload(png(product_photo((200, 160))))
     body = _replace(client, image, 0).json()

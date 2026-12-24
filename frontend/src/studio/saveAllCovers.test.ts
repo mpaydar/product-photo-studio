@@ -151,3 +151,45 @@ describe("Save all covers serial numbers as the editor would", () => {
     expect(coveredPart(0)).toBeUndefined();
   });
 });
+
+describe("Save all with more parts found than a photo can hide", () => {
+  it("21 finds: the photo isn't saved, and the seller is told which", async () => {
+    made.length = 0;
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...SERIAL, id: `c${i}`, box: [10 + (i % 5) * 150, 10 + Math.floor(i / 5) * 150, 100 + (i % 5) * 150, 40 + Math.floor(i / 5) * 150] as [number, number, number, number] }));
+    const check = await withSerialCovers(PHOTO, newEditState(), 60_000, deps([{ status: "done", cover: many }]));
+    expect(check.kind).toBe("tooMany");
+    const covers = { read: async () => ({ status: "done", cover: many }) as TextRead, ask: async () => ({ status: "done", cover: many }) as TextRead, applied: () => new Set<string>(), wait: async () => undefined, now: () => 0 };
+    const result = await prepareSaveAll([PHOTO], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers });
+    expect(made).toHaveLength(0);
+    expect(result.tooMany).toEqual(["k1"]);
+    const { tooManyLine } = await import("./saveAllCovers");
+    expect(tooManyLine(1)).toBe("1 photo has too many parts to hide automatically, so it wasn't saved. Check it.");
+  });
+});
+
+describe("21 finds by every path Save all uses (the tester's case)", () => {
+  it("the editor tried first and couldn't hide them: nothing marked done, so Save all holds the photo too", async () => {
+    const { hideFound, autoCovers } = await import("./textRead");
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...SERIAL, id: `c${i}`, box: [10 + (i % 5) * 150, 10 + Math.floor(i / 5) * 150, 100 + (i % 5) * 150, 40 + Math.floor(i / 5) * 150] as [number, number, number, number] }));
+    const read = { status: "done", cover: many } as TextRead;
+    // The editor, on opening: the same reader answer, this device's memory of what was hidden
+    const applied = new Set<string>();
+    const found = autoCovers(read, PHOTO, applied);
+    expect(hideFound(newEditState(), found, (ids) => ids.forEach((id) => applied.add(id)))).toBeUndefined();
+    expect(applied.size).toBe(0);
+    // Save all: the server's read and this device's memory, as the editor left it
+    made.length = 0;
+    const covers = { read: async () => read, ask: async () => read, applied: () => applied, wait: async () => undefined, now: () => 0 };
+    const result = await prepareSaveAll([PHOTO], { target: "ebay", withText: false, onProgress: () => undefined, signal: new AbortController().signal, covers });
+    expect(made).toHaveLength(0);
+    expect(result.tooMany).toEqual(["k1"]);
+  });
+  it("20 finds: hidden and marked done, as before", async () => {
+    const { hideFound, autoCovers } = await import("./textRead");
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ ...SERIAL, id: `c${i}`, box: [10 + (i % 5) * 150, 10 + Math.floor(i / 5) * 150, 100 + (i % 5) * 150, 40 + Math.floor(i / 5) * 150] as [number, number, number, number] }));
+    const applied = new Set<string>();
+    const next = hideFound(newEditState(), autoCovers({ status: "done", cover: twenty } as TextRead, PHOTO, applied), (ids) => ids.forEach((id) => applied.add(id)));
+    expect(next?.covers).toHaveLength(20);
+    expect(applied.size).toBe(20);
+  });
+});

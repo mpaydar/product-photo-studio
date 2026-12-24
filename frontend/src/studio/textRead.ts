@@ -1,5 +1,5 @@
 import type { Cover, EditState } from "../editor/editState";
-import { edit } from "../editor/editState";
+import { edit, MAX_COVERS } from "../editor/editState";
 import { postJson, request } from "../lib/http";
 
 /** What the server read on a photo (backend/ocr, docs/text-api.md). Covered text itself never comes back. */
@@ -172,9 +172,28 @@ export function coveredLine(kinds: CoverFound["kind"][]): string {
 }
 
 /** The edit with these covers added on top of the seller's own, as one step. */
-export function withCovers(state: EditState, covers: Cover[]): EditState {
-  return covers.length === 0 ? state : edit(state, { covers: [...(state.covers ?? []), ...covers] });
+/**
+ * The edit with these covers added. Undefined when they don't all fit (MAX_COVERS a photo): never some of them,
+ * because the seller would think every part found is hidden.
+ */
+export function withCovers(state: EditState, covers: Cover[]): EditState | undefined {
+  if (covers.length === 0) return state;
+  const all = [...(state.covers ?? []), ...covers];
+  return all.length > MAX_COVERS ? undefined : edit(state, { covers: all });
 }
+
+/**
+ * The editor hides what the read found: the edit with every cover added, and those finds marked done on this
+ * device. Undefined when they don't all fit, and then nothing is marked, so Save all still holds the photo.
+ */
+export function hideFound(state: EditState, found: { ids: string[]; covers: Cover[] }, markApplied: (ids: string[]) => void): EditState | undefined {
+  const next = withCovers(state, found.covers);
+  if (next) markApplied(found.ids);
+  return next;
+}
+
+/** Said when the parts found don't fit in one photo's edit. */
+export const TOO_MANY_LINE = "Too many parts to hide automatically; check this photo.";
 
 /** The edit without these covers (Show), matched by place, so the seller's own covers stay. */
 export function withoutCovers(state: EditState, covers: Cover[]): EditState {

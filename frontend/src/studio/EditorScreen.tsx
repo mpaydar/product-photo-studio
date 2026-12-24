@@ -468,6 +468,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       setHistory(startHistory(next));
       return true;
     } });
+  // Save never offers a file before the photo is read: opening it asks for the read if it hasn't started
+  const readForSave = privacy.readForSave;
+  useEffect(() => {
+    if (saving) readForSave();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saving]);
   // Nothing to undo here, just after a retake: Undo is the retake's (the photo and its hidden parts come back whole)
   const retakeUndo = undoTarget(history.past.length, photo.undoUntil) === "retake";
   const undoNow = () => {
@@ -709,6 +715,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {privacy.hiding && <ReadingNote what="Reading the photo for serials" wait={privacy.wait} onCancel={() => void privacy.cancel()} />}
       {!privacy.hiding && privacy.hideSaid && <div data-keep data-hide-said className="flex items-center px-3 lg:px-4 py-1 text-sm w-full bg-panel lg:bg-panel/95 border-t min-h-11"><span role="status" className="py-1.5">{privacy.hideSaid}</span></div>}
       {privacy.covered && <CoveredChip text={privacy.covered} onShow={privacy.showCovered} />}
+      {privacy.tooMany && (
+        <div data-keep role="alert" className="px-3 lg:px-4 py-2 text-sm font-semibold text-warn pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t">{privacy.tooMany}</div>
+      )}
       {privacy.label && <LabelNote onLook={() => { requestFocus(privacy.label!); privacy.endLabel(); }} onDone={privacy.endLabel} />}
       {/* Phones: the stage's top row (Spotlight §2, §4). Compare, then the status, on the left; Undo on the right after the
           first edit, Redo beside it only while something can be redone */}
@@ -790,7 +799,17 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       </header>
 
       {cardsShown && !wide ? (
-        <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+        <>
+          {/* Privacy is never hidden behind the listing card: one line above it, a tap opens the photo */}
+          {(privacy.tooMany || privacy.covered) && (
+            <button type="button" data-keep data-privacy-pin onClick={() => setCardsHidden(true)}
+              className={`shrink-0 w-full min-h-11 px-4 py-2 flex items-center gap-2 text-left text-sm font-semibold border-b bg-panel outline-none focus-visible:ring-2 ring-inset ring-accent ${privacy.tooMany ? "text-warn" : ""}`}>
+              <span className="flex-1 min-w-0">{privacy.tooMany ?? privacy.covered}</span>
+              <span className="shrink-0 underline underline-offset-2 text-ink">See photo</span>
+            </button>
+          )}
+          <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+        </>
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
         {cardsShown && wide && !listingInPanel && (
@@ -890,7 +909,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsHeld && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
