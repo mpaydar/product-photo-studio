@@ -15,7 +15,7 @@ from backend.errors import ApiError
 from backend.services.edit_state import Picture
 from backend.services import library as library_module
 from backend.services import rules
-from backend.services.library import Library, _iso, copy_file, drop_small_copies, not_found
+from backend.services.library import Library, _iso, copy_file, drop_small_copies, merge_layer_covers, not_found
 from backend.services.picture_state import PictureState, read_picture_state
 from backend.services.render import Sources
 
@@ -62,8 +62,11 @@ class Collages:
         for layer in state.get("layers", []):
             image_id = layer["photo"]["imageId"]
             photo = self._source_photo(owner, image_id)
-            cutout = self.lib._one("SELECT MAX(number) n FROM collage_files WHERE collage_id = ? AND image_id = ?"
-                                   " AND name = 'nobg'", collage_id, image_id)["n"]
+            # Not a cutout of the picture before a retake (or of an undone one): it would show the wrong photo
+            gone = self.lib.gone_ranges(image_id)
+            cutout = max((r["number"] for r in self.lib._all(
+                "SELECT number FROM collage_files WHERE collage_id = ? AND image_id = ? AND name = 'nobg'",
+                collage_id, image_id) if not any(a <= r["number"] <= b for a, b in gone)), default=None)
             news[layer["id"]] = {
                 "photo_exists": photo is not None,
                 "edit_revision": photo["edit_revision"] if photo is not None else None,
@@ -208,10 +211,36 @@ class Collages:
 
     # --- finished files, made as a queued job so a locked phone loses nothing
 
+    def with_finds(self, state: dict) -> dict:
+        """The state with each layer's photo's current text-read covers merged in (Library.find_covers), as the app
+        does: a layer's edit is its own copy, so a serial found after a retake would show otherwise. 409
+        text_pending while a photo's read is still to come; it is asked for first in line."""
+        state = json.loads(json.dumps(state))
+        pending = []
+        for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
+            if not image_id:
+                continue
+            covers = self.lib.find_covers(image_id)
+            if covers is None:
+                pending.append(image_id)
+            elif covers:
+                merge_layer_covers(state, image_id, covers)
+        if pending:
+            estimates = [5]
+            for image_id in pending:
+                self.lib.ask_text_soon(image_id)
+                row = self.lib._one("SELECT * FROM text_reads WHERE photo_id = ?", image_id)
+                if row is not None:
+                    estimates.append(self.lib._text_estimate(row))
+            wait = max(estimates)
+            raise ApiError(409, "text_pending", "Checking the photos for serial numbers first. Try again in a moment.",
+                           retry_after=min(wait, 30), extra={"photo_ids": pending, "estimate_seconds": wait})
+        return state
+
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
                     safe: bool) -> dict:
         row = self._collage(owner, collage_id)
-        state = json.loads(row["state"])
+        state = self.with_finds(json.loads(row["state"]))
         if safe:
             state = rules.ebay_safe(state, collage=True)
         self.lib._check_disk()
