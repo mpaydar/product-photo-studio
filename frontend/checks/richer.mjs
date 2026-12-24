@@ -28,6 +28,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const photos=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')");
  const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>P+f+".jpg")})};
  const names=["two-handhelds","handheld","console","laptop","headphones","watch"];
+ // Stand-ins live outside git, so they can differ between machines: say which folder and file this run used
+ {const {createHash}=await import("node:crypto");for(const n of names.slice(0,1))console.log("standin",P,n,createHash("sha256").update(fs.readFileSync(P+n+".jpg")).digest("hex"))}
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  await files(names);
  let list=[];for(let i=0;i<80;i++){list=await photos();if(list.length===names.length&&list.every(p=>p.imageId))break;await sleep(250)}
@@ -38,6 +40,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   const name=(p.name||"").replace(/\.jpg$/,"");
   await c("Page.navigate",{url:U+"/#/photo/"+p.key});await sleep(2500);if(await has("Not now",300))await click("Not now ×");
   const on=await has("Deeper blacks applied",4000);
+  // Which way rule B went for this photo: checked (the photo), applied (the app), apply/undefined (the wait)
+  console.log(name,"mark",await ev("localStorage['studio.richer."+p.key+"']"));
   if(on){fired.push(name);
    // The chip sits on the stage, inside the screen, with a 44 px Undo
    const box=await ev("(()=>{const s=[...document.querySelectorAll('[role=status]')].find(e=>e.innerText.includes('Deeper blacks applied'));if(!s)return null;const r=s.getBoundingClientRect(),u=[...s.querySelectorAll('button')].find(b=>b.textContent.trim()==='Undo')?.getBoundingClientRect();const m=document.querySelector('main').getBoundingClientRect();return{inside:r.left>=m.left-1&&r.right<=m.right+1&&r.bottom<=innerHeight,undo:u?u.height>=43.5:false}})()");
