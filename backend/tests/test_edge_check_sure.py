@@ -1,7 +1,8 @@
-"""Rule C1: "Check the edges" shows only where the outline is low-contrast AND the cutout model was unsure there.
+"""Rule D1: "Check the edges" shows where the outline is low-contrast AND the cutout model was unsure there, on
+UNSURE_SHARE of the outline or more, however short the low-contrast part is (C1 also asked for TRIGGER of it).
 
 test_the_recorded_sets needs photos that are not in git. It runs only with STUDIO_EDGE_SETS set to folders separated
-by ":", each with judge.csv (photo, c1, share, unsure_share), photos/<photo>.jpg and in/<photo>_alpha.png and
+by ":", each with judge.csv (photo, share, unsure_share; D1 flags unsure_share >= 0.006), photos/<photo>.jpg and in/<photo>_alpha.png and
 _output.npy (the model's output, 1x1x1024x1024)."""
 import csv
 import os
@@ -57,6 +58,16 @@ def test_unsure_outside_the_outline_counts_too():
     raw = _sure(alpha)
     raw[250:550, 280:300] = 55  # it half saw something just outside: a dropped rim
     assert edge_check(rgb, alpha, raw)["check"] is True
+
+
+def test_a_short_low_contrast_stretch_the_model_was_unsure_of_is_flagged():
+    """D1: no share of TRIGGER needed. C1 missed these: a little dark cable or corner lost on a dark patch."""
+    rgb, alpha = _photo()
+    rgb[250:300, 270:300] = 60  # a dark patch beside 50 px of the item's left side: 3.5% of the outline
+    out = edge_check(rgb, alpha, _unsure_at(alpha, slice(250, 300)))
+    assert 0 < out["share"] < rule.TRIGGER and out["check"] is True
+    assert edge_check(rgb, alpha, _sure(alpha))["check"] is False, "sure there: not flagged"
+    assert edge_check(rgb, alpha)["check"] is False, "without the model's doubt, the share rule"
 
 
 def test_being_unsure_never_flags_a_clear_outline():
@@ -141,7 +152,7 @@ SETS = [Path(p) for p in os.environ.get("STUDIO_EDGE_SETS", "").split(":") if p]
 @pytest.mark.skipif(not SETS, reason="set STUDIO_EDGE_SETS to the recorded sets")
 @pytest.mark.parametrize("folder", SETS, ids=lambda p: p.name)
 def test_the_recorded_sets(folder):
-    """The app flags exactly the photos rule C1 flagged when it was tested."""
+    """The app flags exactly the photos rule D1 flags on the recorded numbers."""
     wanted, got, shares = set(), set(), {}
     with open(folder / "judge.csv") as f:
         rows = list(csv.DictReader(f))
@@ -153,7 +164,7 @@ def test_the_recorded_sets(folder):
         if photo.size != alpha.size:
             photo = photo.resize(alpha.size, Image.Resampling.LANCZOS)
         out = edge_check(np.asarray(photo), np.asarray(alpha), _as_rembg(folder / "in" / f"{name}_output.npy", alpha.size))
-        if row["c1"] == "1":
+        if float(row["unsure_share"]) >= rule.UNSURE_SHARE:
             wanted.add(name)
         if out["check"]:
             got.add(name)

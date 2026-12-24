@@ -8,13 +8,19 @@ the app asks the seller to look ("Check the edges") and opens Fix there; Fix's "
 the original.
 
 Alike does not mean wrong: the model is often sure of such an outline, and right. So for a cutout the model just
-made, the app suggests the check only if the model was also unsure along part of that outline (rule C1, fixed before
-it was tested on two photo sets: false alarms went from 9 to 1 and from 4 to 0). It misses most bad cutouts, 6 of 7
-in those sets: no suggestion never means that a cutout is good.
+made, the app suggests the check where the model was also unsure along part of that outline: on UNSURE_SHARE of the
+outline or more, however little of it is low-contrast (rule D1). Rule C1 asked for a low-contrast share of TRIGGER
+too; it cut false alarms from 9 to 1 and from 4 to 0 on sets 2 and 3, but missed 6 of 7 bad cutouts there.
+Set 4 (40 lite cutouts, graded blind by two scorers before the rules were run, against a pass mark frozen before
+any output existed: cutq-set4 PASSMARK-frozen.txt, flags-set4.txt, grades-set4.csv) chose between them: of 10 not
+usable, today's contrast check caught 3 with 5 false alarms on 24 untouched; C1 caught 3 with 0; D1 caught 4 with 0.
+Both passed; D1 by the tie-break (fewer missed). It still misses most bad cutouts: no suggestion never means that a
+cutout is good.
 
 edge_check() measures it on the cutout's own mask, in well under a second, and returns:
   share     - share of the outline (0-1) that is low-contrast, photo borders left out
-  check     - share >= TRIGGER and, with the model's raw mask, unsure on UNSURE_SHARE of the outline or more
+  check     - with the model's raw mask: low-contrast with the model unsure there on UNSURE_SHARE of the outline or
+              more (D1); without it (a cutout changed by hand, another model): share >= TRIGGER
   stretches - the low-contrast stretches, longest first, each {"points": polyline [[x, y], ...] in the photo's
               pixels, "box": its bounding box, "luminance": 0-1 mean brightness on both sides of it,
               "bright_inside": a dark stretch with a much brighter inside 8-40 px in, like a rim round a lit screen}.
@@ -40,9 +46,9 @@ SMOOTH = 13        # px window along which the ring brightness is averaged
 MIN_STRETCH = 0.02  # stretches shorter than this share of the outline are noise
 GAP = 6            # low stretches separated by at most this many outline points are one stretch
 MIN_PIECE = 0.01   # pieces of the item smaller than this share of it are ignored
-TRIGGER = 0.12     # UX: suggest "Check the edges" from this share up
+TRIGGER = 0.12     # UX: without the model's doubt, suggest "Check the edges" from this share up
 DOUBT = 0.05       # the model was unsure: 2 * min(p, 1 - p) averaged beside the outline is over this (1: a coin toss)
-UNSURE_SHARE = 0.006  # suggest only if this share of the outline is low-contrast with the model unsure right there
+UNSURE_SHARE = 0.006  # with it: suggest if this share of the outline is low-contrast with the model unsure right there
 DARK = 0.25        # UX: a stretch darker than this (luminance) gets the "dark" wording
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)  # Rec. 709 weights on the 8-bit (sRGB-encoded) values
 MAX_STRETCHES = 5
@@ -131,10 +137,11 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray, raw: Optional[np.ndarray] = N
     if counted == 0:
         return empty
     share = lows / counted
-    check = share >= TRIGGER
-    if check and raw is not None:
+    if raw is None:
+        check = share >= TRIGGER
+    else:
         at = np.concatenate(low_points)
-        check = bool(_unsure(raw, size, rings)[at[:, 1], at[:, 0]].sum() / counted >= UNSURE_SHARE)
+        check = bool(len(at)) and bool(_unsure(raw, size, rings)[at[:, 1], at[:, 0]].sum() / counted >= UNSURE_SHARE)
     pieces = [p for p in pieces if len(p) >= MIN_STRETCH * counted]
     pieces.sort(key=len, reverse=True)
     scale = np.array([W / w, H / h])
