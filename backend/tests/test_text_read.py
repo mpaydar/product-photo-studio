@@ -637,3 +637,51 @@ def test_a_part_number_a_few_px_from_the_serial_is_clipped_not_hidden():
     result, _ = analyse(lines, None, SECRET)
     (cover,) = _cover_of(result)
     assert cover["box"][1] >= 96 and _inside([100, 96, 300, 120], cover["box"])
+
+
+def _scene(ink=(0, 0, 0), label=(244, 244, 240), text="SN 31B7Z0Q88K24"):
+    font = ImageFont.truetype(str(_font()), 20)
+    img = Image.new("RGB", (900, 220), (60, 60, 64))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([40, 30, 600, 190], fill=label)
+    draw.text((60, 90), text, fill=ink, font=font)
+    return np.asarray(img).copy(), lambda t: 60 + font.getlength(t)
+
+
+def _hidden(result, start, end, y=(94, 112)):
+    xs = np.arange(int(start), int(end))
+    hid = np.zeros(len(xs), bool)
+    for b in (c["box"] for c in result["cover"] if c["apply"]):
+        if b[1] <= y[0] + 2 and b[3] >= y[1] - 2:
+            hid |= (xs >= b[0]) & (xs < b[2])
+    return hid.mean()
+
+
+@pytest.mark.parametrize("case", ["grey on grey", "shadow edge"])
+def test_a_serial_is_covered_whole_or_the_seller_is_told_to_check(case):
+    rgb, w = _scene(ink=(90, 90, 90), label=(140, 140, 140)) if case == "grey on grey" else _scene()
+    if case == "shadow edge":
+        rgb[:, 190:] = (rgb[:, 190:] * 0.75).astype(np.uint8)
+    seen = "SN 31B7Z0"
+    result, _ = analyse([line(seen, [58, 92, int(w(seen)), 114])], rgb, SECRET)
+    assert _hidden(result, w("SN "), w("SN 31B7Z0Q88K24")) == 1 or result["summary"]["check_serials"] is True
+    if case == "grey on grey":
+        assert result["summary"]["check_serials"] is True, "faint print: its end is never sure"
+
+
+def test_a_slightly_tilted_row_says_check():
+    rgb, w = _scene()
+    tilted = {**line("SN 31B7Z0", [58, 90, int(w("SN 31B7Z0")), 116]),
+              "quad": [[58, 92], [w("SN 31B7Z0"), 97], [w("SN 31B7Z0"), 117], [58, 112]]}  # about 3 degrees
+    result, _ = analyse([tilted], rgb, SECRET)
+    assert result["summary"]["check_serials"] is True
+
+
+def test_a_part_number_whose_box_touches_the_serials_stays_readable():
+    text = "SN 31B7Z0Q88K24 P/N 8842-A"
+    rgb, w = _scene(text=text)
+    serial_end = int(w("SN 31B7Z0Q88K24"))
+    lines = [line("SN 31B7Z0Q88K24", [58, 92, serial_end + 6, 114]), line("P/N 8842-A", [serial_end + 4, 92, int(w(text)), 114])]
+    result, _ = analyse(lines, rgb, SECRET)
+    (cover,) = _cover_of(result)
+    assert serial_end <= cover["box"][2] <= serial_end + 4

@@ -374,26 +374,37 @@ def _print_between(gray: np.ndarray, box: list[int], x_end: int) -> bool:
 
 
 def _ink_end(gray: np.ndarray, box: list[int], height: float, stops: list[int]) -> tuple[int, bool]:
-    """Where the print in a line's row ends, right of its box, and whether that end was found (a gap or the
-    label's edge after it; not the next field, the photo's edge or 40 line heights). The reader often leaves out
-    the end of a serial (SN 31B7Z0… on a clean label) or all of it."""
+    """Where the print in a line's row ends, right of its box, and whether that end was found: a gap after the
+    print, or the label's edge with no print beyond it. Not found: the next field, the photo's edge, 40 line
+    heights, or print too faint to tell from the label. The reader often leaves out the end of a serial (SN 31B7Z0…
+    on a clean label) or all of it."""
     x0, y0, x1, y1 = box
     band = gray[max(0, y0):max(y0 + 1, y1)].astype(np.int16)
     if band.size == 0 or x1 >= band.shape[1]:
         return x1, False
     label = _label_grey(band, x0, x1)  # the label's grey, under the line
+    own = int(np.abs(band[:, max(0, x0):x1] - label).max(initial=0))  # how far the print read stands out
+    contrast = max(12, min(INK_CONTRAST, own // 2))  # faint print on a grey label is followed too...
+    sure = own >= INK_CONTRAST  # ...but its end is never "found": the seller checks
     last, limit = x1, min(band.shape[1], int(x1 + 40 * height), *[s for s in stops if s > x1])
     off = 0
-    for x in range(x1, limit):
+    x = x1
+    while x < limit:
         column = band[:, x]
         # off the label: its grey gone for half a line height (one column may be all ink: an l or a 1)
         off = off + 1 if abs(int(np.percentile(column, 90)) - label) > LABEL_CHANGE else 0
         if off > height / 2:
-            return min(last, x - off + 1), True
-        if (np.abs(column - label) > INK_CONTRAST).any():
+            after = band[:, x - off + 1:min(band.shape[1], int(x + 2 * height))]
+            new = int(np.percentile(after, 90))
+            if (np.abs(after - new) > contrast).any(axis=0).sum() >= 2:
+                label, off = new, 0  # a shadow or glare edge: print goes on against the new grey
+            else:
+                return min(last, x - off + 1), sure
+        elif (np.abs(column - label) > contrast).any():
             last = x + 1
         elif x - last > NEXT_GAP * height:
-            return last, True
+            return last, sure
+        x += 1
     return last, False
 
 
@@ -525,14 +536,22 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
         height = max(p["line_height"] for p in parts if len(p["text"]) > 2 or p is parts[0])
         last = max(parts, key=lambda p: p["box"][2])
         found = extended = False
+        stops: list[int] = []
         if gray is not None and abs(_text_angle(parts[0], lines)) < 10:  # upright print: the row's unread end too
             row = [o for o in lines if o is not last and min(o["box"][3], last["box"][3]) - max(o["box"][1], last["box"][1])
                    >= SAME_ROW * (last["box"][3] - last["box"][1])]
-            stops = [o["box"][0] for o in row if OTHER_KEY.search(o["text"]) or SECRET_KEY.match(o["text"].strip())]
+            # The next field's start, also when its box touches the last piece's (the reader's boxes overlap)
+            stops = [o["box"][0] for o in row if o["box"][0] > last["box"][0]
+                     and (OTHER_KEY.search(o["text"]) or SECRET_KEY.match(o["text"].strip()))]
             end, found = _ink_end(gray, last["box"], last["line_height"], stops)
+            found = found and abs(_text_angle(parts[0], lines)) <= 2  # a tilted row may run off its line
             extended = end - last["box"][2] > height
             raw[2] = max(raw[2], end)
+            if stops and raw[0] < min(stops) < raw[2]:
+                raw[2] = min(stops)
         box = _padded(raw, min(height, raw[2] - raw[0], raw[3] - raw[1]), COVER_PAD, size)
+        if gray is not None and stops and raw[0] < min(stops) < box[2]:
+            box[2] = min(stops)  # the padding doesn't reach into the next field either
         # The padding never reaches into a line above or below that stays readable (a part number a couple of
         # px from the serial): clipped there, never inside the pieces themselves
         for o in lines:
