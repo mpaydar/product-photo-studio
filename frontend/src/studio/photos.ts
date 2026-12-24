@@ -15,6 +15,8 @@ export const UNDO_MARGIN_MS = 1000;
 const SERVER_UNDO_MS = 8000;
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
+import { itemIdFor, planGroups } from "../items/grouper";
+import type { Item } from "../items/shots";
 
 export interface StudioPhoto {
   /** Stays the same from the moment the photo is picked, before the server has given it an id. */
@@ -331,7 +333,8 @@ interface PhotosState {
   refresh: () => Promise<void>;
   /** Shows the photos at once and uploads them in the background. Returns their keys. */
   /** With cutout false, as for a collage's Layout, the photo is sent to the AI only once asked with retry. */
-  add: (files: File[], options?: { cutout?: boolean }) => string[];
+  /** group: Home's camera ("camera") or pick, drop and paste ("pick"): photos taken back to back go in one item. */
+  add: (files: File[], options?: { cutout?: boolean; group?: "camera" | "pick" }) => string[];
   /** Uploads again every photo that couldn't be uploaded. */
   retryUploads: () => void;
   /** Photos picked before the page was reloaded or left, and not uploaded. */
@@ -675,6 +678,11 @@ export const usePhotos = create<PhotosState>((set, get) => {
           newIdFor(key);
           continue;
         }
+        // The item it was to join is gone: on its own instead
+        if (err instanceof ApiError && err.code === "not_found" && options?.itemId) {
+          options = { ...options, itemId: undefined };
+          continue;
+        }
         if (!worthAnotherTry(err)) throw err;
         if (attempt >= UPLOAD_WAITS_MS.length) {
           const image = await lookForArrived(key, true);
@@ -686,6 +694,27 @@ export const usePhotos = create<PhotosState>((set, get) => {
       }
     }
   };
+
+  /** A photo's server id once it's sent; "gone" if it failed or was deleted. Its followers show "Adding…". */
+  const arrival = async (key: string, follower: string): Promise<string | "gone"> => {
+    const state = () => {
+      const p = find(key);
+      return !p || p.status === "failed" ? "gone" : p.imageId;
+    };
+    if (!state()) patch(follower, { note: "Adding…" });
+    const found = state() ?? (await new Promise<string>((done) => {
+      const stop = usePhotos.subscribe(() => {
+        const s = state();
+        if (s) {
+          stop();
+          done(s);
+        }
+      });
+    }));
+    if (find(follower)?.note === "Adding…") patch(follower, { note: undefined });
+    return found;
+  };
+  const listItems = async () => ((await (await fetch("/api/items")).json()) as { items?: Item[] }).items;
 
   const uploadAll = async (keys: string[]) => {
     for (const key of keys) await upload(key);
@@ -706,7 +735,9 @@ export const usePhotos = create<PhotosState>((set, get) => {
         shown = Date.now();
         patch(key, { sent, size });
       };
-      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, onProgress });
+      const itemId = await itemIdFor(key, arrival, listItems);
+      if (!find(key)) return;
+      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, onProgress, itemId });
       if (!answer) return;
       const { images, problem } = answer;
       donePending(key);
@@ -829,13 +860,14 @@ export const usePhotos = create<PhotosState>((set, get) => {
       for (const photo of fresh) if (photo.status === "waiting") startRemoval(photo.key);
     },
 
-    add: (files, { cutout = true } = {}) => {
+    add: (files, { cutout = true, group: grouping } = {}) => {
       const addedAt = Date.now();
       const group = files.length > 1 ? `g-${addedAt}` : undefined;
       const added = files.map(
         (file): StudioPhoto => ({ key: randomId(), name: file.name, file, status: "uploading", addedAt, group }),
       );
       if (!cutout) for (const { key } of added) keepWhole.add(key);
+      if (grouping) planGroups(added.map(({ key, name, file }) => ({ key, name, file: file! })), grouping);
       set({ photos: [...added, ...get().photos], problem: undefined });
       void keepPending(added.map(({ key, name, file }) => ({ key, name, addedAt, group, whole: !cutout, file: file! })));
       void uploadAll(added.map((p) => p.key));

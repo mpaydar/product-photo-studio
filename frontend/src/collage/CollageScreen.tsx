@@ -913,11 +913,17 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     setOwnWords("");
   };
 
-  const setCut = (l: Layer, on: boolean) => {
-    const photo = photoOf(l);
-    if (on && !l.edit.source.cutoutRevision && photo) retry(photo.key);
-    setLayer(l.id, (x) => ({ ...x, edit: edit(x.edit, { source: { ...x.edit.source, removeBackground: on && x.edit.source.cutoutRevision !== null } }) }));
-    if (on && !l.edit.source.cutoutRevision) pendingCut.current.add(l.id);
+  // One step for all the layers given: each commit starts from this picture, so one per layer would keep only the last
+  const setCut = (layers: Layer[], on: boolean) => {
+    for (const l of layers) {
+      const photo = photoOf(l);
+      if (on && !l.edit.source.cutoutRevision && photo) retry(photo.key);
+      // A cutout still on its way is no longer wanted when switched off
+      if (on && !l.edit.source.cutoutRevision) pendingCut.current.add(l.id);
+      else if (!on) pendingCut.current.delete(l.id);
+    }
+    const ids = new Set(layers.map((l) => l.id));
+    commit(placeLabels({ ...picture, layers: picture.layers.map((x) => (ids.has(x.id) ? { ...x, edit: edit(x.edit, { source: { ...x.edit.source, removeBackground: on && x.edit.source.cutoutRevision !== null } }) } : x)) }));
   };
   const pendingCut = useRef(new Set<string>());
   const beforeScreenshot = useRef(new Map<string, BeforeScreenshot>());
@@ -1084,7 +1090,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         ))}
       </ul>
       </div>
-      <Switch label="Remove backgrounds" checked={allCut} onChange={(on) => { for (const l of picture.layers) if (l.kind === "photo") setCut(l, on); }} />
+      <Switch label="Remove backgrounds" checked={allCut} onChange={(on) => setCut(picture.layers.filter((l) => l.kind === "photo"), on)} />
     </div>
   );
 
@@ -1133,7 +1139,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
               <>
                 {main(<>
                   {photoOf(layer) && <a href={`#/photo/${photoOf(layer)!.key}?from=${collageKey}`} className={`${buttonClass("plain")} shrink-0`}>Edit</a>}
-                  {layer.kind === "photo" && <Chip className="shrink-0" active={cut} onClick={() => setCut(layer, !cut)}>{cut ? "Cut out" : "Whole"}</Chip>}
+                  {layer.kind === "photo" && <Chip className="shrink-0" active={cut} onClick={() => setCut([layer], !cut)}>{cut ? "Cut out" : "Whole"}</Chip>}
                   {failedCut(layer) && <Chip className="shrink-0" active={false} onClick={() => retry(photoOf(layer)!.key)}>Try again</Chip>}
                   <Chip className="shrink-0" active={!!layer.label} onClick={() => setMode("label")}>Label</Chip>
                   <Chip className="shrink-0" active={mode === "cover"} disabled={mode !== "cover" && !pictures.layers[layer.id]} onClick={() => setMode(mode === "cover" ? undefined : "cover")}>Cover{covered ? ` (${covered})` : ""}</Chip>
@@ -1358,7 +1364,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       </div>
       {sheet && (
         <SaveCollageSheet
-          collageKey={collageKey} picture={picture} pictures={pictures} sizes={sizes}
+          collageKey={collageKey} photoName={photos.find((p) => p.imageId === picture.layers.find((l) => l.kind === "photo")?.photo.imageId)?.name ?? "photo"} picture={picture} pictures={pictures} sizes={sizes}
           waiting={removing.filter((l) => !failedCut(l)).length + picture.layers.filter((l) => !removing.includes(l) && !loaded[urls.find((u) => u.id === l.id)?.url ?? ""]).length}
           onResize={(output) => setHistory((h) => mapHistory(h, (p) => ({ ...p, output })))}
           serials={{ waiting: serials.waiting.map((id) => photoOf(picture.layers.find((l) => l.id === id)!)?.name ?? ""), unchecked: serials.unchecked.length, covered: coveredOn, slow: slowCheck }}

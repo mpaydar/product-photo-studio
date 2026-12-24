@@ -1,6 +1,7 @@
 import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
 import { itemOf, useItems } from "../items/useItems";
+import { GroupSwitch } from "../items/GroupSwitch";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
@@ -25,6 +26,7 @@ const ACCEPT = "image/jpeg,image/png,image/webp";
 function tileStatus(photo: StudioPhoto): string {
   switch (photo.status) {
     case "uploading":
+      if (photo.note === "Adding…") return "Adding…";
       if (photo.note) return "Waiting";
       return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
     case "waiting":
@@ -170,10 +172,10 @@ export function StartScreen({ missing }: { missing: boolean }) {
     if (before.length + files.length > COLLAGE_LIMIT) sessionStorage.setItem("studio.collageNote", `A collage holds up to ${COLLAGE_LIMIT} photos. The first ${COLLAGE_LIMIT} were used.`);
   };
 
-  const pick = (list: FileList | null | undefined) => {
+  const pick = (list: FileList | null | undefined, from: "camera" | "pick" = "pick") => {
     const files = [...(list ?? [])];
     if (files.length === 0) return;
-    const keys = add(files);
+    const keys = add(files, { group: from });
     setWaited(false);
     if (keys.length === 1) window.location.hash = `/photo/${keys[0]}`;
   };
@@ -214,7 +216,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
 
   const input = (ref: typeof library, options: { capture?: "environment"; multiple?: boolean }) => (
     <input ref={ref} type="file" accept={ACCEPT} hidden {...options} onChange={(e) => {
-      pick(e.target.files);
+      pick(e.target.files, options.capture ? "camera" : "pick");
       e.target.value = ""; // So the same photo can be picked again
     }} />
   );
@@ -293,12 +295,15 @@ export function StartScreen({ missing }: { missing: boolean }) {
               <div className="w-full flex flex-col gap-3 not-pointer-coarse:items-center">
                 <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
                 <Button icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
+                {/* Before the first photo there's no Your photos header: the switch is here, by the buttons it's about, on the first screen */}
+                {items !== undefined && photos.length === 0 && <div className="flex justify-center -mb-3"><GroupSwitch /></div>}
               </div>
               <p className="mt-4 text-muted text-balance lg:text-lg">
                 <span className="font-semibold text-ink">Made for resellers:</span> many photos at once, marketplace sizes, eBay rule warnings, location removed.
               </p>
             </>
           )}
+          {returning && items !== undefined && photos.length === 0 && <div className="mt-3"><GroupSwitch /></div>}
           {returning ? (
             <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
               <CollageIcon />
@@ -356,6 +361,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                 }}>Select…</Button>
               )}
             </div>
+            {items !== undefined && !selecting && <GroupSwitch />}
             <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
               {photos.map((photo) => {
                 const richer = richerTagged(photo.key, loadLocalEdit(photo.key));

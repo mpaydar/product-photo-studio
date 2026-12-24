@@ -59,4 +59,31 @@ each ungrouped photo becomes an item of its own. Photo ids, files, cutouts and e
 lists the photos in `removed_ids` at the next poll. A running batch's photos go on being cut out; a paused one's
 wait until queued. 409 `photo_working` while one of them is being cut out (try again); 422 `invalid_items`.
 
-Not in step 1: move, combine and split between items (step 2).
+## Move photos between items
+
+For "Put in folder", "Not this item", "Combine with previous item" and the Undo after photos taken back to back
+joined an item.
+
+| Call | Answer |
+|---|---|
+| `POST /api/items/{id}/photos` `{"photo_ids": [1–100], "base_revision"}` | `{"item", "from"}`. The photos go to the end of that item, in the order given, their shots cleared |
+| `POST /api/items` `{"title"?: ≤200, "photo_ids": [...]}` | 201 `{"item", "from"}`. A new item of those photos; the first is its main photo and is cut out |
+| `POST /api/items/{id}/photos/back` `{"from", "base_revision"}` | `{"item": item \| null, "items": [item]}`. Undo: positions and shots as they were, emptied items back. All or nothing. `item` is null after undoing a new item (it's left empty and deleted) |
+
+```jsonc
+from = [{"item_id": "...", "item_revision": 4,   // the source's revision after the move
+         "emptied": false,                         // true: the move emptied it, and it was deleted
+         "photos": [{"id": "...", "position": 2, "shot_id": null, "shot_index": null}]}]
+```
+
+- `base_revision` is the target's; for `/back`, its revision after the move. Every item whose photos changed gets
+  a new revision, and a new main photo is cut out if it has no cutout.
+- Errors: 404 `not_found`; 409 `edit_conflict` (an old revision; on Undo also a source changed since); 409 `busy`
+  (a photo is being cut out, read, edited, exported, uploaded or deleted: try again); 409 `conflict` (a file is in
+  the way); 409 `undo_unavailable` (the photos aren't all there, a source is gone or its undo time has passed, or an
+  old place is taken); 422 `invalid_items` (a photo twice, over 100, or already in that item).
+- A move is safe against a crash: the renames are written down first and put back on the next start if the move
+  wasn't recorded. Listings stay with their item; saved collages keep their own copies. An Undo doesn't outlive a
+  server restart.
+
+Not yet: moving photos between a batch and an item.
