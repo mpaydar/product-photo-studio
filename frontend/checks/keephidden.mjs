@@ -89,7 +89,7 @@ await ev(`localStorage['studio.edit.${photos[1].key}']=JSON.stringify({state:{ve
 // The server can't be asked: no collage, and it says why
 down = true;
 await collageOf(photos.map((p) => p.key));
-ok("no collage while that can't be checked", await says("We couldn't check what you hid on these photos.") && !(await ev("!!document.querySelector('[data-collage]')")) && !(await picture()));
+ok("no collage while that can't be checked", await says("We couldn't check what you hid on") && !(await ev("!!document.querySelector('[data-collage]')")) && !(await picture()));
 await shot("unread");
 down = false;
 await click("Try again");

@@ -5,6 +5,8 @@ import { Button, Chip, Icon, IconButton } from "../studio/ui";
 import { PREVIEW_SIDE } from "../studio/pictures";
 import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
+import { coveredPart, uncheckedLine } from "../studio/saveAllCovers";
+import { namesOf } from "./serials";
 import { isCurrent, JOB, keptJob, pictureMark, type FileJob, type ServerFile } from "./fileJob";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
@@ -55,13 +57,15 @@ interface Made {
   safe: boolean;
 }
 
-export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, onResize, onWait, onSaved, onClose }: {
+export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting, serials, onResize, onWait, onSaved, onClose }: {
   collageKey: string;
   picture: PictureState;
   pictures: CollagePictures;
   sizes: Record<string, { width: number; height: number }>;
   /** Photos whose background is still being removed. */
   waiting: number;
+  /** Names of photos not read for serial numbers yet, which nothing is saved before; how many couldn't be, and were covered. */
+  serials: { waiting: string[]; unchecked: number; covered: number; slow: boolean };
   /** Puts the chosen size on the collage, so the saved collage and its file agree. */
   onResize: (output: { width: number; height: number }) => void;
   /** Closes the sheet and saves once the cutouts are in. */
@@ -94,7 +98,11 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   const broken = useMemo(() => brokenRules(picture, rules, market), [picture, rules, market]);
   const official = broken.filter((b) => b.rule.source === "official");
   const stretch = wouldStretch(picture, sizes);
-  const holding = waiting > 0 && !anyway;
+  /** For this save only: the check goes on, and what it finds is still covered. */
+  const [unseen, setUnseen] = useState(false);
+  const checking = serials.waiting.length > 0 && !unseen;
+  const waitingNames = namesOf(serials.waiting);
+  const holding = checking || (waiting > 0 && !anyway);
 
   // Made on the phone, at once, whenever that loses nothing; again when a photo comes in
   const there = Object.keys(pictures.layers).length;
@@ -252,7 +260,21 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
 
             {problem && <p role="alert" className="text-warn">{problem}</p>}
 
-            {holding ? (
+            {!holding && serials.unchecked > 0 && <p className="text-warn">{uncheckedLine(serials.unchecked)}</p>}
+            {!holding && serials.covered > 0 && <p role="status">{coveredPart(serials.covered)}</p>}
+            {!holding && serials.waiting.length > 0 && <p className="text-warn">A serial number on {waitingNames} may show.</p>}
+            {checking ? (
+              <div className="rounded-control bg-paper p-3 space-y-2">
+                <p role="status">{serials.slow ? `Still checking ${waitingNames} for serial numbers.` : "Checking for serial numbers…"}</p>
+                {serials.slow && (
+                  <>
+                    <Button kind="primary" className="w-full" onClick={onWait}>Keep waiting</Button>
+                    <Button className="w-full" onClick={() => setUnseen(true)}>Save without the check</Button>
+                    <p className="text-sm text-muted">A serial number on {waitingNames} may show.</p>
+                  </>
+                )}
+              </div>
+            ) : holding ? (
               <div className="rounded-control bg-paper p-3 space-y-2">
                 <p>{waiting === 1 ? "1 photo still has its background." : `${waiting} photos still have their background.`}</p>
                 <div className="flex gap-2 *:flex-1">
