@@ -177,9 +177,11 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
   const dropped=await ev(`(()=>{const li=[...document.querySelectorAll('[data-photo-key]')].find(l=>l.textContent.includes(${JSON.stringify(third.name)}));
    const tile=document.querySelector('[data-folder="${again}"]');if(!li||!tile)return 'missing '+!!li+' '+!!tile;
    if(!li.draggable)return 'not draggable';
-   const dt=new DataTransfer();const fire=(el,type)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt}));
-   fire(li,'dragstart');fire(tile,'dragenter');fire(tile,'dragover');
-   const lit=tile.className.includes('ring-accent');fire(tile,'drop');fire(li,'dragend');return lit?'ok':'not lit'})()`);
+   const dt=new DataTransfer();window.__fire=(el,type)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:dt}));
+   window.__drag=[li,tile];__fire(li,'dragstart');__fire(tile,'dragenter');__fire(tile,'dragover');return 'ok'})()`);
+  await sleep(200);
+  ok("the tile lights while over it",await ev(`__drag[1].firstElementChild&&document.querySelector('[data-folder="${again}"]').className.includes('ring-accent')`));
+  await ev("__fire(__drag[1],'drop'),__fire(__drag[0],'dragend'),1");
   ok("dropped on the tile ("+dropped+")",dropped==="ok");
   ok("dropped: the toast",await has("1 photo added to "+renamed,8000));
   let into;for(let t=0;t<20;t++){into=await itemNow();if(into.photo_ids.length===3)break;await sleep(250)}
