@@ -32,8 +32,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const api=async p=>ev(`fetch(${JSON.stringify(p)}).then(r=>r.json())`);
  const id=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]?.imageId");
  const ends=()=>ev("JSON.stringify([...document.querySelectorAll('[data-straight-end]')].map(b=>{const r=b.getBoundingClientRect();return[r.x+r.width/2,r.y+r.height/2,r.width,r.height]}))").then(JSON.parse);
- // The stage's own pixels (alpha), along one row: which columns a stroke changed
- const row=(fy)=>ev(`(()=>{const cv=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];const o=new OffscreenCanvas(cv.width,cv.height),x=o.getContext('2d');x.drawImage(cv,0,0);const y=Math.round(cv.height*${fy});const d=x.getImageData(0,y,cv.width,1).data;return Array.from({length:cv.width},(_,i)=>d[i*4+3])})()`);
+ // The stage's own pixels (colour and alpha: the stage draws a background behind the photo), along one row: which columns a stroke changed
+ const row=(fy)=>ev(`(()=>{const cv=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];const o=new OffscreenCanvas(cv.width,cv.height),x=o.getContext('2d');x.drawImage(cv,0,0);const y=Math.round(cv.height*${fy});const d=x.getImageData(0,y,cv.width,1).data;return Array.from({length:cv.width},(_,i)=>d[i*4]*65536+d[i*4+1]*256+d[i*4+2]+d[i*4+3]*16777216)})()`);
  // The local edit (the server refuses version 4 until it draws edges)
  const local=()=>ev("JSON.stringify(Object.entries(localStorage).filter(([k])=>k.startsWith('studio.edit.')).map(([,v])=>JSON.parse(v).state).at(-1))").then(s=>s&&JSON.parse(s));
  for(const x of (await (await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
@@ -65,7 +65,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  // A stroke from the left, right across the line, near the top where the background was removed
  await drag(line(at(.1,.12),at(.9,.12)));await sleep(600);
  const after=await row(.12);if(!Array.isArray(before)||!Array.isArray(after))throw new Error("stage pixels: "+String(before).slice(0,200));const n=before.length,mid=Math.round(n/2),slack=Math.ceil(n*0.01);
- const changed=(a,b)=>before.slice(a,b).filter((v,i)=>v!==after[a+i]).length;
+ const changed=(a,b)=>before.slice(a,b).filter((v,i)=>Math.abs(v-after[a+i])>0).length;
  console.log(W,"changed left",changed(0,mid-slack),"right",changed(mid+slack,n));
  ok("the stroke painted on its own side",changed(Math.round(n*.25),mid-slack)>0);
  ok("nothing past the line: "+changed(mid+slack,n),changed(mid+slack,n)===0);
