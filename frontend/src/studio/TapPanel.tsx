@@ -15,8 +15,8 @@ export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: 
   const [more, setMore] = useState(false);
   return (
     <div className="space-y-3">
-      {/* Big to small: whole parts, edges, pixels */}
-      <div role="group" aria-label="How to fix the cutout" className={`grid ${edge ? "grid-cols-4" : "grid-cols-3"} gap-2`}>
+      {/* Big to small: whole parts, edges, pixels. Bring back is the long one: a wider column keeps it on one line, chosen or not */}
+      <div role="group" aria-label="How to fix the cutout" className={`grid ${edge ? "grid-cols-[2fr_2fr_2fr_3fr]" : "grid-cols-[2fr_2fr_3fr]"} gap-2 *:px-1! *:whitespace-nowrap`}>
         <Chip active={mode === "tap"} onClick={() => onMode("tap")}>Tap</Chip>
         {edge && <Chip active={mode === "edge"} onClick={() => onMode("edge")}>Edge</Chip>}
         <Chip active={mode === "erase"} onClick={() => onMode("erase")}>Erase</Chip>
