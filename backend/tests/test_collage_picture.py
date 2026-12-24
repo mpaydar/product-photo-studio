@@ -403,13 +403,13 @@ def test_a_photo_deleted_before_it_was_read_says_please_check(client, library, u
         monkeypatch.setenv("STUDIO_ITEMS", "1")
         sent = [("files", (f"{n}.png", png(label()))) for n in "ab"]
         image = client.post("/api/upload", files=sent, data={"one_item": "true"}).json()["images"][0]["image_id"]
-    if read:
-        read_all(library)
     body = layout(image)
     body["layers"] += [{**layer, "id": "l9"} for layer in layout(other)["layers"]]
     if how == "batch":
         body["layers"][0]["photo"]["batchId"] = batch
     collage = make(client, body)
+    if read:
+        read_all(library)
     url = f"/api/batches/{batch}/photos/{image}" if how == "batch" else f"/api/images/{image}"
     before = covers(client, collage)
     assert client.delete(f"{url}?collages=keep").status_code in (200, 204)
@@ -420,6 +420,60 @@ def test_a_photo_deleted_before_it_was_read_says_please_check(client, library, u
     for _ in range(2):
         assert the_file(client, library, collage)[1] == ([] if read else [image])
     assert reads == [] and covers(client, collage) == before
+
+
+def delete_for_good(client, library, image):
+    assert client.delete(f"/api/images/{image}?collages=keep").status_code == 200
+    library.purge_deleted(everything=True)
+    assert library._one("SELECT 1 FROM photos WHERE id = ?", image) is None
+
+
+def test_covers_known_when_a_photo_is_deleted_join_the_collage_that_never_got_them(client, library, upload, reads, monkeypatch):
+    image = upload(png(label()))
+    collage = make(client, layout(image))
+    with monkeypatch.context() as m:  # read by a version that didn't put its finds into collages
+        m.setattr(library, "_cover_collage_layers", lambda *args: None)
+        read_all(library)
+    assert covers(client, collage) == []
+    delete_for_good(client, library, image)
+    now = get(client, collage)
+    assert covers(client, collage) and now["revision"] == 2
+    pixels, unchecked = the_file(client, library, collage)
+    assert inked(pixels) == 0 and unchecked == [] and get(client, collage)["revision"] == 2
+    now["state"]["layers"][0]["edit"]["covers"] = []
+    assert put(client, collage, now["state"], 2).status_code == 200
+    assert inked(the_file(client, library, collage)[0]) > 0 and covers(client, collage) == [], "taken off later"
+
+
+@pytest.mark.parametrize("reported", [True, False])
+def test_a_cover_the_seller_took_off_is_not_put_back_when_the_photo_is_deleted(client, library, upload, reads, reported):
+    """Without the app's report (an older app, or offline) nobody can tell why it's missing: please check."""
+    image = upload(png(label()))
+    collage = make(client, layout(image))
+    read_all(library)
+    now = get(client, collage)
+    assert covers(client, collage)
+    now["state"]["layers"][0]["edit"]["covers"] = []
+    assert put(client, collage, now["state"], now["revision"]).status_code == 200
+    if reported:
+        ids = [c["id"] for c in client.get(f"/api/images/{image}/text").json()["cover"]]
+        client.post(f"/api/images/{image}/text/shown", json={"ids": ids})
+    delete_for_good(client, library, image)
+    pixels, unchecked = the_file(client, library, collage)
+    assert inked(pixels) > 0 and covers(client, collage) == [] and unchecked == ([] if reported else [image])
+
+
+def test_covers_kept_at_an_undo_join_when_the_photo_is_deleted_before_any_file(client, library, upload, reads, monkeypatch):
+    image = upload(png(blank()))
+    retake_as(client, image, label())
+    read_all(library)
+    collage = make(client, layout(image))
+    undo(client, image)
+    assert covers(client, collage) == []
+    delete_for_good(client, library, image)
+    assert covers(client, collage)
+    pixels, unchecked = the_file(client, library, collage)
+    assert inked(pixels) == 0 and unchecked == []
 
 
 def test_a_photo_deleted_by_an_older_version_is_not_named(client, library, upload, reads):

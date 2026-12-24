@@ -365,7 +365,7 @@ def _cover_from_copies(library: Library, collage_id: str, state: dict, covered: 
         if not image_id:
             continue
         if library.finds_fit(collage_id, image_id):
-            if library.deleted_unread(collage_id, image_id):
+            if library.deleted_to_check(collage_id, image_id):
                 look.append(image_id)  # only said: nothing is read or covered for a photo that is gone
             continue
         try:
