@@ -29,7 +29,7 @@ import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
-import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
+import { retakeBlocked, retakePhoto, retakeText, undoRetake, undoTarget, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName } from "./tools";
 import { readRules } from "../collage/SaveCollageSheet";
@@ -386,10 +386,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (!shortcut) return;
     switch (shortcut.kind) {
       case "undo":
+        undoNow();
+        break;
       case "redo":
         // As the header buttons: a waiting "Add 2 parts?" goes with the step
         taps.dropQuestion();
-        setHistory(shortcut.kind === "undo" ? undo : redo);
+        setHistory(redo);
         break;
       case "save":
         if (pictures && imageId && !editsHeld) setSaving(true);
@@ -459,7 +461,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
-  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd });
+  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
+    // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them
+    onStart: (next) => {
+      if (editsNow.current !== "loaded" || historyNow.current.past.length > 0) return false;
+      setHistory(startHistory(next));
+      return true;
+    } });
+  // Nothing to undo here, just after a retake: Undo is the retake's (the photo and its hidden parts come back whole)
+  const retakeUndo = undoTarget(history.past.length, photo.undoUntil) === "retake";
+  const undoNow = () => {
+    taps.dropQuestion();
+    const what = undoTarget(history.past.length, photo.undoUntil);
+    if (what === "step") setHistory(undo);
+    else if (what === "retake") void undoRetake(key, saver.current);
+  };
   // Edge in Fix cutout: bands refined on the server, one undo step each
   // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
   const stretchLight = photo.edgeCheck?.revision === state.source.cutoutRevision ? photo.edgeCheck.stretches[0]?.luminance : undefined;
@@ -702,7 +718,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <span ref={setStatusSlot} className={`min-w-0 self-center empty:hidden ${folded ? "hidden" : ""}`} />
           <span className="flex-1" />
           {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
-          {history.past.length > 0 && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(undo); }} />}
+          {(history.past.length > 0 || retakeUndo) && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={undoNow} />}
         </div>,
         stageEl,
       )}
@@ -763,7 +779,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </span>
         {/* With their words on the computer (Spotlight §4, decision 10) */}
         {wide && <>
-        <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0} onClick={() => { taps.dropQuestion(); setHistory(undo); }}>
+        <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0 && !retakeUndo} onClick={undoNow}>
           <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
         </Button>
         <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>

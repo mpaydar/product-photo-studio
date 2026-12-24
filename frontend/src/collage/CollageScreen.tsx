@@ -1,3 +1,5 @@
+import { withPhotoCovers } from "./photoCovers";
+import { loadLocalEdit } from "../studio/edits";
 import { useMedia, WIDE } from "../lib/screen";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RuleWhy } from "./RuleBox";
@@ -48,6 +50,16 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       key: p.key, imageId: p.imageId!, width: p.width!, height: p.height!, cutoutRevision: p.cutoutRevision ?? null, editRevision: 0,
       screenshot: looksLikeScreenshot({ name: p.name, type: p.file?.type, width: p.width, height: p.height, camera: p.file && await pngFromCamera(p.file) }),
     }))).then((made) => update(collageKey, newCollage(made)));
+  });
+  // Each layer hides what its photo hides now (after a retake, its Undo, or Bring back too)
+  useEffect(() => {
+    if (!saved?.picture) return;
+    const keyOf = (imageId: string) => photos.find((p) => p.imageId === imageId)?.key;
+    const { picture } = withPhotoCovers(saved.picture, (imageId) => {
+      const key = keyOf(imageId);
+      return key ? loadLocalEdit(key) : undefined;
+    });
+    if (picture !== saved.picture) update(collageKey, picture);
   });
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
