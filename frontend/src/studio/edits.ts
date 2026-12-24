@@ -383,12 +383,14 @@ export class EditSaver {
     const local = readLocal(this.key);
     if (!local?.open) return undefined;
     const { here, there: shown } = local.open, own = sameLook(here, local.state);
-    // Kept, then Undo: the server has this version by now, and the other one is only here
-    if (own && revision === local.base && shown && !sameLook(shown, here)) {
+    const retaken = !!server && server.source.originalRevision !== here.source.originalRevision;
+    // Kept, then Undo: the server got this version, and the other one is only here. Saved there once more since: that one
+    // isn't named by a revision, so keep() asks about the newest too
+    if (!retaken && own && shown && !sameLook(shown, here) && (revision === local.base || !local.unsent)) {
       this.seen = local.state;
-      return { kind: "versions", here, there: shown, revision };
+      return { kind: "versions", here, there: shown, ...(revision === local.base && { revision }) };
     }
-    if (own || (server && server.source.originalRevision !== here.source.originalRevision)) {
+    if (own || retaken) {
       writeLocal(this.key, { ...local, open: undefined });
       return undefined;
     }

@@ -107,6 +107,25 @@ describe("two versions that can't be combined", () => {
     expect(localEdit("k")!.open).toBeUndefined();
   });
 
+  it("the same, and the other device saved once more: still asked, about the version kept here and then the newest", async () => {
+    const { saver, got } = await opened();
+    server.putEdit.mockResolvedValue(4);
+    await saver.keep(got.question!, mine);
+    await settle();
+    saver.hold(mine, other);
+    const later = look({ ...mine, covers: [cover(0.7)] }), newest = look({ source: newEditState(8).source });
+    saver.hold(later);
+    server.getEdit.mockResolvedValue({ revision: 5, state: newest });
+    const again = new EditSaver("k", "id", () => {});
+    const { question } = await again.load();
+    expect(question).toMatchObject({ here: { covers: later.covers }, there: other });
+    expect(await again.keep(question!, question!.here)).toMatchObject({ again: { here: { covers: later.covers }, there: newest, revision: 5 } });
+    expect(localEdit("k")!.open).toBeDefined();
+    const retaken = look({ source: { ...newEditState(9).source, originalRevision: 2 } });
+    server.getEdit.mockResolvedValue({ revision: 6, state: retaken });
+    expect(await new EditSaver("k", "id", () => {}).load()).toMatchObject({ state: retaken, failed: false });
+  });
+
   it("asked because of an edit made while it was loading: that edit is kept with the question", async () => {
     setSavedEdit("k", other, 3);
     server.getEdit.mockResolvedValue({ revision: 3, state: other });
