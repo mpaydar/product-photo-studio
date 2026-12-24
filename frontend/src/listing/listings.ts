@@ -1,3 +1,5 @@
+import { onBack } from "../lib/connection";
+import { setSave } from "../studio/saves";
 import { create } from "zustand";
 import { ApiError, request } from "../lib/http";
 import { useEffect, useState } from "react";
@@ -128,9 +130,11 @@ export const useListings = create<ListingsState>((set, get) => {
   let rulesAsked = false;
   const waiting = new Map<string, string>();
   // Back online: what is waiting goes
-  window.addEventListener("online", () => {
+  const flushWaiting = () => {
     for (const [key, imageId] of waiting) void get().flush(key, imageId);
-  });
+  };
+  window.addEventListener("online", flushWaiting);
+  onBack(flushWaiting);
 
   return {
     entries: read<Record<string, Entry>>(STORE, {}),
@@ -165,6 +169,7 @@ export const useListings = create<ListingsState>((set, get) => {
         return;
       }
       sending.add(key);
+      if (!waiting.has(key)) setSave(`listing:${key}`, "saving");
       const sent = entry.unsent;
       try {
         const { revision } = await patchListing(imageId, sent);
@@ -183,9 +188,11 @@ export const useListings = create<ListingsState>((set, get) => {
           waiting.delete(key);
         } else {
           waiting.set(key, imageId); // Offline: sent when back
+          setSave(`listing:${key}`, "unsaved");
         }
       } finally {
         sending.delete(key);
+        if (!waiting.has(key)) setSave(`listing:${key}`, undefined);
       }
       if (waiting.has(key) && navigator.onLine !== false && Object.keys(get().entries[key]?.unsent ?? {}).length > 0) {
         const id = waiting.get(key)!;

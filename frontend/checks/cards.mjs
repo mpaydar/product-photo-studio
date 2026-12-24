@@ -4,7 +4,7 @@ const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-c"+PORT,{recursive:true,force:true});
-const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port="+PORT,"--user-data-dir="+D+"/prof-c"+PORT,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+PORT,"--user-data-dir="+D+"/prof-c"+PORT,"--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
 const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));

@@ -6,11 +6,12 @@ from backend.services.rules import marketplace_rules
 RULES = marketplace_rules()
 
 
-def test_rules_are_served_and_complete(client):
+def test_rules_are_served_and_complete(client, monkeypatch):
+    monkeypatch.delenv("STUDIO_ITEMS", raising=False)
     served = client.get("/api/rules").json()
     assert served == {**RULES, "surfaces": ["bed", "bench", "chair", "couch", "dining table", "toilet"],
                       "guess_categories": {"laptop": "laptop", "cell phone": "phone", "tv": "monitor"},
-                      "retention_hours": SINGLE_RETENTION / 3600}
+                      "retention_hours": SINGLE_RETENTION / 3600, "features": {"items": False}}
     fields = {"id", "marketplace", "source", "name", "rule", "quote", "applies_to", "url", "checked", "verified"}
     ids = [rule["id"] for rule in RULES["rules"]]
     assert len(set(ids)) == len(ids)
@@ -22,6 +23,13 @@ def test_rules_are_served_and_complete(client):
         assert rule["url"].startswith("https://") and re.fullmatch(r"\d{4}-\d\d-\d\d", rule["checked"])
         if "contact" in rule["applies_to"]:
             assert rule["matches"] and set(rule["matches"]) <= set(RULES["patterns"])
+
+
+def test_rules_say_whether_items_is_on(client, monkeypatch):
+    monkeypatch.setenv("STUDIO_ITEMS", "1")
+    assert client.get("/api/rules").json()["features"] == {"items": True}
+    monkeypatch.setenv("STUDIO_ITEMS", "0")
+    assert client.get("/api/rules").json()["features"] == {"items": False}
 
 
 def found(text):

@@ -4,14 +4,14 @@ const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof",{recursive:true,force:true});
-const ch=spawn("google-chrome",["--headless=new","--remote-debugging-port=9344","--user-data-dir="+D+"/prof","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const CDP=process.env.CDP||"9344";const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+CDP,"--user-data-dir="+D+"/prof","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
 const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
-let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch("http://127.0.0.1:9344/json/version")).json()}catch{}}
-const open=async()=>{const t=await(await fetch("http://127.0.0.1:9344/json/new?about:blank",{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
+const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
@@ -37,6 +37,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const text=()=>ev("document.querySelector('[role=alertdialog]')?.innerText||''");
  const api=async(path,init)=>{const r=await fetch(U+path,init);return{status:r.status,body:r.status===204?null:await r.json().catch(()=>null)}};
  for(const x of (await api("/api/collages")).body.collages)await fetch(U+"/api/collages/"+x.id,{method:"DELETE"});
+ // And the photos of an earlier size's run: its Undo brought "laptop.jpg" back, and two tiles of one name would
+ // have this run delete the other one
+ for(const x of (await api("/api/images")).body.images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  // A collage of three stand-ins, made on the collage screen
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
