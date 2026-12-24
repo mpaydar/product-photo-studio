@@ -55,6 +55,7 @@ async def send_image(path: Path, size: Size = "full", cache: str = "private, max
 class SaveEdit(BaseModel):
     state: Optional[dict[str, Any]]  # null removes the edit
     base_revision: Annotated[int, Ge(0)]
+    picture: Optional[int] = None  # the picture the edit was made for; apps from before it don't send it
 
 
 class RenderEdit(BaseModel):

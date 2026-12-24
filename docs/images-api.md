@@ -31,6 +31,7 @@ being listed is not. A photo that is queued or running is never deleted.
   "waiting_reason": null, "ahead": 0, "started_at": null,  // see "Removing the background"
   "error": null,                   // or {"code", "message", "retryable"} from the last removal
   "edit_revision": 0,              // 0 until an edit is saved
+  "picture": 0,                    // changes with a retake, see "Saved edits"
   "needs_review": null, "doubt": null, // as in batch-api.md
   "edge_check": null               // see "Check the edges"
 }
@@ -179,14 +180,24 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 
 | Request | Response |
 |---|---|
-| `GET /api/images/{id}/edit` | `{"revision": 3, "state": {...}}`, or revision 0 and state null |
-| `PUT /api/images/{id}/edit` `{"state": {...}, "base_revision": 3}` | `{"revision": 4}` |
+| `GET /api/images/{id}/edit` | `{"revision": 3, "state": {...}, "picture": 0}`, or revision 0 and state null |
+| `PUT /api/images/{id}/edit` `{"state": {...}, "base_revision": 3, "picture": 0}` | `{"revision": 4, "picture": 0}` |
 
 Batch photos have the same two at `/api/batches/{id}/photos/{pid}/edit`, and `edit_revision` in Photo.
 The state is stored and returned unchanged; state null removes it. `base_revision` is the
 revision that was loaded or last saved. If someone else saved since, the answer is 409
 `edit_conflict` and nothing is stored. Other errors: 413 `edit_too_large` (over 2 MB of JSON),
 422 `unknown_edit_version` or `invalid_edit`. Revisions used by a saved edit are never dropped.
+
+**Which picture.** `picture` is a number for the picture the photo shows: 0 until a retake, another number after each
+retake, and the earlier number again after its Undo. Only compare it: different means that covers, strokes and cutouts
+known for the photo are of another picture. It is also in the photo's status, in `GET /api/images` and in the answers
+to a retake and its Undo. Compare it before `revision`: a photo with no saved edit stays at revision 0 through a
+retake, so no `edit_conflict` comes.
+
+409 `picture_changed`: the edit is of a picture the photo no longer shows, and nothing is stored or drawn. It comes
+from a PUT whose `picture` (optional) is another one, and from a PUT, a `/render`, `/inpaint`, `/enhance` or `/crop`
+that names a cutout or original of the earlier picture. Load the edit again; never combine the two.
 
 ## Drawing an edit
 
@@ -220,7 +231,7 @@ white; `warnings` lists photos where that changed something, or that contain tex
 - **Collages** using the photo show the new one: their own copy is swapped, and their layers of it lose the
   cutout, brush strokes and covers; frames and labels stay.
 
-Answer: `{"edit": {"revision", "state"}, "width", "height", "cutout": "queued" | "none", "covers_dropped": n,
+Answer: `{"edit": {"revision", "state"}, "picture", "width", "height", "cutout": "queued" | "none", "covers_dropped": n,
 "undo_until": unix seconds, "collages": [{"id", "covers_dropped"}]}`. The app says covers were removed, as
 they may have hidden private details that the new photo shows elsewhere.
 
@@ -233,7 +244,7 @@ shared cache (a CDN) never keeps one. The built app's `/assets/*` files, named b
 (`immutable`); `index.html` is `no-cache`, so a new version reaches every phone at once.
 
 **Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
-layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "width", "height",
+layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "picture", "width", "height",
 "collages": [ids]}`. After that: 410 `replace_expired`; the old photo is deleted by the cleanup.
 
 Errors: 409 `edit_conflict` (stale `base_revision`), 409 `busy` (its cutout is running), and the upload's

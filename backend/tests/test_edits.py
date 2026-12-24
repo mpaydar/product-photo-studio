@@ -26,14 +26,14 @@ def photo(request, client, upload):
 
 
 def test_edit_is_returned_unchanged_and_conflicts_are_refused(client, photo):
-    assert client.get(f"{photo}/edit").json() == {"revision": 0, "state": None}
-    assert put(client, photo, STATE, 0).json() == {"revision": 1}
-    assert client.get(f"{photo}/edit").json() == {"revision": 1, "state": STATE}
+    assert client.get(f"{photo}/edit").json() == {"revision": 0, "state": None, "picture": 0}
+    assert put(client, photo, STATE, 0).json() == {"revision": 1, "picture": 0}
+    assert client.get(f"{photo}/edit").json() == {"revision": 1, "state": STATE, "picture": 0}
     # A second tab that still has the unedited photo
     assert_error(put(client, photo, {"version": 1}, 0), 409, "edit_conflict")
     assert client.get(f"{photo}/edit").json()["state"] == STATE
-    assert put(client, photo, None, 1).json() == {"revision": 2}
-    assert client.get(f"{photo}/edit").json() == {"revision": 2, "state": None}
+    assert put(client, photo, None, 1).json() == {"revision": 2, "picture": 0}
+    assert client.get(f"{photo}/edit").json() == {"revision": 2, "state": None, "picture": 0}
 
 
 def test_unusable_edits_are_refused(client, photo, monkeypatch):
@@ -66,7 +66,7 @@ def test_edit_survives_a_restart_and_goes_with_the_photo(client, photo, library,
     library.close()
     reopened = Library(library.root)
     monkeypatch.setattr(library_module, "_library", reopened)
-    assert client.get(f"{photo}/edit").json() == {"revision": 1, "state": STATE}
+    assert client.get(f"{photo}/edit").json() == {"revision": 1, "state": STATE, "picture": 0}
     client.delete(photo)
     assert_error(client.get(f"{photo}/edit"), 404, "not_found")
     assert reopened._one("SELECT COUNT(*) n FROM edits")["n"] == 0

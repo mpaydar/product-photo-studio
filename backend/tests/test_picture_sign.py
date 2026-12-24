@@ -2,6 +2,7 @@
 as the new photo, and `picture` tells the app which picture the photo shows."""
 import base64
 import io
+import json
 import time
 
 import pytest
@@ -10,6 +11,7 @@ from PIL import Image
 from backend.services import library as library_module
 
 from .conftest import png, product_photo
+from .test_render_api import batch, export  # noqa: F401 (batch is a fixture)
 from .test_replace import _cut_out_photo, _replace, _save, run_all
 from .test_safety import assert_error
 
@@ -170,3 +172,29 @@ def _mask():
 def test_an_edit_of_the_old_pictures_revision_is_refused(client, retaken, route, more):
     image, cut, _ = retaken
     assert_error(client.post(f"/api/{route}", json={"image_id": image, "revision": cut, **more}), 409, "picture_changed")
+
+
+# --- photos in a batch, by their own routes
+
+def test_a_batch_photo_is_protected_the_same_way(client, batch):  # noqa: F811
+    url, (photo, *_) = batch
+    edit = f"{url}/photos/{photo}/edit"
+    first = client.get(edit).json()["picture"]
+    look = _look(1)
+    base = client.put(edit, json={"state": look, "base_revision": 0, "picture": first}).json()["revision"]
+    answer = _replace(client, photo, base, NEW, f"{url}/photos/{photo}/replace").json()
+    now = {"base_revision": answer["edit"]["revision"]}
+    assert client.get(edit).json()["picture"] == answer["picture"] != first
+    assert_error(client.put(edit, json={"state": look, **now}), 409, "picture_changed")
+    assert_error(client.put(edit, json={"state": answer["edit"]["state"], **now, "picture": first}), 409, "picture_changed")
+    assert_error(client.post(f"{url}/photos/{photo}/render", json={"state": look}), 409, "picture_changed")
+
+
+def test_a_zip_leaves_out_an_old_look_saved_before_this_check(client, library, batch):  # noqa: F811
+    url, (photo, *_) = batch
+    _replace(client, photo, 0, NEW, f"{url}/photos/{photo}/replace")
+    run_all(library)
+    with library._tx() as db:
+        db.execute("REPLACE INTO edits VALUES (?, 1, ?)", (photo, json.dumps(_look(1))))
+    body, files = export(client, library, url)
+    assert body["skipped"] == [{"photo_id": photo, "reason": "edit_not_drawn"}] and len(files) == 2

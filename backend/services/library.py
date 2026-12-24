@@ -945,12 +945,14 @@ class Library:
 
     def edit(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
         self._editable(owner, photo_id, batch_id)
+        picture = self.picture(photo_id)  # first: a retake in between gives an old number, which is refused later
         revision, state = self._edit(photo_id)
-        return {"revision": revision, "state": json.loads(state)}
+        return {"revision": revision, "state": json.loads(state), "picture": picture}
 
     def save_edit(self, owner: str, photo_id: str, state: Optional[dict], base_revision: int,
-                  batch_id: Optional[str] = None) -> int:
-        """base_revision is the revision the change was made on, so two open tabs can't undo each other."""
+                  batch_id: Optional[str] = None, picture: Optional[int] = None) -> dict:
+        """base_revision is the revision the change was made on, so two open tabs can't undo each other. picture is
+        the one the edit was made for, if the app names it: refused when the photo shows another one now."""
         try:
             text = json.dumps(state, separators=(",", ":"), allow_nan=False)
         except ValueError:
@@ -965,6 +967,7 @@ class Library:
             revision, old = self._edit(photo_id)
             if revision != base_revision:
                 raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            self._check_picture(photo_id, None, picture)
             self._check_edit_picture(photo_id, (state or {}).get("source"))
             if state is not None and version == 1 and json.loads(old) and json.loads(old).get("version") == 2:
                 raise ApiError(409, "covers_would_be_lost", "This photo has covers over private details that "
@@ -972,7 +975,7 @@ class Library:
             db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
             db.execute("UPDATE photos SET stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
                        (len(text) - (len(old) if revision else 0), self._bump(photo["batch_id"]), photo_id))
-            return revision + 1
+            return {"revision": revision + 1, "picture": self.picture(photo_id)}
 
     def edit_sources(self, owner: str, photo_id: str, state: EditState, batch_id: Optional[str] = None) -> Sources:
         """The files an edit is drawn from."""
@@ -1209,7 +1212,7 @@ class Library:
                 self._discard(folder, f"{photo_id}-{stamp}-was.json", *extra)
                 raise
         self._delete_replaced_files(folder, earlier)
-        return {"edit": {"revision": revision + 1 if revision else 0, "state": state},
+        return {"edit": {"revision": revision + 1 if revision else 0, "state": state}, "picture": replaced,
                 "width": prepared.width, "height": prepared.height, "cutout": "queued" if queued else "none",
                 "covers_dropped": dropped, "undo_until": int(until),
                 "collages": [{"id": cid, "covers_dropped": collages[cid]["covers_dropped"]} for cid in sorted(collages)]}
@@ -1257,8 +1260,9 @@ class Library:
             db.execute("DELETE FROM pictures_gone WHERE photo_id = ? AND last = ?", (photo_id, row["number"]))
             db.execute("INSERT INTO pictures_gone VALUES (?, ?, ?)", (photo_id, row["number"], last))
             collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
+            picture = self.picture(photo_id)
         self._path(folder, row["file"]).unlink(missing_ok=True)
-        return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
+        return {"edit": {"revision": revision + 1 if revision else 0, "state": old}, "picture": picture,
                 "width": snapshot["width"], "height": snapshot["height"], "collages": collages}
 
     def _retake_collages(self, db: sqlite3.Connection, photo_id: str, prepared: Any, stamp: str,
@@ -1408,6 +1412,7 @@ class Library:
     def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
         """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
         image = self._image(owner, image_id, used=used)
+        picture = self.picture(image_id)  # first, as in edit(): never a new number with the old picture's cutout
         rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? AND "
                          + _shown() + " GROUP BY name ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
@@ -1415,7 +1420,7 @@ class Library:
                 **self._progress(image),
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
-                "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
+                "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0], "picture": picture,
                 **_review_json(image), "edge_check": self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
