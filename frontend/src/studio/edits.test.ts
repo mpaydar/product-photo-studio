@@ -309,3 +309,21 @@ describe("when this browser can't keep an edit", () => {
     expect(loadLocalEdit("k")).toBeUndefined();
   });
 });
+
+it("an editor whose photo was retaken saves nothing more when it closes, not even here", async () => {
+  server.putEdit.mockResolvedValue(3);
+  const old = saver();
+  old.save(bright(0.1));
+  await settle();
+  old.retire();
+  setSavedEdit("k", bright(0.2), 5);
+  // What it still has on screen is the old photo's: its hidden parts would land on the new one
+  old.save(bright(0.1));
+  await settle();
+  expect(loadLocalEdit("k")).toEqual(bright(0.2));
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  // The editor that opens on the new photo has its own
+  saver().save(bright(0.3));
+  await settle();
+  expect(server.putEdit).toHaveBeenLastCalledWith("id", bright(0.3), 5);
+});
