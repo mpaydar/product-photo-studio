@@ -65,13 +65,15 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   if(wasWaiting){ok("Light chip says why it waits",await has("Ready once the background is removed",500));await click("Richer darks");await sleep(300);ok("Light chip waiting: a tap does nothing",(await pressed())!=="true")}
   for(let i=0;i<150&&(await waiting());i++)await sleep(100);
   console.log(W,"Light chip",wasWaiting?`waited ${Date.now()-w0} ms for the cutout`:"ready at once");
+  console.log(W,"Light chip before the tap:",await pressed(),"undo",await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Undo')?.disabled"),"photo",(other.name||""));
   await click("Richer darks");for(let i=0;i<30&&(await pressed())!=="true";i++)await sleep(100);
   const st=await ev("JSON.stringify({light:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Light').map(b=>[b.offsetParent!==null,b.ariaPressed]),chips:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Richer darks').map(b=>[b.offsetParent!==null,b.ariaPressed])})");
   if(!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')")))console.log(W,"LIGHTDBG",st);
   ok("Light chip by hand turns on",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')"));await shot("light-chip")}
  // Home: the tag marks only what turned on by itself and is still on (none here: taken off, or set by hand)
  await c("Page.navigate",{url:U+"/"});await sleep(1500);
- const tags=await ev("[...document.querySelectorAll('span')].filter(s=>s.textContent.trim()==='Richer darks'&&s.offsetParent).length");
+ // Only this size's cards: an earlier size's photos are still on the server, with their own edits
+ const tags=await ev(`(()=>{const mine=new Set(${JSON.stringify(list.map(p=>p.key))});return [...document.querySelectorAll('li')].filter(li=>{const a=li.querySelector('a[href^="#/photo/"]');return a&&mine.has(decodeURIComponent(a.getAttribute('href').slice(8)))}).flatMap(li=>[...li.querySelectorAll('span')]).filter(s=>s.textContent.trim()==='Richer darks'&&s.offsetParent).length})()`);
  ok("card tags: "+tags,tags===0);await shot("home");
  console.log(`${W}x${H}: fired on ${fired.join(", ")||"none"} (expected two-handhelds only)`);
  ok("fires on two-handhelds",fired.includes("two-handhelds"));
