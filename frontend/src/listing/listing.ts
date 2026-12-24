@@ -271,16 +271,32 @@ export { soldSearchUrl } from "./soldSearch";
 export const CARDS = ["what", "brand", "condition", "tested", "included"] as const;
 export type CardId = (typeof CARDS)[number];
 
-/** The next card after this one that still needs an answer. The brand is optional: asked once, never again. */
+/**
+ * Whether a card still needs an answer. The brand and the model are optional: asked once, never again. An issue
+ * nobody named is only half an answer, until the seller types it or goes on without (Next or Skip).
+ */
+function isOpen(l: Listing, card: CardId): boolean {
+  const done = l.cards_done.includes(card);
+  switch (card) {
+    case "what": return l.category === null;
+    case "brand": return !done && !(l.brand && l.model?.trim());
+    case "condition": return l.condition === null;
+    case "tested": return l.tested === null || (!done && l.tested === "issue" && !l.issue_note?.trim());
+    case "included": return l.included.length === 0;
+  }
+}
+/** The next card after this one that still needs an answer. */
 export function nextCard(l: Listing, after = -1): number | undefined {
-  const open: Record<CardId, boolean> = {
-    what: l.category === null, brand: !l.brand && !l.cards_done.includes("brand"), condition: l.condition === null, tested: l.tested === null, included: l.included.length === 0,
-  };
-  const at = CARDS.findIndex((c, i) => i > after && open[c]);
+  const at = CARDS.findIndex((c, i) => i > after && isOpen(l, c));
   return at < 0 ? undefined : at;
 }
 /** Where the questions start, or go on when the seller comes back. */
 export const firstCard = (l: Listing | undefined): number => (l && nextCard(l)) ?? 0;
+/** How many questions are neither answered nor skipped. */
+export const cardsLeft = (l: Listing): number => CARDS.filter((c) => isOpen(l, c) && !l.cards_done.includes(c)).length;
+/** cards_done after an answer: finished, or only half given, which also takes back an earlier skip. */
+export const doneAfter = (done: string[], card: CardId, finished: boolean): string[] =>
+  finished ? (done.includes(card) ? done : [...done, card]) : done.filter((c) => c !== card);
 
 /**
  * How long the draft is kept, in the seller's words: the date from the server's expires_at, and how long opening the

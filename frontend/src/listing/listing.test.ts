@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstCard, foundIn, marketsFor, nextCard, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { cardsLeft, doneAfter, firstCard, foundIn, marketsFor, nextCard, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -96,6 +96,38 @@ it("needs no brand: many items have none", () => {
   const cable = t480({ category: "other", category_other: "HDMI cable", brand: null, model: null, condition: "used_good", tested: "yes", included: ["Only the item"] });
   expect(readiness(cable, true)).toBe(100);
   expect(nextStep(cable, true)).toBeUndefined();
+});
+
+describe("half an answer isn't an answer", () => {
+  const done = ["what", "brand", "condition"];
+  const half = t480({ condition: "used_good", tested: "issue", issue_note: null, cards_done: done });
+  it("an issue nobody named is asked for, and counted, until it's typed or skipped", () => {
+    expect(firstCard(half)).toBe(3);
+    expect(firstCard({ ...half, issue_note: "  " })).toBe(3);
+    expect(cardsLeft(half)).toBe(2);
+    expect(firstCard({ ...half, issue_note: "battery lasts 1 hour" })).toBe(4);
+    const skipped = { ...half, cards_done: [...done, "tested"] };
+    expect(firstCard(skipped)).toBe(4);
+    expect(cardsLeft(skipped)).toBe(1);
+    expect(cardsLeft({ ...skipped, included: ["Charger"], cards_done: [...done, "tested", "included"] })).toBe(0);
+  });
+  it("a brand without a model too: Add later counts as skipped", () => {
+    const brand = t480({ model: null, cards_done: ["what"] });
+    expect(firstCard(brand)).toBe(1);
+    expect(cardsLeft(brand)).toBe(4);
+    expect(firstCard({ ...brand, cards_done: ["what", "brand"] })).toBe(2);
+    expect(firstCard(t480({ model: "T480", cards_done: ["what"] }))).toBe(2);
+  });
+  it("coming back to a skipped question and answering half of it opens it again", () => {
+    const all = [...done, "tested", "included"];
+    expect(doneAfter(all, "tested", false)).toEqual([...done, "included"]);
+    expect(firstCard({ ...half, cards_done: doneAfter(all, "tested", false) })).toBe(3);
+    expect(doneAfter(done, "tested", true)).toEqual([...done, "tested"]);
+    expect(doneAfter(all, "tested", true)).toEqual(all);
+  });
+  it("what's answered without its card, such as For parts for one that doesn't work, isn't left", () => {
+    expect(cardsLeft(t480({ condition: "for_parts", tested: "no", cards_done: ["what", "brand", "tested"] }))).toBe(1);
+  });
 });
 
 describe("where the questions go on", () => {

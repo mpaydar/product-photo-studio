@@ -20,9 +20,8 @@ import { ProgressBar } from "./ProgressBar";
 import { usePictures } from "./usePictures";
 import { Cards } from "../listing/Cards";
 import { DraftSheet } from "../listing/DraftSheet";
-import { CARDS } from "../listing/listing";
 import { useListings } from "../listing/listings";
-import { emptyListing, itemName, nextStep, readiness } from "../listing/listing";
+import { cardsLeft, emptyListing, itemName, nextStep, readiness } from "../listing/listing";
 import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
@@ -126,7 +125,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return () => URL.revokeObjectURL(url);
   }, [file]);
   const cardsShown = (!!listingEntry?.open || askStop) && !cardsHidden;
-  const cardsLeft = listingEntry ? CARDS.filter((c) => !listingEntry.listing.cards_done.includes(c)).length : 0;
+  const left = listingEntry ? cardsLeft(listingEntry.listing) : 0;
   const askAgain = () => {
     useListings.getState().reopen(key);
     setCardsHidden(false);
@@ -669,9 +668,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (blocked) useRetakes.getState().set(key, { kind: "problem", text: blocked });
     else retake.current?.click();
   };
+  /** A tool takes the panel, so the listing's questions wait behind "Finish the listing". */
+  const showTool = (name: ToolName) => {
+    setCardsHidden(true);
+    setTool(name);
+  };
   const openFix = () => {
     onEnd();
-    setTool("touchup");
+    showTool("touchup");
     setFixMode("tap");
   };
 
@@ -679,7 +683,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     // Picking a tool leaves the listing (the computer's panel)
     if (listingInPanel) setDraftOpen(false);
     onEnd();
-    setTool(name);
+    showTool(name);
     if (name !== "text") setSelectedText(undefined);
   };
   const turned = original && turnedSize(original, state.orient);
@@ -741,9 +745,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
-      {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
+      {listingEntry?.open && cardsHidden && left > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
-          <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
+          <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({left} left) ›</button>
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
@@ -792,7 +796,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
             <Ring percent={ready} label={false} /><span className="max-[379px]:hidden">Listing</span>
           </Button>
           {/* Questions still unanswered: the quiet way back after Not now */}
-          {listingEntry && cardsLeft > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
+          {listingEntry && left > 0 && !cardsShown && <span aria-hidden className="absolute top-2 right-2 size-2.5 rounded-full bg-accent ring-2 ring-panel pointer-events-none" />}
         </span>
         {/* With their words on the computer (Spotlight §4, decision 10) */}
         {wide && <>
@@ -873,7 +877,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}
               onSelectText={(id) => {
               setSelectedText(id);
-              if (id) setTool("text");
+              // Beside the questions on a phone, a label is too easy to touch by accident: only the rail opens a tool there
+              if (id && (desk || !cardsShown)) showTool("text");
             }} onEdit={(next, group) => onEdit(backdropReady ? next : { ...next, background: state.background }, group)} />
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
