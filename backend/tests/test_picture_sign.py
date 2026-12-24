@@ -145,6 +145,16 @@ def test_an_app_that_names_the_picture_is_refused_when_only_covers_are_old(clien
     assert _put(client, image, look, base, picture=answer["picture"]).status_code == 200
 
 
+def test_a_photo_with_no_saved_edit_keeps_revision_0_so_only_the_picture_tells(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    first = client.get(f"/api/images/{image}/edit").json()
+    answer = _replace(client, image, 0, NEW).json()
+    now = client.get(f"/api/images/{image}/edit").json()
+    assert first["revision"] == now["revision"] == answer["edit"]["revision"] == 0, "no edit_conflict comes to help"
+    assert_error(_put(client, image, _look(cut), 0), 409, "picture_changed")
+    assert first["picture"] != now["picture"] == answer["picture"]
+
+
 # --- the three routes that take a revision by number
 
 def _mask():
