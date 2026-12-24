@@ -23,7 +23,7 @@ def line(text, box, conf=0.95, height=None):
 LABEL = [
     line("DELL", [100, 40, 220, 80]),
     line("Model: P26S", [100, 100, 300, 120]),
-    line("S/N: CN0K4X2D7486", [100, 130, 340, 150]),
+    line("S/N: CN0T3S7X0000", [100, 130, 340, 150]),
     line("IMEI 490154203237518", [100, 160, 380, 180]),
     line("Alex's iPhone", [100, 190, 260, 210]),
     line("FCC ID: QDS-BRCM1080", [100, 220, 320, 240]),
@@ -44,9 +44,9 @@ def test_a_label_gives_brand_model_and_covers_without_keeping_what_they_hide():
     pad = 0.15 * 20
     assert kinds["serial"]["box"] == [int(100 - pad), int(130 - pad), int(340 + pad), int(150 + pad)]
     text = json.dumps(result)
-    for secret in ("CN0K4X2D7486", "490154203237518", "Alex", "9412-389022"):
+    for secret in ("CN0T3S7X0000", "490154203237518", "Alex", "9412-389022"):
         assert secret not in text, "a covered value is never kept"
-    assert keyed_hash(SECRET, "cn0k4x2d7486") in hashes and keyed_hash(SECRET, "CN0K-4X2D-7486") in hashes
+    assert keyed_hash(SECRET, "cn0t3s7x0000") in hashes and keyed_hash(SECRET, "CN0T-3S7X-0000") in hashes
     assert keyed_hash(SECRET, "490154203237518") in hashes
 
 
@@ -175,7 +175,7 @@ def test_a_retake_through_the_app_drops_the_old_read(client, upload, library, oc
     assert client.get(url).json()["status"] == "none", "not the old photo's boxes"
     assert library._one("SELECT COUNT(*) n FROM text_reads")["n"] == 0, "nor its serial hashes"
     monkeypatch.setattr(text_read, "read_lines", lambda rgb, turns, stop_when=None: [
-        line("S/N: CN0K4X2D7499", [10, 10, 200, 30])])
+        line("S/N: CN0T3S7X0099", [10, 10, 200, 30])])
     assert batch_work.process_next_text(library, idle=True)
     new = client.get(url).json()
     assert new["status"] == "done" and new["cover"] != old["cover"], "the new photo's own boxes"
@@ -223,7 +223,7 @@ def test_the_stored_read_keeps_no_covered_text(client, upload, library, ocr):
     batch_work.process_next_text(library, idle=False)
     row = library._one("SELECT * FROM text_reads WHERE photo_id = ?", image_id)
     stored = row["result"] + row["hashes"]
-    assert "CN0K4X2D7486" not in stored and "490154203237518" not in stored and "Alex" not in stored
+    assert "CN0T3S7X0000" not in stored and "490154203237518" not in stored and "Alex" not in stored
     assert (library.root / "text-secret").stat().st_mode & 0o077 == 0, "the key is the server's own"
 
 
@@ -253,7 +253,7 @@ def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     text_read.OCR_DIR = os.environ["STUDIO_OCR_DIR"]
     from backend.services import model_worker
 
-    rgb = _label(["DELL", "Model: P26S", "S/N: CN0K4X2D7486", "IMEI 356938035643800"])
+    rgb = _label(["DELL", "Model: P26S", "S/N: CN0T3S7X0000", "IMEI 356938035643800"])
     lines = json.loads(model_worker.execute("ocr", {"turns": False}, [rgb]).tobytes())
     result, hashes = analyse(lines, rgb, SECRET)
     assert result["brand"]["value"] == "Dell" and result["model"]["value"] == "P26S"
@@ -271,7 +271,7 @@ def test_the_real_engine_reads_a_drawn_label_and_the_mosaic_hides_it(tmp_path):
     out = np.asarray(render(state, Sources(photo=tmp_path / "label.png")).convert("RGB"))
     again = json.loads(model_worker.execute("ocr", {"turns": False}, [out]).tobytes())
     read = " ".join(x["text"] for x in again if x["conf"] >= 0.5).replace(" ", "")
-    assert "CN0K4X2D7486" not in read and "356938035643800" not in read and "P26S" in read
+    assert "CN0T3S7X0000" not in read and "356938035643800" not in read and "P26S" in read
 
 
 def test_idle_reads_wait_while_a_seller_is_active(client, upload, library, ocr, monkeypatch):
@@ -424,6 +424,30 @@ def test_the_model_itself_is_never_offered_as_a_serial():
                         None, b"k" * 32)
     assert result["model"] and result["model"]["value"] == "AB 123456"
     assert result["cover"] == []
+
+
+def test_find_ids_are_the_pictures_own(client, upload, library, ocr):
+    """The app notes which finds a seller handled (studio.text.<key>): a retake's finds must not look handled,
+    and after its Undo the earlier picture's ids come back as they were. A photo never retaken keeps c1, c2…"""
+    from .test_replace import _replace
+
+    image = upload(png(product_photo()))
+
+    def ids():
+        while batch_work.process_next_text(library, idle=True):
+            pass
+        return [c["id"] for c in client.get(f"/api/images/{image}/text").json()["cover"]]
+
+    first = ids()
+    assert first == ["c1", "c2", "c3", "c4"], "never retaken: unchanged"
+    retake = _replace(client, image, 0).json()
+    after = ids()
+    assert after and not set(after) & set(first), "the new picture's finds are new"
+    again = _replace(client, image, retake["edit"]["revision"]).json()
+    assert not set(ids()) & (set(after) | set(first)), "and each retake's its own"
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": again["edit"]["revision"]})
+    assert undo.status_code == 200, undo.text
+    assert ids() == after, "Undo: the earlier picture's ids again"
 
 
 # --- a key's value on part labels (the tester's made-up labels; serials made up)

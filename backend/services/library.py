@@ -57,6 +57,12 @@ SCHEMA_VERSION = 9
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
+
+
+def _shown(number: str = "number", photo: str = "photo_id") -> str:
+    """SQL: the revision is of the picture the photo shows now, not of one before a retake (or an undone one)."""
+    return (f"NOT EXISTS (SELECT 1 FROM pictures_gone g WHERE g.photo_id = {photo}"
+            f" AND {number} BETWEEN g.first AND g.last)")
 CUTOUT_SOURCES = ("model", "tap", "edge_brush")  # what made a cutout version (revision_sources)
 REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file describes it, for Undo
 REPLACED_KEPT = 24 * 3600
@@ -127,6 +133,11 @@ CREATE TABLE IF NOT EXISTS collage_files (
     name TEXT NOT NULL, file TEXT NOT NULL, unused_since REAL, PRIMARY KEY (collage_id, image_id, number)
 );
 CREATE INDEX IF NOT EXISTS collage_files_image ON collage_files (image_id);
+-- Revision numbers first..last of a photo belong to a picture it no longer shows: before a retake, or the retaken
+-- picture after its Undo. A table of its own, so older code doesn't see it; a photo never retaken has none
+CREATE TABLE IF NOT EXISTS pictures_gone (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, first INTEGER NOT NULL, last INTEGER NOT NULL
+);
 -- What made each cutout version: model, tap (Tap to erase) or edge_brush, and the version it was made on. A table
 -- of its own, so older code doesn't see it; versions from before it have none (null)
 CREATE TABLE IF NOT EXISTS revision_sources (
@@ -139,6 +150,11 @@ CREATE TABLE IF NOT EXISTS revision_sources (
 CREATE TABLE IF NOT EXISTS text_reads (
     photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, source TEXT NOT NULL, state TEXT NOT NULL,
     requested REAL, screen INTEGER NOT NULL DEFAULT 0, result TEXT, hashes TEXT, error TEXT, updated REAL NOT NULL
+);
+-- Finds of the text read (their ids, as text_info gives them) the seller chose to show: never covered again by the
+-- server in the photo's collage layers (find_covers). Ids are the picture's own, so a retake's never match
+CREATE TABLE IF NOT EXISTS text_shown (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, find_id TEXT NOT NULL, PRIMARY KEY (photo_id, find_id)
 );
 CREATE TABLE IF NOT EXISTS deleting (
     batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, until REAL NOT NULL, collages TEXT
@@ -283,6 +299,15 @@ class Library:
         self._db.executescript(_SCHEMA)
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._undo_file_moves()
+        self.fill_pictures_gone()
+
+    def fill_pictures_gone(self) -> None:
+        """Photos retaken by a version without pictures_gone (while their Undo is kept): what was before the
+        retake is of the earlier picture."""
+        with self._tx() as db:
+            db.execute("INSERT INTO pictures_gone SELECT r.photo_id, 0, r.number FROM revisions r WHERE r.name = ?"
+                       " AND NOT EXISTS (SELECT 1 FROM pictures_gone g WHERE g.photo_id = r.photo_id"
+                       " AND g.first = 0 AND g.last = r.number)", (REPLACED,))
 
     def close(self) -> None:
         """Waits for a transaction or query in progress (the lock), then closes. Later use raises LibraryClosed:
@@ -967,7 +992,8 @@ class Library:
         out: dict[str, dict[str, dict]] = {}
         for r in self._all("SELECT r.photo_id, r.number, s.source, s.based_on FROM revisions r JOIN photos p ON"
                            " p.id = r.photo_id LEFT JOIN revision_sources s ON s.photo_id = r.photo_id AND"
-                           " s.number = r.number WHERE p.batch_id = ? AND r.name = 'nobg' ORDER BY r.number", batch_id):
+                           " s.number = r.number WHERE p.batch_id = ? AND r.name = 'nobg' AND "
+                           + _shown("r.number", "r.photo_id") + " ORDER BY r.number", batch_id):
             out.setdefault(r["photo_id"], {})[str(r["number"])] = {"source": r["source"], "based_on": r["based_on"]}
         return out
 
@@ -975,7 +1001,7 @@ class Library:
         """Each kept cutout version: what made it and the version it was made on (both null from before)."""
         rows = self._all("SELECT r.number, s.source, s.based_on FROM revisions r LEFT JOIN revision_sources s"
                          " ON s.photo_id = r.photo_id AND s.number = r.number WHERE r.photo_id = ? AND r.name = 'nobg'"
-                         " ORDER BY r.number", photo_id)
+                         " AND " + _shown("r.number", "r.photo_id") + " ORDER BY r.number", photo_id)
         return {str(r["number"]): {"source": r["source"], "based_on": r["based_on"]} for r in rows}
 
     def release(self, job: Job) -> None:
@@ -1171,16 +1197,20 @@ class Library:
         image = self._image(owner, image_id, ("single", "background"))
         if revision is not None or not version:
             return self._revision_file(image, revision)
-        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? ORDER BY number DESC LIMIT 1",
-                        image_id, version)
+        row = self._one("SELECT file FROM revisions WHERE photo_id = ? AND name = ? AND " + _shown()
+                        + " ORDER BY number DESC LIMIT 1", image_id, version)
         if row is None:
             raise not_found("Version")
         return self._path(image["batch_id"], row["file"])
 
     def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
                       thumb: Optional[bytes] = None, review: Optional[Review] = None, source: str = "model",
-                      based_on: Optional[int] = None) -> int:
-        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
+                      based_on: Optional[int] = None, made_from: Optional[int] = None,
+                      picture: Optional[int] = None) -> int:
+        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one.
+
+        made_from (the revision the edit was made on) or picture (library.picture when the work began): an edit
+        of a picture the photo no longer shows is refused, 409 picture_changed, not saved as the new picture's."""
         assert batch is None or (name == "nobg" and thumb is not None)
         photo = self._editable(owner, image_id, batch)
         batch_id, file = photo["batch_id"], _new_file_name(image_id)
@@ -1193,6 +1223,7 @@ class Library:
                 self._put(batch_id, file_name, content)
             with self._tx() as db:
                 photo = self._editable(owner, image_id, batch)  # it may have been deleted in the meantime
+                self._check_picture(image_id, made_from, picture)  # or retaken
                 if batch and photo["state"] != "done":
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 dropped = self._make_room(batch_id, image_id, size)
@@ -1263,7 +1294,11 @@ class Library:
                 self._put(folder, f"{photo_id}-{stamp}-was.json", note)
                 old_files = sum(self._path(folder, n).stat().st_size for n in kept.values())
                 # The row holds the old photo's bytes from now on; they were counted already
-                self._add_revision(db, photo_id, REPLACED, f"{photo_id}-{stamp}-was.json", old_files + len(note))
+                replaced = self._add_revision(db, photo_id, REPLACED, f"{photo_id}-{stamp}-was.json",
+                                              old_files + len(note))
+                # Everything before is of an earlier picture: the old cutout must not stand for the new photo.
+                # Earlier rows stay: an Undo of this retake takes only this one away
+                db.execute("INSERT INTO pictures_gone VALUES (?, 0, ?)", (photo_id, replaced))
                 text = json.dumps(state, separators=(",", ":"))
                 if revision:
                     db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
@@ -1330,6 +1365,11 @@ class Library:
                  snapshot["needs_review"], snapshot["doubt"],
                  freed + (len(text) - len(snapshot["edit"]) if revision else 0), self._bump(folder), photo_id))
             db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (photo_id, row["number"]))
+            # The earlier picture's versions show again; the retaken picture's are hidden, not deleted (they are
+            # the seller's work): kept until the photo's normal retention ends
+            last = self._one("SELECT last_number FROM photos WHERE id = ?", photo_id)["last_number"]
+            db.execute("DELETE FROM pictures_gone WHERE photo_id = ? AND last = ?", (photo_id, row["number"]))
+            db.execute("INSERT INTO pictures_gone VALUES (?, ?, ?)", (photo_id, row["number"], last))
             collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
         self._path(folder, row["file"]).unlink(missing_ok=True)
         return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
@@ -1452,6 +1492,9 @@ class Library:
                   if isinstance(source, dict) and type(n := source.get(key)) is int]
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
         keep = {first_cutout, edits[-1]["number"], *in_use}
+        # While a retake can be undone, the earlier picture's versions are what its Undo brings back
+        replaced = self._one("SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)["n"]
+        keep |= {r["number"] for r in edits if replaced and r["number"] < replaced}
         plans = "".join(r["plan"] for r in self._all(
             "SELECT plan FROM exports WHERE status IN ('waiting', 'working')"
             " AND batch_id = (SELECT batch_id FROM photos WHERE id = ?)", photo_id))
@@ -1479,8 +1522,8 @@ class Library:
     def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
         """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
         image = self._image(owner, image_id, used=used)
-        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? GROUP BY name"
-                         " ORDER BY n", image_id, REPLACED)
+        rows = self._all("SELECT name, MAX(number) n FROM revisions WHERE photo_id = ? AND name != ? AND "
+                         + _shown() + " GROUP BY name ORDER BY n", image_id, REPLACED)
         return {"versions": [r["name"] for r in rows], "version_revisions": {r["name"]: r["n"] for r in rows},
                 "width": image["width"], "height": image["height"], "created_at": _iso(image["created"]),
                 **self._progress(image),
@@ -1492,11 +1535,33 @@ class Library:
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
                 "cutout_sources": self.cutout_sources(image_id)}
 
+    def picture(self, photo_id: str) -> int:
+        """Which picture the photo shows: 0 before any retake, else the latest retake still in force. An Undo
+        gives the earlier picture its number back. Work that takes long names it when it starts."""
+        return self._one("SELECT COALESCE(MAX(last), 0) n FROM pictures_gone WHERE photo_id = ? AND first = 0",
+                         photo_id)["n"]
+
+    def _check_picture(self, photo_id: str, made_from: Optional[int], picture: Optional[int]) -> None:
+        gone = made_from is not None and self._one(
+            "SELECT 1 FROM pictures_gone WHERE photo_id = ? AND ? BETWEEN first AND last", photo_id, made_from)
+        if gone or (picture is not None and picture != self.picture(photo_id)):
+            raise ApiError(409, "picture_changed", "This photo was retaken while the edit was made. Try it again.")
+
+    def has_cutout(self, photo_id: str) -> bool:
+        """A cutout of the picture the photo shows now. Those of a picture before a retake stay, for its Undo."""
+        return self._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg' AND " + _shown(),
+                         photo_id) is not None
+
+    def gone_ranges(self, photo_id: str) -> list[tuple[int, int]]:
+        """The revision ranges (first, last) of pictures the photo no longer shows."""
+        return [(r["first"], r["last"]) for r in self._all("SELECT first, last FROM pictures_gone WHERE photo_id = ?",
+                                                           photo_id)]
+
     def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
         current = photo["cutout"] if photo["kind"] != "single" else -1
-        row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
-                        " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
+        row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg' AND " + _shown()
+                        + " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
         return _edges_json(row["edge_check"], row["number"]) if row else None
 
     def count_choice(self, name: str) -> dict:
@@ -1525,8 +1590,7 @@ class Library:
             image = self._image(owner, image_id)
             if _in_progress(image):
                 return True
-            if image["state"] == "done" and self._one(
-                    "SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", image_id):
+            if image["state"] == "done" and self.has_cutout(image_id):
                 return False
             db.execute("UPDATE batches SET mode = 'active', model = ?, last_claim = ? WHERE id = ?",
                        (model, time.time(), image["batch_id"]))
@@ -1557,7 +1621,7 @@ class Library:
                 image["batch_id"])["n"]
         elif image["id"] in self.short_of_memory:
             reason = "low_memory"
-        has_cutout = self._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", image["id"]) is not None
+        has_cutout = self.has_cutout(image["id"])
         return {"processing": running or queued, "waiting_reason": reason, "ahead": ahead,
                 "started_at": _iso(image["started"]) if running and image["started"] else None,
                 "progress": _progress_json(image, queued, ahead, has_cutout), **_guess_json(image)}
@@ -1721,7 +1785,7 @@ class Library:
         none of them."""
         counts = {"done": 0, "queued": 0, "none": 0}
         cut = {r["photo_id"] for r in self._all(
-            "SELECT DISTINCT photo_id FROM revisions WHERE name = 'nobg' AND photo_id IN"
+            "SELECT DISTINCT photo_id FROM revisions WHERE name = 'nobg' AND " + _shown() + " AND photo_id IN"
             " (SELECT id FROM photos WHERE batch_id = ?)", photos[0]["batch_id"])} if photos else set()
         active = self._one("SELECT mode FROM batches WHERE id = ?", photos[0]["batch_id"])["mode"] == "active" if photos else False
         for p in photos:
@@ -2116,8 +2180,95 @@ class Library:
             return {"status": "none", **empty}
         state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
         timing = {"estimate_seconds": self._text_estimate(row)} if state in ("queued", "running") else {}
-        return {"status": state, **empty, **(json.loads(row["result"]) if row["result"] else {}),
-                "error": row["error"], **timing}
+        result = self._public_finds(photo_id, json.loads(row["result"]) if row["result"] else {})
+        return {"status": state, **empty, **result, "error": row["error"], **timing}
+
+    def _public_finds(self, photo_id: str, result: dict) -> dict:
+        """Each picture's finds have ids of their own: an app's "handled c1" never fits a retake's c1."""
+        picture = self.picture(photo_id)
+        if picture:
+            for c in result.get("cover") or []:
+                c["id"] = f"{c['id']}-p{picture}"
+        return result
+
+    def show_finds(self, owner: str, photo_id: str, ids: list[str], shown: bool = True,
+                   batch_id: Optional[str] = None) -> dict:
+        """The seller showed these finds (or hid them again): the server leaves shown ones out of collage layers."""
+        with self._tx() as db:
+            self._editable(owner, photo_id, batch_id)
+            for find_id in ids:
+                if shown:
+                    db.execute("INSERT OR IGNORE INTO text_shown VALUES (?, ?)", (photo_id, find_id))
+                else:
+                    db.execute("DELETE FROM text_shown WHERE photo_id = ? AND find_id = ?", (photo_id, find_id))
+        return {"shown": sorted(r["find_id"] for r in self._all("SELECT find_id FROM text_shown WHERE photo_id = ?",
+                                                                 photo_id))}
+
+    # --- collage layers and the text read: a layer's edit is its own copy, so the finds of its photo's current
+    # picture are merged into it by the server too (a device that never opened the photo, or a server render)
+
+    def find_covers(self, photo_id: str) -> Optional[list[dict]]:
+        """The covers the app applies by default for the photo's current picture (mosaic, in fractions of the photo
+        before turning, as textRead.ts mosaic()), less those the seller showed. None: the read is still to come
+        (not read, queued or running) for this picture; [] if there's nothing to cover or no OCR on this server."""
+        from backend.services import text_read
+
+        photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+        if photo is None or not text_read.available():
+            return []
+        try:
+            source = self._text_source(photo)[1]
+        except FileNotFoundError:
+            return []
+        row = self._one("SELECT * FROM text_reads WHERE photo_id = ?", photo_id)
+        if row is None or row["source"] != source or row["state"] in ("queued", "working"):
+            return None
+        if row["state"] != "done" or not row["result"]:
+            return []
+        shown = {r["find_id"] for r in self._all("SELECT find_id FROM text_shown WHERE photo_id = ?", photo_id)}
+        result = self._public_finds(photo_id, json.loads(row["result"]))
+        width, height = photo["width"], photo["height"]
+        covers = []
+        for c in result.get("cover") or []:
+            if not c.get("apply") or c["id"] in shown:
+                continue
+            x0, y0, x1, y1 = c["box"]
+            x, y = max(0, x0) / width, max(0, y0) / height
+            cover = {"x": x, "y": y, "width": min(1 - x, (x1 - x0) / width), "height": min(1 - y, (y1 - y0) / height),
+                     "color": "#14161a", "style": "mosaic"}
+            if c.get("line_height"):
+                cover["line"] = min(1, c["line_height"] / height)
+            if cover["width"] > 0 and cover["height"] > 0:
+                covers.append(cover)
+        return covers
+
+    def ask_text_soon(self, photo_id: str) -> None:
+        """A collage waits for this photo's read: first in line, as if the seller asked, unless it's queued already."""
+        from backend.services import text_read
+
+        photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+        if photo is None or not text_read.available():
+            return
+        source, now = self._text_source(photo)[1], time.time()
+        with self._tx() as db:
+            db.execute("INSERT INTO text_reads (photo_id, source, state, requested, updated) VALUES (?, ?, 'queued', ?, ?)"
+                       " ON CONFLICT (photo_id) DO UPDATE SET source = excluded.source, state = 'queued',"
+                       " requested = excluded.requested, result = NULL, hashes = NULL, error = NULL,"
+                       " updated = excluded.updated WHERE text_reads.state NOT IN ('queued', 'working')"
+                       " OR text_reads.source != excluded.source", (photo_id, source, now, now))
+
+    def _cover_collage_layers(self, db: sqlite3.Connection, photo_id: str) -> None:
+        """A read finished: its covers join every collage layer of the photo (their copies show its current picture:
+        _retake_collages), each collage's revision bumped so open devices load it."""
+        covers = self.find_covers(photo_id)
+        if not covers:
+            return
+        for row in db.execute("SELECT c.id, c.state FROM collages c JOIN collage_files f ON f.collage_id = c.id"
+                              " WHERE f.image_id = ? AND f.number = 0", (photo_id,)).fetchall():
+            state = json.loads(row["state"])
+            if merge_layer_covers(state, photo_id, covers):
+                db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
+                           (json.dumps(state, separators=(",", ":")), time.time(), row["id"]))
 
     def _text_estimate(self, row: sqlite3.Row) -> int:
         """Seconds until this read is done, from now: the read running, the seller's reads ahead in line, then its
@@ -2200,6 +2351,8 @@ class Library:
                        " WHERE photo_id = ? AND source = ? AND state = 'working'",
                        ("failed" if error else "done", json.dumps(result) if result is not None else None,
                         json.dumps(hashes), error, time.time(), photo_id, source))
+            if not error:
+                self._cover_collage_layers(db, photo_id)
 
     def release_text(self, photo_id: str, asked: bool) -> None:
         """Not enough memory just now: back in line as it was."""
@@ -2429,6 +2582,37 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
     if (state.get("subject") or {}).get("mode") == "manual":
         state["subject"] = {"mode": "fit"}  # a dragged position fitted the old photo; fit's own padding
     return state, dropped
+
+
+COVER_SAME = 1e-4  # mergeCovers: the same box within this, in photo fractions
+
+
+def _inside(inner: dict, outer: dict) -> bool:
+    """mergeCovers: an unturned box within another (or the same), so adding it would change nothing."""
+    if inner.get("angle") or outer.get("angle"):
+        return all(abs(inner[k] - outer[k]) <= COVER_SAME for k in ("x", "y", "width", "height")) \
+            and abs((inner.get("angle") or 0) - (outer.get("angle") or 0)) <= 0.01
+    return (inner["x"] >= outer["x"] - COVER_SAME and inner["y"] >= outer["y"] - COVER_SAME
+            and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + COVER_SAME
+            and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + COVER_SAME)
+
+
+def merge_layer_covers(state: dict, photo_id: str, covers: list[dict]) -> bool:
+    """The covers join each layer of this photo in a collage's state (mergeCovers' rules: one already there, or
+    inside one, isn't added again; nothing is ever taken away). Its edit becomes version 3 at least, for mosaic
+    covers. True if anything changed."""
+    changed = False
+    for layer in state.get("layers") or []:
+        if (layer.get("photo") or {}).get("imageId") != photo_id:
+            continue
+        edit = layer.setdefault("edit", {})
+        own = edit.setdefault("covers", [])
+        added = [c for c in covers if not any(_inside(c, o) for o in own)]
+        if added:
+            own.extend(dict(c) for c in added)
+            edit["version"] = max(3, edit.get("version") or 1)
+            changed = True
+    return changed
 
 
 def _new_file_name(photo_id: str) -> str:
