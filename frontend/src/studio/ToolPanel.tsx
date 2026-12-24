@@ -1,3 +1,4 @@
+import { flagOn } from "../lib/flags";
 import { requestZoom } from "./zoom";
 import { useRef, useState, type ReactNode } from "react";
 import { TEXT_PLACEHOLDER } from "../editor/render";
@@ -161,6 +162,12 @@ function TouchUpPanel({ state, pending, brush, onBrush, fix }: PanelProps) {
           <IconButton icon="plus" label="Zoom in" onClick={() => requestZoom(1.5)} />
         </div>
       </div>
+      {flagOn("straightEdge") && (
+        <div className="space-y-1">
+          <Chip active={!!brush.edge} aria-pressed={!!brush.edge} aria-keyshortcuts="R" onClick={() => onBrush({ ...brush, edge: brush.edge ? undefined : "place" })}>Straight edge</Chip>
+          {brush.edge && <p className="text-sm text-muted">For straight parts, like a screen or box edge. Drag the two ends onto the edge; your strokes stop at the line.</p>}
+        </div>
+      )}
       {isBrushFull(state.brush) && <p role="alert" className="text-sm text-warn">You have reached the limit for brush strokes on this photo. Undo some to paint more.</p>}
       <p className="text-sm text-muted">
         {brush.mode === "erase" ? "Paint over what should go." : "Paint where part of your item is missing."} Zoom in for a finer brush.

@@ -1,3 +1,4 @@
+import type { Edge as StraightLine } from "../editor/straightEdge";
 import { alongOutline, cutoutMap, type AlphaMap } from "./edge";
 import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
@@ -17,9 +18,16 @@ export interface BrushSettings {
   mode: Stroke["mode"];
   /** Width on screen in CSS pixels, so zooming in gives a finer brush. */
   size: number;
+  /**
+   * The Straight edge, while it's on: its ends in fractions of the photo before turning, or "place" until the stage
+   * has put it across the middle. Never an edit: only the strokes painted with it keep it.
+   */
+  edge?: StraightLine | "place";
 }
 
 interface StageProps {
+  /** The Straight edge was placed or its ends moved. */
+  onEdge?: (edge: StraightLine) => void;
   state: EditState;
   /** eBay's rule on added text applies: each text gets a small "eBay" marker, which shows the note again. Never drawn into files. */
   ruleMarker?: () => void;
@@ -177,6 +185,9 @@ export function Stage(props: StageProps) {
   const cropping = tool === "crop";
   const edging = tool === "touchup" && state.source.removeBackground && !tapping && Boolean(edge);
   const painting = tool === "touchup" && state.source.removeBackground && !tapping && !edge;
+  /** The Straight edge strokes stop at, while it's on and placed. */
+  const straight = painting && Array.isArray(brush.edge) ? brush.edge : undefined;
+  const shiftStart = useRef<{ x: number; y: number }>(undefined);
   const shown = cropping ? uncropped(state) : state;
   const out = outputSize(shown, pictures.photo);
   const top = props.top ?? 0;
@@ -438,6 +449,18 @@ export function Stage(props: StageProps) {
       schedule();
       return;
     }
+    // Computer: Shift-click two points places the Straight edge's ends in one go
+    if (painting && brush.edge && e.shiftKey && e.pointerType === "mouse" && props.onEdge) {
+      const place = renderer.place(state, pictures, out);
+      const at = outputToPhoto(toOutput(p), place, state);
+      if (!shiftStart.current) shiftStart.current = at;
+      else {
+        if (Math.hypot(at.x - shiftStart.current.x, at.y - shiftStart.current.y) > 1e-3) props.onEdge([shiftStart.current.x, shiftStart.current.y, at.x, at.y]);
+        shiftStart.current = undefined;
+      }
+      gesture.current = null;
+      return;
+    }
     if (painting) {
       if (isBrushFull(state.brush)) return; // The panel says so
       const from = withManualPlace(state);
@@ -445,7 +468,8 @@ export function Stage(props: StageProps) {
       const outputPixels = (brush.size / rect.width) * out.width;
       const photoPixels = (outputPixels * croppedSize(from, pictures.photo).width) / place.width;
       const size = photoPixels / Math.min(pictures.photo.width, pictures.photo.height);
-      const paint = { kind: "paint" as const, stroke: { mode: brush.mode, size, points: [] }, from, touch: e.pointerType !== "mouse", last: p };
+      // With the Straight edge on, the stroke keeps the line: it paints only on the side where it starts
+      const paint = { kind: "paint" as const, stroke: { mode: brush.mode, size, points: [] as number[], ...(straight && { edge: straight }) }, from, touch: e.pointerType !== "mouse", last: p };
       addPoint(paint, p);
       gesture.current = paint;
       schedule();
@@ -614,8 +638,33 @@ export function Stage(props: StageProps) {
     height: (r.height / whole.height) * rect.height,
   });
 
-  const placeNow = (tapping || edging || rings.length > 0 || callout) && rect.width >= 1 ? renderer.place(state, pictures, out) : undefined;
+  const placeNow = (tapping || edging || rings.length > 0 || callout || (painting && brush?.edge)) && rect.width >= 1 ? renderer.place(state, pictures, out) : undefined;
   const toScreen = (o: Point) => ({ x: rect.x + (o.x / out.width) * rect.width, y: rect.y + (o.y / out.height) * rect.height });
+
+  // ---- Straight edge: placed across the middle when turned on; its two ends are dragged onto the straight part
+  const placing = painting && brush.edge === "place" && placeNow !== undefined;
+  const { onEdge } = props;
+  useEffect(() => {
+    if (!placing || !placeNow || !onEdge) return;
+    // Across the middle of the photo as shown, about 60% of its width
+    const y = placeNow.y + placeNow.height / 2;
+    const a = outputToPhoto({ x: placeNow.x + placeNow.width * 0.2, y }, placeNow, state);
+    const b = outputToPhoto({ x: placeNow.x + placeNow.width * 0.8, y }, placeNow, state);
+    onEdge([a.x, a.y, b.x, b.y]);
+  });
+  const straightEnds = straight && placeNow
+    ? [0, 1].map((i) => toScreen(photoToOutput({ x: straight[i * 2], y: straight[i * 2 + 1] }, placeNow, state)))
+    : undefined;
+  const dragging = useRef<number>(undefined);
+  const moveEnd = (i: number, e: PointerEvent) => {
+    if (!straight || !placeNow || !onEdge) return;
+    const at = outputToPhoto(toOutput(local(e)), placeNow, state);
+    const next = [...straight] as StraightLine;
+    next[i * 2] = at.x;
+    next[i * 2 + 1] = at.y;
+    // Two ends on one point make no line: the other end stays where it was
+    if (Math.hypot(next[0] - next[2], next[1] - next[3]) > 1e-3) onEdge(next);
+  };
   const boxOnScreen = (b: Box) => {
     const o = boxToOutput(b, placeNow!, state);
     const a = toScreen(o);
@@ -666,6 +715,32 @@ export function Stage(props: StageProps) {
       {placeNow && edging && edge && <EdgeBands place={placeNow} toScreen={(pt) => toScreen(photoToOutput({ x: pt[0], y: pt[1] }, placeNow, state))}
         bands={[...edge.bands, ...(liveBand.length ? [{ points: liveBand, width: edge.width }] : [])]} sent={edge.sent} scale={(Math.max(placeNow.width, placeNow.height) / out.width) * rect.width / 1600} area={area} />}
       <canvas ref={marksCanvas} aria-hidden hidden={marks.length === 0} className="absolute max-w-none pointer-events-none" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+      {straightEnds && (() => {
+        const [a, b] = straightEnds;
+        const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const far = (area.width + area.height) / d;
+        // The boundary goes on past the ends, faintly: strokes stop all along it
+        const ext = { x1: a.x - (b.x - a.x) * far, y1: a.y - (b.y - a.y) * far, x2: b.x + (b.x - a.x) * far, y2: b.y + (b.y - a.y) * far };
+        return (
+          <svg aria-hidden className="absolute inset-0 size-full pointer-events-none overflow-visible">
+            <line {...ext} className="stroke-white/50" strokeWidth={1} strokeDasharray="4 6" />
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="stroke-print" strokeWidth={4} strokeLinecap="round" />
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="stroke-accent" strokeWidth={2} strokeLinecap="round" />
+          </svg>
+        );
+      })()}
+      {straightEnds?.map((s, i) => (
+        // 44 px to touch, 32 px to see
+        <button key={i} type="button" data-straight-end={i} aria-label={i === 0 ? "Straight edge, first end" : "Straight edge, second end"}
+          className="absolute z-10 size-11 -translate-1/2 grid place-items-center touch-none cursor-grab active:cursor-grabbing outline-none focus-visible:*:ring-4 *:ring-accent"
+          style={{ left: s.x, top: s.y }}
+          onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); dragging.current = i; }}
+          onPointerMove={(e) => { if (dragging.current === i) { e.stopPropagation(); moveEnd(i, e); } }}
+          onPointerUp={(e) => { e.stopPropagation(); dragging.current = undefined; }}
+          onPointerCancel={() => { dragging.current = undefined; }}>
+          <span className="size-8 rounded-full border-[3px] border-white bg-accent shadow-float" />
+        </button>
+      ))}
       {placeNow && waiting.map(([x, y], i) => {
         const s = toScreen(photoToOutput({ x, y }, placeNow, state));
         return <span key={i} aria-hidden className="absolute size-11 -translate-1/2 rounded-full border-4 border-white/70 border-t-accent animate-spin motion-reduce:animate-none pointer-events-none shadow" style={{ left: s.x, top: s.y }} />;

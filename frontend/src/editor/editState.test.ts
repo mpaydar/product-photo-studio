@@ -42,7 +42,7 @@ describe("saving and loading", () => {
   });
 
   it("refuses a state from a newer version instead of losing edits", () => {
-    expect(() => readEditState({ ...full, version: 4 })).toThrow("newer version");
+    expect(() => readEditState({ ...full, version: 5 })).toThrow("newer version");
   });
 
   it("keeps covers as version 2, and version 1 without them, so older servers never get an unknown field", () => {

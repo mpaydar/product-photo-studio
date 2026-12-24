@@ -1,3 +1,4 @@
+import { flagOn } from "../lib/flags";
 /** What a key does in the editor (UX quick wins A2). Logic only: the editor decides what each one means. */
 export type Shortcut =
   | { kind: "undo" }
@@ -10,6 +11,8 @@ export type Shortcut =
   | { kind: "brush"; step: -1 | 1 }
   /** Edge mode in Fix. */
   | { kind: "edge" }
+  /** The Straight edge in Erase and Bring back, on or off. */
+  | { kind: "straight" }
   /** Closes the open tool, as Done does. */
   | { kind: "close" }
   | { kind: "help" };
@@ -36,6 +39,10 @@ export function shortcutGroups(mac: boolean): { name: string; rows: ShortcutRow[
       { keys: [["["], ["]"]], what: "Smaller or bigger brush or band, in Fix" },
       { keys: [["E"]], what: "Edge: paint along an unclear edge, in Fix" },
       { keys: [["⇧", "drag"]], what: "A straight band, in Edge" },
+      ...(flagOn("straightEdge") ? [
+        { keys: [["R"]], what: "Straight edge on or off, in Erase and Bring back" },
+        { keys: [["⇧", "click"]], what: "Place the Straight edge's two ends, one click each" },
+      ] : []),
       { keys: [[cmd, "S"]], what: "Save" },
       { keys: [["Esc"]], what: "Close the tool or sheet that's open" },
       { keys: [["?"]], what: "Show these shortcuts" },
@@ -133,6 +140,7 @@ export function shortcutFor(e: KeyPress): Shortcut | undefined {
   if (key === "b") return { kind: "compare" };
   if (key === "l") return { kind: "listing" };
   if (key === "e") return { kind: "edge" };
+  if (key === "r") return { kind: "straight" };
   // Not from a focused slider, radio, select or tab: just dragged Brightness, Backspace doesn't take the photo
   if (key === "Delete" || key === "Backspace") return takesArrows(e.target) ? undefined : { kind: "delete" };
   if (/^[1-4]$/.test(key)) return { kind: "look", index: Number(key) - 1 };

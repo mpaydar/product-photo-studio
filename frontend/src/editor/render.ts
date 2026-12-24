@@ -2,6 +2,7 @@
 // Made with fontTools: f = TTFont("Inter-Bold.ttf"); f.flavor = "woff2"; f.save("Inter-Bold.woff2")
 import interBold from "./fonts/Inter-Bold.woff2?url";
 import { applyRicherDarks } from "./richerDarks";
+import { clipPolygon } from "./straightEdge";
 import interRegular from "./fonts/Inter-Regular.woff2?url";
 import { edit, type Cover, type EditState, type Rect, type Shadow, type Stroke, type TextLayer } from "./editState";
 import {
@@ -68,7 +69,20 @@ function enterPhotoSpace(ctx: CanvasRenderingContext2D, { crop, orient }: EditSt
 const drawPhoto = (ctx: CanvasRenderingContext2D, image: CanvasImageSource, { width, height }: Size) =>
   ctx.drawImage(image, -width / 2, -height / 2, width, height);
 
-function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, { width, height }: Size) {
+function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, size: Size) {
+  // Painted with the Straight edge: only on the side of its line where the stroke started
+  const clip = clipPolygon(stroke.edge, [stroke.points[0], stroke.points[1]], size);
+  if (!clip) return paintPath(ctx, stroke, size);
+  ctx.save();
+  ctx.beginPath();
+  clip.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+  ctx.clip();
+  paintPath(ctx, stroke, size);
+  ctx.restore();
+}
+
+function paintPath(ctx: CanvasRenderingContext2D, stroke: Stroke, { width, height }: Size) {
   const { points } = stroke;
   ctx.lineWidth = stroke.size * Math.min(width, height);
   ctx.lineCap = "round";
