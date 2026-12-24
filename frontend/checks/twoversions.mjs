@@ -16,7 +16,7 @@ const kill = () => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* go
 process.on("exit", kill);
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => process.exit(1));
 for (const s of ["uncaughtException", "unhandledRejection"]) process.on(s, (e) => { console.log("ERROR", e?.stack); process.exit(1); });
-setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, +(process.env.LIMIT || 240000));
+setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, +(process.env.LIMIT || 280000));
 let up; for (let i = 0; i < 60 && !up; i++) { await sleep(250); up = await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false); }
 const target = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -153,6 +153,22 @@ ok("says it was changed again", await says("This photo was changed again. Check 
 ok("shows the newest", (await asked()) && /2 parts hidden/.test(await card("Another version")) && (await covers()) === 2);
 await click("Keep another version");
 ok("then it can be kept", await says("Kept the other version."));
+
+// Closed, a step made here, then the other one kept: it's really the other one, not this one under its name
+await open({ brush: [line("restore")] }, { brush: [line("erase")], covers: [cover] });
+ok("asked", await asked());
+await click("Close");
+await click("Crop");
+await click("Mirror");
+if (touch && (await until(() => visible("Done"), 1500))) await click("Done");
+ok("the step is kept here", await until(() => ev(`JSON.parse(localStorage['studio.edit.${key}']).open?.here?.orient?.flip===true`)));
+await sleep(1000);
+await click("Choose version");
+ok("asked again after a step, about the same two", (await asked()) && /mirrored|flipped/i.test(await card("This version")) && /1 part hidden/.test(await card("Another version")), await text("[data-question]"));
+await click("Keep another version");
+ok("kept the other", await says("Kept the other version."));
+await sleep(1500);
+{ const { state } = await api("GET"); ok("the server has the other one: hidden, erased, not mirrored", state.covers.length === 1 && state.brush[0]?.mode === "erase" && !state.orient.flip, JSON.stringify([state.covers.length, state.brush[0]?.mode, state.orient])); }
 
 // Kept, then Undo, left without choosing; saved there once more meanwhile: still asked, and then about the newest
 await open({ brush: [line("restore")] }, { brush: [line("erase")], covers: [cover] });

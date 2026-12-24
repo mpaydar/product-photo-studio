@@ -386,9 +386,10 @@ export class EditSaver {
     const retaken = !!server && server.source.originalRevision !== here.source.originalRevision;
     // Kept, then Undo: the server got this version, and the other one is only here. Saved there once more since: that one
     // isn't named by a revision, so keep() asks about the newest too
-    if (!retaken && own && shown && !sameLook(shown, here) && (revision === local.base || !local.unsent)) {
+    const other = shown ?? (!local.unsent && revision !== local.base ? server : undefined);
+    if (!retaken && own && other && !sameLook(other, here) && (revision === local.base || !local.unsent)) {
       this.seen = local.state;
-      return { kind: "versions", here, there: shown, ...(revision === local.base && { revision }) };
+      return { kind: "versions", here, there: other, ...((revision === local.base || !shown) && { revision }) };
     }
     if (own || retaken) {
       writeLocal(this.key, { ...local, open: undefined });
@@ -420,7 +421,9 @@ export class EditSaver {
     }
     const { here, there } = asked;
     const known = (s: EditState) => [here, there, chosen].some((v) => sameLook(v, s));
-    if (local && !known(local.state)) return { again: { ...asked, here: chosen, there: local.state } };
+    // This version itself, with the steps made while it was asked (hold), is no other change
+    const own = local?.open !== undefined && sameLook(local.open.here, local.state);
+    if (local && !own && !known(local.state)) return { again: { ...asked, here: chosen, there: local.state } };
     if (server && revision !== local?.base && revision !== asked.revision && !known(server)) return { again: { ...asked, here: chosen, there: server, revision } };
     const kept = atLeast(chosen, Math.max(here.version, there.version, server?.version ?? 0));
     writeLocal(this.key, { state: kept, base: revision, unsent: !server || !same(kept, server), open: undefined });
@@ -442,8 +445,9 @@ export class EditSaver {
       const server = readEditState(state);
       const met = meetEdits(local.state, server);
       if (!met) {
-        // Also from Home, where nobody can be asked: known there, and asked when the photo is opened
-        this.hold(local.state);
+        // Also from Home, where nobody can be asked: known there, and asked when the photo is opened. A question open
+        // already has a version that is nowhere else
+        if (!local.open) this.hold(local.state);
         if (!this.onChoice) return false;
         this.blocked = true;
         this.onChoice({ kind: "versions", here: local.state, there: server, revision });

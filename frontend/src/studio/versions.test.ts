@@ -4,7 +4,7 @@ import { ApiError } from "../lib/http";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
 vi.mock("./server", () => server);
-const { EditSaver, forgetEdit, localEdit, restartEdit, RETAKEN, setSavedEdit } = await import("./edits");
+const { EditSaver, forgetEdit, localEdit, restartEdit, RETAKEN, sendUnsent, setSavedEdit } = await import("./edits");
 const { aboutVersion, mayShowErased, showsCropped, showsHidden } = await import("./versions");
 
 const look = (changes: Partial<EditState> = {}) => readEditState({ ...newEditState(5), ...changes });
@@ -105,6 +105,53 @@ describe("two versions that can't be combined", () => {
       if (shown === later) expect(await again.keep(question!, other)).toEqual({ state: other });
     }
     expect(localEdit("k")!.open).toBeUndefined();
+  });
+
+  it("closed, a step made, then the other one kept: that's the one kept, never this one under its name", async () => {
+    const { saver, got } = await opened();
+    server.putEdit.mockResolvedValue(4);
+    saver.hold(mine, other);
+    saver.hold(look({ ...mine, covers: [cover(0.7)] }));
+    expect(await saver.keep(got.question!, other)).toEqual({ state: other });
+    await settle();
+    // The server has that one already
+    expect(server.putEdit).not.toHaveBeenCalled();
+    expect(localEdit("k")!.state).toMatchObject({ covers: other.covers, source: other.source, crop: other.crop });
+    expect(localEdit("k")!.open).toBeUndefined();
+  });
+
+  it("a question stored without the other version: the server's newest is the other one; with no edit there any more, this one stays", async () => {
+    const stored = () => { setSavedEdit("k", other, 2, false); const s = new EditSaver("k", "id", () => {}); s.hold(mine); putState(mine); };
+    const putState = (state: EditState) => localStorage.setItem("studio.edit.k", JSON.stringify({ ...localEdit("k"), state }));
+    stored();
+    const newest = look({ source: newEditState(8).source });
+    server.getEdit.mockResolvedValue({ revision: 5, state: newest });
+    expect((await new EditSaver("k", "id", () => {}).load()).question).toMatchObject({ here: mine, there: newest, revision: 5 });
+    stored();
+    server.getEdit.mockResolvedValue({ revision: 5, state: null });
+    expect((await new EditSaver("k", "id", () => {}).load()).question).toBeUndefined();
+    expect(localEdit("k")).toMatchObject({ state: mine });
+    expect(localEdit("k")!.open).toBeUndefined();
+  });
+
+  it("a real change by another tab meanwhile is still asked about", async () => {
+    const { saver, got } = await opened();
+    saver.hold(mine, other);
+    const tab = look({ source: newEditState(9).source });
+    setSavedEdit("k", tab, 2, true);
+    expect(await saver.keep(got.question!, other)).toMatchObject({ again: { there: tab } });
+  });
+
+  it("asked about another tab's version, which then meets a newer one on the server: the version of this one stays", async () => {
+    const tab = look({ source: newEditState(9).source });
+    setSavedEdit("k", tab, 2, true);
+    const saver = new EditSaver("k", "id", () => {});
+    saver.hold(mine, tab);
+    server.getEdit.mockResolvedValue({ revision: 3, state: other });
+    server.putEdit.mockRejectedValue(new ApiError("x", 409, { code: "edit_conflict" }));
+    sendUnsent([{ key: "k", imageId: "id" }]);
+    await settle();
+    expect(localEdit("k")).toMatchObject({ state: tab, open: { here: mine } });
   });
 
   it("the same, and the other device saved once more: still asked, about the version kept here and then the newest", async () => {
