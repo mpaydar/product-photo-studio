@@ -1,6 +1,7 @@
 """Background work for batches: preparing uploads, removing backgrounds and building ZIPs."""
 import asyncio
 import io
+import json
 import logging
 import os
 import re
@@ -22,7 +23,8 @@ from backend.services.edit_state import PlainColour, read_edit_state
 from backend.services.private_metadata import strip_location
 from backend.services.image_io import check_upload, flatten, load_image, save_plain
 from backend.services.image_utils import PLATFORM_PRESETS, frame_product
-from backend.services.library import MESSAGES, Library, LibraryClosed, get_library, safe_name
+from backend.services.library import (MESSAGES, Library, LibraryClosed, default_covers, get_library,
+                                      merge_layer_covers, safe_name)
 from backend.services.render import Sources, encode, render
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,8 @@ THUMB_SIDE = 320
 PREVIEW_SIDE = 1600
 MEDIUM_SIDE = 640  # a tile on a 3x phone: about a quarter of the preview's bytes
 IDLE_SECONDS = 0.5
+# A collage's own copy is read before its file is made (_copy_read) for at most this long, or twice what a read takes here
+COPY_READ_SECONDS = 60.0
 # ZIPs and collage files wait while a photo is in the model, as memory is short then. 0 turns it off.
 FILES_WAIT_FOR_MODEL = os.environ.get("STUDIO_FILES_WAIT_FOR_MODEL", "1") != "0"
 
@@ -330,6 +334,53 @@ def build_next_export(library: Library) -> bool:
     return True
 
 
+def _copy_read(library: Library, collage_id: str, image_id: str) -> tuple[str, list[dict], bool]:
+    """The read of a collage's own copy: kept from before, or made now. Its source stamp, covers, and whether the
+    seller should look too. Raises if it fails or takes too long."""
+    from backend.services import text_read
+
+    path, source, kept = library.copy_read(collage_id, image_id)
+    if kept is not None:
+        return source, json.loads(kept["covers"]), bool(kept["look"])
+    until = time.monotonic() + max(COPY_READ_SECONDS, 2 * text_read.expected_seconds(True))
+    rgb = np.asarray(flatten(load_image(path)))
+    lines = text_read.read_lines(rgb, turns=True, stop_when=lambda: time.monotonic() > until)
+    result, _ = text_read.analyse(lines, rgb, library.text_secret)
+    covers = default_covers(result, rgb.shape[1], rgb.shape[0])
+    look = bool(result.get("unread") or (result.get("summary") or {}).get("check_serials"))
+    library.save_copy_read(collage_id, image_id, source, covers, look)
+    return source, covers, look
+
+
+def _cover_from_copies(library: Library, collage_id: str, state: dict, covered: dict) -> list[str]:
+    """A copy that shows another picture than its photo (made between a retake and its Undo) is read itself before its
+    file is made, and what it finds is covered in state and in the saved collage. Never stops the file: the photos
+    the seller should look at are returned. covered: the layers that had these covers when the file was asked for."""
+    from backend.services import text_read
+
+    look = []
+    if not text_read.available():
+        return look
+    for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
+        if not image_id:
+            continue
+        if library.finds_fit(collage_id, image_id):
+            if library.deleted_to_check(collage_id, image_id):
+                look.append(image_id)  # only said: nothing is read or covered for a photo that is gone
+            continue
+        try:
+            source, covers, unsure = _copy_read(library, collage_id, image_id)
+        except Exception as exc:  # tried again with the next file
+            logger.warning("Reading the text on a collage's copy of photo %s failed", image_id, exc_info=exc)
+            look.append(image_id)
+            continue
+        merge_layer_covers(state, image_id, covers, covered.get(image_id, ()))
+        library.cover_from_copy_read(collage_id, image_id, source)
+        if unsure:
+            look.append(image_id)
+    return look
+
+
 def _build_collage_file(library: Library, export_id: str, collage_id: str, plan: dict) -> None:
     from backend.services.collages import get_collages
     from backend.services.picture_state import read_picture_state
@@ -339,7 +390,11 @@ def _build_collage_file(library: Library, export_id: str, collage_id: str, plan:
     temp = target.with_name(target.name + ".tmp")
     try:
         # Checked again when drawn: a retake since the plan, and its read, cover what they found
-        picture = read_picture_state(get_collages().with_finds(plan["state"]))
+        state = get_collages().with_finds(collage_id, plan["state"])
+        unchecked = _cover_from_copies(library, collage_id, state, plan.get("covered") or {})
+        if unchecked:
+            library.note_unchecked(export_id, unchecked)
+        picture = read_picture_state(state)
         sources, background = get_collages().sources(plan["owner"], collage_id, picture)
         data, _ = encode(render_picture(picture, sources, background), plan["format"], plan["quality"])
         temp.write_bytes(data)

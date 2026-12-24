@@ -11,7 +11,7 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `POST /api/collages` `{"state", "title"?}` | 201 `{id, revision, title, updated_at, expires_at}` |
 | `GET /api/collages` | `{"collages": [...]}`, newest first |
 | `GET /api/collages/{id}` | The same fields plus `state` and `layers` (below) |
-| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one. 409 `picture_changed` (also for POST) if a layer names a cutout or original of a picture its photo no longer shows (retaken since), unless the saved collage already draws it |
+| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one. 409 `picture_changed` (also for POST): see "Retaken photos" |
 | `DELETE /api/collages/{id}` | 204 |
 | `GET /api/collages/{id}/files/{image_id}/{number}?size=preview` (or `medium`) | The collage's own copy of a photo. `number` 0 is the original; other numbers are revision numbers, as in the photo's edit |
 
@@ -42,11 +42,38 @@ Collages combine several photos in one picture. The saved format (PictureState v
   added is copied in by the server, also while the phone is away. The saved state doesn't change by itself:
   set the layer's `cutoutRevision` to this number and save.
 
+- `picture`: which picture the collage's own copy of the photo shows, or null if that isn't known. See below.
+
+## Retaken photos
+
+Covers, strokes and cutouts fit one picture of a photo. After a retake they would hide the wrong place, so each side
+says which picture it means, with the photo's `picture` number (images API, "Retake"):
+
+- **`state.layers[i].photo.picture`**, written by the app: the picture this layer's edit was made for. A whole number
+  from 0; left out if not known. Take it from where the edit comes from, never the photo's newest number while saving.
+- **`layers[id].picture`** in GET, from the server: the picture the collage's own copy shows. Null for an older collage
+  made between a retake and its Undo, or whose photo was gone at the update.
+
+Compare the two for each layer. If they differ, treat the layer as retaken: drop its cutout, strokes and covers, and
+set its number to the copy's. If one is missing, a layer without `cutoutRevision` after a retake is the only sign.
+Compare with the copy, not with the photo: a collage made between a retake and its Undo goes on showing the retaken
+picture. `cutout_ready` is null there, and the photo's text read adds no covers there, as both are of another picture.
+
+409 `picture_changed`, and nothing is saved, if
+- a layer's `photo.picture` isn't the copy's number (for a photo new to the collage, and in POST: the photo's), or
+- a layer names a cutout or original of a picture its photo no longer shows, unless the saved collage already draws it.
+
+After a retake `base_revision` is old too. An app that sends a number in any layer gets `picture_changed` then, others
+`edit_conflict`. After either: load the collage, compare each of your own layers, and only then combine.
+
+A retake sets both numbers of every collage using the photo; Undo puts both back as they were. Both answers name the
+collages' revisions (images API).
+
 ## The finished file
 
 | Request | Response |
 |---|---|
-| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?}` | 202 `{id, status, revision, safe, warnings, expires_at, download_url}` |
+| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?}` | 202 `{id, status, revision, safe, warnings, unchecked, expires_at, download_url}` |
 | `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed` |
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 
@@ -54,6 +81,17 @@ Collages combine several photos in one picture. The saved format (PictureState v
   picture (a retake, say): the read goes first in line; try again in a moment. The error carries `photo_ids` (the
   photos still being read) and `estimate_seconds`; `Retry-After` is set (at most 30 s). What it covers is merged into the
   layers (text-api.md "Collages").
+- **`unchecked`:** photo ids the seller should look at before posting ("please check for serial numbers"), normally
+  `[]`. Read it when `status` is `done`. A collage made between a retake and its Undo shows a picture that its photo's
+  text read isn't of. If that picture was never read, the server reads the collage's own copy before it makes this
+  file, for at most twice the time a read usually takes there (`status` stays `working`), and puts what it finds into the file and the saved
+  collage (`revision` goes up). A photo is in `unchecked` if that read failed or took too long (tried again with the
+  next file), or found print it couldn't read well. So is a photo deleted
+  before its text was ever read: its copy isn't read, only named, with every file made from it. If it was read,
+  what was found joins the collage's layers when the photo is deleted (`revision` goes up), less what the seller showed
+  (`text/shown`); a cover missing from a collage saved after the read may have been taken off without that report, so
+  it isn't put back, and the photo is named. Photos deleted before this version are never named. The file is made either way. Each copy is read once; a cover the
+  seller takes off afterwards stays off. Only files made by the server are checked like this.
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or
   a dropped connection loses nothing. It is kept for 24 hours.
 - **It waits while a photo is in the AI model,** as memory is short then (`STUDIO_FILES_WAIT_FOR_MODEL=0`

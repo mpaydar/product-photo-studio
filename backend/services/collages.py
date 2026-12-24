@@ -62,6 +62,7 @@ class Collages:
         for layer in state.get("layers", []):
             image_id = layer["photo"]["imageId"]
             photo = self._source_photo(owner, image_id)
+            shows = self.lib.copy_picture(collage_id, image_id)
             # Not a cutout of the picture before a retake (or of an undone one): it would show the wrong photo
             gone = self.lib.gone_ranges(image_id)
             cutout = max((r["number"] for r in self.lib._all(
@@ -70,7 +71,8 @@ class Collages:
             news[layer["id"]] = {
                 "photo_exists": photo is not None,
                 "edit_revision": photo["edit_revision"] if photo is not None else None,
-                "cutout_ready": cutout,
+                "cutout_ready": cutout if self.lib.copy_is_current(collage_id, image_id) else None,
+                "picture": shows,
             }
         return news
 
@@ -82,6 +84,7 @@ class Collages:
         now = time.time()
         collage_id = secrets.token_urlsafe(16)
         with self.lib._tx() as db:
+            self._check_layer_pictures(owner, None, picture)
             self._check_pictures(owner, picture)
             db.execute("INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
                        " VALUES (?, ?, 'collage', 'manual', '', '[]', ?, ?)", (collage_id, owner, now, now))
@@ -100,14 +103,22 @@ class Collages:
             raise ApiError(422, "purge_in_use", "A photo to remove is still in the collage.")
         with self.lib._tx() as db:
             row = self._collage(owner, collage_id)
+            saved = json.loads(row["state"])
+            # After a retake both are true: an app that sends numbers is told of the retake, an older one, which
+            # doesn't know that answer, of the conflict
+            if any(layer.photo.picture is not None for layer in picture.layers):
+                self._check_layer_pictures(owner, collage_id, picture)
+                self._check_pictures(owner, picture, saved)
             if row["revision"] != base_revision:
                 raise ApiError(409, "edit_conflict", "This collage was changed somewhere else. Load it again.")
-            self._check_pictures(owner, picture, json.loads(row["state"]))
+            self._check_pictures(owner, picture, saved)
             self._keep_copies(db, owner, collage_id, picture)
             files = []
             if purge:
                 marks = ",".join("?" * len(purge))
                 db.execute(f"DELETE FROM collage_files WHERE collage_id = ? AND image_id IN ({marks})",
+                           (collage_id, *purge))
+                db.execute(f"DELETE FROM collage_pictures WHERE collage_id = ? AND image_id IN ({marks})",
                            (collage_id, *purge))
                 # Finished files were drawn from earlier states, which had the photo; one being made is
                 # discarded when it finishes (finish_export)
@@ -160,6 +171,21 @@ class Collages:
             needed.add((picture.background.imageId, 0))
         return needed
 
+    def _check_layer_pictures(self, owner: str, collage_id: Optional[str], picture: PictureState) -> None:
+        """A layer whose edit was made for another picture than the collage's own copy shows is refused: its covers
+        would hide the wrong place. A photo new to the collage is copied now, so there the photo's picture counts."""
+        for layer in picture.layers:
+            image_id, made_for = layer.photo.imageId, layer.photo.picture
+            if made_for is None:
+                continue
+            if collage_id is not None and self.lib._one(
+                    "SELECT 1 FROM collage_files WHERE collage_id = ? AND image_id = ? AND number = 0", collage_id, image_id):
+                shows = self.lib.copy_picture(collage_id, image_id)
+            else:  # a missing photo is answered by _keep_copies
+                shows = self.lib.picture(image_id) if self._source_photo(owner, image_id) is not None else None
+            if shows is not None and made_for != shows:
+                raise ApiError(409, "picture_changed", "A photo in this collage was retaken. Load it again.")
+
     def _check_pictures(self, owner: str, picture: PictureState, saved: Optional[dict] = None) -> None:
         """A layer may not bring back a picture its photo no longer shows: another device had the collage open from
         before a retake. What the saved collage draws already stays allowed: one made from a retaken photo whose
@@ -194,6 +220,8 @@ class Collages:
             copy_file(source, self.lib._path(collage_id, file))
             db.execute("INSERT INTO collage_files (collage_id, image_id, number, name, file) VALUES (?, ?, ?, ?, ?)",
                        (collage_id, image_id, number, kind, file))
+            if number == 0:
+                self.lib.set_copy_picture(db, collage_id, image_id, self.lib.picture(image_id))
         for image_id, number in have:
             unused = (image_id, number) not in needed
             db.execute("UPDATE collage_files SET unused_since = CASE WHEN ? THEN COALESCE(unused_since, ?) END"
@@ -228,14 +256,14 @@ class Collages:
 
     # --- finished files, made as a queued job so a locked phone loses nothing
 
-    def with_finds(self, state: dict) -> dict:
+    def with_finds(self, collage_id: str, state: dict) -> dict:
         """The state with each layer's photo's current text-read covers merged in (Library.find_covers), as the app
         does: a layer's edit is its own copy, so a serial found after a retake would show otherwise. 409
         text_pending while a photo's read is still to come; it is asked for first in line."""
         state = json.loads(json.dumps(state))
         pending = []
         for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
-            if not image_id:
+            if not image_id or not self.lib.finds_fit(collage_id, image_id):
                 continue
             covers = self.lib.find_covers(image_id)
             if covers is None:
@@ -257,13 +285,14 @@ class Collages:
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
                     safe: bool) -> dict:
         row = self._collage(owner, collage_id)
-        state = self.with_finds(json.loads(row["state"]))
+        state = self.with_finds(collage_id, json.loads(row["state"]))
         if safe:
             state = rules.ebay_safe(state, collage=True)
         self.lib._check_disk()
         export_id = secrets.token_urlsafe(16)
         plan = {"kind": "collage", "owner": owner, "revision": row["revision"], "state": state, "format": fmt,
                 "quality": quality, "marketplace": marketplace, "safe": safe, "files": [],
+                "covered": self.lib.copy_layers_covered(collage_id),
                 "warnings": rules.warnings(state, marketplace, collage=True) if marketplace else []}
         with self.lib._tx() as db:
             db.execute("INSERT INTO exports (id, batch_id, plan, skipped, total, created) VALUES (?, ?, ?, '[]', 1, ?)",
@@ -282,7 +311,7 @@ class Collages:
         plan = json.loads(row["plan"])
         ready = row["status"] == "done"
         return {"id": export_id, "status": row["status"], "revision": plan["revision"], "safe": plan["safe"],
-                "warnings": plan["warnings"], "expires_at": _iso(row["created"] + library_module.EXPORT_RETENTION),
+                "warnings": plan["warnings"], "unchecked": plan.get("unchecked", []), "expires_at": _iso(row["created"] + library_module.EXPORT_RETENTION),
                 "download_url": f"/api/collages/{collage_id}/exports/{export_id}/download" if ready else None}
 
     def file_path(self, owner: str, collage_id: str, export_id: str) -> tuple[Path, str]:
@@ -311,6 +340,9 @@ class Collages:
             with self.lib._tx() as db:
                 db.execute("DELETE FROM collage_files WHERE collage_id = ? AND image_id = ? AND number = ?",
                            (row["collage_id"], row["image_id"], row["number"]))
+                if row["number"] == 0:
+                    db.execute("DELETE FROM collage_pictures WHERE collage_id = ? AND image_id = ?",
+                               (row["collage_id"], row["image_id"]))
             path = self.lib._path(row["collage_id"], row["file"])
             path.unlink(missing_ok=True)
             drop_small_copies(path)

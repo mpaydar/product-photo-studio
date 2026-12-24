@@ -232,7 +232,7 @@ white; `warnings` lists photos where that changed something, or that contain tex
   cutout, brush strokes and covers; frames and labels stay.
 
 Answer: `{"edit": {"revision", "state"}, "picture", "width", "height", "cutout": "queued" | "none", "covers_dropped": n,
-"undo_until": unix seconds, "collages": [{"id", "covers_dropped"}]}`. The app says covers were removed, as
+"undo_until": unix seconds, "collages": [{"id", "covers_dropped", "revision_before", "revision"}]}`. The app says covers were removed, as
 they may have hidden private details that the new photo shows elsewhere.
 
 **Caching:** the original keeps its URL through a retake and its Undo, so URLs that can change (an image without
@@ -245,7 +245,8 @@ shared cache (a CDN) never keeps one. The built app's `/assets/*` files, named b
 
 **Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
 layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "picture", "width", "height",
-"collages": [ids]}`. After that: 410 `replace_expired`; the old photo is deleted by the cleanup.
+"collages": [ids], "collage_changes": [{"id", "revision_before", "revision", "picture"}]}`, where `picture` is what the
+collage's copy shows now (null if not known). After that: 410 `replace_expired`; the old photo is deleted by the cleanup.
 
 Errors: 409 `edit_conflict` (stale `base_revision`), 409 `busy` (its cutout is running), and the upload's
 413 and 415.

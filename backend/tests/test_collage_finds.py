@@ -119,12 +119,11 @@ def test_a_find_the_seller_showed_stays_shown(client, upload, library):
 @pytest.mark.usefixtures("ocr")
 def test_undo_of_the_retake_gives_the_old_layer_back(client, upload, library):
     image, collage, res = retaken_collage(client, upload, library)
-    old = client.get(f"/api/collages/{collage}").json()["state"]["layers"][0]
     read_all(library)
     undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": res["edit"]["revision"]})
     assert undo.status_code == 200, undo.text
     layer = client.get(f"/api/collages/{collage}").json()["state"]["layers"][0]
-    assert layer["edit"].get("covers", []) == [] and layer["photo"] == old["photo"]
+    assert layer["edit"].get("covers", []) == [] and layer["photo"] == {"imageId": image}, "as it was made"
     read_all(library)
     assert inked(collage_file(client, library, collage)) == 0, "the old picture: nothing to hide"
 

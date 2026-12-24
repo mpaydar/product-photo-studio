@@ -48,8 +48,7 @@ class ItemBox(_Part):
 class PhotoRef(_Part):
     imageId: Annotated[str, Len(1, 100)]
     batchId: Optional[str] = None  # ignored: image ids are unique
-    # The picture this layer's edit was made for. Written by a newer version, whose collages a server rolled back to
-    # this one must still open: stored as sent, otherwise ignored. Never null: left out if not known
+    # The picture this layer's edit was made for (Library.picture). Never null: left out if not known
     picture: Annotated[int, Strict(), Ge(0)] = None
 
 
