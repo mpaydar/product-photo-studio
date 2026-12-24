@@ -2164,7 +2164,7 @@ class Library:
 
     def claim_text(self, idle: bool) -> Optional[tuple[str, Path, str, bool, bool]]:
         """The next photo to read: (photo id, original, source stamp, screen, asked). A seller's request first; with
-        idle, then the newest photo never read (or retaken since)."""
+        idle, then the newest photo never read, and after those one whose file changed since its read."""
         with self._tx() as db:
             row = self._one("SELECT t.photo_id, t.screen FROM text_reads t JOIN photos p ON p.id = t.photo_id"
                             f" JOIN batches b ON b.id = p.batch_id WHERE t.state = 'queued' AND {_SHOWN}"
@@ -2173,11 +2173,14 @@ class Library:
             candidates = [row["photo_id"]] if row else []
             screen = bool(row["screen"]) if row else False
             if not asked and idle:
-                candidates = [r["id"] for r in self._all(
-                    "SELECT p.id FROM photos p JOIN batches b ON b.id = p.batch_id"
-                    " LEFT JOIN text_reads t ON t.photo_id = p.id"
-                    f" WHERE b.kind IN ('single', 'batch') AND {_SHOWN} AND (t.state IS NULL OR t.state IN ('done', 'failed'))"
-                    " ORDER BY b.last_activity DESC, p.position LIMIT 50")]
+                newest = ("SELECT p.id FROM photos p JOIN batches b ON b.id = p.batch_id"
+                          " LEFT JOIN text_reads t ON t.photo_id = p.id"
+                          f" WHERE b.kind IN ('single', 'batch') AND {_SHOWN} AND %s"
+                          " ORDER BY b.last_activity DESC, p.position")
+                # Never read: every one, however many newer photos were read, failed or lost their file. Then the
+                # newest of those read or failed, in case the file has changed since: that takes a look at each file
+                candidates = [r["id"] for r in (*self._all(newest % "t.photo_id IS NULL"),
+                                                *self._all(newest % "t.state IN ('done', 'failed')" + " LIMIT 50"))]
             for photo_id in candidates:
                 photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
                 try:
