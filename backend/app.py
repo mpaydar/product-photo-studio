@@ -25,6 +25,7 @@ logging.getLogger("backend").setLevel(logging.INFO)  # other libraries only repo
 logger = logging.getLogger(__name__)
 
 CLEANUP_INTERVAL = 600  # seconds
+SHUTDOWN_WAIT_SECONDS = 30  # for an export or photo step already running
 
 
 async def _purge_loop():
@@ -67,7 +68,11 @@ async def lifespan(app: FastAPI):
     yield
     for task in tasks:
         task.cancel()
-    model_process.models.stop()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    model_process.models.stop()  # a running model run ends now, so its photo step does too
+    for pool in (worker.models, worker.images):
+        if not await pool.drain(SHUTDOWN_WAIT_SECONDS):
+            logger.warning("Background work still running at shutdown; the library refuses it from now on")
 
 
 app = FastAPI(title="Product Photo Studio", lifespan=lifespan)
