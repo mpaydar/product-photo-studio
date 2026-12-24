@@ -77,7 +77,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await click("Close");await sleep(300);
  // Deleting the text removes the marker
  if(!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Text'&&b.offsetParent)")))await click("Done");await sleep(300);
- await click("Text");await sleep(200);await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Call 555'))?.click()");await sleep(300);await click("Delete");await sleep(2500);ok("no marker without text",await markers()===0);
+ await click("Text");await sleep(200);await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Call 555'))?.click()");await sleep(300);await click("Remove label");await sleep(2500);ok("no marker without text",await markers()===0);
  const s2=await small();ok("small targets: "+s2,!s2);
  // Delete from the photo's menu. Since editor-fixes (#74) it doesn't ask: it goes at once and Home offers Undo
  // (was: a "This can't be undone." dialog with Keep focused, then Delete)

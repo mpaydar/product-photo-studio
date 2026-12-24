@@ -1,5 +1,6 @@
 import { alongOutline, cutoutMap, type AlphaMap } from "./edge";
 import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
+import { LabelBar } from "./LabelBar";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
 import {
@@ -29,6 +30,8 @@ interface StageProps {
   /** Width divided by height that the crop keeps, in fractions of the turned photo. */
   cropRatio?: number;
   selectedText?: string;
+  /** Edit text and Remove label, right under the chosen text on the photo, where the seller is looking. */
+  textActions?: { onEdit: () => void; onRemove: () => void };
   fontsReady: boolean;
   /** Changes with the same group are undone together. */
   onEdit: (state: EditState, group?: string) => void;
@@ -705,6 +708,7 @@ export function Stage(props: StageProps) {
           </button>
         );
       })}
+      {outline && props.textActions && <LabelBar box={place(outline, out)} area={area} {...props.textActions} />}
       {outline && (
         <div className="absolute grid place-items-center overflow-hidden border-2 border-dashed border-accent ring-1 ring-print inset-ring-1 inset-ring-print rounded pointer-events-none" style={place({ x: outline.x - outline.height * 0.05, y: outline.y, width: outline.width + outline.height * 0.1, height: outline.height }, out)}>
           {/* Only on screen: nothing is drawn into the photo until something is typed */}

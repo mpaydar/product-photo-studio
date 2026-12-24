@@ -125,7 +125,33 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await files(["headphones"]);
   ok("cards for photo "+(n+2),await card1(2500));
   if(n===1&&!process.env.REAL){await click("Skip ›");ok("skip goes on",await has("What brand?"));await click("‹ Back");ok("back",await has("What are you selling?"))}
-  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");if(!(await has("Finish the listing",1500)))await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim()))?.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
+  // Beside the stage, a tool on the rail opens in the panel, and the questions wait behind Finish the listing. It isn't a Not now
+  if(n===0&&(!touch||W>H)){
+   const rail=t=>`[...document.querySelectorAll('nav button')].find(b=>b.textContent.trim()==='${t}')`,panel=t=>ev(`[...document.querySelectorAll('aside')].some(a=>a.ariaLabel==='${t}'&&a.offsetParent)`),asking=()=>panel("Your listing");
+   for(let i=0;i<40&&await ev(`${rail("Background")}?.disabled!==false`);i++)await sleep(200);const row=await ev("localStorage['studio.notNowInARow']");
+   ok("the questions are in the panel",await asking());await ev(`${rail("Background")}.click()`);await sleep(400);ok("Background opens from the rail",await panel("Background")&&!(await asking()));await shot("10-rail");
+   ok("the questions wait",await has("Finish the listing",1500));await clickStart("Finish the listing");ok("and come back",await asking());
+   await ev(`${rail("Looks")}.click()`);await sleep(400);ok("Looks opens from the rail",await panel("Looks")&&!(await asking()));ok("not counted as Not now",await ev("localStorage['studio.notNowInARow']")===row);await clickStart("Finish the listing");
+   // Words typed but not confirmed are there again, and were never saved as an answer
+   const away=async()=>{await ev(`${rail("Crop")}.click()`);await sleep(400);ok("Crop took the panel",!(await asking()));await clickStart("Finish the listing")},value=s=>ev(`document.querySelector(${JSON.stringify(s)})?.value`);
+   if(/Is this an? \w+\?/.test(await text()))await click("Yes");else await clickStart("Laptop");await has("What brand?");await click("Other…");await type('[aria-label="Brand, in your words"]',"Framew");await away();
+   ok("a typed brand is kept: "+await value('[aria-label="Brand, in your words"]'),await value('[aria-label="Brand, in your words"]')==="Framew");await sleep(600);ok("but not saved as the answer",!(await server())?.listing?.brand&&!JSON.stringify(await server()).includes("Framew"));
+   await click("Lenovo");await type("#listing-model","T48");await away();ok("a typed model is kept",await value("#listing-model")==="T48");ok("the picked brand replaces the typed one",!(await value('[aria-label="Brand, in your words"]')));
+   // The same on Tested, whose first part is answered already; Skip lets the words go
+   await click("Next");await has("What condition?");await click("New, sealed");await has("Tested and working?");await click("Works, with an issue…");await type("#listing-issue","battery la");await away();
+   ok("a typed issue is kept",await value("#listing-issue")==="battery la");await click("Skip ›");await away();ok("after Skip, the next question",(await text()).includes("What's included?")&&!(await value("#listing-issue")));
+   // A text label on the stage: on a computer it opens Text; on a phone on its side the questions stay, as it's easy to touch by accident
+   await ev(`${rail("Text")}.click()`);await sleep(300);await click("Add text");await type("textarea[aria-label=Text]","Label");await sleep(400);
+   const spot=await ev(`(()=>{const f=document.querySelector('.border-dashed.border-accent')?.getBoundingClientRect();return f?{x:f.x+f.width/2,y:f.y+f.height/2}:null})()`);ok("a label on the stage",!!spot);
+   await ev(`${rail("Looks")}.click()`);await sleep(300);await clickStart("Finish the listing");ok("the questions before touching the label",await asking());
+   if(spot){if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[spot]});await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})}else for(const type of["mousePressed","mouseReleased"])await c("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,...spot});await sleep(500)}
+   ok(touch?"the label leaves the questions open":"the label opens Text",touch?await asking():await panel("Text")&&!(await asking()));await shot("10-label");if(!touch)await clickStart("Finish the listing")}
+  // Upright, the questions are the whole screen: a touch where the photo would be reaches no label
+  if(n===0&&touch&&H>W){const on=await ev(`(()=>{const e=document.elementFromPoint(${W/2},${H/2});return !!e?.closest('[data-stage]')||e?.tagName==='CANVAS'||[...document.querySelectorAll('canvas')].some(c=>c.checkVisibility()&&c.getBoundingClientRect().height>200)})()`);ok("no stage behind the questions",!on)}
+  if(n===0&&touch&&H>W){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");
+   // It may fold into "2 notes" at any moment, and the guess may be in by the time the questions are back
+   let line=false;for(let i=0;i<20&&!line;i++){line=await has("Finish the listing (5 left)",300);if(!line)await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim())&&b.ariaExpanded!=='true')?.click()")}
+   ok("finish line",line);await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await card1(3000))}
   await click("Not now ×");
   if(await has("Stop asking about the item",800)){asked=n===2;await shot("9-stop-asking");await click("Keep asking")}
   else console.log("NOTNOWDBG",n,JSON.stringify(await ev("localStorage['studio.notNowInARow']")));

@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { ApiError, request } from "../lib/http";
 import { useEffect, useState } from "react";
 import { emptyListing, type Listing, type ListingWarning, type Market } from "./listing";
+import { answered } from "./typed";
 
 /** What a PATCH may send: any answer, and per-marketplace title and description edits. */
 export type ListingChanges = Partial<Omit<Listing, "revision" | "title" | "description" | "warnings">> & {
@@ -153,6 +154,7 @@ export const useListings = create<ListingsState>((set, get) => {
     },
 
     answer: (key, imageId, changes) => {
+      answered(key, changes); // Words typed on a card and not confirmed never come back over a newer answer
       const entry = get().entries[key] ?? { listing: emptyListing(), unsent: {}, open: false };
       put(key, { ...entry, listing: apply(entry.listing, changes), unsent: merge(entry.unsent, changes) });
       if (imageId) void get().flush(key, imageId);
@@ -204,6 +206,8 @@ export const useListings = create<ListingsState>((set, get) => {
       try {
         const server = await getListing(imageId);
         const entry = get().entries[key];
+        // Answered in another tab or on another device: newer than words waiting on a card here
+        answered(key, Object.fromEntries(Object.entries(server).filter(([, value]) => value !== null)) as ListingChanges);
         // Answers given here and not yet sent win over the server's copy
         put(key, { listing: apply(server, entry?.unsent ?? {}), unsent: entry?.unsent ?? {}, open: entry?.open ?? false });
       } catch {
