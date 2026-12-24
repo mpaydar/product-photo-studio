@@ -10,13 +10,23 @@ on:
   # Once a week, everything runs, whatever changed: a safety net for the path filters.
   schedule:
     - cron: "17 6 * * 1"
+    # On the other days, only the real models (models-smoke). 06:17 UTC is 01:17 in New York in
+    # winter and 02:17 in summer: a quiet hour. The same text is compared in `changes`.
+    - cron: "17 6 * * 0,2-6"
   workflow_dispatch:
+    inputs:
+      models:
+        description: Also run the real models (before merging a change to them or their packages)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  # With the event's name: only one run per group can wait, so a daily or hand run must not share
+  # one with a merge of the same commit, or the newer would cancel the one waiting.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every job runs on the self-hosted runner on moeserver (repository-level, one job at a
@@ -26,7 +36,7 @@ concurrency:
 jobs:
   # Pull requests and merges to main only run the jobs for the areas they touch.
   # Manual runs, the weekly run, and any push that is not one commit on top of the
-  # previous main run everything.
+  # previous main run everything. The daily run needs none of them, only models-smoke.
   changes:
     if: github.event.pull_request.draft != true
     runs-on: [self-hosted, moeserver]
@@ -36,6 +46,7 @@ jobs:
       backend: ${{ steps.detect.outputs.backend }}
       detector: ${{ steps.detect.outputs.detector }}
       deploy: ${{ steps.detect.outputs.deploy }}
+      models: ${{ steps.detect.outputs.models }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +56,13 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          DAILY: ${{ github.event.schedule == '17 6 * * 0,2-6' }}
+          MODELS_ASKED: ${{ inputs.models == true }}
         run: |
+          if [ "$DAILY" = true ]; then
+            printf '%s\n' frontend=false backend=false detector=false deploy=false models=true | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # On a pull request HEAD is the PR merge commit, so HEAD^1 is the target branch.
           # On a push to main, a PR merge commit's HEAD^1 is the previous main, so the diff
           # is that PR's change; any other kind of push runs everything.
@@ -78,7 +95,17 @@ jobs:
             'backend/services/model_*.py' backend/tests/test_detector.py backend/tests/conftest.py \
             'backend/requirements-detector*' backend/pyproject.toml)
           deploy=$(detect deploy tools/deploy)
-          printf '%s\n' "$frontend" "$backend" "$detector" "$deploy" | tee -a "$GITHUB_OUTPUT"
+          # The real models (models-smoke): the code that loads and runs them, with the files' checksums,
+          # and their packages. Tests alone can't break the live app, so they don't count.
+          case $EVENT_NAME in
+            schedule) models=models=true ;;
+            workflow_dispatch) models=models=$MODELS_ASKED ;;
+            push)
+              models=$(detect models backend/services/bg_removal.py 'backend/services/model_*.py' \
+                backend/services/text_read.py 'backend/requirements-server*') ;;
+            *) models=models=false ;;
+          esac
+          printf '%s\n' "$frontend" "$backend" "$detector" "$deploy" "$models" | tee -a "$GITHUB_OUTPUT"
 
   frontend:
     needs: changes
@@ -239,12 +266,15 @@ jobs:
       - run: ruff check --select E4,E7,E9,F tools/deploy
       - run: python -m pytest tools/deploy
 
-  # The real models, once per merge to main (and in the weekly run), never on pull requests:
-  # one real OCR read of a drawn label, with its serial and made-up IMEI covered as Save all
+  # The real models: once a day, on merges that touch them or their packages, and in runs started
+  # by hand with models=true. Never otherwise: they take memory that a waiting photo may need.
+  # Before merging such a change, start this workflow by hand on its branch (docs/ci.md).
+  # It is one real OCR read of a drawn label, with its serial and made-up IMEI covered as Save all
   # covers them, and one real cutout with the lite model. It uses the model files cached on
   # moeserver, each checked by sha256 first, and never downloads one.
   models-smoke:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'
+    needs: changes
+    if: needs.changes.outputs.models == 'true'
     runs-on: [self-hosted, moeserver]
     timeout-minutes: 45
     steps:
@@ -291,6 +321,8 @@ jobs:
           BACKEND_DETECTOR: ${{ needs.backend-detector.result }}
           DEPLOY_TESTS: ${{ needs.deploy-tests.result }}
           MODELS_SMOKE: ${{ needs.models-smoke.result }}
+          # By the event too, so a run that was meant to test the models can't be green without them.
+          MODELS_RULE: ${{ (needs.changes.outputs.models == 'true' || github.event_name == 'schedule' || inputs.models == true) && 'required' || 'optional' }}
         run: |
           failed=0
           check() {
@@ -307,6 +339,13 @@ jobs:
           check backend "$BACKEND" optional
           check backend-detector "$BACKEND_DETECTOR" optional
           check deploy-tests "$DEPLOY_TESTS" optional
-          # Skipped on pull requests; on main a failure turns main red.
-          check models-smoke "$MODELS_SMOKE" optional
+          check models-smoke "$MODELS_SMOKE" "$MODELS_RULE"
+          # Said in every run, so nobody takes a green run for a test of the models.
+          case $MODELS_SMOKE in
+            success) said="Real models (cutout, text): tested, passed" ;;
+            skipped) said="Real models: NOT RUN. This run says nothing about them" ;;
+            *) said="Real models: $MODELS_SMOKE" ;;
+          esac
+          echo "::notice title=Real models::$said"
+          echo "**$said**" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
