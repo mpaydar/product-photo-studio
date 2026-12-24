@@ -160,7 +160,7 @@ def test_collages_show_the_new_photo_and_undo_puts_them_back(client, upload, lib
     url = f"/api/collages/{collage}"
 
     body = _replace(client, image, 0).json()
-    assert body["collages"] == [{"id": collage, "covers_dropped": 1}]
+    assert body["collages"] == [{"id": collage, "covers_dropped": 1, "revision_before": 1, "revision": 2}]
     after = client.get(url).json()
     layer = after["state"]["layers"][0]
     assert after["revision"] == 2 and layer["edit"]["source"] == {"removeBackground": True}

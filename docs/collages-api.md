@@ -11,7 +11,7 @@ Collages combine several photos in one picture. The saved format (PictureState v
 | `POST /api/collages` `{"state", "title"?}` | 201 `{id, revision, title, updated_at, expires_at}` |
 | `GET /api/collages` | `{"collages": [...]}`, newest first |
 | `GET /api/collages/{id}` | The same fields plus `state` and `layers` (below) |
-| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one. 409 `picture_changed` (also for POST) if a layer names a cutout or original of a picture its photo no longer shows (retaken since), unless the saved collage already draws it |
+| `PUT /api/collages/{id}` `{"state", "base_revision", "title"?}` | As POST. 409 `edit_conflict` if `base_revision` is not the current one. 409 `picture_changed` (also for POST): see "Retaken photos" |
 | `DELETE /api/collages/{id}` | 204 |
 | `GET /api/collages/{id}/files/{image_id}/{number}?size=preview` (or `medium`) | The collage's own copy of a photo. `number` 0 is the original; other numbers are revision numbers, as in the photo's edit |
 
@@ -41,6 +41,33 @@ Collages combine several photos in one picture. The saved format (PictureState v
 - `cutout_ready`: the newest cutout the collage has a copy of, or null. A cutout finished after the photo was
   added is copied in by the server, also while the phone is away. The saved state doesn't change by itself:
   set the layer's `cutoutRevision` to this number and save.
+
+- `picture`: which picture the collage's own copy of the photo shows, or null if that isn't known. See below.
+
+## Retaken photos
+
+Covers, strokes and cutouts fit one picture of a photo. After a retake they would hide the wrong place, so each side
+says which picture it means, with the photo's `picture` number (images API, "Retake"):
+
+- **`state.layers[i].photo.picture`**, written by the app: the picture this layer's edit was made for. A whole number
+  from 0; left out if not known. Take it from where the edit comes from, never the photo's newest number while saving.
+- **`layers[id].picture`** in GET, from the server: the picture the collage's own copy shows. Null for an older collage
+  made between a retake and its Undo, or whose photo was gone at the update.
+
+Compare the two for each layer. If they differ, treat the layer as retaken: drop its cutout, strokes and covers, and
+set its number to the copy's. If one is missing, a layer without `cutoutRevision` after a retake is the only sign.
+Compare with the copy, not with the photo: a collage made between a retake and its Undo goes on showing the retaken
+picture. `cutout_ready` is null there, as the photo's new cutouts are of another picture.
+
+409 `picture_changed`, and nothing is saved, if
+- a layer's `photo.picture` isn't the copy's number (for a photo new to the collage, and in POST: the photo's), or
+- a layer names a cutout or original of a picture its photo no longer shows, unless the saved collage already draws it.
+
+After a retake `base_revision` is old too. An app that sends a number in any layer gets `picture_changed` then, others
+`edit_conflict`. After either: load the collage, compare each of your own layers, and only then combine.
+
+A retake sets both numbers of every collage using the photo; Undo puts both back as they were. Both answers name the
+collages' revisions (images API).
 
 ## The finished file
 

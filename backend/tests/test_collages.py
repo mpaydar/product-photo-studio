@@ -43,7 +43,7 @@ def test_save_reopen_and_conflicts(client, photos):
     url = f"/api/collages/{collage['id']}"
     body = client.get(url).json()
     assert (body["revision"], body["title"], body["state"]) == (1, "Kit", state(*photos))
-    assert body["layers"]["l0"] == {"photo_exists": True, "edit_revision": 0, "cutout_ready": None}
+    assert body["layers"]["l0"] == {"photo_exists": True, "edit_revision": 0, "cutout_ready": None, "picture": 0}
     assert [c["id"] for c in client.get("/api/collages").json()["collages"]] == [collage["id"]]
     put = client.put(url, json={"state": state(photos[0]), "base_revision": 1})
     assert put.json()["revision"] == 2

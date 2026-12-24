@@ -48,6 +48,7 @@ class ItemBox(_Part):
 class PhotoRef(_Part):
     imageId: Annotated[str, Len(1, 100)]
     batchId: Optional[str] = None  # ignored: image ids are unique
+    picture: Optional[Annotated[int, Ge(0)]] = None  # the picture this layer's edit was made for (Library.picture)
 
 
 class Label(_Part):
