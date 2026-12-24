@@ -52,6 +52,7 @@ async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgReq
         for token in held:
             library.release_hold(token)
         raise
+    about: dict = {}
 
     def cut_out(*args, **kwargs) -> bytes:
         models = model_process.models
@@ -61,11 +62,12 @@ async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgReq
                 models.wait_for_memory()
             finally:
                 library.short_of_memory.discard(image_id)
-        return remove_background(*args, **kwargs)
+        return remove_background(*args, on_raw=lambda raw: about.update(raw=raw), **kwargs)
 
     try:
         result = await save_edit(worker.models, library, owner, image_id, "nobg", cut_out, path,
-                                 model=req.model, bgcolor=bgcolor, always_queue=always_queue, held=held)
+                                 model=req.model, bgcolor=bgcolor, always_queue=always_queue, held=held,
+                                 about=about)
     except Exception as exc:
         code = exc.code if isinstance(exc, ApiError) and exc.code in MESSAGES else "processing_failed"
         try:

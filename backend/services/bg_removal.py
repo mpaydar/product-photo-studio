@@ -2,7 +2,7 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, NamedTuple, Optional, Tuple
 
 import numpy as np
 from PIL import Image, ImageChops
@@ -162,11 +162,16 @@ def run_model(rgb: np.ndarray, model: str) -> np.ndarray:
     return np.array(mask.convert("L"))
 
 
-def _predict_mask(img: Image.Image, model: str) -> Image.Image:
+def _predict_masks(img: Image.Image, model: str) -> Tuple[Image.Image, Optional[np.ndarray]]:
+    """The mask to cut with, and the model's raw one (None from the stand-ins)."""
     if fake_models.enabled():
-        return fake_models.background_mask(img)
-    mask = model_process.models.run("mask", {"model": model}, np.array(img))
-    return Image.fromarray(mask).point(_stretch_levels)
+        return fake_models.background_mask(img), None
+    raw = model_process.models.run("mask", {"model": model}, np.array(img))
+    return Image.fromarray(raw).point(_stretch_levels), raw
+
+
+def _predict_mask(img: Image.Image, model: str) -> Image.Image:
+    return _predict_masks(img, model)[0]
 
 
 def remove_background(
@@ -174,15 +179,24 @@ def remove_background(
     model: str = DEFAULT_MODEL,
     bgcolor: Optional[Tuple[int, int, int, int]] = None,
     on_stage: Optional[Callable[[str], None]] = None,
+    on_raw: Optional[Callable[[Optional[np.ndarray]], None]] = None,
 ) -> bytes:
-    """on_stage("edges") is called when the model is done and the edges are cleaned, for honest progress."""
+    """on_stage("edges") is called when the model is done and the edges are cleaned, for honest progress; on_raw
+    gets the model's raw mask for the edge check (Predicted.raw)."""
     predicted = predict(image_path, model)
+    if on_raw:
+        on_raw(predicted.raw)
     if on_stage:
         on_stage("edges")
     return finish(predicted, bgcolor)
 
 
-Predicted = Tuple[Image.Image, Image.Image, Image.Image]  # the upload, its RGB, the mask at full size
+class Predicted(NamedTuple):
+    img: Image.Image  # the upload
+    rgb: Image.Image
+    mask: Image.Image  # at full size
+    raw: Optional[np.ndarray]  # the model's own mask, at most 2048 px, for the edge check: only from the model its
+    # rule was tested on. Never stored
 
 
 def predict(image_path: Path, model: str = DEFAULT_MODEL) -> Predicted:
@@ -200,19 +214,20 @@ def predict(image_path: Path, model: str = DEFAULT_MODEL) -> Predicted:
     else:
         model_input = rgb
 
-    mask = _predict_mask(model_input, model).convert("L")
+    mask, raw = _predict_masks(model_input, model)
+    mask = mask.convert("L")
     if mask.size != rgb.size:
         mask = mask.resize(rgb.size, Image.LANCZOS)
 
     # Areas that were already transparent in the upload stay transparent
     if img.mode == "RGBA":
         mask = ImageChops.darker(mask, img.getchannel("A"))
-    return img, rgb, mask
+    return Predicted(img, rgb, mask, raw if model == DEFAULT_MODEL else None)
 
 
 def finish(predicted: Predicted, bgcolor: Optional[Tuple[int, int, int, int]] = None) -> bytes:
     """The mask applied to the full-size photo, without the old background's colour in its edges, as a PNG."""
-    img, rgb, mask = predicted
+    img, rgb, mask, _ = predicted
     cutout = (img if fake_models.enabled() else clean_edges(rgb, mask)).convert("RGBA")
     if img.mode == "RGBA":  # pixels that were already see-through have their own colour, without a background
         cutout.paste(img, mask=img.getchannel("A").point(lambda a: 0 if a == 255 else 255))

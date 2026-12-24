@@ -39,15 +39,21 @@ being listed is not. A photo that is queued or running is never deleted.
 ## Check the edges
 
 Every saved cutout (the first one, taps, brush, Fix) is checked against the photo for outline stretches where
-the item and the surface next to it look alike, such as a space-grey laptop on a dark desk. There the cutout is a
-guess, and the app can suggest "Check the edges". The check takes well under a second, uses no model, and never
-stops a save (on any error the field is null).
+the item and the surface next to it look alike, such as a space-grey laptop on a dark desk. If the cutout model was
+also unsure along them, on 0.6% of the outline or more, `check` is true and the app can suggest "Check the edges". The check takes
+well under a second, runs no model of its own, and never stops a save (on any error the field is null).
+
+`check: false` does not mean that the cutout is good: on the last photo set it missed 6 of 10 bad cutouts (with no
+false alarm on 24 good ones). Never tell the seller that the edges are fine because of it.
+
+Cutouts changed by a tap or the edge brush, and those of other models than the default one, have no measure of the
+model's doubt. For them `check` depends on `share` alone (`share >= 0.12`).
 
 ```jsonc
 "edge_check": null | {
   "revision": 3,          // the cutout it belongs to: the same number as version_revisions.nobg
   "share": 0.31,          // of the outline, photo borders left out
-  "check": true,          // share >= 0.12 (UX): suggest "Check the edges"
+  "check": true,          // suggest "Check the edges": the model was unsure where the outline is low-contrast
   "stretches": [          // at most 5, longest first
     {"points": [[x, y], ...],                         // in the photo's own pixels, simplified to about 2 px
      "box": {"x", "y", "width", "height", "fraction": {"x", "y", "width", "height"}},
@@ -65,7 +71,7 @@ Single photos have it in GET /api/images/{id}/status and GET /api/images; batch 
 | Call | Answer |
 |---|---|
 | `POST /api/edge-check/choices` `{"choice": "check_edges" \| "keep_as_is"}` | The counts below. Only a count goes up: nothing about the photo or the seller is kept |
-| `GET /api/edge-check/choices` | `{"check_edges": 12, "keep_as_is": 30, "trigger": 0.12}`, for tuning when the suggestion shows |
+| `GET /api/edge-check/choices` | `{"check_edges": 12, "keep_as_is": 30, "trigger": 0.12}`, for tuning when the suggestion shows (`trigger` is the share rule, for cutouts without the model's doubt) |
 
 ## Removing the background
 

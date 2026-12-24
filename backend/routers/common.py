@@ -97,9 +97,10 @@ def held_lookup(library: Library, photo_ids: list[str], lookup: Callable[[], Any
 
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
                     fn: Callable[..., bytes], *args: Any, held: list[str], always_queue: bool = False,
-                    **kwargs: Any) -> dict:
+                    about: Optional[dict] = None, **kwargs: Any) -> dict:
     """Run an edit off the event loop, save the result, and return the response body. held: the holds taken by
-    held_lookup() before the paths in args were looked up; released here, whatever happens."""
+    held_lookup() before the paths in args were looked up; released here, whatever happens. fn may fill `about`
+    with more for save_revision, such as raw."""
     started: list[bool] = []
 
     def release() -> None:
@@ -109,7 +110,8 @@ async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: s
     def work() -> int:
         started.append(True)
         try:
-            return library.save_revision(owner, image_id, name, fn(*args, **kwargs))
+            data = fn(*args, **kwargs)
+            return library.save_revision(owner, image_id, name, data, **(about or {}))
         finally:
             release()
 

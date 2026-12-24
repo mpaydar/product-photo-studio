@@ -163,9 +163,10 @@ def wait_finished() -> None:
 def _finish(library: Library, job, predicted, started: float) -> None:
     try:
         cutout = bg_removal.finish(predicted)
+        raw = predicted.raw
         del predicted
         thumb = _thumb(load_image(io.BytesIO(cutout)))
-        library.submit(job, cutout, thumb, time.monotonic() - started)
+        library.submit(job, cutout, thumb, time.monotonic() - started, raw=raw)
     except Exception:
         logger.exception("Processing photo %s failed", job.photo_id)
         library.fail(job, "processing_failed")

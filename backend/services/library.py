@@ -919,10 +919,11 @@ class Library:
         return self._one("SELECT 1 FROM photos p JOIN batches b ON b.id = p.batch_id"
                          " WHERE p.state = 'waiting' AND b.mode = 'active' LIMIT 1") is not None
 
-    def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
+    def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None,
+               raw: Any = None) -> None:
         file = _new_file_name(job.photo_id)
         files = {file: cutout, _thumb_name(file): thumb}
-        edges = _edges(job.source, cutout)
+        edges = _edges(job.source, cutout, raw)
         saved = False
         try:
             for name, data in files.items():
@@ -1179,13 +1180,14 @@ class Library:
 
     def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
                       thumb: Optional[bytes] = None, review: Optional[Review] = None, source: str = "model",
-                      based_on: Optional[int] = None) -> int:
-        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
+                      based_on: Optional[int] = None, raw: Any = None) -> int:
+        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one. raw is the
+        model's own mask of a cutout it just made, for the edge check."""
         assert batch is None or (name == "nobg" and thumb is not None)
         photo = self._editable(owner, image_id, batch)
         batch_id, file = photo["batch_id"], _new_file_name(image_id)
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
-        edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data) if name == "nobg" else None
+        edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data, raw) if name == "nobg" else None
         size = sum(len(content) for content in files.values())
         try:
             self._check_disk(size)
@@ -2473,7 +2475,7 @@ def _error_json(code: Optional[str]) -> Optional[dict]:
     return {"code": code, "message": MESSAGES[code], "retryable": code in RETRYABLE} if code else None
 
 
-def _edges(original: Path, cutout: bytes) -> Optional[str]:
+def _edges(original: Path, cutout: bytes, raw: Any = None) -> Optional[str]:
     """The edge check ("Check the edges") of a new cutout against its photo. A hint only: never stops a save."""
     try:
         import numpy as np
@@ -2487,7 +2489,7 @@ def _edges(original: Path, cutout: bytes) -> Optional[str]:
             alpha = cut.getchannel("A") if "A" in cut.getbands() else Image.new("L", cut.size, 255)
             if alpha.size != photo.size:
                 alpha = alpha.resize(photo.size, Image.Resampling.BILINEAR)
-            return json.dumps(edge_check(rgb, np.asarray(alpha)), separators=(",", ":"))
+            return json.dumps(edge_check(rgb, np.asarray(alpha), raw), separators=(",", ":"))
     except Exception:
         logger.exception("Edge check of %s failed", original.name)
         return None

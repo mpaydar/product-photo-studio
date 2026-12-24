@@ -2,12 +2,27 @@
 again for every new cutout. Choices are counted with nothing about the photo or the seller."""
 import json
 
+import numpy as np
+import pytest
 from PIL import Image
 
-from backend.services import batch_work
+from backend.services import batch_work, bg_removal
 
 from .conftest import png, product_photo
 from .test_safety import assert_error
+
+
+@pytest.fixture(autouse=True)
+def unsure_model(monkeypatch):
+    """The stand-in model keeps the middle half, as in conftest, but isn't sure of it: only then is a low-contrast
+    outline flagged (test_edge_check_sure.py)."""
+    def run_model(rgb, model):
+        h, w = rgb.shape[:2]
+        raw = np.zeros((h, w), np.uint8)
+        raw[h // 4:h - h // 4, w // 4:w - w // 4] = 200
+        return raw
+
+    monkeypatch.setattr(bg_removal, "run_model", run_model)
 
 
 def dark_on_dark(size=(400, 400)):
