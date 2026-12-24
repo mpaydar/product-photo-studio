@@ -3,7 +3,7 @@
 // the saved file's pixels tell which one it shows. Needs the server that numbers a photo's pictures (`picture`).
 import fs from "node:fs";
 import zlib from "node:zlib";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { eachSize } from "./sizes.mjs";
 await eachSize(import.meta.url);
 const [U, size] = process.argv.slice(2), sleep = (t) => new Promise((r) => setTimeout(r, t));
@@ -15,7 +15,7 @@ const chrome = spawn(process.env.CHROME || "google-chrome", ["--headless=new", `
 process.on("exit", () => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } });
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => process.exit(1));
 for (const s of ["uncaughtException", "unhandledRejection"]) process.on(s, (e) => { console.log("ERROR", e?.stack); process.exit(1); });
-setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, +(process.env.LIMIT || 240000));
+setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, +(process.env.LIMIT || 360000));
 
 let failed = 0;
 const ok = (name, good, more = "") => { if (!good) failed++; console.log(W, good ? "ok  " : "FAIL", name, more); };
@@ -55,6 +55,19 @@ const erase = async (id, from, point) => {
   if (!(await until(async () => (await api(`/images/${id}/select`)).status === "ready", 30000))) throw new Error("taps not ready: " + JSON.stringify(await api(`/images/${id}/select`)));
   const found = await api(`/images/${id}/select`, "POST", { revision: from, points: [point], action: "remove" });
   return (await api(`/images/${id}/select/apply`, "POST", { selection_id: found.selection_id, area: 0 })).revision;
+};
+
+/**
+ * An old look saved over a retake, as servers from before the picture's number let another device do. This one refuses
+ * it, so it's written into the check's own data (CHECK_DATA, as serve.py uses it), never into any other.
+ */
+const damage = (id, state) => {
+  const db = process.env.CHECK_DATA && `${process.env.CHECK_DATA}/library/library.db`;
+  if (!db || !fs.existsSync(db)) throw new Error("CHECK_DATA isn't this check's server: nothing written");
+  execFileSync(process.env.PYTHON || "python3", ["-c", `import sqlite3,sys
+db=sqlite3.connect(sys.argv[1],timeout=10)
+with db: n=db.execute("UPDATE edits SET revision=revision+1,state=? WHERE photo_id=?",(sys.argv[3],sys.argv[2])).rowcount
+assert n==1`, db, id, JSON.stringify(state)]);
 };
 
 // --- two devices in one Chrome, each with storage of its own
@@ -266,6 +279,31 @@ await old.click("Download");
 files = await old.saved();
 ok("what was erased here stays erased in the file", files.length === 1 && files[0].red > 0.1 && files[0].erased === "" && files[0].other === "red", JSON.stringify(files));
 await old.shot("5-erased");
+
+for (const copy of [false, true]) {
+  console.log(`--- 6. Damaged before the update: an old look saved over the retake; ${copy ? "the same copy on this device" : "no copy on this device"}`);
+  [photo] = await start(); id = photo.imageId;
+  await api(`/images/${id}/edit`, "PUT", { state: { ...look, source: { ...look.source, cutoutRevision: photo.cutoutRevision } }, base_revision: (await saved(id)).revision });
+  const oldLook = (await saved(id)).state;
+  await old.c("Page.navigate", { url: "about:blank" });
+  await retake(id);
+  await cutAgain(id, photo.cutoutRevision);
+  const before = await saved(id);
+  damage(id, oldLook);
+  const bad = await saved(id), N = (await status(id)).picture;
+  ok("the server holds the old look", bad.revision === before.revision + 1 && bad.state.source.cutoutRevision === photo.cutoutRevision && photo.cutoutRevision <= N);
+  ok("and refuses to save it again", await api(`/images/${id}/edit`, "PUT", { state: bad.state, base_revision: bad.revision }).then(() => false, (e) => /picture_changed/.test(e.message)));
+  // The device as it was before the update: no number on anything
+  await old.open("/");
+  await old.ev(`(()=>{const list=JSON.parse(localStorage['studio.photos']);for(const p of list)delete p.picture;localStorage['studio.photos']=JSON.stringify(list);
+    localStorage.removeItem('studio.edit.${photo.key}');${copy ? `localStorage['studio.edit.${photo.key}']=${JSON.stringify(JSON.stringify({ state: bad.state, base: bad.revision, unsent: false }))}` : ""}})()`);
+  await old.open("/");
+  await old.ev(`location.hash='/photo/'+${JSON.stringify(photo.key)}`);
+  ok("opening it says it was retaken", await old.says(RETAKEN));
+  await savesNow("blue", "Save gives the new photo");
+  const healed = await saved(id);
+  ok("the look on the server is the new photo's again, with nothing hidden for the old one", healed.revision > bad.revision && healed.state?.source.cutoutRevision > N && !(healed.state.covers ?? []).length, JSON.stringify({ revision: healed.revision, source: healed.state?.source, covers: healed.state?.covers?.length }));
+}
 
 ok("no page errors", old.errors.length + other.errors.length === 0, [...old.errors, ...other.errors].join(" | ").slice(0, 300));
 console.log(failed ? `${failed} FAILED` : "all ok");
