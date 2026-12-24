@@ -84,3 +84,38 @@ def test_after_a_delete_it_is_a_new_photo_and_the_old_one_is_not_revived(client,
     assert listed(client) == {old: None, new["image_id"]: ID}, "both kept; the id stays with the new photo"
     again = send(client, data, ID).json()["images"][0]
     assert again["image_id"] == new["image_id"] and again["existing"], "and a retry still finds the new one"
+
+
+def test_did_these_arrive(client):
+    a = send(client, png(product_photo((300, 200))), "aa11").json()["images"][0]["image_id"]
+    b = send(client, png(product_photo((200, 300))), "bb22").json()["images"][0]["image_id"]
+    client.post("/api/upload", files={"files": ("image.jpg", png(product_photo()))})  # one without an id
+
+    def asked(*ids):
+        res = client.get("/api/images", params=[("client_id", i) for i in ids])
+        assert res.status_code == 200, res.text
+        return {i["image_id"]: i["client_id"] for i in res.json()["images"]}
+    assert asked("aa11") == {a: "aa11"}
+    assert asked("aa11", "bb22", "never-sent") == {a: "aa11", b: "bb22"}, "only those that arrived"
+    assert asked("never-sent") == {}
+    assert len(client.get("/api/images").json()["images"]) == 3, "without the filter, everything as before"
+    client.delete(f"/api/images/{a}")
+    assert asked("aa11", "bb22") == {b: "bb22"}, "a deleted one hasn't arrived"
+
+
+def test_only_the_owners_own(client):
+    from backend.app import app
+    from backend.routers import common
+
+    send(client, png(product_photo()), "aa11")
+    app.dependency_overrides[common.current_owner] = lambda: "someone-else"
+    try:
+        assert client.get("/api/images", params={"client_id": "aa11"}).json()["images"] == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_the_filter_is_checked(client):
+    assert_error(client.get("/api/images", params={"client_id": "bad id"}), 422, "invalid_client_id")
+    too_many = [("client_id", f"id{n}") for n in range(201)]
+    assert_error(client.get("/api/images", params=too_many), 422, "invalid_client_id")

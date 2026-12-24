@@ -50,12 +50,14 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, missingCover = false, onCoverAgain, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, missingCover = false, onCoverAgain, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
   /** The server is still reading the photo for serials (UX Items §4.1): saving waits for it, never blocked. */
   checking?: boolean;
+  /** "about 30 s", when the server said how long the check has left. */
+  checkingWait?: string;
   /** A serial number cover was undone: Save pauses to ask (warn, never block), and nothing saves without it unasked. */
   missingCover?: boolean;
   onCoverAgain?: () => void;
@@ -213,7 +215,7 @@ export function SaveSheet({ photo, state, removing, checking = false, missingCov
             </div>
             {holding && (
               <p role="status" className="text-sm text-muted text-center">
-                Still checking this photo for serials…{" "}
+                Still checking this photo for serials…{checkingWait && <span aria-hidden> {checkingWait}.</span>}{" "}
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
