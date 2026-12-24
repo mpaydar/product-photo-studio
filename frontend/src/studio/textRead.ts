@@ -232,6 +232,15 @@ export function putMemoryAside(key: string) {
   }
 }
 
+/** The seller answered about hidden parts after a retake: the finds are looked at as on a photo never read before. */
+export function forgetFinds(key: string) {
+  try {
+    localStorage.removeItem(memoryName(key));
+  } catch {
+    // Storage off: nothing was kept
+  }
+}
+
 /** Undo of the retake: as it was for the earlier photo. */
 export function bringBackMemory(key: string) {
   const before = read(asideName(key));

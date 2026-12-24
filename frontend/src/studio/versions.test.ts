@@ -4,6 +4,7 @@ import { ApiError } from "../lib/http";
 
 const server = vi.hoisted(() => ({ getEdit: vi.fn(), putEdit: vi.fn() }));
 vi.mock("./server", () => server);
+import type { Versions } from "./edits";
 const { EditSaver, localEdit, RETAKEN, setSavedEdit } = await import("./edits");
 const { aboutVersion, mayShowErased, showsHidden } = await import("./versions");
 
@@ -94,7 +95,7 @@ describe("two versions that can't be combined", () => {
     expect(got.question).toMatchObject({ revision: 3 });
     const moved = readEditState({ ...other, source: newEditState(9).source });
     server.putEdit.mockResolvedValue(4);
-    expect(await saver.keep({ ...got.question!, there: moved }, moved)).toEqual({ state: moved });
+    expect(await saver.keep({ ...(got.question as Versions), there: moved }, moved)).toEqual({ state: moved });
     await settle();
     expect(server.putEdit.mock.calls[0][1].source.cutoutRevision).toBe(9);
     expect(server.putEdit.mock.calls[0][2]).toBe(3);
@@ -113,7 +114,7 @@ describe("two versions that can't be combined", () => {
     const { saver, got } = await opened();
     const third = look({ source: newEditState(8).source });
     server.getEdit.mockResolvedValue({ revision: 4, state: third });
-    expect(await saver.keep({ ...got.question!, maybeRetaken: true }, mine)).toEqual({ again: { kind: "versions", here: mine, there: third, revision: 4, maybeRetaken: true } });
+    expect(await saver.keep({ ...(got.question as Versions), maybeRetaken: true }, mine)).toEqual({ again: { kind: "versions", here: mine, there: third, revision: 4, maybeRetaken: true } });
   });
 
   it("retaken meanwhile: the new photo wins, and nothing of the old one lands on it", async () => {

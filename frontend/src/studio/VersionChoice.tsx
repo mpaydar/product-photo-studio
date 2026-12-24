@@ -94,12 +94,27 @@ export function VersionChoice({ imageId, versions, onKeep, onClose }: {
   );
 }
 
-function Version({ name, imageId, state, other, large, busy, onSize, onKeep }: {
-  name: string; imageId: string; state: EditState; other: EditState; large: boolean; busy: boolean; onSize: () => void; onKeep: () => void;
+/** One look drawn on the photo, for a question about it. `children`: what goes with it, told whether it could be drawn. */
+export function Drawn({ imageId, state, label, height, maxHeight, children }: {
+  imageId: string; state: EditState; label: string; height: string; maxHeight: string;
+  children: (drawn: "no" | "yes" | "failed", again: () => void) => ReactNode;
 }) {
+  const { canvas, drawn, again } = useDrawn(imageId, state);
+  return (
+    <>
+      <div data-drawn={drawn} className={`grid place-items-center w-full ${height} rounded-control bg-paper overflow-hidden`}>
+        <canvas ref={canvas} role="img" aria-label={label} hidden={drawn !== "yes"} className={`checkerboard max-w-full ${maxHeight}`} />
+        {drawn !== "yes" && <span className="p-2 text-sm text-muted">{drawn === "no" ? "Opening…" : "This picture can't be opened."}</span>}
+      </div>
+      {children(drawn, again)}
+    </>
+  );
+}
+
+function useDrawn(imageId: string, state: EditState) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [drawn, setDrawn] = useState<"no" | "yes" | "failed">("no");
-  const [again, setAgain] = useState(0);
+  const [round, setRound] = useState(0);
   useEffect(() => {
     let current = true;
     setDrawn("no");
@@ -109,7 +124,14 @@ function Version({ name, imageId, state, other, large, busy, onSize, onKeep }: {
       setDrawn("yes");
     }).catch(() => current && setDrawn("failed"));
     return () => { current = false; };
-  }, [imageId, state, again]);
+  }, [imageId, state, round]);
+  return { canvas, drawn, again: () => setRound((n) => n + 1) };
+}
+
+function Version({ name, imageId, state, other, large, busy, onSize, onKeep }: {
+  name: string; imageId: string; state: EditState; other: EditState; large: boolean; busy: boolean; onSize: () => void; onKeep: () => void;
+}) {
+  const { canvas, drawn, again } = useDrawn(imageId, state);
   return (
     <section aria-label={name} data-drawn={drawn} className="min-w-0 flex flex-col gap-2 rounded-control border p-2">
       <button type="button" aria-label={`${name}: ${large ? "show smaller" : "show larger"}`} onClick={onSize}
@@ -123,7 +145,7 @@ function Version({ name, imageId, state, other, large, busy, onSize, onKeep }: {
       {mayShowErased(state, other) && <p className="text-sm text-warn">May show a part that&apos;s erased on the other one.</p>}
       {/* Never kept unseen */}
       {drawn === "failed"
-        ? <Button className="mt-auto min-h-11 w-full" onClick={() => setAgain(again + 1)}>Try again</Button>
+        ? <Button className="mt-auto min-h-11 w-full" onClick={again}>Try again</Button>
         : <Button className="mt-auto min-h-11 w-full" aria-label={`Keep ${name.toLowerCase()}`} disabled={busy || drawn !== "yes"} onClick={onKeep}>Keep this one</Button>}
     </section>
   );

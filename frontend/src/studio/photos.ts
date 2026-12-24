@@ -14,6 +14,8 @@ export const UNDO_MARGIN_MS = 1000;
 /** What an older server keeps a deleted photo for, when its answer doesn't say. */
 const SERVER_UNDO_MS = 8000;
 import { fits } from "./picture";
+import { putMemoryAside } from "./textRead";
+import { forgetCheck } from "./useTaps";
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
 import { itemIdFor, planGroups } from "../items/grouper";
@@ -100,6 +102,14 @@ const retaken = (image: ServerPhoto): Partial<StudioPhoto> => ({
   finishedAt: undefined, startedAt: undefined, error: undefined, saved: undefined, undoUntil: undefined, nameBefore: undefined, picture: image.picture,
 });
 
+/** Retaken on another device: images are fetched anew, and what was found or answered on the old picture doesn't count. */
+const startAfresh = (photo: { key: string; imageId?: string }, stamp: number | undefined) => {
+  setOriginalStamp(photo.imageId!, stamp);
+  // A find on the new picture can have the same id: it would pass for one already handled, and stay visible
+  putMemoryAside(photo.key);
+  forgetCheck(photo.key);
+};
+
 /** Photos sent within this long of the one before came in one go. */
 const SAME_BATCH_MS = 60_000;
 
@@ -134,7 +144,7 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
     // Known before numbers were kept, and retaken at some time: what's here may be of the old picture, so it's fetched again
     if (photo && (fit === "no" || (fit === "unsure" && (image.picture || sources)))) {
       const now = { ...photo, ...retaken(image), ...extras(image) };
-      setOriginalStamp(image.image_id, now.stamp);
+      startAfresh(photo, now.stamp);
       // Its background is taken off as before, by the server's work under way or asked for from here
       out.push((photo.stopped ? { ...now, heldCutout: cutout, status: "ready" } : { ...now, cutoutRevision: cutout, status: cutout ? "ready" : "waiting" }) as StudioPhoto);
       continue;
@@ -525,7 +535,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
     if (!photo?.imageId || image.picture === undefined || photo.picture === image.picture) return;
     if (photo.picture === undefined && !image.picture) return patch(key, { picture: image.picture });
     const now = retaken(image);
-    setOriginalStamp(photo.imageId, now.stamp);
+    startAfresh(photo, now.stamp);
     patch(key, now);
   };
 
@@ -980,12 +990,13 @@ export const usePhotos = create<PhotosState>((set, get) => {
       if (!photo?.imageId) return;
       const image = ((await listImages().catch(() => [])) as ServerPhoto[]).find((i) => i.image_id === photo.imageId);
       const stamp = Date.now();
-      setOriginalStamp(photo.imageId, stamp);
+      startAfresh(photo, stamp);
       const cutout = image && !image.processing ? image.version_revisions?.nobg : undefined;
       patch(key, {
         ...(image?.width && image.height && { width: image.width, height: image.height }), stamp, file: undefined, thumb: undefined, heldCutout: undefined,
         cutoutRevision: cutout ?? undefined, status: cutout || photo.stopped ? "ready" : "waiting", finishedAt: undefined, guess: undefined,
-        ...(image && { picture: image.picture, saved: undefined, undoUntil: undefined, nameBefore: undefined }),
+        // Unknown when the list can't be read: the editor then asks, and never starts afresh in a loop
+        picture: image?.picture, ...(image && { saved: undefined, undoUntil: undefined, nameBefore: undefined }),
       });
       if (!cutout && !photo.stopped) startRemoval(key);
     },

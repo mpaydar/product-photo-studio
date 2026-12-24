@@ -13,7 +13,10 @@ import { dropEmptyText, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, RETAKEN, isPlainLook, loadLocalEdit, localEdit, meetSince, startState, type Versions, type Which } from "./edits";
+import { EditSaver, RETAKEN, isPlainLook, loadLocalEdit, localEdit, meetSince, startState, type HiddenParts, type Question, type Versions, type Which } from "./edits";
+import { HiddenPartsChoice } from "./HiddenPartsChoice";
+import { onlyLook } from "./samePicture";
+import { forgetFinds } from "./textRead";
 import { VersionChoice } from "./VersionChoice";
 import { showsHidden } from "./versions";
 import { usePhotos, type StudioPhoto } from "./photos";
@@ -308,12 +311,36 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [versions, setVersions] = useState<Versions>();
   const [choosing, setChoosing] = useState(false);
   const [keptOne, setKeptOne] = useState<{ which: Which; versions: Versions; before: typeof history; state: EditState }>();
-  const askVersion = (both: Versions) => {
+  // Hidden parts that may have been made for an earlier picture: the same hold and place, another question
+  const [parts, setParts] = useState<HiddenParts>();
+  // The new picture's cutout is still being made: loaded again once it's there
+  const [waitsForCutout, setWaitsForCutout] = useState(false);
+  // Read for serials again after an answer about hidden parts
+  const [readRound, setReadRound] = useState(0);
+  const askVersion = (question: Question) => {
     editsNow.current = "failed";
     setEditsLoad("failed");
     setKeptOne(undefined);
-    setVersions(both);
+    setVersions(question.kind === "versions" ? question : undefined);
+    setParts(question.kind === "hiddenParts" ? question : undefined);
     setChoosing(true);
+  };
+  const answerParts = async (keep: boolean): Promise<boolean> => {
+    const { state: asked } = parts!;
+    const got = await saver.current!.keep(parts!, keep ? asked : onlyLook(asked));
+    setParts(undefined);
+    setChoosing(false);
+    if (got.again || got.reload) {
+      setLoadTry((n) => n + 1);
+      return false;
+    }
+    opened.current = got.state;
+    setHistory(startHistory(got.state));
+    editsNow.current = "loaded";
+    setEditsLoad("loaded");
+    forgetFinds(key);
+    setReadRound((n) => n + 1);
+    return false;
   };
   const keepVersion = async (which: Which): Promise<boolean> => {
     const before = historyNow.current;
@@ -323,6 +350,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (got.again) {
       setVersions({ ...got.again, here: versions!.here });
       return true;
+    }
+    if (got.reload) {
+      setVersions(undefined);
+      setLoadTry((n) => n + 1);
+      return false;
     }
     opened.current = got.state;
     if (got.state !== both.here) setHistory(startHistory(got.state));
@@ -337,7 +369,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   };
   useEffect(() => {
     if (!imageId) return;
-    const next = new EditSaver(key, imageId, setProblem);
+    const next = new EditSaver(key, imageId, setProblem, shownPicture.current);
     saver.current = next;
     // Another tab saved this photo: taken whole when nothing changed here, else met; hidden anywhere stays hidden
     next.onMet = (met, whole, note) => {
@@ -346,15 +378,27 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       setHistory((h) => (whole ? startHistory(met) : change(h, met)));
     };
     let current = true;
-    next.onChoice = (both) => current && askVersion(both);
+    next.onChoice = (question) => current && askVersion(question);
+    next.onRetaken = () => current && onRetaken();
     setEditsLoad("loading");
     setVersions(undefined);
-    void next.load(hadLocal.current).then(({ state: newer, server, note, question, failed }) => {
-      if (!current) return;
+    setParts(undefined);
+    setWaitsForCutout(false);
+    void next.load(hadLocal.current).then(({ state: newer, server, note, question, whole, retaken, waiting, failed }) => {
+      if (!current || retaken) return;
+      if (waiting) return setWaitsForCutout(true);
       if (question) return askVersion(question);
       if (!newer) {
         editsNow.current = failed ? "failed" : "loaded";
         return setEditsLoad(editsNow.current);
+      }
+      if (whole) {
+        // What was on screen is of another picture: nothing of it is met with this look, nor kept as a step
+        opened.current = newer;
+        setHistory(startHistory(newer));
+        if (note) useRetakes.getState().set(key, { kind: "problem", text: note });
+        editsNow.current = "loaded";
+        return setEditsLoad("loaded");
       }
       const h = historyNow.current;
       const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
@@ -391,6 +435,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       current = false;
     };
   }, [key, imageId, loadTry]);
+  useEffect(() => {
+    if (!waitsForCutout || !cutoutRevision) return;
+    // The list may be ahead of the photo's own status for a moment: never asked in a rush
+    const timer = setTimeout(() => setLoadTry((n) => n + 1), 1000);
+    return () => clearTimeout(timer);
+  }, [waitsForCutout, cutoutRevision]);
 
   // Saves the edits and a small picture for the start screen, shortly after the last change
   const thumbRenderer = useRef<Renderer>(null);
@@ -506,7 +556,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
-  const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
+  const privacy = useTextRead({ photoKey: key, imageId, round: readRound, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
     // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them
     onStart: (next) => {
       if (editsNow.current !== "loaded" || historyNow.current.past.length > 0) return false;
@@ -762,7 +812,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <Button className="text-sm! shrink-0 px-3!" onClick={() => { setHistory(keptOne.before); askVersion(keptOne.versions); }}>Undo</Button>
         </div>
       )}
-      {editsFailed && !versions && (
+      {parts && (
+        <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5 font-semibold text-warn">This photo was retaken. Are these hidden parts in the right place?</span>
+          <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setChoosing(true)}>Check</Button>
+        </div>
+      )}
+      {editsFailed && !versions && !parts && (
         <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
           <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
           <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setLoadTry((n) => n + 1)}>Try again</Button>
@@ -966,6 +1022,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
+      {parts && choosing && imageId && <HiddenPartsChoice imageId={imageId} question={parts} onAnswer={answerParts} onClose={() => setChoosing(false)} />}
       {versions && choosing && imageId && <VersionChoice imageId={imageId} versions={{ ...versions, here: state }} onKeep={keepVersion} onClose={() => setChoosing(false)} />}
       {saving && imageId && !editsHeld && <SaveSheet otherHides={!!keptOne && showsHidden(state, keptOne.versions[keptOne.which === "here" ? "there" : "here"])} photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>

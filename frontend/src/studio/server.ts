@@ -84,11 +84,18 @@ export async function presentCutouts(imageId: string): Promise<number[] | undefi
   return cutout_sources ? Object.keys(cutout_sources).map(Number) : undefined;
 }
 
-export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<number> {
+/** The same, with the cutout the photo shows now: none while it is still being made. */
+export async function presentPicture(imageId: string): Promise<{ cutouts?: number[]; cutout?: number }> {
+  const { cutout_sources, version_revisions } = (await (await request(`/api/images/${imageId}/status`)).json()) as ServerPhoto;
+  return { cutouts: cutout_sources ? Object.keys(cutout_sources).map(Number) : undefined, cutout: version_revisions?.nobg };
+}
+
+/** `picture`: the number of the picture the edit was made for. 409 "picture_changed" when the photo shows another now. */
+export async function putEdit(imageId: string, state: EditState, baseRevision: number, picture?: number): Promise<number> {
   const res = await request(`/api/images/${imageId}/edit`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ state, base_revision: baseRevision }),
+    body: JSON.stringify({ state, base_revision: baseRevision, ...(picture !== undefined && { picture }) }),
   });
   return ((await res.json()) as { revision: number }).revision;
 }

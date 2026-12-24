@@ -1053,6 +1053,16 @@ describe("retaken on another device", () => {
     // Its edit stays, with its own number: the editor says what happened
     expect(JSON.parse(storage.get("studio.edit.k")!)).toMatchObject({ picture: 0 });
   });
+  it("what was found and answered on the old picture doesn't count for the new one: its serial may have the same id", async () => {
+    known();
+    storage.set("studio.text.k", JSON.stringify({ applied: ["c1"], screenSeen: true }));
+    storage.set("studio.check.k", "done");
+    api.listImages.mockResolvedValue([served()]);
+    const { store } = await openApp();
+    await store.getState().load();
+    expect(storage.get("studio.text.k")).toBeUndefined();
+    expect(storage.get("studio.check.k")).toBeUndefined();
+  });
   it("noticed by a page that stays open, though the list is as long as before", async () => {
     known();
     api.listImages.mockResolvedValue([served({ picture: 0, version_revisions: { nobg: 1 }, cutout_sources: { 1: {} } })]);

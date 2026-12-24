@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { useCollages } from "../collage/collages";
 import { keepLook, readEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
-import { setSavedEdit, type EditSaver } from "./edits";
+import { RETAKEN, setSavedEdit, type EditSaver } from "./edits";
+import { isRetaken } from "./picture";
 import { usePhotos } from "./photos";
 import { replacePhoto, undoReplace } from "./server";
 import { bringBackMemory, putMemoryAside } from "./textRead";
@@ -39,6 +40,7 @@ export function retakeBlocked(status: string, imageId: string | undefined): stri
 function problemText(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.code === "busy") return "Wait until this photo's background is removed, then retake.";
+    if (isRetaken(err)) return RETAKEN;
     if (err.code === "edit_conflict") return "This photo was changed in another window. Reload the page, then retake.";
     if (err.status === 0) return "Can't reach the server. The old photo is kept.";
     return err.message;

@@ -17,11 +17,13 @@ export type ScreenNote = { kind: "ask" } | { kind: "blurring" } | { kind: "nothi
  * covered by default as mosaics, one undo step, and named on a chip that can show them again. Text on a screen
  * gets a note instead: Retake first, Blur the text, or Keep as is. Warn, never block.
  */
-export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, onStart }: {
+export function useTextRead({ photoKey, imageId, state, photo, round = 0, onEdit, onEnd, onStart }: {
   photoKey: string;
   imageId?: string;
   state: EditState;
   photo?: { width: number; height: number };
+  /** Another number: read afresh, as on opening. */
+  round?: number;
   onEdit: (next: EditState) => void;
   onEnd: () => void;
   /**
@@ -91,12 +93,18 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
       stopped = true;
       clearTimeout(timer);
     };
-  }, [photoKey, imageId]);
+  }, [photoKey, imageId, round]);
 
   // Covered by default, once a photo on this device: a seller who showed one again isn't overruled
   useEffect(() => {
     const size = latest.current.photo;
     if (text?.status !== "done" || !size) return;
+    // One already hidden in that very place (kept after a retake) is only noted
+    const there = coversOnPhoto(text.cover ?? [], size, latest.current.state).map((c) => c.id).filter((id) => !memory.current.applied.has(id));
+    if (there.length > 0) {
+      memory.current.markApplied(there);
+      memory.current = textMemory(photoKey);
+    }
     const auto = autoCovers(text, size, memory.current.applied);
     if (auto.ids.length === 0) return;
     // Marked as done only once hidden: too many to add stay to do, so Save all holds the photo too
