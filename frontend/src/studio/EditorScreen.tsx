@@ -73,7 +73,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [history, setHistory] = useState(() => {
     const local = localEdit(photo.key);
     // A start look the old autosave left unsent is not this browser's copy of anything
-    hadLocal.current = local !== undefined && !(local.unsent && isPlainLook(local.state));
+    hadLocal.current = !!local && !(local.unsent && isPlainLook(local.state));
     return startHistory<EditState>(loadLocalEdit(photo.key) ?? startState());
   });
   /** What the editor opened with: a change since then is the seller's, anything else is the server's to give. */
@@ -324,6 +324,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         opened.current = server ?? newer;
         return setEditsLoad("loaded");
       }
+      const from = opened.current;
       opened.current = newer;
       setEditsLoad("loaded");
       if (note) setTwoPlaces(note);
@@ -332,7 +333,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         const onlyAuto = h.past.length === 1 && autoStep.current === h.present;
         // Started editing in the meantime: met as above, never replaced
         if (h.past.length !== 0 && !onlyAuto) {
-          const met = meetSince(opened.current, h.present, server ?? newer);
+          const met = meetSince(from, h.present, server ?? newer);
           return met && met.state !== h.present ? change(h, met.state) : h;
         }
         if (!onlyAuto || !lightUntouched(newer)) return startHistory(newer);

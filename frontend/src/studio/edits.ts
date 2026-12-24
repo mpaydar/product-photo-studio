@@ -125,7 +125,7 @@ const unkept = new Map<string, string>();
 function readLocal(key: string): LocalEdit | undefined {
   try {
     const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
-    return saved && { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true };
+    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true } : undefined;
   } catch {
     return undefined;
   }
