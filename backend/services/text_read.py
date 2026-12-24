@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import secrets
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Optional
 
@@ -479,6 +480,68 @@ def barcodes(rgb: np.ndarray) -> list[list[int]]:
 
 
 BARCODE_PAD = 0.25  # of a found barcode's shorter side, all round: the found box stops short of the bars' ends
+# Habibi's finder B13 (bars_b13.py): tells bars from print, vents and fins, at any angle. Off until its run on real
+# barcode photos ("b13" turns it on); then barcodes() alone, as before
+BARCODE_FINDER = os.environ.get("STUDIO_BARCODE_FINDER", "") == "b13"
+BARCODE_SECONDS = 6.0  # it takes about 0.3 s (3.1 s at most on the Mac); past this, today's covers and "check"
+BARCODE_SIDE = 1920  # it looks at the photo this size at most
+_finder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="barcodes")
+_finding: Optional[Future] = None  # a look that ran past its time goes on here: the next one doesn't wait for it
+
+
+def _corners_box(r: tuple, scale: float, size: tuple[int, int]) -> list[int]:
+    """The photo's box around a finder result (centre x, centre y, length, height, angle), at the photo's size."""
+    pts = cv2.boxPoints(((r[0], r[1]), (r[2], r[3]), r[4])) / scale
+    return [max(0, int(pts[:, 0].min())), max(0, int(pts[:, 1].min())), min(size[0], int(np.ceil(pts[:, 0].max()))),
+            min(size[1], int(np.ceil(pts[:, 1].max())))]
+
+
+def barcode_covers(rgb: np.ndarray, lines: list[dict]) -> tuple[list[dict], bool]:
+    """The barcode covers (without ids) and whether the seller should check. barcodes() alone: every one covered,
+    and check. With the finder: sure ones covered (its padding), unsure ones offered and check; none found says
+    nothing (it may still have missed one). Too slow, busy or failed: barcodes() alone."""
+    global _finding
+    size = (rgb.shape[1], rgb.shape[0])
+    old = barcodes(rgb)
+    today = [{"kind": "barcode", "conf": "medium", "why": "a barcode", "box": _barcode_cover(b, size),
+              "line_height": None, "apply": True} for b in old]
+    if not BARCODE_FINDER:
+        return today, bool(today)
+    from backend.services import bars_b13
+
+    scale = min(1.0, BARCODE_SIDE / max(size))
+    small = rgb if scale == 1.0 else cv2.resize(rgb, (max(1, round(size[0] * scale)), max(1, round(size[1] * scale))),
+                                                interpolation=cv2.INTER_AREA)
+
+    def scaled(line: dict) -> dict:
+        out = {**line, "box": [v * scale for v in line["box"]]}
+        if line.get("quad") is not None:
+            out["quad"] = [[x * scale, y * scale] for x, y in line["quad"]]
+        return out
+
+    old_small = [[round(v * scale) for v in b] for b in old]
+    if _finding is not None and not _finding.done():
+        logger.warning("barcode finder: the last look is still running; barcodes() alone")
+        return today, True
+    _finding = _finder.submit(bars_b13.find, small, [scaled(line) for line in lines], old_small)
+    try:
+        sure, maybe = _finding.result(timeout=BARCODE_SECONDS)
+    except FutureTimeout:
+        logger.warning("barcode finder: over %.0f s; barcodes() alone", BARCODE_SECONDS)
+        return today, True
+    except Exception:
+        logger.exception("barcode finder failed; barcodes() alone")
+        return today, True
+    covers = [{"kind": "barcode", "conf": "high", "why": "a barcode", "box": _corners_box(r, scale, size),
+               "line_height": None, "apply": True} for r in sure]
+    for r in maybe:
+        # one of barcodes()'s own boxes (unpadded, upright): padded as today's are
+        mine = next((b for b, s in zip(old, old_small) if r[4] == 0.0 and abs(r[0] - (s[0] + s[2]) / 2) < 1
+                     and abs(r[1] - (s[1] + s[3]) / 2) < 1), None)
+        box = _barcode_cover(mine, size) if mine else _corners_box(r, scale, size)
+        covers.append({"kind": "barcode", "conf": "medium", "why": "may be a barcode", "box": box,
+                       "line_height": None, "apply": False})
+    return covers, bool(maybe)
 
 
 def _barcode_cover(box: list[int], size: tuple[int, int]) -> list[int]:
@@ -692,10 +755,10 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
         elif not NOT_SECRET.search(text) and (spaced := SPACED_SERIAL.search(text)) and not (
                 model and normalised(spaced.group(0)) == normalised(model["value"])):
             add("serial-like", line, "check for serial numbers", "medium", spaced.group(0))
+    barcode_check = False
     if rgb is not None:
-        for b in barcodes(rgb):
-            cover.append({"id": f"c{len(cover) + 1}", "kind": "barcode", "conf": "medium", "why": "a barcode",
-                          "box": _barcode_cover(b, size), "line_height": None, "apply": True})
+        found, barcode_check = barcode_covers(rgb, lines)
+        cover += [{"id": f"c{len(cover) + i + 1}", **c} for i, c in enumerate(found)]
     # Serials are never offered as a model: not one of the covered values, and a model's shape
     if model and (keyed_hash(secret, model["value"]) in hashes or not MODEL_SHAPE.fullmatch(model["value"])):
         model = None
@@ -710,8 +773,9 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
                "personal": any(c["apply"] and c["kind"] in ("name", "contact", "address") for c in cover),
                # Something may be a serial that wasn't covered: the line says "check", never "clear"
                "check_serials": key_alone or any(c["kind"] == "serial-like" and not c["apply"] for c in cover)
-               # a barcode cover may leave part of the bars open, and a barcode often holds the serial
-               or any(c["kind"] == "barcode" for c in cover)}
+               # barcodes() alone: its cover may leave part of the bars open, and a barcode often holds the
+               # serial. The finder: one it isn't sure of
+               or barcode_check}
     return {"brand": brand, "model": model, "cover": cover, "screen": screen_boxes, "summary": summary,
             "unread": unread_regions(lines, size)}, hashes
 
