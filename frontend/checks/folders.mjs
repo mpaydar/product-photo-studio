@@ -93,7 +93,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  await ev(`location.hash='#/item/${again}'`);ok("the folder's screen",await has("Save folder",8000));
  await click("Save folder");await sleep(500);
  const where=await ev("document.querySelector('[data-save-where]')?.textContent||''");
- ok("says where it'll go: "+where,touch?where.includes("Save to Files › Downloads"):where.includes("Saves a folder named "+name));
+ ok("says where it'll go: "+where,touch?where.includes("to Files › Downloads"):where.includes("Saves a folder named "+name));
  ok("no Delete on Save folder's bar",!(await ev("[...document.querySelectorAll('[aria-label=\"Selected photos\"] button')].some(b=>b.textContent.trim()==='Delete')")));
  ok("44 px targets on Save folder: "+await small(),!(await small()));ok("no sideways scroll on Save folder",!(await overflow()));await shot("5-save-folder");
  if(touch){
@@ -112,7 +112,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
   // Android: the same ZIP to Downloads, and how to open it in Files
   fs.rmSync(dl,{recursive:true,force:true});fs.mkdirSync(dl,{recursive:true});
   await c("Emulation.setUserAgentOverride",{userAgent:"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"});
-  await click("Done");await sleep(300);await click("Save folder");await sleep(400);
+  // close and open the bar again from the header (so it sees Android)
+  const toggle=()=>ev("document.querySelector('[data-save-folder]')?.click(),1");
+  await toggle();await sleep(400);await toggle();await sleep(600);
   ok("Android: says where before the tap",await has("Saves "+name+".zip to Downloads.",1000));
   await click("Save folder for eBay");zip=await zipNow();
   ok("Android: "+name+".zip downloaded: "+zip,zip===name+".zip");

@@ -152,7 +152,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
           <h1 className="flex-1 truncate text-lg font-bold">{item.title || categoryLabel(item.category)}</h1>
           <span className="text-sm text-muted tabular-nums pr-3" aria-label={`${ready.done} of ${ready.total} required shots`}>{ready.done}/{ready.total}</span>
           {/* The user's ask by name: the whole folder, straight to Downloads (or shared on a phone) */}
-          <Button kind={saving ? "plain" : "primary"} icon={saving ? undefined : "download"} className="min-h-11 shrink-0" aria-expanded={saving}
+          <Button kind={saving ? "plain" : "primary"} icon={saving ? undefined : "download"} className="min-h-11 shrink-0" aria-expanded={saving} data-save-folder
             onClick={() => setSaving((on) => !on)}>{saving ? "Done" : "Save folder"}</Button>
         </div>
         {main && <img src={photoUrl(main, { preview: true })} alt="Main photo" className="w-full max-h-[50dvh] lg:max-h-[70dvh] object-contain bg-panel lg:rounded-sheet" />}
