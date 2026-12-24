@@ -868,3 +868,42 @@ def test_ordinary_words_after_order_no_still_stay_readable(text):
     result, _ = analyse([line(text, [50, 100, 400, 124])], None, SECRET)
     assert [c for c in result["cover"] if c["apply"]] == [], (text, result["cover"])
     assert result["summary"]["check_serials"] is False, text
+
+
+# Moe's order lines, rounds 2 and 3 (made up): order numbers hidden, product names and plain words left alone
+
+@pytest.mark.parametrize("rows", [
+    [("ORDER NO REFUNDS", [50, 100, 300, 124])],
+    [("Order ID Card", [50, 100, 250, 124])],
+    [("ORDER NO MINIMUM", [50, 100, 300, 124]), ("Bose QC45", [50, 130, 200, 154])],
+    [("ORDER NUMBER LABEL", [50, 100, 300, 124]), ("SONY WH-1000XM4", [314, 100, 520, 124])],
+])
+def test_words_and_product_names_after_order_stay_readable(rows):
+    result, _ = analyse([line(text, box) for text, box in rows], None, SECRET)
+    assert [c for c in result["cover"] if c["apply"]] == [], (rows, result["cover"])
+    alone, _ = analyse([line(text, box) for text, box in rows[1:]], None, SECRET)
+    assert result["summary"]["check_serials"] is alone["summary"]["check_serials"], "the order words add nothing"
+
+
+@pytest.mark.parametrize("key, value", [("Order No. Customer", "Sony"), ("Order No.", "Bose QC45"),
+                                        ("Order No. Customer", "SONY WH-1000XM4"), ("Order #", "Galaxy S23")])
+def test_a_product_name_next_to_an_order_key_isnt_hidden_but_says_check(key, value):
+    rgb, lines, inks = _drawn([(key, 60, 100), (value, 300, 100)], size=(700, 220), bg=(60, 60, 64),
+                              ink=(10, 10, 10), label=([40, 70, 660, 160], (244, 244, 240)))
+    result, _ = analyse(lines, rgb, SECRET)
+    covers = [c["box"] for c in result["cover"] if c["apply"]]
+    assert not covers or not _all_under(inks[1], covers), (key, value, result["cover"])
+    assert result["summary"]["check_serials"] is True
+
+
+def test_the_model_read_on_the_photo_isnt_an_order_number():
+    rows = [line("Model: QC45X2", [50, 50, 250, 74]), line("Order No.", [50, 100, 160, 124]),
+            line("QC45X2", [174, 100, 260, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    assert not any(_inside(rows[2]["box"], c["box"]) for c in result["cover"] if c["apply"]), result["cover"]
+
+
+def test_an_order_number_split_after_its_first_part_is_hidden_whole():
+    rows = [line("Order No. 4821", [50, 100, 220, 124]), line("3377", [230, 100, 282, 124])]
+    result, _ = analyse(rows, None, SECRET)
+    assert any(_inside([174, 100, 282, 124], c["box"]) for c in result["cover"] if c["apply"]), result["cover"]
