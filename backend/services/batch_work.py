@@ -202,7 +202,7 @@ def process_next_photo(library: Library) -> bool:
         library.fail(job, "source_unreadable")
         return True
     try:
-        predicted = bg_removal.predict(job.source, model=job.model)
+        predicted = bg_removal.predict(job.source, model=bg_removal.public_model(job.model))
         library.set_stage(job.photo_id, "edges")
         wait_finished()  # the photo before: never more than one being finished
         if OVERLAP:

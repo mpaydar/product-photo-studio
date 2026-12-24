@@ -462,3 +462,14 @@ def test_background_worker_runs_with_the_app(client):
         while client.get(url).json()["status"] != "done" and time.time() < deadline:
             time.sleep(0.05)
         assert client.get(url).json()["status"] == "done"
+
+
+def test_a_batch_stored_with_another_model_runs_lite(client, library, batch, add, monkeypatch):
+    """A batch saved before requests were limited to lite still runs lite, never rembg's unchecked download."""
+    with library._tx() as db:
+        db.execute("UPDATE batches SET model = 'birefnet-general' WHERE id = ?", (batch,))
+    assert add(batch).status_code in (200, 201)
+    asked, real = [], bg_removal.predict
+    monkeypatch.setattr(bg_removal, "predict", lambda path, model=bg_removal.DEFAULT_MODEL: asked.append(model) or real(path, model))
+    run_all(library)
+    assert asked == ["birefnet-general-lite"]

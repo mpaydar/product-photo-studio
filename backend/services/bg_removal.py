@@ -22,6 +22,15 @@ AVAILABLE_MODELS = [
     "birefnet-general",
     "birefnet-portrait",
 ]
+# What requests from outside may ask for: only the pinned lite file, whose sha256 is checked and whose memory check
+# (MIN_MEMORY_MB) is measured. The others are rembg's unchecked downloads, several times larger: kept for tests and
+# trials run from code, never chosen by a request, nor by a batch stored before requests were limited.
+PUBLIC_MODELS = [DEFAULT_MODEL]
+
+
+def public_model(name: str) -> str:
+    """The model a job may run: a stored name that isn't public (from before requests were limited) runs as lite."""
+    return name if name in PUBLIC_MODELS else DEFAULT_MODEL
 
 # Exported from the author's BiRefNet_lite (commit 2ae66b9) at ONNX opset 22 with native deformable convolutions:
 # it matches the author's PyTorch output (checked on 5 public photos: no pixel changes side) and needs about 2.1 GB
