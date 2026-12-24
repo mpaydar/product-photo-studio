@@ -95,10 +95,10 @@ export async function presentCutouts(imageId: string): Promise<number[] | undefi
   return cutout_sources ? Object.keys(cutout_sources).map(Number) : undefined;
 }
 
-/** The same, with the cutout the photo shows now: none while it is still being made. */
-export async function presentPicture(imageId: string): Promise<{ cutouts?: number[]; cutout?: number }> {
-  const { cutout_sources, version_revisions } = (await (await request(`/api/images/${imageId}/status`)).json()) as ServerPhoto;
-  return { cutouts: cutout_sources ? Object.keys(cutout_sources).map(Number) : undefined, cutout: version_revisions?.nobg };
+/** The same, with the cutout the photo shows now, if any. `coming`: the server is making it, or will. */
+export async function presentPicture(imageId: string): Promise<{ cutouts?: number[]; cutout?: number; coming: boolean }> {
+  const { cutout_sources, version_revisions, processing } = (await (await request(`/api/images/${imageId}/status`)).json()) as ServerPhoto;
+  return { cutouts: cutout_sources ? Object.keys(cutout_sources).map(Number) : undefined, cutout: version_revisions?.nobg, coming: processing === true };
 }
 
 /** `picture`: the number of the picture the edit was made for. 409 "picture_changed" when the photo shows another now. */

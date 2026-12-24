@@ -120,14 +120,15 @@ describe("a copy from before numbers were kept", () => {
     expect(got.state!.covers).toHaveLength(2);
     expect(localEdit("k")).toMatchObject({ picture: 2 });
   });
-  it("saved, and nobody can tell: the server's, silently. Unsent with hidden parts: asked, and nothing is written", async () => {
+  it("saved, and nobody can tell: the server's, silently. Unsent with hidden parts: asked, and nothing is sent", async () => {
     here({ state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: false });
     there(5, look(3));
     expect(await saver(2).load()).toMatchObject({ state: look(3), whole: true, note: undefined });
     const mine: LocalEdit = { state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: true };
     here(mine);
     expect((await saver(2).load()).question).toMatchObject({ kind: "versions", there: look(3), revision: 5, picture: 2, readAgain: true, maybeRetaken: true });
-    expect(localEdit("k")).toEqual(mine);
+    expect(localEdit("k")!.state).toEqual(mine.state);
+    expect(server.putEdit).not.toHaveBeenCalled();
     // No edit on the server to choose instead
     there(0, null);
     here({ ...mine, base: 0 });
@@ -199,13 +200,6 @@ describe("damaged before the update", () => {
     await settle();
     expect(server.putEdit).toHaveBeenCalledWith("id", moved, 6, 2);
   });
-  it("the new cutout isn't ready: nothing is saved, and it's looked at again later", async () => {
-    server.presentPicture.mockResolvedValue({ cutouts: [], cutout: undefined });
-    there(6, look(1, white));
-    expect(await saver(2).load()).toEqual({ failed: true, waiting: true });
-    await settle();
-    expect(server.putEdit).not.toHaveBeenCalled();
-  });
   it("this device's copy fits and hides all of it: used, and saved over the damaged one", async () => {
     here({ state: look(3, { covers: [cover(0.1)] }), base: 5, unsent: false, picture: 2 });
     there(6, look(1, { covers: [cover(0.1)] }));
@@ -217,7 +211,8 @@ describe("damaged before the update", () => {
     here({ state: look(3), base: 5, unsent: false, picture: 2 });
     there(6, look(1, { covers: [cover(0.1)] }));
     expect(await saver(2).load()).toEqual({ failed: true, question: { kind: "versions", here: look(3), there: look(3, { covers: [cover(0.1)] }), revision: 6, picture: 2, readAgain: true } });
-    expect(localEdit("k")).toMatchObject({ state: look(3), base: 5 });
+    expect(localEdit("k")).toMatchObject({ state: look(3), open: { here: look(3), there: look(3, { covers: [cover(0.1)] }) } });
+    expect(server.putEdit).not.toHaveBeenCalled();
   });
 
   const ask = async () => {
@@ -339,6 +334,104 @@ describe("retaken around the answer to \"which one\"", () => {
     expect(await s.keep(question, question.here)).toEqual({ state: question.here });
     await settle();
     expect(server.putEdit.mock.calls[0].slice(2)).toEqual([7, 2]);
+  });
+});
+
+describe("asked about a copy without a number (Arshia's review)", () => {
+  // A retake undone: picture 0 with cutout 1 again; the copy still draws the retake's 3
+  const old: LocalEdit = { state: look(3, { covers: [cover(0.1)] }), base: 4, unsent: true };
+  const ask = async (copy = old, theirs = look(1), picture = 0) => {
+    server.presentPicture.mockResolvedValue(picture ? { cutouts: [3], cutout: 3 } : { cutouts: [1], cutout: 1 });
+    server.putEdit.mockClear();
+    here(copy);
+    there(5, theirs, picture);
+    const s = saver(picture), { question } = await s.load();
+    expect(question).toMatchObject({ kind: "versions", maybeRetaken: true, readAgain: true });
+    return { s, question: question as Extract<Question, { kind: "versions" }> };
+  };
+  it("either answer is saved at once, with the present cutout and number, and not asked again", async () => {
+    for (const which of ["here", "there"] as const) {
+      const { s, question } = await ask();
+      s.hold(question.here, question.there); // As the editor does when it asks
+      expect(await s.keep(question, question[which])).toEqual({ state: question[which] });
+      await settle();
+      expect(localEdit("k")).toMatchObject({ picture: 0, state: { source: { cutoutRevision: 1 } } });
+      expect(localEdit("k")!.open).toBeUndefined();
+      for (const [, sent, , picture] of server.putEdit.mock.calls) expect([sent.source.cutoutRevision, picture]).toEqual([1, 0]);
+      expect(server.putEdit).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("the same with a damaged edit on the server and a copy that names no cutout", async () => {
+    const { s, question } = await ask({ state: look(null, { covers: [cover(0.1)] }), base: 4, unsent: true }, look(1, { covers: [cover(0.5)] }), 2);
+    expect(question.there.source.cutoutRevision).toBe(3);
+    s.hold(question.here, question.there);
+    expect(await s.keep(question, question.there)).toEqual({ state: question.there });
+    await settle();
+    expect(server.putEdit.mock.calls.map(([, sent, base, picture]) => [sent.source.cutoutRevision, base, picture])).toEqual([[3, 5, 2]]);
+  });
+  it("a part hidden while it's open survives leaving, and the seller is still told to check", async () => {
+    const { s, question } = await ask();
+    s.hold(question.here, question.there);
+    s.hold({ ...question.here, covers: [cover(0.1), cover(0.6)] });
+    const again = (await saver(0).load()).question as typeof question;
+    expect(again).toMatchObject({ kind: "versions", there: look(1), maybeRetaken: true, readAgain: true, picture: 0 });
+    expect(again.here.covers).toHaveLength(2);
+    // Saved once more on the other device meanwhile: asked about the newest, never combined in silence
+    there(6, look(1, { covers: [cover(0.3)] }), 0);
+    const third = (await saver(0).load()).question as typeof question;
+    expect(third).toMatchObject({ kind: "versions", revision: 6, maybeRetaken: true });
+    expect([third.here.covers!.length, third.there.covers!.length]).toEqual([2, 1]);
+  });
+  it("nothing goes out before the answer: not from Home, not before a retake", async () => {
+    await ask();
+    sendUnsent([{ key: "k", imageId: "id" }]);
+    await settle();
+    await expect(saver(0).flush()).rejects.toMatchObject({ code: "edit_conflict" });
+    expect(server.putEdit).not.toHaveBeenCalled();
+  });
+  it("met on saving: asked the same way", async () => {
+    server.presentPicture.mockResolvedValue({ cutouts: [1], cutout: 1 });
+    here(old);
+    there(5, look(1), 0);
+    const s = saver(0);
+    await s.send();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ here: { source: { cutoutRevision: 1 } }, maybeRetaken: true });
+    expect(await s.keep(asked[0], (asked[0] as { here: EditState }).here)).not.toHaveProperty("again");
+    await settle();
+    expect(server.putEdit.mock.calls.map(([, sent, , picture]) => [sent.source.cutoutRevision, picture])).toEqual([[1, 0]]);
+  });
+  it("hidden parts to check: one hidden while it's open survives leaving too; void once another device saved a good edit", async () => {
+    there(6, look(1, { covers: [cover(0.1)] }));
+    const s = saver(2), { question } = await s.load();
+    expect(question!.kind).toBe("hiddenParts");
+    s.hold(look(3, { covers: [cover(0.1), cover(0.6)] }));
+    expect((await saver(2).load()).question).toMatchObject({ kind: "hiddenParts", state: { covers: [cover(0.1), cover(0.6)] }, revision: 6, picture: 2 });
+    expect(server.putEdit).not.toHaveBeenCalled();
+    there(7, look(3, { covers: [cover(0.8)] }));
+    expect((await saver(2).load()).question).toMatchObject({ kind: "versions", there: { covers: [cover(0.8)] }, revision: 7, readAgain: true });
+  });
+});
+
+describe("a new photo without a cutout", () => {
+  const damaged = look(1, { covers: [cover(0.1)] });
+  it("being made: waits. Never made (its background was kept, or it failed): asked and savable without one", async () => {
+    server.presentPicture.mockResolvedValue({ cutouts: [], cutout: undefined, coming: true });
+    there(6, damaged);
+    expect(await saver(2).load()).toEqual({ failed: true, waiting: true });
+    server.presentPicture.mockResolvedValue({ cutouts: [], cutout: undefined, coming: false });
+    const s = saver(2), { question } = await s.load();
+    expect(question).toMatchObject({ kind: "hiddenParts", state: { source: { cutoutRevision: null }, covers: [cover(0.1)] } });
+    await s.keep(question!, (question as { state: EditState }).state);
+    await settle();
+    expect(server.putEdit.mock.calls.map(([, sent, base, picture]) => [sent.source.cutoutRevision, base, picture])).toEqual([[null, 6, 2]]);
+  });
+  it("nothing hidden: its look is saved at once, as after any retake; the cutout comes in later", async () => {
+    server.presentPicture.mockResolvedValue({ cutouts: [], cutout: undefined, coming: true });
+    there(6, look(1));
+    expect(await saver(2).load()).toMatchObject({ state: { source: { cutoutRevision: null } }, whole: true, note: RETAKEN });
+    await settle();
+    expect(server.putEdit.mock.calls.map(([, sent, base, picture]) => [sent.source.cutoutRevision, base, picture])).toEqual([[null, 6, 2]]);
   });
 });
 

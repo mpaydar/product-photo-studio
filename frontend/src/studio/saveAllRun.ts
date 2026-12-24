@@ -286,7 +286,7 @@ export function download(file: File) {
 
 /** The photo wasn't drawn: its newest edit isn't known, and an older one could show a hidden part. */
 export class NotDrawn extends Error {
-  readonly why: "edits" | "server" | "both";
+  readonly why: "edits" | "server" | "both" | "retaken";
   constructor(why: NotDrawn["why"]) {
     super("The photo's newest edit isn't known.");
     this.why = why;
@@ -297,13 +297,14 @@ export class NotDrawn extends Error {
 export async function finishedPhoto(photo: StudioPhoto): Promise<File> {
   // Without the photo's own edits nothing is drawn: its hidden parts would show
   const now = await currentEdit(photo);
-  if (now.kind !== "edit") throw new NotDrawn(now.kind === "both" || now.kind === "retaken" ? "both" : useConnection.getState().down ? "server" : "edits");
+  if (now.kind !== "edit") throw new NotDrawn(now.kind === "both" || now.kind === "retaken" ? now.kind : useConnection.getState().down ? "server" : "edits");
   const saved = withAutoRicher(photo.key, now.state);
   const size = SIZES.find((s) => s.slug === "facebook")!;
   const state = sizeOf(saved)?.slug === "facebook" ? saved : edit(saved, withSize(saved, size.output));
   const format: FileFormat = state.background.kind === "transparent" && state.source.removeBackground ? "png" : "jpg";
   const full = photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined;
-  const finished = await makeFile(state, photo.imageId!, photo.name, format, full, photo.picture);
+  const finished = await makeFile(state, photo.imageId!, photo.name, format, full, photo.picture)
+    .catch((err) => { throw isRetaken(err) ? new NotDrawn("retaken") : err; });
   URL.revokeObjectURL(finished.url);
   return finished.file;
 }

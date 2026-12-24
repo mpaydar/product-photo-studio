@@ -604,9 +604,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
       return;
     }
     for (const [key, sent] of [...followed]) {
-      const photo = find(key);
-      const image = photo?.imageId ? images.find((i) => i.image_id === photo.imageId) : undefined;
+      const imageId = find(key)?.imageId;
+      const image = imageId ? images.find((i) => i.image_id === imageId) : undefined;
       if (image) noticePicture(key, image);
+      const photo = find(key);
       if (!photo?.imageId) {
         followed.delete(key);
       } else if (!image) {

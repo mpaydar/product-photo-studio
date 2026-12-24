@@ -280,29 +280,65 @@ files = await old.saved();
 ok("what was erased here stays erased in the file", files.length === 1 && files[0].red > 0.1 && files[0].erased === "" && files[0].other === "red", JSON.stringify(files));
 await old.shot("5-erased");
 
-for (const copy of [false, true]) {
-  console.log(`--- 6. Damaged before the update: an old look saved over the retake; ${copy ? "the same copy on this device" : "no copy on this device"}`);
+/** The old device as it was before the update: no number on anything, and this copy of the edit, or none. */
+const before = async (key, copy) => {
+  await old.open("/");
+  await old.ev(`(()=>{const list=JSON.parse(localStorage['studio.photos']);for(const p of list)delete p.picture;localStorage['studio.photos']=JSON.stringify(list);
+    localStorage.removeItem('studio.edit.${key}');${copy ? `localStorage['studio.edit.${key}']=${JSON.stringify(JSON.stringify(copy))}` : ""}})()`);
+  await old.open("/");
+  await old.ev(`location.hash='/photo/'+${JSON.stringify(key)}`);
+};
+const PARTS = "Are these hidden parts in the right place?";
+for (const [hides, copy, answer] of [[false, false], [true, false, "Keep them"], [true, true, "Remove them and check again"]]) {
+  console.log(`--- 6. Damaged before the update: an old look saved over the retake; ${hides ? `with a hidden part, answered "${answer}"` : "nothing hidden"}; ${copy ? "the same copy on this device" : "no copy on this device"}`);
   [photo] = await start(); id = photo.imageId;
-  await api(`/images/${id}/edit`, "PUT", { state: { ...look, source: { ...look.source, cutoutRevision: photo.cutoutRevision } }, base_revision: (await saved(id)).revision });
+  await api(`/images/${id}/edit`, "PUT", { state: { ...look, covers: hides ? look.covers : [], source: { ...look.source, cutoutRevision: photo.cutoutRevision } }, base_revision: (await saved(id)).revision });
   const oldLook = (await saved(id)).state;
   await old.c("Page.navigate", { url: "about:blank" });
   await retake(id);
   await cutAgain(id, photo.cutoutRevision);
-  const before = await saved(id);
+  const was = await saved(id);
   damage(id, oldLook);
   const bad = await saved(id), N = (await status(id)).picture;
-  ok("the server holds the old look", bad.revision === before.revision + 1 && bad.state.source.cutoutRevision === photo.cutoutRevision && photo.cutoutRevision <= N);
+  ok("the server holds the old look", bad.revision === was.revision + 1 && bad.state.source.cutoutRevision === photo.cutoutRevision && photo.cutoutRevision <= N);
   ok("and refuses to save it again", await api(`/images/${id}/edit`, "PUT", { state: bad.state, base_revision: bad.revision }).then(() => false, (e) => /picture_changed/.test(e.message)));
-  // The device as it was before the update: no number on anything
-  await old.open("/");
-  await old.ev(`(()=>{const list=JSON.parse(localStorage['studio.photos']);for(const p of list)delete p.picture;localStorage['studio.photos']=JSON.stringify(list);
-    localStorage.removeItem('studio.edit.${photo.key}');${copy ? `localStorage['studio.edit.${photo.key}']=${JSON.stringify(JSON.stringify({ state: bad.state, base: bad.revision, unsent: false }))}` : ""}})()`);
-  await old.open("/");
-  await old.ev(`location.hash='/photo/'+${JSON.stringify(photo.key)}`);
-  ok("opening it says it was retaken", await old.says(RETAKEN));
+  await before(photo.key, copy && { state: bad.state, base: bad.revision, unsent: false });
+  if (hides) {
+    ok("it asks about the hidden parts", await old.says(PARTS));
+    ok("shown on the new photo", await until(() => old.visible(copy ? "Remove them and check again" : "Keep them"), 15000));
+    await old.shot(`6-question-${copy ? "copy" : "none"}`);
+    ok("nothing is saved before the answer", (await saved(id)).revision === bad.revision);
+    await old.click(answer);
+    await sleep(2500);
+    ok("asked once", !(await old.text()).includes(PARTS));
+  } else ok("opening it says it was retaken", await old.says(RETAKEN));
   await savesNow("blue", "Save gives the new photo");
-  const healed = await saved(id);
-  ok("the look on the server is the new photo's again, with nothing hidden for the old one", healed.revision > bad.revision && healed.state?.source.cutoutRevision > N && !(healed.state.covers ?? []).length, JSON.stringify({ revision: healed.revision, source: healed.state?.source, covers: healed.state?.covers?.length }));
+  const healed = await saved(id), covers = (healed.state?.covers ?? []).length;
+  ok("the look on the server is on the new photo's cutout, with the hidden part only if it was kept", healed.revision > bad.revision && healed.state?.source.cutoutRevision > N && covers === (answer === "Keep them" ? 1 : 0), JSON.stringify({ revision: healed.revision, source: healed.state?.source, covers }));
+}
+
+const CHOICES = "[...document.querySelectorAll('button')].filter(b=>/^Keep (this|another) version$/.test(b.ariaLabel??'')&&b.offsetParent)";
+for (const which of ["this", "other"]) {
+  console.log(`--- 7. A change from before the update, never sent, made on a retake that was undone; answered: ${which} version`);
+  [photo] = await start(); id = photo.imageId;
+  await api(`/images/${id}/edit`, "PUT", { state: { ...look, covers: [], source: { ...look.source, cutoutRevision: photo.cutoutRevision } }, base_revision: (await saved(id)).revision });
+  await old.c("Page.navigate", { url: "about:blank" });
+  await retake(id);
+  await cutAgain(id, photo.cutoutRevision);
+  const undone = await cutoutOf(id);
+  await api(`/images/${id}/replace/undo`, "POST", { base_revision: (await saved(id)).revision });
+  const at = await saved(id);
+  ok("the earlier photo is back, with its own cutout", (await cutoutOf(id)) === photo.cutoutRevision && undone > photo.cutoutRevision && at.state?.source.cutoutRevision === photo.cutoutRevision, JSON.stringify(at.state?.source));
+  await before(photo.key, { state: { ...look, source: { ...look.source, cutoutRevision: undone } }, base: at.revision - 1, unsent: true });
+  ok("it asks which version to keep", await until(() => old.ev(`${CHOICES}.length===2&&${CHOICES}.every(b=>!b.disabled)`), 20000));
+  await old.shot(`7-question-${which}`);
+  ok("nothing is saved before the answer", (await saved(id)).revision === at.revision);
+  await old.ev(`${CHOICES}[${which === "this" ? 0 : 1}].click()`);
+  await sleep(3000);
+  ok("asked once", await old.ev(`${CHOICES}.length===0`) && !(await old.visible("Choose version")));
+  await savesNow("red", "Save gives the earlier photo");
+  const kept = await saved(id), covers = (kept.state?.covers ?? []).length;
+  ok("saved on the earlier photo's cutout, never the undone one's", kept.state?.source.cutoutRevision === photo.cutoutRevision && covers === (which === "this" ? 1 : 0), JSON.stringify({ source: kept.state?.source, covers }));
 }
 
 ok("no page errors", old.errors.length + other.errors.length === 0, [...old.errors, ...other.errors].join(" | ").slice(0, 300));

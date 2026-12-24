@@ -43,11 +43,12 @@ function itemsOf(photos: StudioPhoto[], setup: PrintSetup, drafts: Record<string
   return all.map((e, i) => ({ e, i })).sort((a, b) => (rank.get(a.e.key) ?? 1e6 + a.i) - (rank.get(b.e.key) ?? 1e6 + b.i)).map((x) => x.e);
 }
 
-type Why = "edits" | "server" | "both" | "picture";
+type Why = "edits" | "server" | "both" | "retaken" | "picture";
 /** Under the page's buttons, one line per reason: "Not printed: Front, Back. We can't reach the server." */
 export function missingLine(titles: string[], why: Why): string {
   const its = titles.length === 1 ? "its" : "their";
   return `Not printed: ${upToThree(titles)}. ${why === "server" ? "We can't reach the server." : why === "both" ? bothWhy(titles.length)
+    : why === "retaken" ? `${titles.length === 1 ? "This photo was" : "These photos were"} retaken on another device. Open ${titles.length === 1 ? "it" : "them"} to check.`
     : why === "edits" ? `We couldn't load ${its} edits.` : `We couldn't load ${its} ${titles.length === 1 ? "picture" : "pictures"}.`}`;
 }
 
@@ -83,7 +84,7 @@ function usePictures(entries: Entry[]) {
   const ids = (e: Entry) => `${e.key}:${e.photo.stamp ?? 0}`;
   const waiting = entries.filter((e) => urls[ids(e)] === undefined).length;
   // Not made, for example because its edits couldn't be read: named on the page, never a silent gap
-  const missing = (["server", "edits", "both", "picture"] as const)
+  const missing = (["server", "edits", "both", "retaken", "picture"] as const)
     .map((reason) => ({ reason, titles: entries.filter((e) => urls[ids(e)] === "" && why.current.get(ids(e)) === reason).map((e) => e.title) }))
     .filter((m) => m.titles.length > 0);
   const again = () => {

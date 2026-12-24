@@ -320,6 +320,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const askVersion = (question: Question) => {
     // Remembered beyond this editor: Home makes no file of the photo until it's answered
     if (question.kind === "versions") saver.current?.hold(question.here, question.there);
+    // About an earlier picture's look: what's asked about comes on screen, and Undo never goes back to the other picture's
+    const looked = question.kind === "hiddenParts" ? question.state : question.readAgain && question.here;
+    if (looked) setHistory((h) => (h.present === looked ? h : startHistory(looked)));
     editsNow.current = "failed";
     setEditsLoad("failed");
     setKeptOne(undefined);
@@ -333,8 +336,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setReadRound((n) => n + 1);
   };
   const answerParts = async (keep: boolean): Promise<boolean> => {
-    const { state: asked } = parts!;
-    const got = await saver.current!.keep(parts!, keep ? asked : onlyLook(asked));
+    // With what was hidden since it was asked
+    const asked = historyNow.current.present;
+    const got = await saver.current!.keep({ ...parts!, state: asked }, keep ? asked : onlyLook(asked));
     setParts(undefined);
     setChoosing(false);
     if (got.again || got.reload) {
@@ -390,13 +394,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     setEditsLoad("loading");
     setVersions(undefined);
     setParts(undefined);
-    setWaitsForCutout(false);
     void next.load(hadLocal.current).then(({ state: newer, server, note, question, whole, retaken, waiting, failed }) => {
       if (!current || retaken) return;
-      if (waiting) return setWaitsForCutout(true);
+      setWaitsForCutout(waiting === true);
+      if (waiting) {
+        editsNow.current = "failed";
+        return setEditsLoad("failed");
+      }
       if (question) {
-        // A version that isn't the copy here comes on screen: left open before (another tab's is), or moved to the new cutout
-        if (question.kind === "versions") {
+        // Left open before, about a version that isn't the copy here (another tab's is): that version comes back
+        if (question.kind === "versions" && !question.readAgain) {
           const { here } = question, copy = localEdit(key)?.state;
           if (JSON.stringify(here) !== JSON.stringify(copy)) setHistory((h) => change(h, here));
         }
@@ -451,18 +458,18 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, [key, imageId, loadTry]);
   useEffect(() => {
-    if (!waitsForCutout || !cutoutRevision) return;
-    // The list may be ahead of the photo's own status for a moment: never asked in a rush
-    const timer = setTimeout(() => setLoadTry((n) => n + 1), 1000);
+    if (!waitsForCutout) return;
+    // Asked again until it's there, or known not to come: then the edits open without one
+    const timer = setTimeout(() => setLoadTry((n) => n + 1), 3000);
     return () => clearTimeout(timer);
-  }, [waitsForCutout, cutoutRevision]);
+  }, [waitsForCutout, loadTry]);
 
   // Saves the edits and a small picture for the start screen, shortly after the last change
   const thumbRenderer = useRef<Renderer>(null);
   const saveNow = useRef(() => {});
   saveNow.current = () => {
     // Opening is never a change: nothing goes out before the server's edits are in (also on hide, leaving or a switch)
-    if (imageId && versions) saver.current?.hold(state);
+    if (imageId && (versions || parts)) saver.current?.hold(state);
     if (!imageId || editsNow.current !== "loaded") return;
     saver.current?.save(state);
     if (!pictures) return;
@@ -834,7 +841,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setChoosing(true)}>Check</Button>
         </div>
       )}
-      {editsFailed && !versions && !parts && (
+      {waitsForCutout && !versions && !parts && (
+        <div data-keep role="status" id="edits-failed" className="flex items-center px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="py-1.5 font-semibold">This photo was retaken. Its edits open once the background is removed.</span>
+        </div>
+      )}
+      {editsFailed && !waitsForCutout && !versions && !parts && (
         <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
           <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
           <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setLoadTry((n) => n + 1)}>Try again</Button>
@@ -1038,7 +1050,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {parts && choosing && imageId && <HiddenPartsChoice imageId={imageId} question={parts} onAnswer={answerParts} onClose={() => setChoosing(false)} />}
+      {parts && choosing && imageId && <HiddenPartsChoice imageId={imageId} question={{ ...parts, state }} onAnswer={answerParts} onClose={() => setChoosing(false)} />}
       {versions && choosing && imageId && <VersionChoice imageId={imageId} versions={{ ...versions, here: state }} onKeep={keepVersion} onClose={() => setChoosing(false)} />}
       {saving && imageId && !editsHeld && <SaveSheet otherLacks={keptOne ? whatShows(state, keptOne.versions[keptOne.which === "here" ? "there" : "here"]) : []} photo={{ key, name: photo.name, imageId, size: original, picture: shownPicture.current }} onRetaken={onRetaken} state={state} removing={pending} checking={privacy.checking || privacy.unread} checkingWait={privacy.wait} tooMany={privacy.tooMany} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>

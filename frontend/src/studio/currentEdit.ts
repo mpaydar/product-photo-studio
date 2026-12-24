@@ -30,7 +30,8 @@ const TRIES = 4;
 export async function currentEdit(photo: Photo, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), onBoth?: () => void): Promise<Current> {
   for (let i = 1; ; i++) {
     // The seller was asked which of two versions to keep and hasn't answered: known without the server
-    if (localEdit(photo.key)?.open) return { kind: "both" };
+    const open = localEdit(photo.key)?.open;
+    if (open) return { kind: open.alone ? "retaken" : "both" };
     const now = await look(photo);
     if (now.kind !== "both" || i === TRIES) return now;
     onBoth?.();

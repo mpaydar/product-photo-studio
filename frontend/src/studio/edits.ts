@@ -203,20 +203,27 @@ export interface LocalEdit {
    * The question the seller hasn't answered: this device's version, and the other one where it was shown. As long as
    * it's here, no file is made of the photo, also when the server can't be asked, and opening it asks again.
    */
-  open?: { here: EditState; there?: EditState; /** The number of the picture it was asked on: void once the photo shows another. */ picture?: number };
+  open?: { here: EditState; there?: EditState; /** The number of the picture it was asked on: void once the photo shows another. */ picture?: number } & AboutRetake & {
+    /** The question is about `here` alone (HiddenParts). */
+    alone?: true;
+  };
+}
+
+/** What a question says besides its versions, also when it's asked again. */
+interface AboutRetake {
+  /** Nobody can tell whether `here` was made on the photo before a retake: the seller is told to check that it fits. */
+  maybeRetaken?: true;
+  /** One of them was made for an earlier picture, or may have been: read for serials again after the answer. */
+  readAgain?: true;
 }
 
 /** One photo's two versions that can't be combined: this editor's, and the one from another device, window or tab. */
-export interface Versions {
+export interface Versions extends AboutRetake {
   kind: "versions";
   here: EditState;
   there: EditState;
   /** The server's revision `there` was read at, also when it's shown changed. Not set for another tab's version. */
   revision?: number;
-  /** Nobody can tell whether `here` was made on the photo before a retake: the seller is told to check that it fits. */
-  maybeRetaken?: true;
-  /** One of them was made for an earlier picture, or may have been: read for serials again after the answer. */
-  readAgain?: true;
   /** The number of the picture both are shown on. Another one when the seller answers: the photo was retaken again. */
   picture?: number;
 }
@@ -248,7 +255,8 @@ function readLocal(key: string): LocalEdit | undefined {
     const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
     if (!saved) return undefined;
     const numbered = (from: { picture?: unknown }) => typeof from.picture === "number" && { picture: from.picture };
-    const open = saved.open && { here: readEditState(saved.open.here), ...(saved.open.there && { there: readEditState(saved.open.there) }), ...numbered(saved.open) };
+    const open = saved.open && { here: readEditState(saved.open.here), ...(saved.open.there && { there: readEditState(saved.open.there) }), ...numbered(saved.open),
+      ...(saved.open.maybeRetaken && { maybeRetaken: true as const }), ...(saved.open.readAgain && { readAgain: true as const }), ...(saved.open.alone && { alone: true as const }) };
     return { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true, ...numbered(saved), ...(open && { open }) };
   } catch {
     return undefined;
@@ -312,6 +320,9 @@ export function sendUnsent(photos: { key: string; imageId?: string }[]) {
     if (imageId && readLocal(key)?.unsent) void new EditSaver(key, imageId, () => {}).send();
   }
 }
+
+/** The copy here is a version the seller hasn't chosen yet: it never goes to the server before the answer. */
+const asking = (local: LocalEdit | undefined) => !!local?.open?.readAgain && sameLook(local.open.here, local.state);
 
 /** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
 export class EditSaver {
@@ -377,7 +388,7 @@ export class EditSaver {
       this.picture ??= picture;
       this.older = picture === undefined;
       if (sorted.kind === "wait") return { failed: true, waiting: true };
-      if (sorted.kind === "ask") return { failed: true, question: sorted.question };
+      if (sorted.kind === "ask") return { failed: true, question: this.remember(sorted.question) };
       if (sorted.kind !== "fits") {
         // No edit, but a number (a retake undone on a photo first edited after it): the next save has to name it
         const taken = sorted.state ?? (revision > 0 ? startState() : undefined);
@@ -454,19 +465,44 @@ export class EditSaver {
     // The copy here is this version, not another tab's: it goes along with what changes on screen
     const own = local.open !== undefined && sameLook(local.open.here, local.state);
     const here = own ? atLeast(shown, local.state.version) : shown;
-    writeLocal(this.key, { ...local, ...(own && { state: here }), open: { here, there: there ?? local.open?.there, picture: this.picture ?? local.open?.picture } });
+    writeLocal(this.key, { ...local, ...(own && { state: here }), open: { ...local.open, ...(there && { alone: undefined }), here, there: there ?? local.open?.there, picture: this.picture ?? local.open?.picture } });
+  }
+
+  /**
+   * A question from sortOut, stored whole. Its looks are already on the present picture, and the copy here goes along:
+   * left on the old one, it would pass for a third version and be offered as an answer. It isn't sent until answered.
+   */
+  private remember(asked: Question): Question {
+    const before = readLocal(this.key), open = before?.open;
+    const other = open && before && !sameLook(open.here, before.state);
+    const { revision = 0, picture } = asked;
+    const mine = asked.kind === "versions" ? asked.here : asked.state;
+    // Another tab's copy can't be placed, but this screen's version was asked about on this very picture: that one counts
+    const here = other ? open.here : mine;
+    const there = asked.kind === "versions" ? asked.there : other ? mine : undefined;
+    const about: AboutRetake = { ...((asked.kind === "versions" && asked.maybeRetaken) || open?.maybeRetaken ? { maybeRetaken: true } : {}), readAgain: true };
+    writeLocal(this.key, { state: here, base: revision, unsent: true, picture, open: { here, picture, ...about, ...(there ? { there } : { alone: true }) } });
+    this.seen = here;
+    return there ? { kind: "versions", here, there, revision, picture, ...about } : { kind: "hiddenParts", state: here, revision, picture };
   }
 
   /**
    * The question left open before, if it still is one. Nothing for a photo retaken since, whose new picture wins; nor
    * when the copy here is this version itself and the server has a newer one, which load() meets with it anyway.
    */
-  private askedBefore(server: EditState | undefined, revision: number, picture: number | undefined): Versions | undefined {
+  private askedBefore(server: EditState | undefined, revision: number, picture: number | undefined): Question | undefined {
     const local = readLocal(this.key);
     if (!local?.open) return undefined;
-    const { here, there: shown } = local.open, own = sameLook(here, local.state);
+    const { here, there: shown, alone, maybeRetaken, readAgain } = local.open, own = sameLook(here, local.state);
     // Asked while the server didn't number pictures yet: nobody can tell for sure
-    const on = { picture, ...(picture !== undefined && local.open.picture === undefined && { maybeRetaken: true as const, readAgain: true as const }) };
+    const on = { picture, ...(maybeRetaken && { maybeRetaken }), ...(readAgain && { readAgain }), ...(picture !== undefined && local.open.picture === undefined && { maybeRetaken: true as const, readAgain: true as const }) };
+    // About an earlier picture's look: never combined in silence, also when the other device saved once more
+    if (own && readAgain) {
+      this.seen = local.state;
+      if (revision === local.base && alone) return { kind: "hiddenParts", state: here, revision, picture };
+      const there = revision === local.base ? shown : server;
+      if (there && !sameLook(there, here)) return { kind: "versions", here, there, revision, ...on };
+    }
     // An older server; else the numbers told already (dropOldQuestion)
     const retaken = picture === undefined && !!server && server.source.originalRevision !== here.source.originalRevision;
     // Kept, then Undo: the server got this version, and the other one is only here. Saved there once more since: that one
@@ -552,9 +588,10 @@ export class EditSaver {
         return "asked";
       }
       if (sorted.kind === "ask") {
+        const question = this.remember(sorted.question);
         if (!this.onChoice) return false;
         this.blocked = true;
-        this.onChoice(sorted.question);
+        this.onChoice(question);
         return "asked";
       }
       if (sorted.kind === "save") {
@@ -608,8 +645,8 @@ export class EditSaver {
     for (let i = 0; i < 300 && sending.has(this.key); i++) await new Promise((r) => setTimeout(r, 100));
     // Never a second save beside a slow one, and never a retake from an older look: the caller says it's offline
     if (sending.has(this.key)) throw new ApiError("Can't reach the server.", 0);
-    if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
+    if (this.blocked || asking(local)) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     if (local?.unsent) {
       const base = await this.put(local).catch((err) => {
         if (isRetaken(err)) this.gone();
@@ -713,13 +750,13 @@ export class EditSaver {
   /** Sends what is waiting, if anything. */
   async send() {
     // Whoever is sending goes on until nothing is left, so this change goes too
-    if (sending.has(this.key) || this.blocked || this.retired || !readLocal(this.key)?.unsent) return;
+    if (sending.has(this.key) || this.blocked || this.retired || !readLocal(this.key)?.unsent || asking(readLocal(this.key))) return;
     sending.add(this.key);
     let again = false;
     // A save that failed stays "not saved yet" until it is
     if (!this.failed) setSave(this.key, "saving");
     try {
-      for (let local = readLocal(this.key); local?.unsent; local = readLocal(this.key)) {
+      for (let local = readLocal(this.key); local?.unsent && !asking(local); local = readLocal(this.key)) {
         const sent = JSON.stringify(local.state);
         const base = await this.put(local);
         // Retaken meanwhile: the new photo's copy is the retake's, never touched from here
