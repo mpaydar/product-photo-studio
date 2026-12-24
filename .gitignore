@@ -15,6 +15,7 @@ uploads/
 *.webp
 # The first visit's example on Home: public domain, see its SOURCES.md
 !frontend/src/studio/start/headphones*.webp
+!backend/tests/data/straight_edge_browser.png
 !frontend/src/studio/start/headphones-source.jpg
 node_modules/
 frontend/dist/
