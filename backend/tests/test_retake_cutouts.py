@@ -27,10 +27,12 @@ def test_the_earlier_pictures_cutout_is_not_the_new_photos(client, upload, libra
     res = client.get(f"/api/images/{image}", params={"version": "nobg"})
     assert res.status_code == 404, "never the old picture's cutout"
     assert _size(client.get(f"/api/images/{image}", params={"revision": first})) == OLD, "by number, for Undo"
-    for route in ("export", "enhance"):
-        res = client.post(f"/api/{route}", json={"image_id": image})
-        assert res.status_code == 200, res.text
-        assert _size(res) == NEW if route == "export" else True, "made of the new picture, not the old cutout"
+    assert _size(client.post("/api/export", json={"image_id": image})) == NEW, "the new picture, not the old cutout"
+    from backend.services.library import PIXEL_EDITS
+
+    assert library.latest_version("local", image, among=PIXEL_EDITS) is None, \
+        "enhance (its default input) works from the new original, not the old cutout"
+    assert client.post("/api/enhance", json={"image_id": image}).status_code == 200
 
     # Asking for a cutout now makes one of the new picture
     assert client.post(f"/api/images/{image}/cutout").status_code == 202

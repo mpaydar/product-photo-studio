@@ -85,8 +85,10 @@ Lib = Annotated[Library, Depends(get_library)]
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
                     fn: Callable[..., bytes], *args: Any, always_queue: bool = False, **kwargs: Any) -> dict:
     """Run an edit off the event loop, save the result, and return the response body."""
+    picture = library.picture(image_id)  # the edit's input was chosen now: refused if the photo is retaken meanwhile
+
     def work() -> int:
-        return library.save_revision(owner, image_id, name, fn(*args, **kwargs))
+        return library.save_revision(owner, image_id, name, fn(*args, **kwargs), picture=picture)
 
     revision = await pool.run(work, always_queue=always_queue)
     return edit_response(library, owner, image_id, name, revision)

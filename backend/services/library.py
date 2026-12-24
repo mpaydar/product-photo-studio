@@ -276,6 +276,15 @@ class Library:
                 raise RuntimeError(f"{root / 'library.db'} was made by another version of this app")
         self._db.executescript(_SCHEMA)
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self.fill_pictures_gone()
+
+    def fill_pictures_gone(self) -> None:
+        """Photos retaken by a version without pictures_gone (while their Undo is kept): what was before the
+        retake is of the earlier picture."""
+        with self._tx() as db:
+            db.execute("INSERT INTO pictures_gone SELECT r.photo_id, 0, r.number FROM revisions r WHERE r.name = ?"
+                       " AND NOT EXISTS (SELECT 1 FROM pictures_gone g WHERE g.photo_id = r.photo_id"
+                       " AND g.first = 0 AND g.last = r.number)", (REPLACED,))
 
     def close(self) -> None:
         """Waits for a transaction or query in progress (the lock), then closes. Later use raises LibraryClosed:
@@ -1045,8 +1054,12 @@ class Library:
         return self._path(image["batch_id"], row["file"])
 
     def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
-                      thumb: Optional[bytes] = None, review: Optional[Review] = None) -> int:
-        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
+                      thumb: Optional[bytes] = None, review: Optional[Review] = None, made_from: Optional[int] = None,
+                      picture: Optional[int] = None) -> int:
+        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one.
+
+        made_from (the revision the edit was made on) or picture (library.picture when the work began): an edit
+        of a picture the photo no longer shows is refused, 409 picture_changed, not saved as the new picture's."""
         assert batch is None or (name == "nobg" and thumb is not None)
         photo = self._editable(owner, image_id, batch)
         batch_id, file = photo["batch_id"], _new_file_name(image_id)
@@ -1059,6 +1072,7 @@ class Library:
                 self._put(batch_id, file_name, content)
             with self._tx() as db:
                 photo = self._editable(owner, image_id, batch)  # it may have been deleted in the meantime
+                self._check_picture(image_id, made_from, picture)  # or retaken
                 if batch and photo["state"] != "done":
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 dropped = self._make_room(batch_id, image_id, size)
@@ -1131,8 +1145,8 @@ class Library:
                 # The row holds the old photo's bytes from now on; they were counted already
                 replaced = self._add_revision(db, photo_id, REPLACED, f"{photo_id}-{stamp}-was.json",
                                               old_files + len(note))
-                # Everything before is of an earlier picture: the old cutout must not stand for the new photo
-                db.execute("DELETE FROM pictures_gone WHERE photo_id = ?", (photo_id,))
+                # Everything before is of an earlier picture: the old cutout must not stand for the new photo.
+                # Earlier rows stay: an Undo of this retake takes only this one away
                 db.execute("INSERT INTO pictures_gone VALUES (?, 0, ?)", (photo_id, replaced))
                 text = json.dumps(state, separators=(",", ":"))
                 if revision:
@@ -1368,6 +1382,18 @@ class Library:
                 **_review_json(image), "edge_check": self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"]}
+
+    def picture(self, photo_id: str) -> int:
+        """Which picture the photo shows: 0 before any retake, else the latest retake still in force. An Undo
+        gives the earlier picture its number back. Work that takes long names it when it starts."""
+        return self._one("SELECT COALESCE(MAX(last), 0) n FROM pictures_gone WHERE photo_id = ? AND first = 0",
+                         photo_id)["n"]
+
+    def _check_picture(self, photo_id: str, made_from: Optional[int], picture: Optional[int]) -> None:
+        gone = made_from is not None and self._one(
+            "SELECT 1 FROM pictures_gone WHERE photo_id = ? AND ? BETWEEN first AND last", photo_id, made_from)
+        if gone or (picture is not None and picture != self.picture(photo_id)):
+            raise ApiError(409, "picture_changed", "This photo was retaken while the edit was made. Try it again.")
 
     def has_cutout(self, photo_id: str) -> bool:
         """A cutout of the picture the photo shows now. Those of a picture before a retake stay, for its Undo."""

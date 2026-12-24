@@ -211,7 +211,8 @@ class EdgeJobs:
                 from backend.services.batch_work import _thumb
 
                 thumb = _thumb(result)
-            job.revision = self.lib.save_revision(job.owner, job.photo_id, "nobg", _png(result), job.batch_id, thumb)
+            job.revision = self.lib.save_revision(job.owner, job.photo_id, "nobg", _png(result), job.batch_id, thumb,
+                                                  made_from=base)
             job.state = "done"
         except ApiError as exc:
             job.state, job.error = "failed", exc.code
