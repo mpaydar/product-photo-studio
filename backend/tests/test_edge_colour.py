@@ -39,6 +39,6 @@ def test_uploads_that_are_already_cut_out_keep_their_edge_colours(monkeypatch, t
     upload.putalpha(Image.fromarray(alpha))
     upload.save(tmp_path / "cut.png")
     monkeypatch.setattr(bg_removal.fake_models, "enabled", lambda: False)
-    monkeypatch.setattr(bg_removal, "_predict_mask", lambda img, model: Image.new("L", img.size, 255))
+    monkeypatch.setattr(bg_removal, "_predict_masks", lambda img, model: (Image.new("L", img.size, 255), None))
     out = np.asarray(Image.open(io.BytesIO(bg_removal.remove_background(tmp_path / "cut.png"))))
     assert (out[alpha > 0][:, :3] == (200, 40, 40)).all()

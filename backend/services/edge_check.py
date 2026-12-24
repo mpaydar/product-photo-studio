@@ -7,9 +7,14 @@ often drops a dark rim or leaves a ragged edge. No automatic step can tell that 
 the app asks the seller to look ("Check the edges") and opens Fix there; Fix's "Bring back" restores from
 the original.
 
+Alike does not mean wrong: the model is often sure of such an outline, and right. So for a cutout the model just
+made, the app suggests the check only if the model was also unsure along part of that outline (rule C1, fixed before
+it was tested on two photo sets: false alarms went from 9 to 1 and from 4 to 0). It misses most bad cutouts, 6 of 7
+in those sets: no suggestion never means that a cutout is good.
+
 edge_check() measures it on the cutout's own mask, in well under a second, and returns:
   share     - share of the outline (0-1) that is low-contrast, photo borders left out
-  check     - share >= TRIGGER
+  check     - share >= TRIGGER and, with the model's raw mask, unsure on UNSURE_SHARE of the outline or more
   stretches - the low-contrast stretches, longest first, each {"points": polyline [[x, y], ...] in the photo's
               pixels, "box": its bounding box, "luminance": 0-1 mean brightness on both sides of it,
               "bright_inside": a dark stretch with a much brighter inside 8-40 px in, like a rim round a lit screen}.
@@ -20,6 +25,8 @@ edge_check() measures it on the cutout's own mask, in well under a second, and r
               any bright item on a dark surface, so UX uses it only on screen-on shots of screens (>= 10%)
   box       - the bounding box of all stretches, in the photo's pixels and as fractions of its size, or None
 """
+from typing import Optional
+
 import cv2
 import numpy as np
 
@@ -34,6 +41,8 @@ MIN_STRETCH = 0.02  # stretches shorter than this share of the outline are noise
 GAP = 6            # low stretches separated by at most this many outline points are one stretch
 MIN_PIECE = 0.01   # pieces of the item smaller than this share of it are ignored
 TRIGGER = 0.12     # UX: suggest "Check the edges" from this share up
+DOUBT = 0.05       # the model was unsure: 2 * min(p, 1 - p) averaged beside the outline is over this (1: a coin toss)
+UNSURE_SHARE = 0.006  # suggest only if this share of the outline is low-contrast with the model unsure right there
 DARK = 0.25        # UX: a stretch darker than this (luminance) gets the "dark" wording
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)  # Rec. 709 weights on the 8-bit (sRGB-encoded) values
 MAX_STRETCHES = 5
@@ -74,8 +83,19 @@ def _runs(flags: np.ndarray) -> list[tuple[int, int]]:
     return [((s + start) % n, length) for s, length in merged]
 
 
-def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
-    """rgb: HxWx3 uint8 photo; alpha: HxW uint8 cutout mask of the same size."""
+def _unsure(raw: np.ndarray, size: tuple[int, int], rings: list[np.ndarray]) -> np.ndarray:
+    """Where the model was unsure just inside or just outside the outline, whichever is more."""
+    p = cv2.resize(raw.astype(np.float32) / 255, size, interpolation=cv2.INTER_AREA)
+    doubt = 2 * np.minimum(p, 1 - p)
+    window = (SMOOTH, SMOOTH)
+    return np.maximum(*(cv2.blur(doubt * ring, window) / np.maximum(cv2.blur(ring, window), 1e-3)
+                        for ring in rings)) > DOUBT
+
+
+def edge_check(rgb: np.ndarray, alpha: np.ndarray, raw: Optional[np.ndarray] = None) -> dict:
+    """rgb: HxWx3 uint8 photo; alpha: HxW uint8 cutout mask of the same size; raw: the model's own uint8 mask of the
+    photo before the levels step, at any size. Without it (a cutout changed by hand, a model the rule was not tested
+    on) contrast alone decides."""
     H, W = alpha.shape
     f = min(1.0, WORK / max(H, W))
     size = (max(1, round(W * f)), max(1, round(H * f)))
@@ -86,8 +106,8 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
         return empty
     d_in = cv2.distanceTransform(item.astype(np.uint8), cv2.DIST_L2, 5)
     d_out = cv2.distanceTransform((~item).astype(np.uint8), cv2.DIST_L2, 5)
-    inside = _ring_mean(small, ((d_in > RING[0]) & (d_in <= RING[1])).astype(np.float32))
-    outside = _ring_mean(small, ((d_out > RING[0]) & (d_out <= RING[1])).astype(np.float32))
+    rings = [((d > RING[0]) & (d <= RING[1])).astype(np.float32) for d in (d_in, d_out)]
+    inside, outside = (_ring_mean(small, ring) for ring in rings)
     low = np.linalg.norm(inside - outside, axis=2) < LOW_STEP
 
     contours, _ = cv2.findContours(item.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -98,17 +118,23 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
     rim = (in_luma > RIM_BRIGHT) & (out_luma < RIM_DARK)
     counted = lows = rims = 0
     pieces: list[np.ndarray] = []
+    low_points: list[np.ndarray] = []
     for c in contours:
         on_border = (c[:, 0] <= 1) | (c[:, 1] <= 1) | (c[:, 0] >= w - 2) | (c[:, 1] >= h - 2)
         flags = low[c[:, 1], c[:, 0]] & ~on_border
         counted += int((~on_border).sum())
         lows += int(flags.sum())
+        low_points.append(c[flags])
         rims += int((rim[c[:, 1], c[:, 0]] & ~on_border).sum())
         for s, length in _runs(flags):
             pieces.append(np.take(c, np.arange(s, s + length), axis=0, mode="wrap"))
     if counted == 0:
         return empty
     share = lows / counted
+    check = share >= TRIGGER
+    if check and raw is not None:
+        at = np.concatenate(low_points)
+        check = bool(_unsure(raw, size, rings)[at[:, 1], at[:, 0]].sum() / counted >= UNSURE_SHARE)
     pieces = [p for p in pieces if len(p) >= MIN_STRETCH * counted]
     pieces.sort(key=len, reverse=True)
     scale = np.array([W / w, H / h])
@@ -122,7 +148,7 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
                           "luminance": round(float(luma[p[:, 1], p[:, 0]].mean()), 3),
                           "bright_inside": _bright_inside(luma, deep, p)})
     box = _box([pt for s in stretches for pt in s["points"]], W, H) if stretches else None
-    return {"share": round(share, 3), "check": share >= TRIGGER, "stretches": stretches, "box": box,
+    return {"share": round(share, 3), "check": check, "stretches": stretches, "box": box,
             "rim_dropped_share": round(rims / counted, 3)}
 
 

@@ -83,10 +83,13 @@ Lib = Annotated[Library, Depends(get_library)]
 
 
 async def save_edit(pool: worker.Pool, library: Library, owner: str, image_id: str, name: str,
-                    fn: Callable[..., bytes], *args: Any, always_queue: bool = False, **kwargs: Any) -> dict:
-    """Run an edit off the event loop, save the result, and return the response body."""
+                    fn: Callable[..., bytes], *args: Any, always_queue: bool = False, about: Optional[dict] = None,
+                    **kwargs: Any) -> dict:
+    """Run an edit off the event loop, save the result, and return the response body. fn may fill `about` with
+    more for save_revision, such as raw."""
     def work() -> int:
-        return library.save_revision(owner, image_id, name, fn(*args, **kwargs))
+        data = fn(*args, **kwargs)
+        return library.save_revision(owner, image_id, name, data, **(about or {}))
 
     revision = await pool.run(work, always_queue=always_queue)
     return edit_response(library, owner, image_id, name, revision)
