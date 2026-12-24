@@ -30,6 +30,33 @@ python3 tools/deploy/deploy.py rollback --root $ROOT --port 8023     # only if n
 
 Exit codes: 0 done, 1 failed, 3 stopped for a person to decide.
 
+## The live app as a service on a Unix socket
+
+Where the app is the systemd service `studio-app@live` and listens on no port, use `--service` instead of `--port`.
+`--root` is `/srv/studio/live`, and everything follows from it: the service's name, `run/app.sock` in it, `app.env` in
+place of `serve.py`, and the folder `trial` beside it, which `studio-app@trial` runs from.
+
+```sh
+# the release is built elsewhere, as above, and copied to a folder the app's user owns, such as /srv/studio/releases
+sudo python3 tools/deploy/deploy.py trial    --root /srv/studio/live --service --release /srv/studio/releases/<sha>
+sudo python3 tools/deploy/deploy.py go-live  --root /srv/studio/live --service --release /srv/studio/releases/<sha>
+sudo python3 tools/deploy/deploy.py rollback --root /srv/studio/live --service     # only if needed
+sudo python3 tools/deploy/deploy.py check    unix:/srv/studio/live/run/app.sock: COUNT --commit <sha>
+sudo python3 tools/deploy/deploy.py prune    --root /srv/studio/live
+```
+
+- It needs sudo to start and stop the service. All other work is done as the user that owns `--root`, so the app can
+  write to what a rollback puts back. It refuses a root folder that belongs to root.
+- **trial** copies the data into the trial folder and empties that again. It stops if the folder already holds data, if the
+  trial service is running, or if a photo is being processed. The trial's `app.env` is written from the live one, or
+  from the release's if it brings a changed one, with the paths changed. It refuses settings whose `STUDIO_UPLOAD_DIR` is anything
+  but `data` in the root folder. Models may be elsewhere.
+- The Python environment is shared and not part of a release. If a release needs other packages, update it first, and
+  only in a way the running version can live with.
+- The server's log is in `journalctl -u studio-app@live`. systemd ends a service that doesn't stop in time.
+
+The checklist below is the same, with `--service` in place of `--port 8023`.
+
 ## Go-live checklist, for when the user isn't around
 
 `ROOT` and `REL` are as above. **Being away is not an OK.** Without the user, never go live with something they haven't
@@ -130,5 +157,5 @@ clone (never push), then run the same command with `--continue`.
 python -m pytest tools/deploy
 ```
 
-They run real processes, SQLite, rsync and git against a small stand-in for the app. CI runs
+They run real processes, SQLite, rsync and git against a small stand-in for the app, and one for `systemctl`. CI runs
 them when `tools/deploy/` changes (`deploy-tests` in `.github/workflows/ci.yml`).
