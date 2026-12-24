@@ -83,10 +83,11 @@ try {
   await choose("laptop.jpg", "headphones.jpg");
   const state = () => ev(`[...document.querySelectorAll('[role=switch]')].find(b=>b.textContent.includes('Remove backgrounds')&&b.offsetParent)?.getAttribute('aria-checked')`);
   const cuts = async () => (await picture()).layers.filter((l) => l.kind === "photo").map((l) => l.edit.source.removeBackground);
-  ok("two photos, both cut out once their cutouts are in", await until(async () => { const c = await cuts(); return c.length === 2 && c.every(Boolean); }, 60000), JSON.stringify(await cuts()));
-  const where = async (what) => console.log(W, what, JSON.stringify({ kind: (await picture()).kind, layers: (await picture()).layers.map((l) => [l.kind, l.edit.source.removeBackground, l.edit.source.cutoutRevision]), photos: await ev("JSON.parse(localStorage['studio.photos']).map(p=>[p.status,p.cutoutRevision])"), switch: await state() }));
-  await where("before");
+  // A layout collage starts with whole photos: the switch off, no cutouts asked for yet
+  ok("two photos, whole, the switch off", JSON.stringify(await cuts()) === "[false,false]");
+  const where = async (what) => console.log(W, what, JSON.stringify({ layers: (await picture()).layers.map((l) => [l.kind, l.edit.source.removeBackground, l.edit.source.cutoutRevision]), switch: await state() }));
   if (touch) { await click("Look"); await sleep(400); }
+  ok("the switch says off", (await state()) === "false", await state());
   // A real tap (or click) on the switch's middle, after it is scrolled into its panel's view
   const tapSwitch = async () => {
     const p = await ev(`(()=>{const b=[...document.querySelectorAll('[role=switch]')].find(b=>b.textContent.includes('Remove backgrounds')&&b.offsetParent);if(!b)return null;b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;return{x,y,hit:b.contains(document.elementFromPoint(x,y))}})()`);
@@ -96,11 +97,16 @@ try {
     await sleep(800);
   };
   await tapSwitch();
-  await where("after tap 1");
+  ok("on: the switch says on at once", (await state()) === "true", await state());
+  ok("on: both photos cut out once their cutouts are in", await until(async () => (await cuts()).every(Boolean), 90000), JSON.stringify(await cuts()));
+  await where("on");
+  // The tester's case: both cut out, then off
+  await tapSwitch();
+  await where("off");
   ok("off: the switch says off", (await state()) === "false", await state());
   ok("off: every photo keeps its background", (await cuts()).every((c) => !c), JSON.stringify(await cuts()));
   await tapSwitch();
-  await where("after tap 2");
+  await where("on again");
   ok("on again: the switch says on", (await state()) === "true", await state());
   ok("on again: every photo cut out", (await cuts()).every(Boolean), JSON.stringify(await cuts()));
   if (process.env.SHOTS) await shot("on");
