@@ -944,8 +944,9 @@ class Library:
             revision, old = self._edit(photo_id)
             if revision != base_revision:
                 raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
-            if state is not None and version == 1 and json.loads(old) and json.loads(old).get("version") == 2:
-                raise ApiError(409, "covers_would_be_lost", "This photo has covers over private details that "
+            # An app that knows only a lower version drops what the higher one added, such as covers
+            if state is not None and version < ((json.loads(old) or {}).get("version") or 1):
+                raise ApiError(409, "covers_would_be_lost", "This photo may have covers over private details that "
                                "this version of the app would remove. Update the app first.")
             db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
             db.execute("UPDATE photos SET stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
