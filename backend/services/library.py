@@ -40,6 +40,11 @@ EXPORT_RETENTION = DAY
 SINGLE_RETENTION = float(os.environ.get("STUDIO_RETENTION_HOURS") or 168) * 3600
 COLLAGE_RETENTION = float(os.environ.get("STUDIO_COLLAGE_RETENTION_DAYS") or 30) * 86400
 UNDO_DELETE_SECONDS = 30  # the app shows Undo for 10 s; the rest is for a slow connection or a late tap
+# A photo in use by work that holds no database state while it runs (an edit being made, a tap preparation, an upload
+# not yet finished): not moved to another item meanwhile. Released when the work ends; these are only a safety net
+HOLD_SECONDS = 1800
+UPLOAD_HOLD_SECONDS = 60
+MAX_MOVE = 100  # photos moved to another item at once
 _SHOWN = "NOT EXISTS (SELECT 1 FROM deleting WHERE deleting.batch_id = b.id)"
 # One photo of an item can be deleted with undo, the item staying (deleting_photos)
 _PHOTO_SHOWN = "NOT EXISTS (SELECT 1 FROM deleting_photos dp WHERE dp.photo_id = p.id)"
@@ -151,6 +156,10 @@ CREATE TABLE IF NOT EXISTS exports (
     status TEXT NOT NULL DEFAULT 'waiting', plan TEXT NOT NULL, skipped TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
     total INTEGER NOT NULL, stored_bytes INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL
 );
+-- Files of photos being moved to another item (move_photos), relative to the library folder. Written before the
+-- files are renamed, deleted in the transaction that records the move. Rows left by a crash mean the move was not
+-- recorded: on start the files go back (_undo_file_moves). A table of its own, so no schema change
+CREATE TABLE IF NOT EXISTS file_moves (n INTEGER PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL);
 """
 
 # Changes that bring a database from this version to the next
@@ -258,6 +267,7 @@ class Library:
         self.waiting_reason: Optional[str] = None  # why the worker is holding back, if it is
         self.short_of_memory: set[str] = set()  # single photos waiting for it
         self.text_cancelled: set[str] = set()  # photos whose running text read the seller cancelled
+        self._holds: dict[str, tuple[str, float]] = {}  # token: (photo id, until), see hold()
         self._db = sqlite3.connect(root / "library.db", check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode = WAL")
@@ -272,6 +282,7 @@ class Library:
                 raise RuntimeError(f"{root / 'library.db'} was made by another version of this app")
         self._db.executescript(_SCHEMA)
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._undo_file_moves()
 
     def close(self) -> None:
         """Waits for a transaction or query in progress (the lock), then closes. Later use raises LibraryClosed:
@@ -362,6 +373,99 @@ class Library:
     def _delete_photo_files(self, batch_id: str, photo_id: str) -> None:
         for path in (self.root / batch_id).glob(f"{photo_id}*"):
             path.unlink(missing_ok=True)
+
+    # --- holds: work on a photo that keeps no state in the database while it runs
+
+    def hold(self, photo_id: str, seconds: float = HOLD_SECONDS, token: Optional[str] = None) -> str:
+        """The photo is in use (its files are read or written): it is not moved to another item until release_hold().
+        Waits for a move in progress (the lock), so paths looked up after this stay right."""
+        token = token or secrets.token_hex(8)
+        with self._lock:
+            self._holds[token] = (photo_id, time.time() + seconds)
+        return token
+
+    def release_hold(self, token: str) -> None:
+        with self._lock:
+            self._holds.pop(token, None)
+
+    def _held(self, photo_ids: set[str]) -> bool:
+        now = time.time()
+        for token, (photo_id, until) in list(self._holds.items()):
+            if until < now:
+                self._holds.pop(token, None)
+            elif photo_id in photo_ids:
+                return True
+        return False
+
+    # --- moving a photo's files to another item's folder, safe against a crash
+
+    def _photo_files(self, batch_id: str, photo: sqlite3.Row) -> list[Path]:
+        """Every file of a photo in its folder: all are named after it (original, thumbnail, cutouts and other
+        revisions with their thumbnails, previews, a retake's kept files and note). The records are checked too."""
+        photo_id, folder = photo["id"], self.root / batch_id
+        found = {p for p in folder.glob(f"{photo_id}*") if p.name[len(photo_id):len(photo_id) + 1] in ("-", ".")}
+        names = [self._file_name(photo, "original"), self._file_name(photo, "thumb")]
+        for row in self._all("SELECT file, name FROM revisions WHERE photo_id = ?", photo_id):
+            names += [row["file"], _thumb_name(row["file"])]
+            if row["name"] == REPLACED:
+                try:
+                    names += list(json.loads((folder / row["file"]).read_text()).get("files", {}).values())
+                except (OSError, ValueError):
+                    pass
+        for name in names:
+            for path in (folder / name, preview_path(folder / name), medium_path(folder / name)):
+                if path.is_file():
+                    found.add(path)
+        return sorted(found)
+
+    def _move_files(self, moves: list[tuple[sqlite3.Row, str]]) -> list[tuple[Path, Path]]:
+        """Rename each photo's files into its new folder: (photo row, new batch id). Called holding the lock; the
+        caller records the move and deletes the file_moves rows in one transaction, or calls _put_back. Nothing is
+        ever overwritten: a file already there refuses the whole move (409 conflict) before anything is renamed."""
+        pairs = [(path, self.root / target / path.name) for photo, target in moves
+                 for path in self._photo_files(photo["batch_id"], photo)]
+        targets = [t for _, t in pairs]
+        if len(set(targets)) != len(targets) or any(os.path.lexists(t) for t in targets):
+            raise ApiError(409, "conflict", "A file of these photos is in the way. Nothing was moved.")
+        with self._tx() as db:  # the journal, saved before any file moves
+            db.execute("DELETE FROM file_moves")
+            db.executemany("INSERT INTO file_moves (source, target) VALUES (?, ?)",
+                           [(str(s.relative_to(self.root)), str(t.relative_to(self.root))) for s, t in pairs])
+        done: list[tuple[Path, Path]] = []
+        try:
+            for source, target in pairs:
+                target.parent.mkdir(exist_ok=True)
+                os.rename(source, target)
+                done.append((source, target))
+            for folder in {p.parent for pair in pairs for p in pair}:
+                _sync_folder(folder)  # the renames are on disk before the move is recorded
+        except BaseException:
+            self._put_back(done)
+            raise
+        return done
+
+    def _put_back(self, done: list[tuple[Path, Path]]) -> None:
+        """Undo renames of a move that was not recorded, then forget its journal. If a file can't go back, the
+        journal stays and the next start tries again."""
+        for source, target in reversed(done):
+            os.rename(target, source)
+        with self._tx() as db:
+            db.execute("DELETE FROM file_moves")
+
+    def _undo_file_moves(self) -> None:
+        """On start: a move that crashed before it was recorded. Its files go back where its records say."""
+        rows = self._all("SELECT * FROM file_moves ORDER BY n DESC")
+        for row in rows:
+            source, target = self.root / row["source"], self.root / row["target"]
+            if os.path.lexists(target) and not os.path.lexists(source):
+                source.parent.mkdir(exist_ok=True)
+                os.rename(target, source)
+            elif os.path.lexists(target):
+                logger.warning("After an interrupted move, %s is in both folders; both are kept", source.name)
+        if rows:
+            logger.info("Put back the files of an interrupted move (%d)", len(rows))
+            with self._tx() as db:
+                db.execute("DELETE FROM file_moves")
 
     # --- batches
 
@@ -1003,11 +1107,12 @@ class Library:
 
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single",
                   item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None,
-                  client_id: Optional[str] = None) -> str:
+                  client_id: Optional[str] = None, held: bool = False) -> str:
         """kind is "single" for a photo, or "background" for a picture placed behind products.
 
         With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item.
-        With client_id, a photo already sent with it is not made again: AlreadyUploaded says which it is."""
+        With client_id, a photo already sent with it is not made again: AlreadyUploaded says which it is.
+        held: the upload isn't finished (its cutout is queued next): held as "upload:<id>" until released."""
         self._check_disk()
         if shot is not None:
             _check_shot(*shot)
@@ -1025,19 +1130,28 @@ class Library:
                 db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (photo_id,))
                 if shot is not None:
                     db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
+                if held:
+                    self.hold(photo_id, UPLOAD_HOLD_SECONDS, f"upload:{photo_id}")
                 return photo_id
-        batch_id, now = secrets.token_urlsafe(16), time.time()
         with self._tx() as db:
             if client_id and (existing := self.uploaded(owner, client_id, upload_bytes)):
                 raise AlreadyUploaded(existing)
-            db.execute(
-                "INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
-                " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?)", (batch_id, owner, kind, now, now))
+            batch_id = self._new_batch(db, owner, kind)
             photo_id = self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
             self._keep_client_id(db, owner, client_id, photo_id)
             if shot is not None:
                 db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
+            if held:
+                self.hold(photo_id, UPLOAD_HOLD_SECONDS, f"upload:{photo_id}")
             return photo_id
+
+    def _new_batch(self, db: sqlite3.Connection, owner: str, kind: str = "single", title: Optional[str] = None,
+                   batch_id: Optional[str] = None) -> str:
+        """A single photo's own batch (its item), or a background's: as a new upload makes it (also move_photos)."""
+        batch_id, now = batch_id or secrets.token_urlsafe(16), time.time()
+        db.execute("INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity, title)"
+                   " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?, ?)", (batch_id, owner, kind, now, now, title))
+        return batch_id
 
     def _image(self, owner: str, image_id: str, kinds: tuple[str, ...] = ("single",), used: bool = True) -> sqlite3.Row:
         row = self._one(
@@ -1507,11 +1621,16 @@ class Library:
 
     def delete_later(self, batch_id: str, collages: Optional[str] = None) -> float:
         """For a single photo's or a collage's own batch."""
-        until = time.time() + UNDO_DELETE_SECONDS
         with self._tx() as db:
-            db.execute("INSERT OR REPLACE INTO deleting VALUES (?, ?, ?)", (batch_id, until, collages))
+            until = self._mark_deleting(db, batch_id, collages)
         if UNDO_DELETE_SECONDS <= 0:  # no undo: gone now
             self.purge_deleted(everything=True)
+        return until
+
+    def _mark_deleting(self, db: sqlite3.Connection, batch_id: str, collages: Optional[str] = None) -> float:
+        """delete_later's record, inside a caller's transaction. The caller purges if UNDO_DELETE_SECONDS <= 0."""
+        until = time.time() + UNDO_DELETE_SECONDS
+        db.execute("INSERT OR REPLACE INTO deleting VALUES (?, ?, ?)", (batch_id, until, collages))
         return until
 
     def restore(self, owner: str, batch_id: str) -> None:
@@ -1777,6 +1896,188 @@ class Library:
     def restore_item(self, owner: str, item_id: str) -> dict:
         self.restore(owner, item_id)
         return self.item_info(owner, item_id)
+
+    # --- moving photos between items ("folders" in the app). A photo is in one item at a time; its files move
+    # with it (root/<item>/), its listing, collages and text read don't change. Undo with move_photos_back.
+
+    def move_photos(self, owner: str, item_id: Optional[str], photo_ids: list[str], base_revision: Optional[int] = None,
+                    title: Optional[str] = None) -> dict:
+        """The photos, from whatever items they are in, go to the end of this item in the order given, their shots
+        cleared. Without item_id they become a new item (title), its first photo the main one. An item left without
+        photos is deleted with undo (delete_later). Returns {"item": item_info, "from": what Undo needs}."""
+        if not photo_ids or len(set(photo_ids)) != len(photo_ids) or len(photo_ids) > MAX_MOVE:
+            raise ApiError(422, "invalid_items", f"List each photo once, at most {MAX_MOVE}.")
+        with self._lock:  # all of it: no job starts on these photos and no cleanup runs meanwhile
+            if item_id is not None:
+                target = self._item(owner, item_id)
+                if target["item_revision"] != base_revision:
+                    raise ApiError(409, "edit_conflict", "This item was changed somewhere else. Load it again.")
+            photos = [self._movable_photo(owner, photo_id) for photo_id in photo_ids]
+            if item_id is not None and any(p["batch_id"] == item_id for p in photos):
+                raise ApiError(422, "invalid_items", "A photo is in this item already.")
+            self._check_not_busy(photos)
+            sources = list(dict.fromkeys(p["batch_id"] for p in photos))
+            new_id = item_id or secrets.token_urlsafe(16)  # a new item's folder is made by the first rename
+            mains = {b: self._main_id(b) for b in [*sources, new_id]}
+            done = self._move_files([(p, new_id) for p in photos])
+            try:
+                with self._tx() as db:
+                    if item_id is None:
+                        self._new_batch(db, owner, "single", (title or "").strip()[:200] or None, new_id)
+                    self._place(db, photos, new_id, self._next_position(new_id))
+                    self._bump(new_id, seller=True)
+                    moved_from, emptied = [], []
+                    for source in sources:
+                        self._bump(source, seller=True)
+                        revision = self._one("SELECT item_revision FROM batches WHERE id = ?", source)["item_revision"]
+                        empty = not self._item_photos(source)
+                        if empty:
+                            self._mark_deleting(db, source)
+                            emptied.append(source)
+                        moved_from.append({
+                            "item_id": source, "item_revision": revision, "emptied": empty,
+                            "photos": [{"id": p["id"], "position": p["position"], "shot_id": p["shot_id"],
+                                        "shot_index": p["shot_index"]} for p in photos if p["batch_id"] == source]})
+                    db.execute("DELETE FROM file_moves")
+            except BaseException:
+                self._put_back(done)
+                if item_id is None:
+                    try:
+                        (self.root / new_id).rmdir()  # empty again; otherwise cleanup_expired removes it
+                    except OSError:
+                        pass
+                raise
+            self._after_move(owner, mains, emptied)
+            return {"item": self.item_info(owner, new_id), "from": moved_from}
+
+    def move_photos_back(self, owner: str, item_id: str, moved_from: list[dict], base_revision: int) -> dict:
+        """Undo of move_photos: each photo back in its item at its place with its shot, an item emptied by the move
+        restored. Refused (409) if any of the items changed since, or the photos aren't all here. All or nothing.
+        An item move_photos made, left without photos, is deleted with undo. Returns {"item": this item's info or
+        None if it was deleted, "items": the items the photos went back to}."""
+        listed = [p["id"] for entry in moved_from for p in entry["photos"]]
+        sources = [entry["item_id"] for entry in moved_from]
+        if not listed or len(set(listed)) != len(listed) or len(set(sources)) != len(sources) or len(listed) > MAX_MOVE:
+            raise ApiError(422, "invalid_items", "List each item and photo once.")
+        for entry in moved_from:
+            for p in entry["photos"]:
+                if p["shot_id"] is not None:
+                    _check_shot(p["shot_id"], p["shot_index"])
+        with self._lock:
+            target = self._item(owner, item_id)
+            if target["item_revision"] != base_revision:
+                raise ApiError(409, "edit_conflict", "This item was changed since. It can't be undone.")
+            photos = {}
+            for photo_id in listed:
+                row = self._movable_photo(owner, photo_id)
+                if row["batch_id"] != item_id:
+                    raise ApiError(409, "undo_unavailable", "These photos were moved again since.")
+                photos[photo_id] = row
+            now, restoring = time.time(), []
+            for entry in moved_from:
+                source = self._one("SELECT b.*, d.until FROM batches b LEFT JOIN deleting d ON d.batch_id = b.id"
+                                   " WHERE b.id = ? AND b.owner = ? AND b.kind = 'single'", entry["item_id"], owner)
+                if source is None or source["id"] == item_id:
+                    raise ApiError(409, "undo_unavailable", "An item they came from is gone.")
+                if source["item_revision"] != entry["item_revision"]:
+                    raise ApiError(409, "edit_conflict", "An item they came from was changed since. It can't be undone.")
+                if source["until"] is not None:
+                    if not entry["emptied"] or source["until"] < now:  # deleted since, or being deleted for good
+                        raise ApiError(409, "undo_unavailable", "An item they came from was deleted.")
+                    restoring.append(source["id"])
+                taken = {r["position"] for r in self._all("SELECT position FROM photos WHERE batch_id = ?", source["id"])}
+                wanted = [p["position"] for p in entry["photos"]]
+                if len(set(wanted)) != len(wanted) or taken & set(wanted):
+                    raise ApiError(409, "undo_unavailable", "An item they came from was changed since.")
+            self._check_not_busy(list(photos.values()))
+            mains = {b: self._main_id(b) for b in [item_id, *sources]}
+            done = self._move_files([(photos[p["id"]], entry["item_id"]) for entry in moved_from for p in entry["photos"]])
+            try:
+                with self._tx() as db:
+                    for entry in moved_from:
+                        for p in entry["photos"]:
+                            self._place(db, [photos[p["id"]]], entry["item_id"], p["position"],
+                                        (p["shot_id"], p["shot_index"] if p["shot_id"] else None))
+                        if entry["item_id"] in restoring:
+                            db.execute("DELETE FROM deleting WHERE batch_id = ?", (entry["item_id"],))
+                        self._bump(entry["item_id"], seller=True)
+                    self._bump(item_id, seller=True)
+                    emptied = [] if self._item_photos(item_id) else [item_id]
+                    for empty in emptied:
+                        self._mark_deleting(db, empty)
+                    db.execute("DELETE FROM file_moves")
+            except BaseException:
+                self._put_back(done)
+                raise
+            self._after_move(owner, mains, emptied)
+            return {"item": None if emptied else self.item_info(owner, item_id),
+                    "items": [self.item_info(owner, source) for source in sources]}
+
+    def _movable_photo(self, owner: str, photo_id: str) -> sqlite3.Row:
+        """A photo of a shown item of this owner (also one being deleted: _check_not_busy refuses it), or 404."""
+        row = self._one("SELECT p.*, b.mode FROM photos p JOIN batches b ON b.id = p.batch_id"
+                        f" WHERE p.id = ? AND b.owner = ? AND b.kind = 'single' AND {_SHOWN}", photo_id, owner)
+        if row is None:
+            raise not_found("Image")
+        return row
+
+    def _check_not_busy(self, photos: list[sqlite3.Row]) -> None:
+        """409 busy if any photo is being cut out (claimed by the worker), having its text read, in an export being
+        made, being deleted (with undo), or held (an edit, tap or edge job, or an upload still running: hold()). One
+        only queued for its cutout moves with its place in the queue (_place): claim() looks its path up when it
+        takes it, under the lock, so the job follows the photo."""
+        ids = {p["id"] for p in photos}
+        marks = ",".join("?" * len(ids))
+        if (any(p["state"] == "working" for p in photos) or ids & self.text_cancelled or self._held(ids)
+                or self._one(f"SELECT 1 FROM text_reads WHERE state IN ('queued', 'working') AND photo_id IN ({marks})",
+                             *ids)
+                or self._one(f"SELECT 1 FROM deleting_photos WHERE photo_id IN ({marks})", *ids)
+                or any(self._one("SELECT 1 FROM exports WHERE status IN ('waiting', 'working') AND instr(plan, ?) > 0",
+                                 json.dumps(photo_id)) for photo_id in ids)):
+            raise ApiError(409, "busy", "A photo is being worked on. Try again in a moment.")
+
+    def _main_id(self, item_id: str) -> Optional[str]:
+        photos = self._item_photos(item_id)
+        return photos[0]["id"] if photos else None
+
+    def _next_position(self, item_id: str) -> int:
+        return self._one("SELECT COALESCE(MAX(position), -1) + 1 p FROM photos WHERE batch_id = ?", item_id)["p"]
+
+    def _place(self, db: sqlite3.Connection, photos: list[sqlite3.Row], item_id: str, position: int,
+               shot: tuple[Optional[str], Optional[int]] = (None, None)) -> None:
+        """Record photos in an item from this position on. A photo queued for its cutout stays queued: the item it
+        joins is queued as queue_cutout() does, with the model it was queued with. Any other "waiting" photo becomes
+        "idle" (in an item "waiting" is idle unless the item is queued); client_key, unused for items, stays unique."""
+        revision = self._bump(item_id)
+        keys = {r["client_key"] for r in self._all("SELECT client_key FROM photos WHERE batch_id = ?", item_id)}
+        queued_model: Optional[str] = None
+        queued = False
+        for offset, photo in enumerate(photos):
+            key = photo["client_key"] if photo["client_key"] not in keys else secrets.token_urlsafe(8)
+            keys.add(key)
+            source = self._one("SELECT mode, model FROM batches WHERE id = ?", photo["batch_id"])
+            keep = photo["state"] == "waiting" and source is not None and source["mode"] == "active"
+            if keep:
+                queued, queued_model = True, queued_model or source["model"]
+            state = "waiting" if keep else "idle" if photo["state"] == "waiting" else photo["state"]
+            db.execute("UPDATE photos SET batch_id = ?, position = ?, shot_id = ?, shot_index = ?, client_key = ?,"
+                       " item_id = NULL, state = ?, revision = ? WHERE id = ?",
+                       (item_id, position + offset, *shot, key, state, revision, photo["id"]))
+        if queued:
+            db.execute("UPDATE batches SET mode = 'active', model = COALESCE(?, model), last_claim = ? WHERE id = ?",
+                       (queued_model, time.time(), item_id))
+        # A source left with nothing queued is no longer queued, as cancel_cutout() leaves it
+        for source_id in {p["batch_id"] for p in photos if p["state"] == "waiting"} - {item_id}:
+            if not self._one("SELECT 1 FROM photos WHERE batch_id = ? AND state IN ('waiting', 'working')", source_id):
+                db.execute("UPDATE batches SET mode = 'manual' WHERE id = ? AND mode = 'active'", (source_id,))
+
+    def _after_move(self, owner: str, mains: dict[str, Optional[str]], emptied: list[str]) -> None:
+        """An item whose main photo changed gets the new one's cutout; emptied items go now if there is no undo."""
+        for item_id, main in mains.items():
+            if item_id not in emptied and self._main_id(item_id) != main:
+                self._cut_main(owner, item_id)
+        if emptied and UNDO_DELETE_SECONDS <= 0:
+            self.purge_deleted(everything=True)
 
     # --- text on labels and screens (text_read.py)
 
@@ -2046,13 +2347,15 @@ class Library:
                 old.unlink(missing_ok=True)
             with self._tx() as db:
                 db.execute("DELETE FROM exports WHERE id = ?", (row["id"],))
-        for row in self._all(
-                "SELECT id FROM batches b WHERE (kind = 'background' AND last_activity < ? OR kind = 'single'"
-                " AND last_activity < ? AND NOT EXISTS (SELECT 1 FROM photos WHERE batch_id = b.id"
-                " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active')))"
-                f" AND COALESCE(({_HELD.format(batch='b.id')}), 0) < ?",
-                now - UNFINISHED_RETENTION, now - SINGLE_RETENTION, now - COLLAGE_RETENTION):
-            self._delete_batch(row["id"])
+        expired = ("SELECT id FROM batches b WHERE (kind = 'background' AND last_activity < ? OR kind = 'single'"
+                   " AND last_activity < ? AND NOT EXISTS (SELECT 1 FROM photos WHERE batch_id = b.id"
+                   " AND (state = 'working' OR state = 'waiting' AND b.mode = 'active')))"
+                   f" AND COALESCE(({_HELD.format(batch='b.id')}), 0) < ?")
+        limits = (now - UNFINISHED_RETENTION, now - SINGLE_RETENTION, now - COLLAGE_RETENTION)
+        for row in self._all(expired, *limits):
+            with self._lock:  # checked again: photos may have been moved into it since (move_photos)
+                if self._one(expired + " AND b.id = ?", *limits, row["id"]):
+                    self._delete_batch(row["id"])
         for row in self._all("SELECT id, owner, last_activity FROM batches WHERE kind = 'batch' AND last_activity < ?",
                              now - FINISHED_RETENTION):
             finished = self.batch(row["owner"], row["id"])["status"] in ("done", "cancelled")
@@ -2131,6 +2434,20 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
 def _new_file_name(photo_id: str) -> str:
     """Never reused, so a file does not change once it is written."""
     return f"{photo_id}-{secrets.token_hex(4)}.png"
+
+
+def _sync_folder(folder: Path) -> None:
+    """Make renames in a folder durable. Not possible on every system (Windows): skipped there."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _thumb_name(file: str) -> str:

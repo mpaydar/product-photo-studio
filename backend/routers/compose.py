@@ -5,7 +5,7 @@ from typing import Annotated, List, Optional
 from annotated_types import Len
 
 from backend.limits import Colour, Offset, Side
-from backend.routers.common import Lib, Owner, save_edit
+from backend.routers.common import Lib, Owner, held_lookup, save_edit
 from backend.services import worker
 from backend.services.composer import compose_images
 
@@ -33,13 +33,16 @@ class ComposeRequest(BaseModel):
 
 @router.post("/compose")
 async def compose(req: ComposeRequest, owner: Owner, library: Lib):
-    layers = [
-        {"path": library.image_path(owner, layer.image_id, layer.version, layer.revision),
-         "x": layer.x, "y": layer.y, "width": layer.width, "height": layer.height}
-        for layer in req.layers
-    ]
     target_id = req.target_image_id or req.layers[0].image_id
-    library.image_info(owner, target_id)  # 404 before doing the work
+
+    def lookup() -> list[dict]:
+        library.image_info(owner, target_id)  # 404 before doing the work
+        return [{"path": library.image_path(owner, layer.image_id, layer.version, layer.revision),
+                 "x": layer.x, "y": layer.y, "width": layer.width, "height": layer.height}
+                for layer in req.layers]
+
+    # Every layer held too: one moved mid-compose would be read from a folder it has left
+    held, layers = held_lookup(library, [target_id, *(layer.image_id for layer in req.layers)], lookup)
     return await save_edit(worker.images, library, owner, target_id, "composed", compose_images, layers,
                            canvas_width=req.canvas_width, canvas_height=req.canvas_height,
-                           bgcolor=tuple(req.bgcolor[:3]))
+                           bgcolor=tuple(req.bgcolor[:3]), held=held)
