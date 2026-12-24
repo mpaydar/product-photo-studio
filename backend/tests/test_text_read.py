@@ -156,6 +156,45 @@ def test_a_retake_is_read_again(client, upload, library, ocr):
     assert client.get(f"/api/images/{image_id}/text").json()["status"] == "done"
 
 
+@pytest.mark.parametrize("same_stamp", [False, True])
+def test_a_retake_through_the_app_drops_the_old_read(client, upload, library, ocr, monkeypatch, same_stamp):
+    """The old photo's boxes and serial hashes never stand for the new one, even if the new file happened to get
+    the same size and time stamp (a coarse clock): the read goes with the retake, and a fresh one runs."""
+    image_id = upload(png(product_photo()))
+    url = f"/api/images/{image_id}/text"
+    assert client.post(url).status_code == 202 and batch_work.process_next_text(library, idle=False)
+    old = client.get(url).json()
+    assert old["status"] == "done" and old["cover"]
+    if same_stamp:
+        monkeypatch.setattr(library, "_text_source", lambda photo: (
+            library._path(photo["batch_id"], library._file_name(photo, "original")), "same"))
+        library._db.execute("UPDATE text_reads SET source = 'same'")
+    res = client.post(f"/api/images/{image_id}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    assert client.get(url).json()["status"] == "none", "not the old photo's boxes"
+    assert library._one("SELECT COUNT(*) n FROM text_reads")["n"] == 0, "nor its serial hashes"
+    monkeypatch.setattr(text_read, "read_lines", lambda rgb, turns, stop_when=None: [
+        line("S/N: CN0K4X2D7499", [10, 10, 200, 30])])
+    assert batch_work.process_next_text(library, idle=True)
+    new = client.get(url).json()
+    assert new["status"] == "done" and new["cover"] != old["cover"], "the new photo's own boxes"
+
+
+def test_a_read_running_during_a_retake_is_stopped_and_not_kept(client, upload, library, ocr):
+    image_id = upload(png(product_photo()))
+    url = f"/api/images/{image_id}/text"
+    client.post(url)
+    claimed = library.claim_text(idle=False)
+    assert claimed and claimed[0] == image_id
+    client.post(f"/api/images/{image_id}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                data={"base_revision": "0"})
+    assert image_id in library.text_cancelled, "the running read stops"
+    library.finish_text(image_id, claimed[2], {"cover": [[0, 0, 1, 1]]}, ["old"])  # it ended anyway
+    assert client.get(url).json()["status"] == "none"
+    assert library._one("SELECT COUNT(*) n FROM text_reads")["n"] == 0
+
+
 def test_photos_waiting_for_a_cutout_go_first(client, upload, library, ocr):
     image_id = upload(png(product_photo()))
     client.post(f"/api/images/{image_id}/cutout")
