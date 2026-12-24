@@ -94,13 +94,15 @@ def test_one_it_isnt_sure_of_is_offered_and_says_check(finder, monkeypatch):
     assert result["summary"]["check_serials"] is True
 
 
-def test_one_of_todays_boxes_it_isnt_sure_of_gets_todays_padding(finder, monkeypatch):
+def test_one_of_todays_boxes_it_isnt_sure_of_stays_covered_as_today_and_says_check(finder, monkeypatch):
+    """Moe: the app doesn't show check yet, so a bar covered today is never left readable."""
     old = [100, 100, 300, 160]
     monkeypatch.setattr(text_read, "barcodes", lambda rgb: [old])
     monkeypatch.setattr(bars_b13, "find", lambda rgb, lines, boxes: ([], [(200.0, 130.0, 200.0, 60.0, 0.0)]))
     result, _ = analyse([], code(), SECRET)
     (cover,) = barcode_covers(result)
-    assert (cover["apply"], cover["box"]) == (False, text_read._barcode_cover(old, (900, 500)))
+    assert (cover["apply"], cover["box"]) == (True, text_read._barcode_cover(old, (900, 500)))
+    assert result["summary"]["check_serials"] is True
 
 
 @pytest.mark.parametrize("trouble", ["slow", "fails"])

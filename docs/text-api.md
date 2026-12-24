@@ -81,7 +81,8 @@ text = {
 - **Barcode finder B13** (off unless the server runs with `STUDIO_BARCODE_FINDER=b13`, until it has been run on
   real barcode photos): tells bars from print, vents and fins, at any angle. A barcode it is sure of is covered
   (`"conf": "high"`, the upright box around the turned bars and their margin) and needs no check; one it isn't sure
-  of is offered (`"apply": false`, "may be a barcode") and sets check_serials. Finding none says nothing. It looks
+  of sets check_serials, and stays covered as today if today's rule found it too (the app doesn't show check yet),
+  else is offered (`"apply": false`, "may be a barcode"). Finding none says nothing. It looks
   at the photo at 1920 px at most, one photo at a time; past 6 s (about 0.3 s usually, 1.9 s for a sheet of 12
   labels on the iMac), or if it fails, today's covers stand and check_serials is true.
 - **Boxes** are padded already (screen boxes and unread regions by half a line, covers by 15% of the text

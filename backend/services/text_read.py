@@ -498,8 +498,9 @@ def _corners_box(r: tuple, scale: float, size: tuple[int, int]) -> list[int]:
 
 def barcode_covers(rgb: np.ndarray, lines: list[dict]) -> tuple[list[dict], bool]:
     """The barcode covers (without ids) and whether the seller should check. barcodes() alone: every one covered,
-    and check. With the finder: sure ones covered (its padding), unsure ones offered and check; none found says
-    nothing (it may still have missed one). Too slow, busy or failed: barcodes() alone."""
+    and check. With the finder: sure ones covered (its padding); unsure ones say check, and stay covered if
+    barcodes() found them too (the app doesn't show check yet: a bar covered today is never left readable), else are
+    offered; none found says nothing (it may still have missed one). Too slow, busy or failed: barcodes() alone."""
     global _finding
     size = (rgb.shape[1], rgb.shape[0])
     old = barcodes(rgb)
@@ -538,9 +539,12 @@ def barcode_covers(rgb: np.ndarray, lines: list[dict]) -> tuple[list[dict], bool
         # one of barcodes()'s own boxes (unpadded, upright): padded as today's are
         mine = next((b for b, s in zip(old, old_small) if r[4] == 0.0 and abs(r[0] - (s[0] + s[2]) / 2) < 1
                      and abs(r[1] - (s[1] + s[3]) / 2) < 1), None)
-        box = _barcode_cover(mine, size) if mine else _corners_box(r, scale, size)
-        covers.append({"kind": "barcode", "conf": "medium", "why": "may be a barcode", "box": box,
-                       "line_height": None, "apply": False})
+        if mine:  # covered as today
+            covers.append({"kind": "barcode", "conf": "medium", "why": "a barcode", "box": _barcode_cover(mine, size),
+                           "line_height": None, "apply": True})
+        else:
+            covers.append({"kind": "barcode", "conf": "medium", "why": "may be a barcode",
+                           "box": _corners_box(r, scale, size), "line_height": None, "apply": False})
     return covers, bool(maybe)
 
 
