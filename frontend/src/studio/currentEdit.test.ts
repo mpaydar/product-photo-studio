@@ -187,6 +187,17 @@ describe("retaken on another device", () => {
       expect(await currentEdit(entry, now)).toMatchObject({ kind: "edit", state: newEditState(own) });
     }
   });
+  it("an old repaired original, with no cutout or the new one: never drawn", async () => {
+    const repaired = (cutout: number | null) => { const s = newEditState(cutout); return readEditState({ ...s, source: { ...s.source, originalRevision: 1 } }); };
+    for (const cutout of [null, 3]) {
+      here.clear();
+      cutouts = [3];
+      server.set("k", { revision: 5, state: repaired(cutout), picture: 2 });
+      expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toEqual({ kind: "retaken" });
+      here.set("k", { state: repaired(cutout), base: 5, unsent: false });
+      expect(await currentEdit(at(2, { cutoutRevision: 3 }), now)).toEqual({ kind: "retaken" });
+    }
+  });
   it("an edit without a cutout names no picture: nothing to hold against it", async () => {
     server.set("k", { revision: 5, state: newEditState(), picture: 2 });
     here.set("k", { state: newEditState(), base: 5, unsent: false });

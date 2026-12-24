@@ -52,7 +52,7 @@ async function look(photo: Photo): Promise<Current> {
   return { kind: "edit", state: theirs, unasked: false };
 }
 
-const copyOf = (local: LocalEdit): Copy => ({ picture: local.picture, cutoutRevision: local.state.source.cutoutRevision });
+const copyOf = (local: LocalEdit): Copy => ({ picture: local.picture, ...local.state.source });
 
 async function ofThisPicture(photo: Photo, local: LocalEdit | undefined, { picture, revision, state }: SavedEdit): Promise<boolean> {
   if (picture === undefined) return true;
@@ -60,13 +60,14 @@ async function ofThisPicture(photo: Photo, local: LocalEdit | undefined, { pictu
   // The present picture's own cutout, as the list has it: known without asking
   const known = (cutout?: number | null) => photo.picture === picture && cutout === photo.cutoutRevision;
   // The server's own edit too: before it numbered pictures, another device could save its old look over a retake
-  const theirs = revision > 0 && state !== null ? readEditState(state).source.cutoutRevision : null;
-  if (theirs !== null && !known(theirs)) copies.push({ cutoutRevision: theirs });
+  const theirs = revision > 0 && state !== null ? readEditState(state).source : undefined;
+  if (theirs?.originalRevision) copies.push({ originalRevision: theirs.originalRevision, cutoutRevision: theirs.cutoutRevision ?? photo.cutoutRevision });
+  else if (theirs?.cutoutRevision && !known(theirs.cutoutRevision)) copies.push({ cutoutRevision: theirs.cutoutRevision });
   if (local) {
     const mine = copyOf(local);
     // The same as the server's: without a cutout there is nothing to hold against it
-    const agreed = mine.picture === undefined && revision > 0 && local.base === revision && !mine.cutoutRevision;
-    if (!agreed && !(mine.picture === undefined && known(mine.cutoutRevision))) copies.push(mine);
+    const agreed = mine.picture === undefined && revision > 0 && local.base === revision && !mine.cutoutRevision && !mine.originalRevision;
+    if (!agreed && !(mine.picture === undefined && !mine.originalRevision && known(mine.cutoutRevision))) copies.push(mine);
   }
   let found = copies.map((c) => fits(c, picture));
   if (found.includes("unsure")) {

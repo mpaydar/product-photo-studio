@@ -15,6 +15,8 @@ export interface Copy {
   picture?: number;
   /** The cutout it draws. */
   cutoutRevision?: number | null;
+  /** The repaired original it draws, if any. */
+  originalRevision?: number | null;
 }
 
 /**
@@ -25,6 +27,7 @@ export interface Copy {
 export function fits(copy: Copy, now: number | undefined, cutouts?: number[]): Fits {
   if (now === undefined) return "yes";
   if (copy.picture !== undefined) return copy.picture === now ? "yes" : "no";
+  if (copy.originalRevision && copy.originalRevision <= now) return "no";
   const cutout = copy.cutoutRevision ?? undefined;
   // The first picture; a cutout the server doesn't know may be of a retake that was undone, or just an old one
   if (now === 0) return cutout === undefined || cutouts?.includes(cutout) ? "yes" : "unsure";
