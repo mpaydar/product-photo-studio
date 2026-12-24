@@ -178,6 +178,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, on
     hiding,
     /** What Hide serials found, said for a few seconds: it always says something. */
     hideSaid: hideSaid && HIDE_SAID[hideSaid],
+    /** Undo or Redo: what Hide serials said may no longer be so ("Serial hidden." beside "shown again by Undo"). */
+    clearSaid: () => setHideSaid(undefined),
     cancel,
     /** Being read now (queued or running): Save waits for it. Not while the server only reads when idle. */
     checking: reading(text) || asking,

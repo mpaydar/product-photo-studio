@@ -104,6 +104,7 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600);
  ok("Undo of the seller's Hide serials takes it off",await coversAre(0));
  ok("and says so",await has("A hidden serial number was shown again by Undo.",2000));await shot("4-own-hide-undone");
+ ok("no \"Serial hidden.\" beside it",!(await has("Serial hidden.",300)));
  console.log(`${W}x${H}: `+(problems.length?"PROBLEMS: "+problems.join("; "):"all ok"));if(bad.length)console.log("page errors",bad.join(" | "));
  await c("Page.close").catch(()=>{});close();return problems.length};
 let fail=0;for(const s of widths){const[W,H]=s.split("x").map(Number);fail+=await run(W,H)}
