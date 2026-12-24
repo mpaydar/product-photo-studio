@@ -95,6 +95,15 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  ok("no Download while it asks",!(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)")));await shot("3-save-asks");
  await click("Hide it again");ok("covered again from Save",await coversAre(1));
  ok("then Download",await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"));
+ // 4. The seller's own Hide serials, then Undo: said too
+ await closeSheet();await sleep(400);
+ await click("Show");await sleep(300);if(await has("Show it",300))await click(await has("Show it anyway",100)?"Show it anyway":"Show it");
+ ok("Show again: cover off",await coversAre(0));
+ await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);await click("Hide serials");
+ ok("the seller's Hide serials covers it",await coversAre(1,8000));ok("no note yet",!(await missing()));
+ await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600);
+ ok("Undo of the seller's Hide serials takes it off",await coversAre(0));
+ ok("and says so",await has("A hidden serial number was shown again by Undo.",2000));await shot("4-own-hide-undone");
  console.log(`${W}x${H}: `+(problems.length?"PROBLEMS: "+problems.join("; "):"all ok"));if(bad.length)console.log("page errors",bad.join(" | "));
  await c("Page.close").catch(()=>{});close();return problems.length};
 let fail=0;for(const s of widths){const[W,H]=s.split("x").map(Number);fail+=await run(W,H)}

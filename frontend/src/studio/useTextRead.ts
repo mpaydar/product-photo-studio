@@ -17,13 +17,18 @@ export type ScreenNote = { kind: "ask" } | { kind: "blurring" } | { kind: "nothi
  * covered by default as mosaics, one undo step, and named on a chip that can show them again. Text on a screen
  * gets a note instead: Retake first, Blur the text, or Keep as is. Warn, never block.
  */
-export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: {
+export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd, onStart }: {
   photoKey: string;
   imageId?: string;
   state: EditState;
   photo?: { width: number; height: number };
   onEdit: (next: EditState) => void;
   onEnd: () => void;
+  /**
+   * Serials hidden by themselves on opening are part of the photo's starting look, not an Undo step: Undo never
+   * takes them off silently (after a retake, Undo is the retake's). True when taken so; else they're a step.
+   */
+  onStart?: (next: EditState) => boolean;
 }) {
   const [text, setText] = useState<TextRead>();
   const [screen, setScreen] = useState<ScreenNote>();
@@ -41,8 +46,8 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
   const [now, setNow] = useState(() => Date.now());
   const cancelled = useRef(false);
   const memory = useRef(textMemory(photoKey));
-  const latest = useRef({ state, onEdit, onEnd, photo });
-  latest.current = { state, onEdit, onEnd, photo };
+  const latest = useRef({ state, onEdit, onEnd, photo, onStart });
+  latest.current = { state, onEdit, onEnd, photo, onStart };
 
   const take = (t: TextRead) => {
     setText(t);
@@ -92,7 +97,9 @@ export function useTextRead({ photoKey, imageId, state, photo, onEdit, onEnd }: 
     if (auto.ids.length === 0) return;
     memory.current.markApplied(auto.ids);
     memory.current = textMemory(photoKey);
-    apply(withCovers(latest.current.state, auto.covers));
+    const next = withCovers(latest.current.state, auto.covers);
+    if (next && latest.current.onStart?.(next)) return;
+    apply(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, photoKey]);
 
