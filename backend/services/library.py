@@ -965,6 +965,7 @@ class Library:
             revision, old = self._edit(photo_id)
             if revision != base_revision:
                 raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
+            self._check_edit_picture(photo_id, (state or {}).get("source"))
             if state is not None and version == 1 and json.loads(old) and json.loads(old).get("version") == 2:
                 raise ApiError(409, "covers_would_be_lost", "This photo has covers over private details that "
                                "this version of the app would remove. Update the app first.")
@@ -976,6 +977,8 @@ class Library:
     def edit_sources(self, owner: str, photo_id: str, state: EditState, batch_id: Optional[str] = None) -> Sources:
         """The files an edit is drawn from."""
         photo = self._editable(owner, photo_id, batch_id)
+        self._check_edit_picture(photo_id, {"originalRevision": state.source.originalRevision,
+                                            "cutoutRevision": state.source.cutoutRevision})
         original = self._revision_file(photo, state.source.originalRevision)
         cut = state.source.removeBackground
         background = None
@@ -1425,7 +1428,15 @@ class Library:
         gone = made_from is not None and self._one(
             "SELECT 1 FROM pictures_gone WHERE photo_id = ? AND ? BETWEEN first AND last", photo_id, made_from)
         if gone or (picture is not None and picture != self.picture(photo_id)):
-            raise ApiError(409, "picture_changed", "This photo was retaken while the edit was made. Try it again.")
+            raise ApiError(409, "picture_changed", "This photo was retaken. Load it again.")
+
+    def _check_edit_picture(self, photo_id: str, source: Any) -> None:
+        """An edit that names a cutout or original of a picture the photo no longer shows is refused: another
+        device had the old photo open. Its covers fit the old pixels, and drawing it would show the old photo."""
+        for key in ("originalRevision", "cutoutRevision"):
+            number = source.get(key) if isinstance(source, dict) else None
+            if type(number) is int:
+                self._check_picture(photo_id, number, None)
 
     def has_cutout(self, photo_id: str) -> bool:
         """A cutout of the picture the photo shows now. Those of a picture before a retake stay, for its Undo."""
