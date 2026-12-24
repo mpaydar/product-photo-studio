@@ -85,7 +85,7 @@ it("opens edits made on another device", async () => {
   expect(loadLocalEdit("k")).toEqual(bright(0.7));
 });
 
-it("never overwrites edits from another window", async () => {
+it("never overwrites edits from another window: when the two can't meet, it stops and says so", async () => {
   server.putEdit.mockRejectedValue(new ApiError("conflict", 409, { code: "edit_conflict" }));
   const s = saver();
   s.save(bright(0.1));
@@ -592,5 +592,53 @@ describe("Undo of the first hidden part (the server refuses a lower version)", a
     expect(server3.version).toBe(3);
     const met = meet(brighter(plain), server3);
     expect(met?.state.version).toBe(3);
+  });
+});
+
+describe("a save refused as out of date (edit_conflict)", async () => {
+  const { SIGNED_OUT } = await import("./edits");
+  const plain = newEditState(2);
+  const solid = { x: 0.2, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" as const };
+  const wait = async () => { for (let i = 0; i < 10; i++) await settle(); };
+
+  it("meets the server's copy and saves: both changes kept, no Reload", async () => {
+    // Another device hid a part (revision 5); this one changed the light from revision 4
+    const there = edit(plain, { covers: [solid] });
+    server.getEdit.mockResolvedValue({ revision: 5, state: there });
+    server.putEdit.mockRejectedValueOnce(new ApiError("conflict", 409, { code: "edit_conflict" })).mockResolvedValue(6);
+    setSavedEdit("k", plain, 4);
+    const s = saver();
+    s.save(edit(plain, { adjust: { ...plain.adjust, brightness: 0.3 } }));
+    await wait();
+    expect(problems).toEqual([]);
+    expect(server.putEdit).toHaveBeenCalledTimes(2);
+    const [, sent, base] = server.putEdit.mock.calls[1];
+    expect(base).toBe(5);
+    expect(sent.covers).toEqual([solid]);
+    expect(sent.adjust.brightness).toBe(0.3);
+    expect(localEdit("k")).toMatchObject({ base: 6, unsent: false });
+  });
+  it("never loops: after 3 refusals in a row it stops and says so", async () => {
+    server.getEdit.mockImplementation(async () => ({ revision: 5 + server.getEdit.mock.calls.length, state: plain }));
+    server.putEdit.mockRejectedValue(new ApiError("conflict", 409, { code: "edit_conflict" }));
+    const s = saver();
+    s.save(edit(plain, { adjust: { ...plain.adjust, brightness: 0.3 } }));
+    await wait();
+    expect(server.putEdit).toHaveBeenCalledTimes(4);
+    expect(problems).toEqual(["This photo was changed in another window. Reload the page to continue from there."]);
+  });
+  it("signed out by the password gate: says so once, and the change waits here to be sent after signing in", async () => {
+    vi.useFakeTimers();
+    try {
+      server.putEdit.mockRejectedValue(new ApiError("unauthorized", 401));
+      const s = saver();
+      s.save(edit(plain, { adjust: { ...plain.adjust, brightness: 0.3 } }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(server.putEdit).toHaveBeenCalledTimes(1);
+      expect(problems).toEqual([SIGNED_OUT]);
+      expect(localEdit("k")?.unsent).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

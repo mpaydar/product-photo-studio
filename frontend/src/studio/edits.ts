@@ -27,6 +27,8 @@ export function atLeast(state: EditState, version: number): EditState {
 const kept = (met: { state: EditState; note?: string } | undefined, here: EditState, server: EditState) =>
   met && (same(met.state, server) ? met : { ...met, state: atLeast(met.state, Math.max(here.version, server.version)) });
 
+/** Said when the password gate signs the seller out (a long idle): kept here and sent after they sign in again. */
+export const SIGNED_OUT = "You were signed out. Reload the page to sign in again; your changes are kept on this device.";
 /** Said when the server refuses a save that would lose hidden parts: never tried again by itself. */
 export const COVERS_LOST = "Couldn't save this change. Reload the photo to continue.";
 
@@ -277,6 +279,26 @@ export class EditSaver {
     }
   }
 
+  private conflicts = 0;
+  /** A save refused as out of date: the server's copy and this one meet. False when they can't, or after 3 in a row. */
+  private async meetConflict(): Promise<boolean> {
+    if (++this.conflicts > 3) return false;
+    try {
+      const { revision, state } = await getEdit(this.imageId);
+      const local = readLocal(this.key);
+      if (!local || !state) return false;
+      const server = readEditState(state);
+      const met = meetEdits(local.state, server);
+      if (!met) return false;
+      writeLocal(this.key, { state: met.state, base: revision, unsent: !same(met.state, server) });
+      this.seen = met.state;
+      this.onMet?.(met.state, same(met.state, server), met.note);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private retrying = false;
   private retryLater() {
     setSave(this.key, "unsaved");
@@ -354,6 +376,7 @@ export class EditSaver {
     // Whoever is sending goes on until nothing is left, so this change goes too
     if (sending.has(this.key) || this.blocked || !readLocal(this.key)?.unsent) return;
     sending.add(this.key);
+    let again = false;
     // A save that failed stays "not saved yet" until it is
     if (!this.failed) setSave(this.key, "saving");
     try {
@@ -365,6 +388,7 @@ export class EditSaver {
         writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== sent });
       }
       this.failed = false;
+      this.conflicts = 0;
       setSave(this.key, undefined);
     } catch (err) {
       this.failed = true;
@@ -378,8 +402,17 @@ export class EditSaver {
         // The photo is gone (deleted here or elsewhere): nothing to save it to, so it isn't tried again
         this.stop();
       } else if (err.code === "edit_conflict") {
+        // Saved elsewhere since: met with the server's copy and sent again (a few times at most, never a loop)
+        if (await this.meetConflict()) {
+          again = true;
+          return;
+        }
         this.blocked = true;
         this.onProblem("This photo was changed in another window. Reload the page to continue from there.");
+      } else if (err.status === 401 || err.status === 403) {
+        // The copy here stays unsent, so it goes once the page is reloaded and signed in
+        this.blocked = true;
+        this.onProblem(SIGNED_OUT);
       } else if (err.status === 413 || err.status === 422) {
         this.blocked = true;
         this.onProblem(`These edits can't be saved on the server. ${err.message}`);
@@ -395,6 +428,8 @@ export class EditSaver {
       }
     } finally {
       sending.delete(this.key);
+      // After the meet: sent again from the top, as its own save
+      if (again) void this.send();
     }
   }
 }
