@@ -8,7 +8,7 @@ import { useCollages } from "./collages";
 import { coveredPart, uncheckedLine } from "../studio/saveAllCovers";
 import { namesOf } from "./serials";
 import { collageFileName } from "./fileName";
-import { isCurrent, JOB, keptJob, pictureMark, type FileJob, type ServerFile } from "./fileJob";
+import { isCurrent, isHeld, JOB, keptJob, pictureMark, type FileJob, type ServerFile } from "./fileJob";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
 import { RuleBox, RuleWhy } from "./RuleBox";
@@ -54,7 +54,7 @@ interface Made {
   safe: boolean;
 }
 
-export function SaveCollageSheet({ collageKey, photoName, picture, pictures, sizes, waiting, serials, onResize, onWait, onSaved, onClose }: {
+export function SaveCollageSheet({ collageKey, photoName, picture, pictures, sizes, waiting, serials, erased, onResize, onWait, onSaved, onClose }: {
   collageKey: string;
   /** The first photo's name, for the file's: collage-laptop-ebay.jpg. */
   photoName: string;
@@ -65,6 +65,8 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
   waiting: number;
   /** Names of photos not read for serial numbers yet, which nothing is saved before; how many couldn't be, and were covered. */
   serials: { waiting: string[]; unchecked: number; covered: number; slow: boolean };
+  /** Photos shown with their background, and so with what was erased on them. */
+  erased?: { line: string; onHide: () => void; onCut: () => void };
   /** Puts the chosen size on the collage, so the saved collage and its file agree. */
   onResize: (output: { width: number; height: number }) => void;
   /** Closes the sheet and saves once the cutouts are in. */
@@ -157,7 +159,8 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
     const of = pictureMark(picture);
     try {
       const serverId = await sync(collageKey);
-      if (!serverId) throw new Error("This collage couldn't be saved on the computer.");
+      // Refused or changed meanwhile: a file made there would be of an older collage
+      if (!serverId || !isHeld(useCollages.getState().collages.find((c) => c.key === collageKey), of)) throw new Error("This collage couldn't be saved on the computer.");
       const res = await request(`/api/collages/${serverId}/exports`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -265,6 +268,15 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
             {!holding && serials.unchecked > 0 && <p className="text-warn">{uncheckedLine(serials.unchecked)}</p>}
             {!holding && serials.covered > 0 && <p role="status">{coveredPart(serials.covered)}</p>}
             {!holding && serials.waiting.length > 0 && <p className="text-warn">A serial number on {waitingNames} may show.</p>}
+            {erased && (
+              <div className="space-y-2">
+                <p className="text-warn">{erased.line}</p>
+                <div className="flex gap-2 *:flex-1">
+                  <Button onClick={erased.onHide}>Hide part</Button>
+                  <Button className="px-2! whitespace-nowrap" onClick={erased.onCut}>Remove background</Button>
+                </div>
+              </div>
+            )}
             {checking ? (
               <div className="rounded-control bg-paper p-3 space-y-2">
                 <p role="status">{serials.slow ? `Still checking ${waitingNames} for serial numbers.` : "Checking for serial numbers…"}</p>

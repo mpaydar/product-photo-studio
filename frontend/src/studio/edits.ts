@@ -467,12 +467,16 @@ export class EditSaver {
     const { here, there: shown } = local.open, own = sameLook(here, local.state);
     // Asked while the server didn't number pictures yet: nobody can tell for sure
     const on = { picture, ...(picture !== undefined && local.open.picture === undefined && { maybeRetaken: true as const, readAgain: true as const }) };
-    // Kept, then Undo: the server has this version by now, and the other one is only here
-    if (own && revision === local.base && shown && !sameLook(shown, here)) {
+    // An older server; else the numbers told already (dropOldQuestion)
+    const retaken = picture === undefined && !!server && server.source.originalRevision !== here.source.originalRevision;
+    // Kept, then Undo: the server got this version, and the other one is only here. Saved there once more since: that one
+    // isn't named by a revision, so keep() asks about the newest too
+    const other = shown ?? (!local.unsent && revision !== local.base ? server : undefined);
+    if (!retaken && own && other && !sameLook(other, here) && (revision === local.base || !local.unsent)) {
       this.seen = local.state;
-      return { kind: "versions", here, there: shown, revision, ...on };
+      return { kind: "versions", here, there: other, ...((revision === local.base || !shown) && { revision }), ...on };
     }
-    if (own || (picture === undefined && server && server.source.originalRevision !== here.source.originalRevision)) {
+    if (own || retaken) {
       writeLocal(this.key, { ...local, open: undefined });
       return undefined;
     }
@@ -520,7 +524,9 @@ export class EditSaver {
     }
     const { here, there } = asked;
     const known = (s: EditState) => [here, there, chosen].some((v) => sameLook(v, s));
-    if (local && !known(local.state)) return { again: { ...asked, here: chosen, there: local.state } };
+    // This version itself, with the steps made while it was asked (hold), is no other change
+    const own = local?.open !== undefined && sameLook(local.open.here, local.state);
+    if (local && !own && !known(local.state)) return { again: { ...asked, here: chosen, there: local.state } };
     if (server && revision !== local?.base && revision !== asked.revision && !known(server)) return { again: { ...asked, here: chosen, there: server, revision } };
     const kept = atLeast(chosen, Math.max(here.version, there.version, server?.version ?? 0));
     writeLocal(this.key, { state: kept, base: revision, unsent: !server || !same(kept, server), picture, open: undefined });
@@ -565,8 +571,9 @@ export class EditSaver {
       const met = meetEdits(local.state, server);
       if (!met) {
         this.picture ??= picture;
-        // Also from Home, where nobody can be asked: known there, and asked when the photo is opened
-        this.hold(local.state);
+        // Also from Home, where nobody can be asked: known there, and asked when the photo is opened. A question open
+        // already has a version that is nowhere else
+        if (!local.open) this.hold(local.state);
         if (!this.onChoice) return false;
         this.blocked = true;
         this.onChoice({ kind: "versions", here: local.state, there: server, revision, picture });

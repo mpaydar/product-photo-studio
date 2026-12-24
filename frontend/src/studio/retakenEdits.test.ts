@@ -385,6 +385,20 @@ describe("the question left unanswered, and the page closed", () => {
     there(7, other);
     expect((await saver(2).load()).question).toMatchObject({ here: mine, there: other, picture: 2, revision: 7 });
   });
+  it("this version was sent, and the other device saved again: asked on the same picture, void on another", async () => {
+    await left({ state: mine, base: 5, unsent: false, picture: 2 });
+    there(6, look(4, { covers: [cover(0.7)] }));
+    expect((await saver(2).load()).question).toMatchObject({ kind: "versions", here: mine, there: other, picture: 2 });
+    await left({ state: mine, base: 5, unsent: false, picture: 2 });
+    there(6, look(9), 8);
+    expect(await saver(8).load()).toMatchObject({ state: look(9), whole: true, note: RETAKEN });
+    // No edit there any more: nothing to choose from but what was shown
+    here({ state: mine, base: 5, unsent: false, picture: 2, open: { here: mine, picture: 2 } });
+    there(6, null);
+    expect((await saver(2).load()).question).toBeUndefined();
+    expect(localEdit("k")).toMatchObject({ state: mine });
+    expect(localEdit("k")!.open).toBeUndefined();
+  });
   it("this screen's version fits, the other tab's copy doesn't: it isn't lost with that copy", async () => {
     await left({ state: look(1), base: 4, unsent: true });
     there(5, other);
