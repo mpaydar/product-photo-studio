@@ -50,6 +50,9 @@ export function leftOutNote(count: number, zip: boolean): string | undefined {
   return count === 1 ? `1 photo is still processing, so it isn't ${where}.` : `${count} photos are still processing, so they aren't ${where}.`;
 }
 
+/** Beside the save, never in its way: cutouts nobody has looked at yet. */
+export const lookLine = (count: number) => `${count} photo${count === 1 ? "" : "s"} not checked yet`;
+
 /** Photos per listing: eBay takes 24; Facebook takes 10, kept to 7 for the seller's comfort (the user's call). */
 export const PER_LISTING: Record<"ebay" | "facebook", number> = { ebay: 24, facebook: 7 };
 

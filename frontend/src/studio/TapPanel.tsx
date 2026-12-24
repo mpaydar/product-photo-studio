@@ -258,20 +258,6 @@ export function CoveredNote({ taps, onRetake, inline = false }: { taps: Taps; on
   );
 }
 
-/** "Is this your item?" A light line, never a pop-up; ignoring it changes nothing. */
-export function ConfirmLine({ taps, onTapItem }: { taps: Taps; onTapItem: () => void }) {
-  if (taps.checking) return <div role="status" className={`${line} min-h-11`}><span className="py-1.5 text-muted">Checking around your item…</span></div>;
-  if (!taps.confirming) return null;
-  return (
-    <div className={`${line} min-h-11`}>
-      <span className="mr-auto py-1.5"><span className="font-semibold">Is this your item?</span> <span className="text-muted hidden sm:inline">Check the edges, and we'll check what's around it.</span></span>
-      <Button className="text-sm! shrink-0 px-3!" onClick={() => taps.confirmItem()}>Yes</Button>
-      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onTapItem}>Tap your item</Button>
-      <IconButton icon="close" label="Skip the check" className="-mr-2" onClick={taps.skipConfirm} />
-    </div>
-  );
-}
-
 /** Up to two things near the item, once per photo. Never blocks saving. */
 export function CheckCard({ taps, item, onRetake, onErase }: { taps: Taps; item?: string; onRetake: () => void; onErase: () => void }) {
   if (!taps.checks?.length) return null;

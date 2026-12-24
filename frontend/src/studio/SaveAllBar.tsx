@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
-import { findDrafts, leftOutNote, phoneExtraNote } from "./saveAll";
+import { findDrafts, leftOutNote, phoneExtraNote, lookLine } from "./saveAll";
 import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
@@ -260,6 +260,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
   };
 
   const none = chosen.length === 0;
+  const unseen = chosen.filter((p) => p.itemCheck === "pending" && p.status === "ready" && p.cutoutRevision && !p.stopped);
   const link = "min-h-11 px-1 text-sm underline underline-offset-2 text-accent disabled:opacity-40";
   const zipInstead = <button type="button" className={link} disabled={none} onClick={() => void saveFiles(target)}>Download a ZIP instead</button>;
   const changeFolder = <button type="button" className={link} disabled={none} onClick={() => void saveToFolder(true)}>Change folder</button>;
@@ -304,6 +305,11 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
               <span>{uncheckedLine(idle.checks.unchecked.length)}</span>
               <button type="button" className={link} onClick={() => showUnchecked(idle.checks!.unchecked)}>Show</button>
             </div>
+          )}
+          {unseen.length > 0 && (
+            <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted">
+              {lookLine(unseen.length)} · <a href={`#/photo/${unseen[0].key}`} className={`${link} inline-flex items-center`}>{unseen.length === 1 ? "Check it ›" : "Check them ›"}</a>
+            </p>
           )}
           {idle?.problem && (
             <div role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-warn">

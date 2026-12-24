@@ -82,6 +82,9 @@ const SLOW_PREP_MS = 20_000;
 const SLOW_TAP_MS = 4000;
 const CARD_DELAY_MS = 1500;
 
+/** Start over: the parts chosen so far. */
+type OnlyNote = Extract<TapNote, { kind: "only" }>;
+
 let groups = 0;
 const nextGroup = () => `tap-${++groups}`;
 const near = (a: TapPoint, b: TapPoint) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.04;
@@ -96,52 +99,14 @@ function checkDone(key: string): boolean {
     return false;
   }
 }
-/** A retaken photo is a new photo to check: "Is this your item?" comes back. */
+/** A retaken photo is a new photo to check around. */
 export function forgetCheck(key: string) {
   try {
     localStorage.removeItem(storageKey(key));
-    localStorage.removeItem(confirmedKey(key));
   } catch {
     // Nothing stored
   }
 }
-/**
- * "Is this your item?" answered (Yes, Tap your item or ×), or the photo edited: the question stays away for this
- * photo, also after reopening it or a retake. The check itself still runs when the seller taps the item.
- */
-const askedKey = (key: string) => `studio.asked.${key}`;
-function asked(key: string): boolean {
-  try {
-    return localStorage.getItem(askedKey(key)) === "1";
-  } catch {
-    return false;
-  }
-}
-export function markAsked(key: string) {
-  try {
-    localStorage.setItem(askedKey(key), "1");
-  } catch {
-    // Storage switched off: it may ask again next time
-  }
-}
-/** "Is this your item? Yes" on this photo. */
-const confirmedKey = (key: string) => `studio.item.${key}`;
-function itemConfirmed(key: string): boolean {
-  try {
-    return localStorage.getItem(confirmedKey(key)) === "1";
-  } catch {
-    return false;
-  }
-}
-function markItemConfirmed(key: string) {
-  try {
-    localStorage.setItem(confirmedKey(key), "1");
-  } catch {
-    // Storage switched off: protected for this visit only through keep taps
-  }
-}
-const olderServer = { refusesConfirmed: false };
-
 function markCheckDone(key: string) {
   try {
     localStorage.setItem(storageKey(key), "done");
@@ -199,9 +164,6 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   latest.current = { state, onEdit, onEnd, onUndo };
 
   // The check around the item
-  const [confirming, setConfirming] = useState(false);
-  /** After "Yes", until the card or silence. */
-  const [checking, setChecking] = useState(false);
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [cardShown, setCardShown] = useState(false);
   const checked = useRef(false);
@@ -276,13 +238,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     if (!checked.current && imageId && !checkDone(photoKey)) runCheck(rev, keepPoints.current);
   };
 
-  const runCheck = (rev: number, points?: TapPoint[], said = false) => {
+  const runCheck = (rev: number, points?: TapPoint[]) => {
     if (!imageId) return;
     checked.current = true;
-    setConfirming(false);
-    setChecking(said);
     const started = Date.now();
-    checkAround(imageId, rev, points).finally(() => setChecking(false)).then((found) => {
+    checkAround(imageId, rev, points).then((found) => {
       if (found.length === 0) {
         markCheckDone(photoKey); // Nothing to say, and nothing is said
         return;
@@ -318,18 +278,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       revision: before.source.cutoutRevision!, points, action,
       ...(action === "remove" && keepPoints.current.length > 0 && { keep_points: keepPoints.current }),
     };
-    // "Yes, this is my item": the server measures each remove area against it (inside_item), so the item is protected
-    const confirmed = action === "remove" && keepPoints.current.length === 0 && itemConfirmed(photoKey) && !olderServer.refusesConfirmed;
     try {
-      if (!confirmed) return await select(imageId!, body);
-      try {
-        return await select(imageId!, { ...body, item_confirmed: true });
-      } catch (err) {
-        // A server from before inside_item refuses the field: asked again without it, and not sent again
-        if (!(err instanceof ApiError) || err.status !== 422) throw err;
-        olderServer.refusesConfirmed = true;
-        return await select(imageId!, body);
-      }
+      return await select(imageId!, body);
     } finally {
       clearTimeout(timer);
     }
@@ -584,7 +534,10 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
         setNote({ kind: "finding", slow: false });
         const applied = await applyChosen(chosen, chosen.index, nextGroup());
         if (!applied) return;
-        if (f.kind === "only") keepPoints.current = [];
+        if (f.kind === "only") {
+          keepPoints.current = [];
+          setKept((n) => n + 1);
+        }
         setFlow({ kind: "applied", chosen: applied });
         setNote({ kind: "added", less: applied.index > 0 });
         afterKeep(chosen.points, applied.revision!);
@@ -594,6 +547,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     }
   };
 
+  const [kept, setKept] = useState(0);
   const [cancels, setCancels] = useState(0);
   const cancel = () => {
     const f = flowRef.current;
@@ -676,11 +630,6 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     setNote({ kind: "erased", removed, skipped });
   };
 
-  // "Is this your item?" once per photo, when the cutout is there and the seller hasn't tapped to keep
-  useEffect(() => {
-    if (usable && !checked.current && !checkDone(photoKey) && !asked(photoKey)) setConfirming(true);
-  }, [usable, photoKey]);
-
   const f = flow;
   const chosen = f.kind === "ask-remove" || f.kind === "ask-add" ? f.chosen
     : f.kind === "only" ? f.chosen : undefined;
@@ -704,10 +653,10 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     covered,
     rings: cardShown && checks ? checks.map((c) => ({ box: c.box, label: c.name === "hand" ? "your hand" : c.name ?? "something" })) : [],
     checks: cardShown ? checks : null,
-    // Only a server that can tap gets asked (Frontend), and only once the photo is prepared, so the card
-    // follows "Yes" in about 1.5 s rather than after preparing. "ready" implies canTap
-    confirming: confirming && !cardShown && usable && canTap && prep === "ready",
-    checking,
+    /** Start over: the parts chosen so far. */
+    only: f.kind === "only" ? (f.chosen ? onlyNote(f.chosen) as OnlyNote : { kind: "only", parts: 0 } as OnlyNote) : undefined,
+    /** Each Keep of the chosen parts counts: the item has been tapped. */
+    kept,
     canTap,
     tap,
     step,
@@ -727,28 +676,6 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     eraseChecks,
     dismissNote: () => setNote(null),
     dismissCovered: () => setCovered(null),
-    /** "Yes" on "Is this your item?": the cutout is the item. */
-    confirmItem: () => {
-      markAsked(photoKey);
-      markItemConfirmed(photoKey);
-      if (revision) runCheck(revision, undefined, true);
-    },
-    /** "Tap your item": answered; the check follows the seller's taps. */
-    tapItem: () => {
-      markAsked(photoKey);
-      setConfirming(false);
-    },
-    skipConfirm: () => {
-      setConfirming(false);
-      markAsked(photoKey);
-      markCheckDone(photoKey);
-    },
-    /** Any edit answers it too. */
-    edited: () => {
-      if (!confirming || asked(photoKey)) return;
-      markAsked(photoKey);
-      setConfirming(false);
-    },
     closeCard: () => setCardShown(false),
   };
 }

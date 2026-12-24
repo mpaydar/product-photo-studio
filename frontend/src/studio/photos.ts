@@ -1,4 +1,5 @@
 import type { EdgeCheck } from "./edge";
+import { answerCheck, checkOf, forgetAnswer, type Answer, type ItemCheck } from "./itemCheck";
 import { create } from "zustand";
 import { forgetRicher } from "./richerAuto";
 import { deleteImage, listImages, removeBg, restoreImage, uploadFiles } from "../lib/api";
@@ -66,6 +67,10 @@ export interface StudioPhoto {
   guess?: string;
   /** Where the outline may be a guess, for the cutout it names. */
   edgeCheck?: EdgeCheck;
+  /** "Is this your item?", asked while it's pending. Without it, never asked. */
+  itemCheck?: ItemCheck;
+  /** Its answer before the latest retake, which Undo brings back. */
+  checkBefore?: ItemCheck;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -82,6 +87,8 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (image.guess_state === "done" && image.guess?.category) out.guess = image.guess.category;
   const expires = Date.parse(image.expires_at ?? "");
   if (!Number.isNaN(expires)) out.expiresAt = expires;
+  const check = checkOf(image.image_id, image.item_check);
+  if (check) out.itemCheck = check;
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
   return out;
 };
@@ -344,6 +351,8 @@ interface PhotosState {
   replaced: (key: string, file: File, answer: { width: number; height: number; cutout: "queued" | "none"; undoUntil: number }) => void;
   /** After Undo of a retake: the earlier photo, from the server, with its own cutout. */
   unreplaced: (key: string, answer: { width: number; height: number; cutoutRevision: number | null }) => void;
+  /** "Is this your item?" answered; it goes at once, and the server is told. */
+  answerItem: (key: string, answer: Answer) => void;
   /** The earlier photo is no longer kept on the server. */
   forgetUndo: (key: string) => void;
   /** A picked file that can't be opened as a picture. */
@@ -878,9 +887,11 @@ export const usePhotos = create<PhotosState>((set, get) => {
       if (!photo?.imageId) return;
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
+      forgetAnswer(photo.imageId);
       patch(key, {
         file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
         stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
+        itemCheck: photo.itemCheck && "pending", checkBefore: photo.itemCheck,
       });
       // The server queued it already; asking again is harmless and starts the usual following
       if (cutout === "queued") startRemoval(key);
@@ -891,10 +902,16 @@ export const usePhotos = create<PhotosState>((set, get) => {
       if (!photo?.imageId) return;
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
+      forgetAnswer(photo.imageId);
       patch(key, {
         file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
-        error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
+        error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined, itemCheck: photo.checkBefore, checkBefore: undefined,
       });
+    },
+
+    answerItem: (key, answer) => {
+      const imageId = find(key)?.imageId;
+      if (imageId) void answerCheck(imageId, answer, (itemCheck) => patch(key, { itemCheck }));
     },
 
     forgetUndo: (key) => patch(key, { undoUntil: undefined }),

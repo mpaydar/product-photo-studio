@@ -33,6 +33,8 @@ export function shortcutGroups(mac: boolean): { name: string; rows: ShortcutRow[
       { keys: [["⇧", cmd, "Z"], ...(mac ? [] : [["Ctrl", "Y"]])], what: "Redo" },
       { keys: [["B"]], what: "Hold to see the original photo" },
       { keys: [["1"], ["2"], ["3"], ["4"]], what: "Pick the 1st to 4th look" },
+      { keys: [["Enter"]], what: "Yes, at “Is this your item?”" },
+      { keys: [["T"]], what: "Tap your item, at “Is this your item?”" },
       { keys: [["["], ["]"]], what: "Smaller or bigger brush or band, in Fix" },
       { keys: [["E"]], what: "Edge: paint along an unclear edge, in Fix" },
       { keys: [["⇧", "drag"]], what: "A straight band, in Edge" },

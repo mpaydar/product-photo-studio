@@ -47,8 +47,6 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  if(await has("Not now",500))await click("Not now ×");await sleep(500);
  // eBay's photo sizes, once (A3): the first photo opens eBay ready
  ok("eBay size tip",await has("eBay needs photos at least 500 px on the longest side",3000));await shot("0-ebay-tip");
- await click("Got it");await sleep(300);ok("tip closed",!(await body()).includes("eBay needs photos"));
- await ev("document.querySelector('[aria-label=\"eBay photo sizes\"]')?.click()");await sleep(250);ok("ⓘ opens it again",(await body()).includes("eBay needs photos"));await click("Got it");await sleep(200);
  await click("Text");await sleep(300);await click("Add text");await sleep(300);
 
  await ev(`(()=>{const i=document.querySelector('textarea[aria-label=Text]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(i,'Call 555-123-4567');i.dispatchEvent(new Event('input',{bubbles:true}))})()`);

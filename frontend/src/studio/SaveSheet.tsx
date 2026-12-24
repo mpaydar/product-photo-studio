@@ -10,6 +10,7 @@ import { fileName, fileState, photoMarket, safeName, saveCheck, chooseSize, SIZE
 import { readRules } from "../collage/SaveCollageSheet";
 import { brokenTexts, lastMarket, type RulesList } from "../collage/rules";
 import { RuleBox } from "../collage/RuleBox";
+import { EbaySizeTip } from "./EbaySizeTip";
 import { Button, buttonClass, Chip, Icon, IconButton } from "./ui";
 
 interface Finished {
@@ -170,6 +171,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                 <Chip key={size.name} active={sizeOf(state) === size} onClick={() => onEdit(edit(state, chooseSize(state, size.output)))}>{size.name}</Chip>
               ))}
             </div>
+            {size && sizeOf(state)?.slug === "ebay" && <EbaySizeTip px={Math.max(size.width, size.height)} />}
             <div className="grid grid-cols-2 gap-2">
               <Chip active={format === "jpg"} onClick={() => setFormat("jpg")}>JPG, for listings</Chip>
               <Chip active={format === "png"} disabled={!state.source.removeBackground} onClick={() => setFormat("png")}>

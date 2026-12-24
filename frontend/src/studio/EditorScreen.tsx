@@ -27,7 +27,7 @@ import { LooksPanel } from "./LooksPanel";
 import { SaveSheet } from "./SaveSheet";
 import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
-import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
+import { CheckCard, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
@@ -42,12 +42,13 @@ import { nextBrushSize, shortcutFor } from "./shortcuts";
 import { ShortcutHint, ShortcutsSheet, touchOnly } from "./ShortcutsSheet";
 import { applyLook, LOOKS } from "../editor/looks";
 import { washBackground, washOf } from "./wash";
-import { useEbayTipShowing } from "./EbaySizeTip";
+import { ItemQuestion, RemovedLine, SETTLE_MS, TapItemMessage } from "./ItemQuestion";
+import { logCheck, type Answer } from "./itemCheck";
 
 
 /** `from` is the collage this photo was opened from, to go back to. */
 export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: string }) {
-  const { retry, keepBackground, setThumb, unreadable, remove } = usePhotos();
+  const { retry, keepBackground, setThumb, unreadable, remove, answerItem } = usePhotos();
   const listingEntry = useListings((s) => s.entries[photo.key]);
   // The small ring on Listing (Spotlight §4)
   const photoReady = photo.status === "ready" && !!photo.cutoutRevision;
@@ -57,7 +58,6 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const tall = useMedia("(min-height: 700px)");
   // A real computer screen (the CSS 'desk' variant)
   const desk = useMedia(DESK);
-  const tipShowing = useEbayTipShowing();
   const [cardsHidden, setCardsHidden] = useState(false);
   const [draftOpen, setDraftOpen] = useState(false);
   const listingInPanel = desk && draftOpen;
@@ -333,6 +333,18 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const sheetOpen = saving || (draftOpen && !listingInPanel) || helpOpen;
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
+    // Enter = Yes and T = Tap your item, unless a button, link or field has the focus and takes the key itself
+    if (question && !sheetOpen && !e.repeat && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Enter" || e.key.toLowerCase() === "t")) {
+      const on = document.activeElement;
+      const takes = on?.closest(e.key === "Enter" ? "button, a, input, textarea, select, [contenteditable], [role=menu]" : "input, textarea, select, [contenteditable], [role=menu]");
+      if (!takes) {
+        e.preventDefault();
+        if (Date.now() - questionSince.current < SETTLE_MS) return;
+        if (e.key === "Enter") yes(false);
+        else no();
+        return;
+      }
+    }
     const shortcut = sheetOpen ? undefined : shortcutFor(e);
     if (!shortcut) return;
     switch (shortcut.kind) {
@@ -343,7 +355,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         setHistory(shortcut.kind === "undo" ? undo : redo);
         break;
       case "save":
-        if (pictures && imageId) setSaving(true);
+        openSave();
         break;
       case "compare":
         if (!original || !usesCutout || tool === "crop") return;
@@ -352,6 +364,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       case "look":
         if (!original) return;
         onEnd();
+        if (question) answer("implied");
         onEdit(applyLook(state, LOOKS[shortcut.index]));
         onEnd();
         break;
@@ -406,6 +419,46 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       window.removeEventListener("blur", away);
     };
   }, []);
+
+  // ---- "Is this your item?" (first photo): once its cutout is in, when nothing else is open ----
+  const due = photo.itemCheck === "pending" && photo.status === "ready" && Boolean(imageId && cutoutRevision && cutout) && usesCutout;
+  /** After No: Fix > Tap with Start over running. Keep answers the question, Cancel goes back to it. */
+  const [tapItem, setTapItem] = useState(false);
+  const question = due && !tapItem && tool === "looks" && !cardsShown && !draftOpen && !saving;
+  const dueSince = useRef<number>(undefined);
+  const questionSince = useRef(0);
+  const saidYes = useRef(false);
+  useEffect(() => {
+    if (due) dueSince.current ??= Date.now();
+    else dueSince.current = undefined;
+  }, [due]);
+  useEffect(() => {
+    if (question) questionSince.current = Date.now();
+  }, [question]);
+  const answer = (a: Answer) => {
+    if (a === "yes" || a === "implied") saidYes.current = true;
+    answerItem(key, a);
+  };
+  const yes = (clicked: boolean) => {
+    if (imageId) logCheck(imageId, "yes", dueSince.current);
+    answer(clicked ? "yes" : "implied");
+  };
+  const no = () => {
+    if (imageId) logCheck(imageId, "no", dueSince.current);
+    openFix();
+    // A server that can't tap: Erase. The question waits for Done
+    if (taps.prep === "failed") return onFixMode("erase");
+    setTapItem(true);
+    taps.startOver();
+  };
+  const openSave = () => {
+    if (!pictures || !imageId) return;
+    if (due && !tapItem) {
+      logCheck(imageId, "save_unanswered", dueSince.current);
+      answer("implied");
+    }
+    setSaving(true);
+  };
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
   const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
@@ -503,18 +556,24 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!edging) edgeNow.current();
   }, [edging]);
-  // Any edit answers "Is this your item?" for good
-  const edits = history.past.length;
-  const asking = taps.confirming;
-  const answerByEditing = useRef(taps.edited);
-  answerByEditing.current = taps.edited;
+  // Keep: the seller tapped their item. Cancel: back to the question, still unanswered
+  const { kept, cancels } = taps;
+  const tapSeen = useRef({ kept, cancels });
   useEffect(() => {
-    if (edits > 0 && asking) answerByEditing.current();
-  }, [edits, asking]);
+    const was = tapSeen.current;
+    tapSeen.current = { kept, cancels };
+    if (!tapItem || (was.kept === kept && was.cancels === cancels)) return;
+    setTapItem(false);
+    if (was.kept !== kept) answerItem(key, "no_tapped");
+    else setTool("looks");
+  }, [kept, cancels, tapItem, key, answerItem]);
   // Taps only where the server can tap; otherwise Fix is the brush, as before
   const tapping = wantsTaps && taps.canTap;
   const onFixMode = (mode: FixMode) => {
-    if (mode !== "tap") taps.dropQuestion();
+    if (mode !== "tap") {
+      setTapItem(false);
+      taps.dropQuestion();
+    }
     setFixMode(mode);
     if (mode === "erase" || mode === "restore") setBrush((b) => ({ ...b, mode }));
   };
@@ -599,6 +658,13 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const openTool = (name: ToolName) => {
     // Picking a tool leaves the listing (the computer's panel)
     if (listingInPanel) setDraftOpen(false);
+    // On a computer the tools stay in reach: one of them says yes, but Fix says neither
+    if (question && name !== "looks") answer(name === "touchup" ? "skipped" : "implied");
+    if (name === "touchup" && saidYes.current && imageId) {
+      saidYes.current = false;
+      logCheck(imageId, "fix_after_yes");
+    }
+    setTapItem(false);
     onEnd();
     setTool(name);
     if (name !== "text") setSelectedText(undefined);
@@ -644,30 +710,28 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </div>,
         stageEl,
       )}
-      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
+      <StatusPill photo={photo} problem={problem} quietDone={due} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
           <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
       )}
-      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
+      {tapItem && taps.prep !== "failed" && <TapItemMessage taps={taps} onExtra={() => { setTapItem(false); taps.dropQuestion(); }} />}
+      {!(tapItem && taps.prep !== "failed" && (taps.note?.kind === "only" || taps.note?.kind === "preparing" || taps.note?.kind === "ready")) && (
+        <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
+      )}
       <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
       {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
         <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />
       )}
       {!wide && <CoveredNote inline taps={taps} onRetake={askRetake} />}
       {/* One question at a time: not while a tool or the Save sheet is open; back on Done */}
-      {tool === "looks" && !saving && <ConfirmLine taps={taps} onTapItem={() => {
-        taps.tapItem();
-        openFix();
-        taps.startOver();
-      }} />}
-      {tool === "looks" && !saving && flagged && edgesAnswered !== flagged.revision && !taps.confirming && !taps.checking && taps.canTap && (
+      {tool === "looks" && !saving && flagged && edgesAnswered !== flagged.revision && !due && taps.canTap && (
         <EdgeCheckLine offer={edgeCard} onCheck={edgeCard.rim ? fixRim : checkEdges} onRetake={retakeForEdges} onKeep={() => answerEdges("keep_as_is")} />
       )}
       {/* One card at a time: a tap's note first; the check card waits for it, and on a phone for Done */}
-      {!taps.note && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
+      {!taps.note && !question && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
         openFix();
         void taps.eraseChecks();
       }} />}
@@ -708,9 +772,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
         </>}
-        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={openSave}>Save</Button>
       </header>
 
+      {cardsShown && !wide && due && <RemovedLine onCheck={() => setCardsHidden(true)} />}
       {cardsShown && !wide ? (
         <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
       ) : (
@@ -718,6 +783,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         {cardsShown && wide && !listingInPanel && (
           <aside aria-label="Your listing" className="shrink-0 w-88 land:w-75 overflow-y-auto thin-scroll bg-panel border-l px-6 py-5 land:px-4 land:py-3 desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float">
             {notesInPanel && <div className="-mx-4 -mt-3 mb-3">{messages}</div>}
+            {due && <div className="-mx-6 -mt-5 mb-4 land:-mx-4 land:mt-0"><RemovedLine onCheck={() => setCardsHidden(true)} /></div>}
             <Cards photo={photo} variant="panel" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
           </aside>
         )}
@@ -728,14 +794,15 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && !listingInPanel && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" && !(question && !wide) ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
                 <h2 className="text-[19px] lg:text-[21px] font-bold">{heading}</h2>
                 {tool !== "looks" && <Button kind="quiet" className="land:inline-flex -mr-4 text-accent!" onClick={() => openTool("looks")}>Done</Button>}
               </div>
-              {tool === "looks" && !wide && tall && !tipShowing && (
+              {question && <ItemQuestion card={wide} canTap={taps.prep !== "failed"} onYes={yes} onNo={no} />}
+              {tool === "looks" && !wide && tall && !question && (
                 <button type="button" onClick={() => setDraftOpen(true)}
                   className={`flex items-center gap-2.5 w-full min-h-11 px-4 mb-2 text-left text-sm outline-none focus-visible:ring-2 ring-accent rounded-control ${next ? "" : "text-accent font-semibold"}`}>
                   <Ring percent={ready} label={false} />
@@ -743,8 +810,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
                   <span className="shrink-0 font-semibold text-accent">Finish ›</span>
                 </button>
               )}
-              {tool === "looks" ? (
-                <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
+              {tool === "looks" ? (question && !wide ? null : (
+                <div className={question ? "opacity-55" : undefined}>
+                  <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={(next) => { if (question) answer("implied"); onEdit(next); }} />
+                </div>)
               ) : (
                 <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
               )}
@@ -773,7 +842,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           ) : (
             !problem && localUrl ? <img src={localUrl} alt="" className="m-auto max-w-full max-h-full object-contain p-4" /> : <p className="m-auto text-muted">{problem ? "" : "Opening your photo…"}</p>
           )}</SwitchingStage>
-          {autoRicher && state.adjust.richerDarks && !comparing && (
+          {autoRicher && state.adjust.richerDarks && !comparing && !due && (
             <div role="status" className="absolute z-10 bottom-3 lg:bottom-auto lg:top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded-full bg-toast text-ink text-sm pl-3 pr-1 shadow-float">
               <span>Richer darks applied</span>
               <span aria-hidden="true">·</span>
@@ -800,7 +869,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           e.target.value = "";
           if (file) void retakePhoto(key, file, saver.current, state);
         }} />
-        <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom mx-2.5 mb-2.5 rounded-b-sheet lg:m-0 lg:rounded-none desk:m-4 desk:mr-0 desk:self-start desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" ? "flex" : "hidden"}`}>
+        <nav aria-label="Tools" className={`order-4 lg:order-none shrink-0 lg:flex lg:flex-col justify-between lg:justify-start lg:gap-1 px-1 lg:p-2 lg:w-26 land:w-16 land:p-1 land:overflow-y-auto bg-panel lg:border-r safe-bottom mx-2.5 mb-2.5 rounded-b-sheet lg:m-0 lg:rounded-none desk:m-4 desk:mr-0 desk:self-start desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" && (wide || !question) ? "flex" : "hidden"}`}>
           {TOOLS.map(({ name, label, icon }) => (
             <button key={name} type="button" aria-pressed={tool === name} disabled={!original} onClick={() => openTool(name)} className={`${name === "looks" ? "hidden lg:flex" : "flex"} flex-col items-center justify-center gap-1 flex-auto lg:flex-none min-w-11 min-h-15 lg:min-h-16 land:min-h-10 land:gap-0 px-1 rounded-control text-[13px] lg:text-sm land:text-[11px] font-semibold outline-none focus-visible:ring-2 ring-inset ring-accent disabled:opacity-40 ${tool === name ? "text-accent lg:bg-accent-soft" : "text-muted"}`}>
               <Icon name={icon} />

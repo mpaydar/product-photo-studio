@@ -26,6 +26,8 @@ export interface ServerPhoto extends ImageEntry {
   /** The detector's first guess at the item, once per upload. */
   guess?: { label: string; category: string | null; score: number } | null;
   guess_state?: "pending" | "done" | "none";
+  /** "Is this your item?": pending, answered, or legacy. Servers with the question only. */
+  item_check?: string;
   /** Kept until then; measured from its last use. */
   expires_at?: string | null;
 }
