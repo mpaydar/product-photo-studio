@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { photoUrl } from "../studio/server";
-import { Button } from "../studio/ui";
+import { Button, Icon } from "../studio/ui";
 import { deleteItemPhoto, getItem, patchItem, patchItemPhoto, restoreItemPhoto, setNoWear, uploadShot } from "./api";
 import { AngleDrawing } from "./AngleDrawing";
 import { CategoryPicker, categoryLabel } from "./CategoryPicker";
@@ -319,15 +319,15 @@ export function ShotWalk({ item, start, onItem, onClose }: {
             const here = current?.id === s.id;
             return (
               <li key={s.id} className="shrink-0">
-                <button type="button" aria-current={here ? "step" : undefined} aria-label={`${s.title}${lost ? ", not uploaded" : photo || wait ? ", done" : isSkipped ? ", skipped" : ""}`}
+                <button type="button" aria-current={here ? "step" : undefined} aria-label={`${s.title}${lost ? ", not sent" : photo || wait ? ", done" : isSkipped ? ", skipped" : ""}`}
                   onClick={() => setCard({ kind: "shot", shot: s })}
                   className={`relative h-11 min-w-11 rounded-full flex items-center gap-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${photo || wait ? "p-0.5 pr-2" : "px-3"} ${here ? "ring-2 ring-accent" : ""} ${isSkipped ? "border border-dashed border-control text-muted" : lost ? "bg-panel border border-warn text-warn" : photo || wait ? "bg-accent-soft" : "bg-panel border"}`}>
                   {photo || wait ? (
                     <>
                       <img src={wait?.url ?? photoUrl(photo!, { preview: true })} alt="" className={`size-10 rounded-full object-cover ${wait ? "opacity-60" : ""}`} />
-                      <span aria-hidden="true">{wait ? "…" : lost ? "!" : "✓"}</span>
+                      {lost ? <Icon name="warn" className="size-5 text-warn" /> : <span aria-hidden="true">{wait ? "…" : "✓"}</span>}
                     </>
-                  ) : lost ? `${s.chip} !` : isSkipped ? "Skipped" : s.chip}
+                  ) : lost ? <>{s.chip}<Icon name="warn" className="size-5 text-warn" /></> : isSkipped ? "Skipped" : s.chip}
                 </button>
               </li>
             );

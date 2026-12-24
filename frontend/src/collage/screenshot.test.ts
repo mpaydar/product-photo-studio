@@ -85,7 +85,7 @@ it("finds none in broken or other files", async () => {
 });
 
 const layerOf = (cutoutRevision: number | null, screenshot = false) =>
-  newCollage([{ key: "k", imageId: "i", width: 1200, height: 900, cutoutRevision, editRevision: 0, screenshot }]).layers[0];
+  newCollage([{ key: "k", imageId: "i", width: 1200, height: 900, cutoutRevision, editRevision: 0, screenshot, covers: [] }]).layers[0];
 
 it("cuts a photo out again after photo → screenshot → photo, with its light", () => {
   const cut = layerOf(3);
