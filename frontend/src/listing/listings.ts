@@ -97,6 +97,8 @@ const apply = (l: Listing, changes: ListingChanges): Listing => merge(l as Listi
 
 interface ListingsState {
   entries: Record<string, Entry>;
+  /** The password gate refused an answer: all of them wait here until the seller has signed in again. */
+  signedOut: boolean;
   /** How long the server keeps a photo after its last use, from /api/rules; unknown on older servers. */
   retentionHours?: number;
   /** Reads the server's rules once. */
@@ -122,6 +124,10 @@ interface ListingsState {
   forget: (key: string) => void;
 }
 
+/** The answers but those just sent; one changed since then stays. */
+const without = (unsent: ListingChanges, sent: ListingChanges) =>
+  Object.fromEntries(Object.entries(unsent).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(sent[field as keyof ListingChanges]))) as ListingChanges;
+
 export const useListings = create<ListingsState>((set, get) => {
   const save = () => write(STORE, get().entries);
   const put = (key: string, entry: Entry) => {
@@ -142,6 +148,7 @@ export const useListings = create<ListingsState>((set, get) => {
 
   return {
     entries: read<Record<string, Entry>>(STORE, {}),
+    signedOut: false,
     asking: read<boolean>(ASK, true),
 
     readRules: () => {
@@ -180,18 +187,25 @@ export const useListings = create<ListingsState>((set, get) => {
         const now = get().entries[key];
         if (now) {
           // Answers changed meanwhile stay waiting
-          const unsent = Object.fromEntries(Object.entries(now.unsent).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(sent[field as keyof ListingChanges]))) as ListingChanges;
-          put(key, { ...now, unsent, listing: { ...now.listing, revision } });
+          put(key, { ...now, unsent: without(now.unsent, sent), listing: { ...now.listing, revision } });
         }
+        if (get().signedOut) set({ signedOut: false }); // Signed in again in another tab
         // Answered while this was on its way: that goes next, below
         if (Object.keys(get().entries[key]?.unsent ?? {}).length > 0) waiting.set(key, imageId);
         else waiting.delete(key);
       } catch (err) {
-        if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-          // Refused (422): kept here, never sent again in a loop
-          const now = get().entries[key];
-          if (now) put(key, { ...now, unsent: {} });
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          // Signed out: nothing is lost, and nothing can go before the page is reloaded
+          failed = true;
           waiting.delete(key);
+          set({ signedOut: true });
+        } else if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+          // Refused (422): kept here, never sent again in a loop. What was answered meanwhile goes next, below
+          const now = get().entries[key];
+          const unsent = without(now?.unsent ?? {}, sent);
+          if (now) put(key, { ...now, unsent });
+          if (Object.keys(unsent).length > 0) waiting.set(key, imageId);
+          else waiting.delete(key);
         } else {
           failed = true;
           waiting.set(key, imageId); // Offline: sent when back

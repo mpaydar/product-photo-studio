@@ -13,7 +13,7 @@ import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
-import { EditSaver, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
+import { EditSaver, SIGNED_OUT, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
@@ -117,6 +117,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     void useListings.getState().load(key, imageId).then(() => useListings.getState().flush(key, imageId));
   }, [key, imageId]);
   const askStop = useListings((s) => s.askStopFor === key);
+  // A listing answer met the password gate: said as for the edits
+  const answersWait = useListings((s) => s.signedOut);
   // The picked file, shown at once while the editor decodes it
   const [localUrl, setLocalUrl] = useState<string>();
   useEffect(() => {
@@ -731,7 +733,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </div>,
         stageEl,
       )}
-      <StatusPill photo={photo} problem={problem} quietDone={taps.confirming} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
+      <StatusPill photo={photo} problem={problem ?? (answersWait ? SIGNED_OUT : undefined)} quietDone={taps.confirming} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
       {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
