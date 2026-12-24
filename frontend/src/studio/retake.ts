@@ -5,6 +5,7 @@ import { ApiError } from "../lib/http";
 import { setSavedEdit, type EditSaver } from "./edits";
 import { usePhotos } from "./photos";
 import { replacePhoto, undoReplace } from "./server";
+import { textMemory } from "./textRead";
 import { forgetCheck } from "./useTaps";
 
 /**
@@ -65,6 +66,9 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
     const kept = answer.edit.state ? { state: readEditState(answer.edit.state), coversDropped: answer.covers_dropped } : keepLook(current);
     setSavedEdit(key, kept.state, answer.edit.revision, !answer.edit.state);
     forgetCheck(key);
+    // The old photo's covers went with it (said on the line): not "undone" on the new one
+    const memory = textMemory(key);
+    memory.markShown([...memory.expected]);
     const local = useCollages.getState().retake(imageId, answer.undo_until * 1000);
     const serverCollages = answer.collages.map((c) => c.id);
     say(key, {
