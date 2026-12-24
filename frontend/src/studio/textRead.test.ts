@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { newEditState } from "../editor/editState";
-import { autoCovers, coveredLine, screenCovers, screenHasText, unreadLabel, withCovers, withoutCovers, type TextRead } from "./textRead";
+import { edit, newEditState } from "../editor/editState";
+import { autoCovers, coveredLine, coversOnPhoto, screenCovers, screenHasText, unreadLabel, waitText, withCovers, withoutCovers, type TextRead } from "./textRead";
 
 const photo = { width: 1000, height: 500 };
 const read: TextRead = {
@@ -21,6 +21,22 @@ describe("text found on a photo", () => {
     expect(autoCovers(read, photo, new Set(["c1", "c3"])).covers).toEqual([]);
     // Hide serials: what's only offered is covered too
     expect(autoCovers(read, photo, new Set(["c1", "c3"]), true).ids).toEqual(["c2"]);
+  });
+  it("a medium find covered by Hide serials is on the photo, with no crash (and Show can take it off)", () => {
+    const found = read.cover!;
+    const hidden = { covers: autoCovers(read, photo, new Set(["c1", "c3"]), true).covers };
+    // Saved like this, it opens again: the same state and memory, read back
+    expect(coversOnPhoto(found, photo, JSON.parse(JSON.stringify(hidden))).map((c) => c.id)).toEqual(["c2"]);
+    const all = { covers: autoCovers(read, photo, new Set(), true).covers };
+    expect(coversOnPhoto(found, photo, all).map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+    // What Show takes away: every cover on the photo, the medium one included
+    const back = withoutCovers(edit(newEditState(1), all), autoCovers({ status: "done", cover: coversOnPhoto(found, photo, all) }, photo, new Set(), true).covers);
+    expect(back.covers ?? []).toEqual([]);
+    expect(coversOnPhoto(found, photo, {})).toEqual([]);
+  });
+  it("skips a find that makes no cover, rather than crashing", () => {
+    const odd = [{ id: "x", kind: "serial-like", conf: "medium", apply: false, box: [0, 0, 0, 0], line_height: 0 }] as never;
+    expect(() => coversOnPhoto(odd, photo, { covers: [{ x: 0, y: 0, width: 0 }] })).not.toThrow();
   });
   it("blurs each screen line as the server boxed it (already padded)", () => {
     const lines = screenCovers({ status: "done", screen: [{ box: [100, 100, 300, 120], conf: 0.9, line_height: 20 }] }, photo);
@@ -58,5 +74,20 @@ describe("text found on a photo", () => {
     expect(covered.version).toBe(3);
     expect(covered.covers).toHaveLength(3);
     expect(withoutCovers(covered, auto).covers).toEqual([own]);
+  });
+});
+
+describe("how long a read has left", () => {
+  it("rounds up to 5 s under a minute, then minutes, and says when it's past the estimate", () => {
+    expect(waitText(28)).toBe("about 30 s");
+    expect(waitText(30)).toBe("about 30 s");
+    expect(waitText(1)).toBe("about 5 s");
+    expect(waitText(54)).toBe("about 55 s");
+    expect(waitText(60)).toBe("about a minute");
+    expect(waitText(89)).toBe("about a minute");
+    expect(waitText(150)).toBe("about 3 min");
+    expect(waitText(0)).toBe("taking a little longer");
+    expect(waitText(-4)).toBe("taking a little longer");
+    expect(waitText(Number.NaN)).toBe("taking a little longer");
   });
 });

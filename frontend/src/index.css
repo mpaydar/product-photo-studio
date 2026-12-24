@@ -80,14 +80,6 @@ body {
   * {
     @apply border-line;
   }
-  /* The earlier five-step app, until batches replace it */
-  .classic {
-    @apply bg-zinc-950 text-zinc-100;
-    color-scheme: dark;
-  }
-  .classic * {
-    @apply border-zinc-700;
-  }
   button:not(:disabled) {
     cursor: pointer;
   }

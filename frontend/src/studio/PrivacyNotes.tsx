@@ -9,7 +9,7 @@ const small = "text-sm! shrink-0 px-3!";
  * UX Items §4: what's on a lit screen. Retake first, as the best fix. Never folds behind the notes chip
  * (data-keep): it's about privacy.
  */
-export function ScreenTextNote({ note, compact = false, onRetake, onBlur, onKeep }: { note: ScreenNote; compact?: boolean; onRetake: () => void; onBlur: () => void; onKeep: () => void }) {
+export function ScreenTextNote({ note, compact = false, wait, onRetake, onBlur, onKeep, onCancel }: { note: ScreenNote; compact?: boolean; wait?: string; onRetake: () => void; onBlur: () => void; onKeep: () => void; onCancel?: () => void }) {
   const [looked, setLooked] = useState(false);
   const full = useRef<HTMLDivElement>(null);
   // Its full height, for the editor to tell whether it fits; kept while compact, so that form never undoes itself
@@ -40,7 +40,7 @@ export function ScreenTextNote({ note, compact = false, onRetake, onBlur, onKeep
         </div>
       );
     case "blurring":
-      return <div data-keep role="status" className={line}><span className="py-1.5 text-muted">Finding the text on the screen…</span></div>;
+      return <ReadingNote what="Finding the text on the screen" wait={wait} onCancel={onCancel} />;
     case "nothing":
     case "failed":
       return (
@@ -51,6 +51,20 @@ export function ScreenTextNote({ note, compact = false, onRetake, onBlur, onKeep
         </div>
       );
   }
+}
+
+/**
+ * A read the seller asked for, under way: how long the server expects, and Cancel (nothing is covered then).
+ * The time updates by itself, so it's announced once, not every second.
+ */
+export function ReadingNote({ what, wait, onCancel }: { what: string; wait?: string; onCancel?: () => void }) {
+  return (
+    <div data-keep className={line}>
+      <span role="status" className="mr-auto py-1.5 text-muted">{what}…</span>
+      {wait && <span aria-hidden className="py-1.5 text-muted tabular-nums">{wait}</span>}
+      {onCancel && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onCancel}>Cancel</Button>}
+    </div>
+  );
 }
 
 /** "Serial covered · Show": showing it again asks once, since eBay doesn't allow it. */

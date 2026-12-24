@@ -23,6 +23,9 @@ being listed is not. A photo that is queued or running is never deleted.
 {
   "image_id": "...", "filename": "mug.jpg", "url": "/api/images/...",
   "versions": ["nobg"], "version_revisions": {"nobg": 1},
+  "cutout_sources": {"1": {"source": "model", "based_on": null}, "4": {"source": "tap", "based_on": 1}},
+    // every kept cutout version: "model", "tap" (Tap to erase) or "edge_brush", and the version it was made on
+    // (follow based_on to see whether a chain began with a model cutout); both null for versions made before
   "width": 3840, "height": 5120,   // full size, whichever size is downloaded
   "processing": false,             // true while the background is being removed
   "waiting_reason": null, "ahead": 0, "started_at": null,  // see "Removing the background"
@@ -93,7 +96,8 @@ it again while it is queued or running starts nothing; after a failure it starts
   sent again by the same owner, even while the first is still arriving, it answers the photo that arrived with
   `"existing": true` and makes or queues nothing. A different file with the same id is 409 `key_conflict`; a bad
   id or several files 422 `invalid_client_id`. Each entry of `GET /api/images` (and of the upload answer) has
-  `client_id` (null if none was sent). After a delete the same id makes a new photo; an Undo of the old one keeps
+  `client_id` (null if none was sent). `GET /api/images?client_id=a&client_id=b` (at most 200) lists only the
+  photos sent with those ids: "did these arrive?" without the whole list. After a delete the same id makes a new photo; an Undo of the old one keeps
   both, the id staying with the new one.
 
 The older `/remove-bg` answers only when the work is done, and stops if the server does.
@@ -139,7 +143,8 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 
 ```
 { "revision", "updated_at",
-  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"other"|null,
+  "category": "laptop"|"phone"|"tablet"|"console"|"camera"|"headphones"|"watch"|"monitor"|"ram"|"ssd"|
+              "graphics_card"|"desktop"|"charger"|"other"|null,
   "category_other": ≤40, "guess_label": ≤40, "guess_confirmed": true|false|null,
   "brand": ≤40, "model": ≤80,
   "condition": "new_sealed"|"open_box"|"used_like_new"|"used_good"|"used_fair"|"for_parts"|null,
