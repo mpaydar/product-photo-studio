@@ -81,3 +81,27 @@ def test_an_older_app_cannot_save_over_straight_edges(client, upload):
     for older in ({"version": 3, "covers": []}, {"version": 2, "covers": []}):
         assert_error(client.put(url, json={"state": older, "base_revision": 1}), 409, "edges_would_be_lost")
     assert client.put(url, json={"state": None, "base_revision": 1}).status_code == 200, "deleting on purpose"
+
+
+def test_nothing_wholly_past_any_line_in_the_shared_fixture():
+    """The frontend's checks/straight-fixture.json (400 × 300): per stroke, no paint on a pixel whose centre is
+    more than half a diagonal past its line. A pixel the line cuts may be soft in either renderer."""
+    import json
+    from pathlib import Path
+
+    strokes = json.loads((Path(__file__).parent / "data" / "straight_edge.json").read_text())
+    w, h = SIZE
+    ys, xs = np.mgrid[0:h, 0:w] + 0.5
+    for s in strokes:
+        if "edge" not in s:
+            continue
+        ax, ay, bx, by = s["edge"][0] * w, s["edge"][1] * h, s["edge"][2] * w, s["edge"][3] * h
+        length = np.hypot(bx - ax, by - ay)
+        side = ((bx - ax) * (ys - ay) - (by - ay) * (xs - ax)) / length  # signed distance in px
+        first = (bx - ax) * (s["points"][1] * h - ay) - (by - ay) * (s["points"][0] * w - ax)
+        full = painted(s)
+        if first == 0:
+            continue  # no clip
+        past = side < -0.71 if first > 0 else side > 0.71
+        assert full[past].max(initial=0) == 0, s
+        assert full[~past].max() == 255
