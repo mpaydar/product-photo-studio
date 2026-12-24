@@ -144,6 +144,8 @@ export interface LocalEdit {
   base: number;
   /** Not on the server yet. */
   unsent: boolean;
+  /** The server's number for the picture this look fits (picture.ts). Unknown in copies from before it was kept. */
+  picture?: number;
 }
 
 const storageKey = (key: string) => `studio.edit.${key}`;
@@ -154,14 +156,15 @@ const unkept = new Map<string, string>();
 function readLocal(key: string): LocalEdit | undefined {
   try {
     const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
-    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true } : undefined;
+    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true, ...(typeof saved.picture === "number" && { picture: saved.picture }) } : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** Without a `picture` of its own, an entry keeps the number stored with the copy it replaces. */
 function writeLocal(key: string, edit: LocalEdit) {
-  const text = JSON.stringify(edit);
+  const text = JSON.stringify("picture" in edit ? edit : { ...edit, picture: readLocal(key)?.picture });
   try {
     localStorage.setItem(storageKey(key), text);
     // Kept again: from now on the stored copy counts, which another tab may change
@@ -192,14 +195,14 @@ export function forgetEdit(key: string) {
 }
 
 /** The server's edit after a retake or its undo, which replaces this browser's copy. */
-export function setSavedEdit(key: string, state: EditState, revision: number, unsent = false) {
-  writeLocal(key, { state, base: revision, unsent });
+export function setSavedEdit(key: string, state: EditState, revision: number, unsent = false, picture?: number) {
+  writeLocal(key, { state, base: revision, unsent, picture });
 }
 
 /** After a photo was uploaded again the server knows none of its edits. */
 export function restartEdit(key: string) {
   const local = readLocal(key);
-  if (local) writeLocal(key, { ...local, base: 0, unsent: true });
+  if (local) writeLocal(key, { ...local, base: 0, unsent: true, picture: undefined });
 }
 
 /** How soon an edit that couldn't be saved is sent again. */

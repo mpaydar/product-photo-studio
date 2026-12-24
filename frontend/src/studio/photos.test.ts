@@ -1034,3 +1034,86 @@ describe("photos with the same name, as iPhones make them", () => {
     expect(after.store.getState().unfinished.map((p) => p.name)).toEqual(["image.jpg"]);
   });
 });
+
+describe("retaken on another device", () => {
+  const known = (more: object = {}) => storage.set("studio.photos", JSON.stringify([{ key: "k", name: "mug.jpg", imageId: "id1", width: 100, height: 80, cutoutRevision: 1, thumb: "old", saved: true, picture: 0, ...more }]));
+  const served = (more: object = {}) => ({ ...image("id1", 5), width: 300, height: 400, picture: 4, cutout_sources: { 5: {} }, ...more });
+  const edits = () => storage.set("studio.edit.k", JSON.stringify({ state: { version: 1 }, base: 2, unsent: false, picture: 0 }));
+
+  it("noticed when the list is read: the new picture's size and cutout, nothing of the old, and the editor starts afresh", async () => {
+    known();
+    edits();
+    api.listImages.mockResolvedValue([served()]);
+    const { store, photo } = await openApp();
+    await store.getState().load();
+    expect(photo()).toMatchObject({ key: "k", status: "ready", cutoutRevision: 5, width: 300, height: 400, picture: 4 });
+    expect(photo().thumb).toBeUndefined();
+    expect(photo().saved).toBeUndefined();
+    expect(photo().stamp).toBeGreaterThan(0);
+    // Its edit stays, with its own number: the editor says what happened
+    expect(JSON.parse(storage.get("studio.edit.k")!)).toMatchObject({ picture: 0 });
+  });
+  it("noticed by a page that stays open, though the list is as long as before", async () => {
+    known();
+    api.listImages.mockResolvedValue([served({ picture: 0, version_revisions: { nobg: 1 }, cutout_sources: { 1: {} } })]);
+    const { store, photo } = await openApp();
+    await store.getState().load();
+    expect(photo()).toMatchObject({ cutoutRevision: 1, picture: 0, thumb: "old" });
+    api.listImages.mockResolvedValue([served()]);
+    await store.getState().refresh();
+    expect(photo()).toMatchObject({ cutoutRevision: 5, picture: 4 });
+    expect(photo().thumb).toBeUndefined();
+    const stamp = photo().stamp;
+    await vi.advanceTimersByTimeAsync(10);
+    await store.getState().refresh();
+    expect(photo().stamp).toBe(stamp); // Once
+  });
+  it("its new cutout isn't there yet: never the old one meanwhile", async () => {
+    known();
+    api.listImages.mockResolvedValue([served({ version_revisions: {}, cutout_sources: {}, processing: true })]);
+    server.queueCutout.mockResolvedValue(served({ version_revisions: {}, cutout_sources: {}, processing: true }));
+    const { store, photo } = await openApp();
+    await store.getState().load();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(photo().status).not.toBe("ready");
+    expect(photo().cutoutRevision).toBeUndefined();
+    api.listImages.mockResolvedValue([served()]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 5, picture: 4 });
+  });
+  it("retaken while this page follows its cutout: the old file goes with the number", async () => {
+    server.queueCutout.mockResolvedValue({ ...image("id1"), picture: 0, processing: true });
+    api.uploadFiles.mockResolvedValue({ images: [{ ...image("id1"), picture: 0 }] });
+    api.listImages.mockResolvedValue([{ ...image("id1"), picture: 0, processing: true }]);
+    const { store, photo } = await openApp();
+    store.getState().add([file()]);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(photo()).toMatchObject({ picture: 0 });
+    expect(photo().file).toBeDefined();
+    api.listImages.mockResolvedValue([served()]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(photo()).toMatchObject({ status: "ready", cutoutRevision: 5, picture: 4, width: 300 });
+    expect(photo().file).toBeUndefined();
+    expect(photo().stamp).toBeGreaterThan(0);
+  });
+  it("known from before numbers were kept: never retaken keeps everything, an old cutout goes", async () => {
+    known({ picture: undefined });
+    api.listImages.mockResolvedValue([served({ picture: 0, version_revisions: { nobg: 1 }, cutout_sources: { 1: {} } })]);
+    let app = await openApp();
+    await app.store.getState().load();
+    expect(app.photo()).toMatchObject({ cutoutRevision: 1, thumb: "old", picture: 0 });
+    known({ picture: undefined });
+    api.listImages.mockResolvedValue([served()]);
+    app = await openApp();
+    await app.store.getState().load();
+    expect(app.photo()).toMatchObject({ cutoutRevision: 5, picture: 4 });
+    expect(app.photo().thumb).toBeUndefined();
+  });
+  it("an older server says nothing: as before", async () => {
+    known({ picture: undefined });
+    api.listImages.mockResolvedValue([image("id1", 1)]);
+    const { store, photo } = await openApp();
+    await store.getState().load();
+    expect(photo()).toMatchObject({ cutoutRevision: 1, thumb: "old", saved: true });
+  });
+});

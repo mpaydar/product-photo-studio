@@ -26,6 +26,10 @@ export interface ServerPhoto extends ImageEntry {
   /** The detector's first guess at the item, once per upload. */
   guess?: { label: string; category: string | null; score: number } | null;
   guess_state?: "pending" | "done" | "none";
+  /** Which picture it shows: another number after a retake or its Undo. */
+  picture?: number;
+  /** The cutouts kept for that picture, by number. */
+  cutout_sources?: Record<string, unknown> | null;
   /** Kept until then; measured from its last use. */
   expires_at?: string | null;
 }
@@ -68,9 +72,17 @@ export interface SavedEdit {
   /** 0 when nothing has been saved. */
   revision: number;
   state: unknown;
+  /** Which picture the photo shows (picture.ts). Missing on older servers. */
+  picture?: number;
 }
 
 export const getEdit = async (imageId: string): Promise<SavedEdit> => (await request(`/api/images/${imageId}/edit`)).json();
+
+/** The cutouts the server has for the picture a photo shows now. */
+export async function presentCutouts(imageId: string): Promise<number[] | undefined> {
+  const { cutout_sources } = (await (await request(`/api/images/${imageId}/status`)).json()) as ServerPhoto;
+  return cutout_sources ? Object.keys(cutout_sources).map(Number) : undefined;
+}
 
 export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<number> {
   const res = await request(`/api/images/${imageId}/edit`, {
@@ -89,6 +101,8 @@ export async function renderOnServer(imageId: string, state: EditState, format: 
 /** The server's answer to a retake: the look kept, and what it had to drop. */
 export interface Replaced {
   edit: { revision: number; state: unknown };
+  /** The new picture's number. */
+  picture?: number;
   width: number;
   height: number;
   cutout: "queued" | "none";
@@ -107,6 +121,6 @@ export async function replacePhoto(imageId: string, file: File, baseRevision: nu
 }
 
 /** Brings back the photo before the latest retake, with its edit. 410 once it is no longer kept. */
-export async function undoReplace(imageId: string, baseRevision: number): Promise<{ edit: { revision: number; state: unknown }; width: number; height: number; collages: string[] }> {
+export async function undoReplace(imageId: string, baseRevision: number): Promise<{ edit: { revision: number; state: unknown }; picture?: number; width: number; height: number; collages: string[] }> {
   return (await postJson(`/api/images/${imageId}/replace/undo`, { base_revision: baseRevision })).json();
 }

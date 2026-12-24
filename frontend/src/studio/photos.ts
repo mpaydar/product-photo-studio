@@ -13,6 +13,7 @@ export const UNDO_MS = 10_000;
 export const UNDO_MARGIN_MS = 1000;
 /** What an older server keeps a deleted photo for, when its answer doesn't say. */
 const SERVER_UNDO_MS = 8000;
+import { fits } from "./picture";
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
 import { itemIdFor, planGroups } from "../items/grouper";
@@ -76,6 +77,8 @@ export interface StudioPhoto {
   undoUntil?: number;
   /** The file name before the latest retake, which Undo brings back. */
   nameBefore?: string;
+  /** The server's number for the picture shown here (picture.ts). */
+  picture?: number;
 }
 
 /** What the server's status says beyond the cutout: the guess and the expiry. */
@@ -87,6 +90,15 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
   return out;
 };
+
+/**
+ * What goes when a photo was retaken on another device: all that shows or fits the old picture. Its edit here stays,
+ * with its own number, for the editor to say so. The new stamp makes an open editor start afresh (StudioApp).
+ */
+const retaken = (image: ServerPhoto): Partial<StudioPhoto> => ({
+  width: image.width, height: image.height, stamp: Date.now(), file: undefined, thumb: undefined, cutoutRevision: undefined, heldCutout: undefined, guess: undefined,
+  finishedAt: undefined, startedAt: undefined, error: undefined, saved: undefined, undoUntil: undefined, nameBefore: undefined, picture: image.picture,
+});
 
 /** Photos sent within this long of the one before came in one go. */
 const SAME_BATCH_MS = 60_000;
@@ -117,15 +129,26 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
   for (const image of homeOrder(images)) {
     const photo = known.find((p) => p.imageId === image.image_id);
     const cutout = image.version_revisions?.nobg;
+    const sources = image.cutout_sources ? Object.keys(image.cutout_sources).map(Number) : undefined;
+    const fit = photo && fits({ picture: photo.picture, cutoutRevision: photo.cutoutRevision ?? photo.heldCutout }, image.picture, sources);
+    // Known before numbers were kept, and retaken at some time: what's here may be of the old picture, so it's fetched again
+    if (photo && (fit === "no" || (fit === "unsure" && image.picture))) {
+      const now = { ...photo, ...retaken(image), ...extras(image) };
+      setOriginalStamp(image.image_id, now.stamp);
+      // Its background is taken off as before, by the server's work under way or asked for from here
+      out.push((photo.stopped ? { ...now, heldCutout: cutout, status: "ready" } : { ...now, cutoutRevision: cutout, status: cutout ? "ready" : "waiting" }) as StudioPhoto);
+      continue;
+    }
     if (photo) {
-      const merged = photo.stopped ? { ...photo, ...extras(image), heldCutout: cutout } : { ...photo, ...extras(image), cutoutRevision: cutout ?? photo.cutoutRevision };
+      const seen = { ...photo, ...extras(image), picture: image.picture };
+      const merged = photo.stopped ? { ...seen, heldCutout: cutout } : { ...seen, cutoutRevision: cutout ?? photo.cutoutRevision };
       const fromCache = merged.cutoutRevision || merged.stopped ? "ready" : "waiting";
       // A page keeps a photo's own state; one waiting here that got its cutout elsewhere is ready
       const kept = keepStatus && "status" in photo ? photo.status : fromCache;
       out.push({ ...merged, status: kept === "waiting" && merged.cutoutRevision ? "ready" : kept } as StudioPhoto);
       continue;
     }
-    const base = { key: `s-${image.image_id}`, name: image.filename || "Photo", imageId: image.image_id, width: image.width, height: image.height, ...extras(image) };
+    const base = { key: `s-${image.image_id}`, name: image.filename || "Photo", imageId: image.image_id, width: image.width, height: image.height, picture: image.picture, ...extras(image) };
     if (cutout) out.push({ ...base, status: "ready", cutoutRevision: cutout });
     else if (image.processing) out.push({ ...base, status: "waiting" });
     else out.push({ ...base, status: "ready", stopped: true });
@@ -347,9 +370,11 @@ interface PhotosState {
   /** Tries again after a failure, or removes the background after all. */
   retry: (key: string) => void;
   /** After a retake: the new photo, shown from the picked file, and its cutout followed if one was queued. */
-  replaced: (key: string, file: File, answer: { width: number; height: number; cutout: "queued" | "none"; undoUntil: number }) => void;
+  replaced: (key: string, file: File, answer: { width: number; height: number; cutout: "queued" | "none"; undoUntil: number; picture?: number }) => void;
   /** After Undo of a retake: the earlier photo, from the server, with its own cutout. */
-  unreplaced: (key: string, answer: { width: number; height: number; cutoutRevision: number | null }) => void;
+  unreplaced: (key: string, answer: { width: number; height: number; cutoutRevision: number | null; picture?: number }) => void;
+  /** Retaken on another device: its size, cutout and picture from the server; what fitted the old one goes. */
+  retakenElsewhere: (key: string) => Promise<void>;
   /** The earlier photo is no longer kept on the server. */
   forgetUndo: (key: string) => void;
   /** A picked file that can't be opened as a picture. */
@@ -388,8 +413,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
       LIST,
       get()
         .photos.filter((p) => p.imageId)
-        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore }) => ({
-          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore,
+        .map(({ key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore, picture }) => ({
+          key, name, imageId, width, height, cutoutRevision, startedAt, thumb, stopped, heldCutout, saved, addedAt, group, stamp, undoUntil, nameBefore, picture,
         })),
     );
   const find = (key: string) => get().photos.find((p) => p.key === key);
@@ -491,6 +516,19 @@ export const usePhotos = create<PhotosState>((set, get) => {
     })();
   };
 
+  /**
+   * Retaken on another device while this page follows its cutout: the number never changes without the old picture's
+   * file, cutout and size going too, or its hidden parts would land on the new one.
+   */
+  const noticePicture = (key: string, image: ServerPhoto) => {
+    const photo = find(key);
+    if (!photo?.imageId || image.picture === undefined || photo.picture === image.picture) return;
+    if (photo.picture === undefined && !image.picture) return patch(key, { picture: image.picture });
+    const now = retaken(image);
+    setOriginalStamp(photo.imageId, now.stamp);
+    patch(key, now);
+  };
+
   /** Shows what the server says about a photo it is working on. */
   const showWork = (key: string, image: ServerPhoto) => {
     const photo = find(key);
@@ -522,6 +560,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
     try {
       const image = await queueCutout(imageId);
       serverQueue = true;
+      noticePicture(key, image);
       const cutout = image.version_revisions?.nobg;
       if (cutout && !image.processing) return finish(key, cutout, image);
       showWork(key, image);
@@ -557,6 +596,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
     for (const [key, sent] of [...followed]) {
       const photo = find(key);
       const image = photo?.imageId ? images.find((i) => i.image_id === photo.imageId) : undefined;
+      if (image) noticePicture(key, image);
       if (!photo?.imageId) {
         followed.delete(key);
       } else if (!image) {
@@ -745,7 +785,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const image: ServerPhoto = images[0];
       // It had arrived before, and the server's list has shown it since: one tile is enough
       if (get().photos.some((p) => p.key !== key && p.imageId === image.image_id)) return set({ photos: get().photos.filter((p) => p.key !== key) });
-      patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined, ...extras(image) });
+      patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined, picture: image.picture, ...extras(image) });
       if (!wanted) {
         keepWhole.delete(key);
         patch(key, { status: "ready", stopped: true });
@@ -848,11 +888,13 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const mine = images.filter((image) => !busy.some((p) => p.imageId === image.image_id) && !undoable.has(image.image_id));
       const merged = mergeServer(now.filter((p) => !busy.includes(p)), mine, true);
       const fresh = merged.filter((p) => !now.some((x) => x.key === p.key));
+      // Retaken on another device: the same photo, another picture
+      const changed = merged.filter((p) => p.stamp !== now.find((x) => x.key === p.key)?.stamp && !fresh.includes(p));
       const next = [...busy, ...merged.filter((p) => !busy.some((b) => b.key === p.key))];
-      if (next.length === now.length && fresh.length === 0) return;
+      if (next.length === now.length && fresh.length === 0 && changed.length === 0) return;
       set({ photos: next });
       remember();
-      for (const photo of fresh) if (photo.status === "waiting") startRemoval(photo.key);
+      for (const photo of [...fresh, ...changed]) if (photo.status === "waiting") startRemoval(photo.key);
     },
 
     add: (files, { cutout = true, group: grouping } = {}) => {
@@ -908,28 +950,44 @@ export const usePhotos = create<PhotosState>((set, get) => {
       }
     },
 
-    replaced: (key, file, { width, height, cutout, undoUntil }) => {
+    replaced: (key, file, { width, height, cutout, undoUntil, picture }) => {
       const photo = find(key);
       if (!photo?.imageId) return;
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
+        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, picture, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
         stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
       });
       // The server queued it already; asking again is harmless and starts the usual following
       if (cutout === "queued") startRemoval(key);
     },
 
-    unreplaced: (key, { width, height, cutoutRevision }) => {
+    unreplaced: (key, { width, height, cutoutRevision, picture }) => {
       const photo = find(key);
       if (!photo?.imageId) return;
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
+        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, picture, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
         error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
       });
+    },
+
+    // Name and behaviour as in frontend/collage-retake-refresh (#176), which waits; plus the picture's number
+    retakenElsewhere: async (key) => {
+      const photo = find(key);
+      if (!photo?.imageId) return;
+      const image = ((await listImages().catch(() => [])) as ServerPhoto[]).find((i) => i.image_id === photo.imageId);
+      const stamp = Date.now();
+      setOriginalStamp(photo.imageId, stamp);
+      const cutout = image && !image.processing ? image.version_revisions?.nobg : undefined;
+      patch(key, {
+        ...(image?.width && image.height && { width: image.width, height: image.height }), stamp, file: undefined, thumb: undefined, heldCutout: undefined,
+        cutoutRevision: cutout ?? undefined, status: cutout || photo.stopped ? "ready" : "waiting", finishedAt: undefined, guess: undefined,
+        ...(image && { picture: image.picture, saved: undefined, undoUntil: undefined, nameBefore: undefined }),
+      });
+      if (!cutout && !photo.stopped) startRemoval(key);
     },
 
     forgetUndo: (key) => patch(key, { undoUntil: undefined }),

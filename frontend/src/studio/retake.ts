@@ -65,7 +65,7 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
     // No edit saved on the server yet: the look is kept here, the same way, and saved from here
     const kept = answer.edit.state ? { state: readEditState(answer.edit.state), coversDropped: answer.covers_dropped } : keepLook(current);
     saver?.retire();
-    setSavedEdit(key, kept.state, answer.edit.revision, !answer.edit.state);
+    setSavedEdit(key, kept.state, answer.edit.revision, !answer.edit.state, answer.picture);
     forgetCheck(key);
     // Before the editor opens afresh below, or it would start with the old photo's note
     putMemoryAside(key);
@@ -79,7 +79,7 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
       queued: answer.cutout === "queued",
     });
     // Last: the editor opens afresh on the new photo
-    usePhotos.getState().replaced(key, file, { width: answer.width, height: answer.height, cutout: answer.cutout, undoUntil: answer.undo_until * 1000 });
+    usePhotos.getState().replaced(key, file, { width: answer.width, height: answer.height, cutout: answer.cutout, undoUntil: answer.undo_until * 1000, picture: answer.picture });
   } catch (err) {
     const offline = err instanceof ApiError && err.status === 0;
     say(key, { kind: "problem", text: problemText(err), again: offline ? file : undefined });
@@ -96,11 +96,11 @@ export async function undoRetake(key: string, saver: EditSaver | null) {
     const answer = await undoReplace(imageId, base);
     const state = answer.edit.state ? readEditState(answer.edit.state) : undefined;
     saver?.retire();
-    if (state) setSavedEdit(key, state, answer.edit.revision);
+    if (state) setSavedEdit(key, state, answer.edit.revision, false, answer.picture);
     bringBackMemory(key);
     useCollages.getState().undoRetake(imageId);
     say(key, { kind: "undone" });
-    usePhotos.getState().unreplaced(key, { width: answer.width, height: answer.height, cutoutRevision: state?.source.cutoutRevision ?? null });
+    usePhotos.getState().unreplaced(key, { width: answer.width, height: answer.height, cutoutRevision: state?.source.cutoutRevision ?? null, picture: answer.picture });
   } catch (err) {
     if (err instanceof ApiError && err.status === 410) {
       usePhotos.getState().forgetUndo(key);

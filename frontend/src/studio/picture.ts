@@ -1,0 +1,29 @@
+/**
+ * Whether what this device has of a photo fits the picture the server shows now. The server numbers each photo's
+ * pictures (`picture`): another number means it was retaken, or a retake undone, here or on another device. Asked
+ * before any edit revision is compared: a photo without a saved edit keeps revision 0 through a retake.
+ */
+export type Fits = "yes" | "no" | "unsure";
+
+export interface Copy {
+  /** The number kept with it. Copies from before the app kept one have none. */
+  picture?: number;
+  /** The cutout it draws. */
+  cutoutRevision?: number | null;
+}
+
+/**
+ * `now`: the server's number, missing on an older server: then everything fits, as before. `cutouts`: the cutout
+ * numbers the server has for the present picture, read just now, needed only for a copy without a number: one above
+ * `now` may belong to a retake that was undone.
+ */
+export function fits(copy: Copy, now: number | undefined, cutouts?: number[]): Fits {
+  if (now === undefined) return "yes";
+  if (copy.picture !== undefined) return copy.picture === now ? "yes" : "no";
+  const cutout = copy.cutoutRevision ?? undefined;
+  // Never retaken; a cutout the server doesn't know may be of a retake that was undone, or just an old one
+  if (now === 0) return cutout !== undefined && cutouts && !cutouts.includes(cutout) ? "unsure" : "yes";
+  if (cutout === undefined) return "unsure";
+  if (cutout <= now) return "no";
+  return cutouts ? (cutouts.includes(cutout) ? "yes" : "no") : "unsure";
+}
