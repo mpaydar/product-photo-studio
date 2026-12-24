@@ -323,3 +323,38 @@ def test_a_batch_used_in_a_collage_is_kept_too(client, library):
     library.cleanup_expired()
     body = client.get(f"/api/batches/{batch}").json()
     assert body["expires_at"] == collage["expires_at"]
+
+
+COVER = {"x": 0.1, "y": 0.2, "width": 0.5, "height": 0.1}
+
+
+def test_newer_hidden_parts_on_a_photo_are_asked_about_never_left_out(client, library, photos):
+    collage = client.post("/api/collages", json={"state": state(*photos)}).json()["id"]
+    url = f"/api/collages/{collage}"
+    assert client.get(url).json()["layers_covers_outdated"] == []
+    # The seller hides a serial on the photo after it went into the collage
+    edit = {"version": 2, "covers": [COVER]}
+    assert client.put(f"/api/images/{photos[0]}/edit", json={"state": edit, "base_revision": 0}).status_code == 200
+    assert client.get(url).json()["layers_covers_outdated"] == ["l0"], "the app asks before Download and Share"
+    res = client.post(f"{url}/exports", json={})
+    assert_error(res, 409, "layer_covers_outdated")
+    assert res.json()["error"]["layers"] == ["l0"]
+    assert library._one("SELECT COUNT(*) n FROM exports")["n"] == 0, "no file made"
+    # The seller chose to save anyway, after being asked
+    assert make_file(client, library, collage, accept_outdated_covers=True)["status"] == "done"
+    # Or updates the collage: its copy gets the cover, and nothing is outdated
+    s = state(*photos)
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}
+    assert client.put(url, json={"state": s, "base_revision": 1}).status_code == 200
+    assert client.get(url).json()["layers_covers_outdated"] == []
+    assert make_file(client, library, collage)["status"] == "done"
+
+
+def test_a_file_says_whether_the_collage_changed_since(client, library, photos):
+    collage = client.post("/api/collages", json={"state": state(*photos)}).json()["id"]
+    made = make_file(client, library, collage)
+    assert made["current"] is True
+    assert client.put(f"/api/collages/{collage}", json={"state": state(photos[0]), "base_revision": 1}).status_code == 200
+    again = client.get(f"/api/collages/{collage}/exports/{made['id']}").json()
+    assert again["current"] is False and again["revision"] == 1
+    assert client.get(made["download_url"]).status_code == 200, "an older file can still be downloaded on purpose"

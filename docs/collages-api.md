@@ -36,6 +36,9 @@ Collages combine several photos in one picture. The saved format (PictureState v
 
 - `photo_exists`: false once the photo was deleted or expired. Its copy can still be moved, erased,
   brightened and labelled, but not cut out again.
+- `layers_covers_outdated` (beside `layers`): ids of layers whose photo got hidden parts (covers) after it went
+  into the collage. The layer's edit is a copy, so a file drawn now would show what they hide: ask before
+  Download, Share or a file, and offer to update the layer.
 - `edit_revision`: the photo's current saved edit revision. Higher than the layer's `copiedFrom` means the
   photo was edited elsewhere: offer "Update it here".
 - `cutout_ready`: the newest cutout the collage has a copy of, or null. A cutout finished after the photo was
@@ -46,8 +49,8 @@ Collages combine several photos in one picture. The saved format (PictureState v
 
 | Request | Response |
 |---|---|
-| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?}` | 202 `{id, status, revision, safe, warnings, expires_at, download_url}` |
-| `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed` |
+| `POST /api/collages/{id}/exports` `{"format"?, "quality"?, "marketplace"?, "safe"?, "accept_outdated_covers"?}` | 202 `{id, status, revision, current, safe, warnings, expires_at, download_url}`. 409 `layer_covers_outdated` with `error.layers` (layer ids) if a photo has hidden parts its layer lacks, unless `accept_outdated_covers` is true (the seller chose to save without them) |
+| `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed`; `current` is false once the collage was saved again (the old file still downloads) |
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or

@@ -76,12 +76,14 @@ class MakeFile(BaseModel):
     quality: Annotated[int, Ge(1), Le(100)] = 92
     marketplace: Optional[Literal["ebay", "facebook", "poshmark", "amazon"]] = None  # for its rule notes
     safe: bool = False  # an eBay-safe copy: no text, labels or coloured panels; covers stay
+    accept_outdated_covers: bool = False  # the seller chose to save without a photo's newer hidden parts
 
 
 @router.post("/collages/{collage_id}/exports", status_code=202)
 async def make_file(collage_id: str, req: MakeFile, owner: Owner, store: Store):
     """The full-quality file, made in the background. Follow its status, then download it."""
-    return store.create_file(owner, collage_id, req.format, req.quality, req.marketplace, req.safe)
+    return store.create_file(owner, collage_id, req.format, req.quality, req.marketplace, req.safe,
+                             req.accept_outdated_covers)
 
 
 @router.get("/collages/{collage_id}/exports/{export_id}")

@@ -54,7 +54,21 @@ class Collages:
     def get(self, owner: str, collage_id: str) -> dict:
         row = self._collage(owner, collage_id)
         state = json.loads(row["state"])
-        return {**self._json(row), "state": state, "layers": self._layer_news(owner, collage_id, state)}
+        return {**self._json(row), "state": state, "layers": self._layer_news(owner, collage_id, state),
+                "layers_covers_outdated": self.covers_outdated(owner, state)}
+
+    def covers_outdated(self, owner: str, state: dict) -> list[str]:
+        """Layers whose photo has hidden parts its copy in the collage lacks: added to the photo after the photo
+        went into the collage. A layer's edit is a copy, so a file drawn from it would show what they hide."""
+        outdated = []
+        for layer in state.get("layers", []):
+            photo = self._source_photo(owner, layer["photo"]["imageId"])
+            if photo is None or not photo["edit_revision"]:
+                continue
+            theirs = _cover_keys((json.loads(self.lib._edit(photo["id"])[1]) or {}).get("covers"))
+            if theirs - _cover_keys((layer.get("edit") or {}).get("covers")):
+                outdated.append(layer["id"])
+        return outdated
 
     def _layer_news(self, owner: str, collage_id: str, state: dict) -> dict:
         """What has changed for each layer's photo since it was added: newer edits, a finished cutout."""
@@ -209,9 +223,13 @@ class Collages:
     # --- finished files, made as a queued job so a locked phone loses nothing
 
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
-                    safe: bool) -> dict:
+                    safe: bool, accept_outdated_covers: bool = False) -> dict:
         row = self._collage(owner, collage_id)
         state = json.loads(row["state"])
+        outdated = self.covers_outdated(owner, state)
+        if outdated and not accept_outdated_covers:  # asked first, never left out silently
+            raise ApiError(409, "layer_covers_outdated", "A photo in this collage has newer hidden parts.",
+                           extra={"layers": outdated})
         if safe:
             state = rules.ebay_safe(state, collage=True)
         self.lib._check_disk()
@@ -235,7 +253,9 @@ class Collages:
         row = self._file(owner, collage_id, export_id)
         plan = json.loads(row["plan"])
         ready = row["status"] == "done"
+        current = self.lib._one("SELECT revision FROM collages WHERE id = ?", collage_id)["revision"]
         return {"id": export_id, "status": row["status"], "revision": plan["revision"], "safe": plan["safe"],
+                "current": plan["revision"] == current,
                 "warnings": plan["warnings"], "expires_at": _iso(row["created"] + library_module.EXPORT_RETENTION),
                 "download_url": f"/api/collages/{collage_id}/exports/{export_id}/download" if ready else None}
 
@@ -286,3 +306,9 @@ def get_collages() -> Collages:
     if _collages is None or _collages.lib is not library:
         _collages = Collages(library)
     return _collages
+
+
+def _cover_keys(covers: Optional[list]) -> set[tuple]:
+    """A cover as where it is and how it hides, to tell whether a copy has it."""
+    return {(round(c.get("x", 0), 4), round(c.get("y", 0), 4), round(c.get("width", 0), 4),
+             round(c.get("height", 0), 4), c.get("style", "solid")) for c in covers or [] if isinstance(c, dict)}
