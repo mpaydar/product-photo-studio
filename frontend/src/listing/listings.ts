@@ -1,4 +1,4 @@
-import { onBack } from "../lib/connection";
+import { onBack, PROBE_MS, useConnection } from "../lib/connection";
 import { setSave } from "../studio/saves";
 import { create } from "zustand";
 import { ApiError, request } from "../lib/http";
@@ -128,6 +128,8 @@ export const useListings = create<ListingsState>((set, get) => {
   const sending = new Set<string>();
   let rulesAsked = false;
   const waiting = new Map<string, string>();
+  /** After a failure: one more try each, however many answers were given meanwhile. */
+  const retries = new Map<string, ReturnType<typeof setTimeout>>();
   // Back online: what is waiting goes
   const flushWaiting = () => {
     for (const [key, imageId] of waiting) void get().flush(key, imageId);
@@ -169,6 +171,7 @@ export const useListings = create<ListingsState>((set, get) => {
       sending.add(key);
       if (!waiting.has(key)) setSave(`listing:${key}`, "saving");
       const sent = entry.unsent;
+      let failed = false;
       try {
         const { revision } = await patchListing(imageId, sent);
         const now = get().entries[key];
@@ -185,14 +188,20 @@ export const useListings = create<ListingsState>((set, get) => {
           if (now) put(key, { ...now, unsent: {} });
           waiting.delete(key);
         } else {
+          failed = true;
           waiting.set(key, imageId); // Offline: sent when back
+          // A server that answers with a fault isn't "gone", so nothing says it's back: another try after a pause
+          clearTimeout(retries.get(key));
+          retries.set(key, setTimeout(() => {
+            if (waiting.has(key) && !useConnection.getState().down) void get().flush(key, waiting.get(key)!);
+          }, PROBE_MS));
           setSave(`listing:${key}`, "unsaved");
         }
       } finally {
         sending.delete(key);
         if (!waiting.has(key)) setSave(`listing:${key}`, undefined);
       }
-      if (waiting.has(key) && navigator.onLine !== false && Object.keys(get().entries[key]?.unsent ?? {}).length > 0) {
+      if (!failed && waiting.has(key) && navigator.onLine !== false && Object.keys(get().entries[key]?.unsent ?? {}).length > 0) {
         const id = waiting.get(key)!;
         waiting.delete(key);
         void get().flush(key, id);
