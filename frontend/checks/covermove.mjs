@@ -26,11 +26,14 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const body=()=>ev("document.body.innerText");const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await body()).includes(s))return true;await sleep(100)}return false};
  const photo=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]");
  const covers=()=>ev("(()=>{const p=JSON.parse(localStorage['studio.photos']||'[]')[0];const e=JSON.parse(localStorage['studio.edit.'+p.key]||'null');return (e?.state?.covers||[]).length})()");
+ // The edit is written to storage a moment after it changes: wait for it
+ const coversAre=async(n,ms=4000)=>{for(let t=0;t<ms;t+=200){if((await covers())===n)return true;await sleep(200)}return false};
+ const closeSheet=async()=>{for(let i=0;i<10&&await ev("!!document.querySelector('[role=dialog]')");i++){await c("Input.dispatchKeyEvent",{type:"keyDown",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});await c("Input.dispatchKeyEvent",{type:"keyUp",key:"Escape",code:"Escape",windowsVirtualKeyCode:27});await sleep(300)}};
  const missing=()=>ev("!!document.querySelector('[data-missing-cover]')");
  const DL=`${D}/dl-covermove-${W}`;fs.rmSync(DL,{recursive:true,force:true});fs.mkdirSync(DL);await c("Page.setDownloadBehavior",{behavior:"allow",downloadPath:DL});
  const newFile=async(before,ms=15000)=>{for(let t=0;t<ms;t+=200){const f=fs.readdirSync(DL).filter(n=>!n.endsWith(".crdownload")&&!before.includes(n));if(f.length&&fs.statSync(DL+"/"+f[0]).size>0)return f[0];await sleep(200)}return undefined};
  const save=async()=>{const before=fs.readdirSync(DL);await click("Save");for(let i=0;i<60;i++){if(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"))break;await sleep(250)}
-  await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${fs.readdirSync(DL).length}-${f}`;fs.copyFileSync(DL+"/"+f,kept);await ev("document.querySelector('[role=dialog] [aria-label=Close], [role=dialog] button[aria-label^=Close]')?.click()");await sleep(400);return kept}return undefined};
+  await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${fs.readdirSync(DL).length}-${f}`;fs.copyFileSync(DL+"/"+f,kept);await closeSheet();return kept}await closeSheet();return undefined};
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg"]});
  for(let i=0;i<60&&!(await photo())?.imageId;i++)await sleep(250);
@@ -43,6 +46,7 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  await c("Fetch.enable",{patterns:[{urlPattern:"*/api/images/"+p.imageId+"/text*",requestStage:"Request"}]});
  await ev(`location.hash='#/photo/${p.key}'`);await sleep(3000);for(const s of["Not now ×","Got it"])if(await has(s.replace(" ×",""),300))await click(s);
  ok("no cover before the read",(await covers())===0);
+ ok("no sheet left open",!(await ev("!!document.querySelector('[role=dialog]')")));
  // 1. Move the item, and the read lands while the finger is still down
  const r=await ev("(()=>{const cs=[...document.querySelectorAll('[data-stage] canvas')].map(c=>c.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height);const r=cs[0];return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
  const x0=r.x+r.w*.5,y0=r.y+r.h*.62;let x=x0,y=y0;
@@ -55,7 +59,7 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  if(touch)await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});else await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x,y});
  await sleep(1500);await shot("1-after-move");
  ok("the read landed during the move",landed);
- ok("the cover is still on after the move: "+await covers(),(await covers())===1);ok("no undone note",!(await missing()));
+ ok("the cover is still on after the move: "+await covers(),await coversAre(1));ok("no undone note",!(await missing()));
  // 2. The save has it: compared with a save where the seller showed it on purpose
  const withCover=await save();ok("saved with the cover",!!withCover);
  await click("Show");await click("Show it");ok("shown on purpose: no undone note",!(await missing()));
@@ -66,13 +70,13 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  ok("the covered save is a mosaic there",d.detail_with<0.6*d.detail_without);
  // 3. Undone (not shown): said, and Save asks first
  await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600);
- ok("Undo of Show brings the cover back",(await covers())===1);
+ ok("Undo of Show brings the cover back",await coversAre(1));
  for(let i=0;i<6&&!(await missing());i++){await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600)}
  ok("an undone cover is said",await has("A serial number cover was undone.",2000));await shot("2-undone");
  await click("Save");await sleep(1200);
  ok("Save asks first",await ev("!!document.querySelector('[role=dialog] [data-missing-cover]')"));
  ok("no Download while it asks",!(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)")));await shot("3-save-asks");
- await click("Cover it again");await sleep(1200);ok("covered again from Save",(await covers())===1);
+ await click("Cover it again");ok("covered again from Save",await coversAre(1));
  ok("then Download",await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"));
  console.log(`${W}x${H}: `+(problems.length?"PROBLEMS: "+problems.join("; "):"all ok"));if(bad.length)console.log("page errors",bad.join(" | "));
  await c("Page.close").catch(()=>{});close();return problems.length};
