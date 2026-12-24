@@ -69,7 +69,8 @@ try {
   const p = await photo();
   answer = finds(p.width, p.height, 21);
   await ev(`location.hash=${JSON.stringify("/photo/" + p.key)}`);
-  ok("the editor says so, without tapping Save", await says("Too many parts to hide automatically; check this photo.", 20000));
+  const lineShown = await says("Too many parts to hide automatically; check this photo.", 20000);
+  ok("the editor says so, without tapping Save", lineShown, lineShown ? "" : JSON.stringify(String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 700)) + " in DOM: " + await ev("document.body.textContent.includes('Too many parts')"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.txt`, String(await ev("document.body.innerText")).slice(0, 3000));
   await sleep(1500);
