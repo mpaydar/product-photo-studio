@@ -202,7 +202,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                   <Icon name="download" className="size-5" />
                   {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
-              ) : (
+              ) : holding ? null : (
                 <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
               )}
             </div>
