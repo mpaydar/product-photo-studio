@@ -297,3 +297,16 @@ def test_remove_areas_say_how_much_of_them_is_the_confirmed_item(client, photo):
     assert kept[0]["inside_item"] > 0.5, "the keep taps chose the item there"
     keep = client.post(f"{url}/select", json={**tap, "action": "keep", "item_confirmed": True}).json()["areas"]
     assert all("inside_item" not in a for a in keep)
+
+
+def test_a_tap_cutout_says_it_came_from_a_tap_on_the_model_cutout(client, photo):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    first = cutout_revision(client, photo)
+    sources = client.get(f"{url}/status").json()["cutout_sources"]
+    assert sources == {str(first): {"source": "model", "based_on": None}}
+    body = client.post(f"{url}/select", json={"revision": first, "points": [[0.15, 0.15]], "action": "keep"}).json()
+    tapped = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0}).json()["revision"]
+    sources = client.get(f"{url}/status").json()["cutout_sources"]
+    assert sources[str(tapped)] == {"source": "tap", "based_on": first}
+    assert sources[str(first)]["source"] == "model"
