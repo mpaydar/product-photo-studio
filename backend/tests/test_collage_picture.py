@@ -157,7 +157,7 @@ def test_a_photo_that_is_gone_keeps_its_number(client, photos):
     assert put(client, collage, body, 1).status_code == 200
 
 
-@pytest.mark.parametrize("wrong", [-1, "x", 1.5])
+@pytest.mark.parametrize("wrong", [-1, 1.5, 2.0, "2", True, None])
 def test_a_wrong_number_is_refused(client, photos, wrong):
     body = covered(*photos)
     body["layers"][0]["photo"]["picture"] = wrong

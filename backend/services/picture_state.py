@@ -6,7 +6,7 @@ import json
 from typing import Annotated, Any, Literal, Optional, Union
 
 from annotated_types import Ge, Gt, Le, Len
-from pydantic import ConfigDict, Field, ValidationError, model_validator
+from pydantic import ConfigDict, Field, Strict, ValidationError, model_validator
 
 from backend.errors import ApiError
 from backend.services.edit_state import (EditState, Gradient, Number, Picture, PlainColour, Shadow, Text, Transparent,
@@ -48,7 +48,8 @@ class ItemBox(_Part):
 class PhotoRef(_Part):
     imageId: Annotated[str, Len(1, 100)]
     batchId: Optional[str] = None  # ignored: image ids are unique
-    picture: Optional[Annotated[int, Ge(0)]] = None  # the picture this layer's edit was made for (Library.picture)
+    # The picture this layer's edit was made for (Library.picture). Never null: left out if not known
+    picture: Annotated[int, Strict(), Ge(0)] = None
 
 
 class Label(_Part):
