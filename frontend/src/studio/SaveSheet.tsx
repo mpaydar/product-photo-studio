@@ -50,12 +50,14 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
   /** The server is still reading the photo for serials (UX Items §4.1): saving waits for it, never blocked. */
   checking?: boolean;
+  /** "about 30 s", when the server said how long the check has left. */
+  checkingWait?: string;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -202,8 +204,8 @@ export function SaveSheet({ photo, state, removing, checking = false, onEdit, on
             </div>
             {holding && (
               <p role="status" className="text-sm text-muted text-center">
-                Still checking this photo for serials…{" "}
-                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
+                Still checking this photo for serials…{checkingWait && <span aria-hidden> {checkingWait}.</span>}{" "}
+                <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
             {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>}

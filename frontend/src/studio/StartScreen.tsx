@@ -1,21 +1,23 @@
 import { flagOn } from "../lib/flags";
 import { useEffect, useRef, useState } from "react";
-import { ItemCards } from "../items/ItemCards";
 import { itemOf, useItems } from "../items/useItems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
-import { JOB, type FileJob } from "../collage/SaveCollageSheet";
+import { JOB, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
-import { SaveAllBar } from "./SaveAllBar";
+import { useNear } from "../lib/useNear";
+import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
-import { DeleteAllDialog } from "./DeleteAllDialog";
 import { photoUrl } from "./server";
+import { collageSources, framePart, photoSources, tileSizes } from "./tiles";
 import { UNREADABLE, usePhotos, type StudioPhoto } from "./photos";
 import { batchLine } from "./progress";
 import { Segments } from "./ProgressBar";
-import { hasStartPicture, StartPicture } from "./StartPicture";
+import { tileLabel } from "./tile";
+import { StartSteps } from "./StartSteps";
 import { Button, IconButton, Notice } from "./ui";
+import { UploadNotes } from "./UploadNotes";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
@@ -23,6 +25,7 @@ const ACCEPT = "image/jpeg,image/png,image/webp";
 function tileStatus(photo: StudioPhoto): string {
   switch (photo.status) {
     case "uploading":
+      if (photo.note) return "Waiting";
       return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
     case "waiting":
       return photo.waitReason === "low_memory" ? "Waiting for room" : (photo.ahead ?? 0) > 0 ? "Waiting" : "Starting…";
@@ -213,6 +216,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
             </a>
           );
         })()}
+        <UploadNotes />
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
@@ -223,29 +227,40 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </Notice>
         )}
 
-        <section className={`rounded-sheet ${returning ? "py-2" : "py-4 lg:py-10"} ${hasStartPicture && !returning ? "lg:grid lg:grid-cols-2 lg:gap-12 lg:items-center" : ""} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
-          <div>
+        <section className={`rounded-sheet ${returning ? "py-2" : "grid gap-4 lg:gap-9 lg:pt-4 lg:pb-8"} ${dragging ? "bg-accent-soft outline-2 outline-dashed outline-accent outline-offset-8" : ""}`}>
           {returning ? (
             // A returning seller gets straight to their photos: a compact add row, no welcome (UX §15, interim)
             <h1 className="sr-only">Your photos</h1>
           ) : (
             <>
-              <h1 className="font-display font-extrabold text-[46px] lg:text-[clamp(52px,5.6vw,88px)] leading-[0.95] tracking-[-0.02em] max-w-[13ch] text-balance">
+              <h1 className="font-display font-extrabold text-[min(10vw,40px)] lg:text-[64px] leading-[0.97] tracking-[-0.02em] text-balance lg:text-center">
                 Make your item look worth buying.
               </h1>
-              <p className="mt-5 max-w-md text-muted text-pretty lg:text-lg">
-                Add a photo. The background is removed for you, then pick a look and save it for your listing.
-              </p>
+              {/* What they'll get, before the button that starts it */}
+              <StartSteps />
             </>
           )}
-          <div className={returning ? "grid grid-cols-2 pointer-fine:flex gap-3" : "mt-7 flex flex-col sm:flex-row gap-3 max-w-sm sm:max-w-none"}>
-            <Button kind="primary" icon="camera" className={`${returning ? "min-h-13" : "min-h-14.5 px-7! text-[19px]!"} hidden pointer-coarse:inline-flex`} onClick={() => camera.current?.click()}>
+          <div className={returning ? "" : "flex flex-col items-center text-center"}>
+          {returning ? (
+          <div className="grid grid-cols-2 pointer-fine:flex gap-3">
+            <Button kind="primary" icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>
               Take photo
             </Button>
-            <Button icon="photos" className={`${returning ? "min-h-13 pointer-coarse:col-auto col-span-2" : "min-h-14.5 px-7! text-[19px]! font-bold!"} pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink`} onClick={() => library.current?.click()}>
+            <Button icon="photos" className="min-h-13 pointer-coarse:col-auto col-span-2 pointer-fine:bg-accent pointer-fine:border-accent pointer-fine:text-accent-ink" onClick={() => library.current?.click()}>
               Choose photos
             </Button>
           </div>
+          ) : (
+            <>
+              <div className="w-full flex flex-col gap-3 pointer-fine:items-center">
+                <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
+                <Button icon="camera" className="min-h-13 pointer-fine:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
+              </div>
+              <p className="mt-4 text-muted text-balance lg:text-lg">
+                <span className="font-semibold text-ink">Made for resellers:</span> many photos at once, marketplace sizes, eBay rule warnings, location removed.
+              </p>
+            </>
+          )}
           {returning ? (
             <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
               <CollageIcon />
@@ -269,7 +284,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
           )}
           <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden pointer-fine:block`}>You can also drop photos here or paste one.</p>
           </div>
-          {!returning && <StartPicture className="mt-8 lg:mt-0" />}
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {
@@ -279,7 +293,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
         </section>
 
         {/* Items (only when the server has them): the Continue card and one card per started item */}
-        {items && <ItemCards items={items} />}
+        {items && items.length > 0 && <ItemCards items={items} />}
 
         {photos.length > 0 && (
           <section id="your-photos" className="scroll-mt-4">
@@ -299,7 +313,9 @@ export function StartScreen({ missing }: { missing: boolean }) {
               )}
             </div>
             <ul style={selecting ? { paddingBottom: barHeight + 24 } : undefined} className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3`}>
-              {photos.map((photo) => (
+              {photos.map((photo) => {
+                const richer = richerTagged(photo.key, loadLocalEdit(photo.key));
+                return (
                 <li key={photo.key} className={`relative rounded-control border bg-panel overflow-hidden ${selected.includes(photo.key) && selecting ? "outline-2 outline-accent" : ""}`}>
                   {selecting && (
                     <button type="button" aria-pressed={selected.includes(photo.key)} aria-label={`Select ${photo.name}`}
@@ -310,11 +326,11 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       </span>
                     </button>
                   )}
-                  <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
+                  <a href={`#/photo/${photo.key}`} tabIndex={selecting ? -1 : undefined} aria-label={tileLabel(photo.name, tileStatus(photo), richer)} className="block outline-none focus-visible:ring-2 ring-inset ring-accent">
                     <span className="relative block">
                       <Thumb photo={photo} />
                       {/* Applied by itself, so the card says so */}
-                      {richerTagged(photo.key, loadLocalEdit(photo.key)) && (
+                      {richer && (
                         <span className="absolute left-1.5 bottom-1.5 rounded-full bg-toast text-ink text-xs font-medium px-2 py-0.5">Richer darks</span>
                       )}
                     </span>
@@ -336,7 +352,8 @@ export function StartScreen({ missing }: { missing: boolean }) {
                     </a>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         )}
@@ -402,17 +419,17 @@ function CollageSketch({ collage }: { collage: SavedCollage }) {
   const picture = collage.picture!;
   const { width, height } = picture.output;
   const background = picture.background.kind === "color" ? picture.background.color : "#ffffff";
-  const source = (l: (typeof picture.layers)[number]) => {
+  const sources = (l: (typeof picture.layers)[number]) => {
     const cutout = l.edit.source.removeBackground ? l.edit.source.cutoutRevision : null;
-    return collage.serverId
-      ? `/api/collages/${collage.serverId}/files/${l.photo.imageId}/${cutout ?? 0}?size=preview`
-      : photoUrl(l.photo.imageId, { revision: cutout, preview: true });
+    if (!collage.serverId) return { src: photoUrl(l.photo.imageId, { revision: cutout, preview: true }), srcSet: photoSources(l.photo.imageId, cutout) };
+    const file = `/api/collages/${collage.serverId}/files/${l.photo.imageId}/${cutout ?? 0}`;
+    return { src: `${file}?size=preview`, srcSet: collageSources(file) };
   };
   return (
     <span className="flex size-full items-center justify-center p-1">
       <span className="relative block max-h-full max-w-full overflow-hidden" style={{ aspectRatio: `${width} / ${height}`, width: width >= height ? "100%" : "auto", height: height > width ? "100%" : "auto", background }}>
         {picture.layers.map((l) => (
-          <img key={l.id} src={source(l)} alt="" loading="lazy" className="absolute object-contain"
+          <img key={l.id} {...sources(l)} sizes={tileSizes(framePart(l.frame, picture.output))} alt="" loading="lazy" className="absolute object-contain"
             style={{ left: `${l.frame.x * 100}%`, top: `${l.frame.y * 100}%`, width: `${l.frame.width * 100}%`, height: `${l.frame.height * 100}%`, transform: l.rotate ? `rotate(${l.rotate}deg)` : undefined }} />
         ))}
       </span>
@@ -438,17 +455,18 @@ function Thumb({ photo }: { photo: StudioPhoto }) {
   const revision = photo.stopped ? undefined : photo.cutoutRevision;
   const server = photo.imageId && !photo.file ? photoUrl(photo.imageId, { revision, preview: true }) : undefined;
   const src = photo.thumb ?? url ?? server;
-  // The server's 320 px copy where a tile is small enough for it to stay sharp, else the 1600 px one
-  const srcSet = src === server && photo.imageId ? `${photoUrl(photo.imageId, { revision, thumb: true })} 320w, ${server} 1600w` : undefined;
+  const srcSet = src === server && photo.imageId ? photoSources(photo.imageId, revision) : undefined;
+  const tile = useRef<HTMLSpanElement>(null);
+  // What's in this browser already costs nothing to show
+  const show = useNear(tile) || src !== server;
   return (
-    <span className="block aspect-square checkerboard">
-      {src && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" className="size-full object-contain" />}
+    <span ref={tile} className="block aspect-square checkerboard">
+      {src && show && <img src={src} srcSet={srcSet} sizes={TILE_SIZES} alt="" loading="lazy" className="size-full object-contain" />}
     </span>
   );
 }
 
-/** How wide a home tile is: 2 columns on phones, 3 from 640 px, 5 from 1024 px (the grids above). */
-const TILE_SIZES = "(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw";
+const TILE_SIZES = tileSizes();
 
 /**
  * Files the server is making for collages, kept in storage by the Save sheet: followed here so a seller who

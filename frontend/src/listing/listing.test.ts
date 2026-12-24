@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foundIn, marketsFor, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
+import { firstCard, foundIn, marketsFor, nextCard, nextStep, keptLines, buildDescription, buildTitle, categoryOfGuess, emptyListing, itemName, marketCondition, readiness, TITLE_LIMIT, type Listing } from "./listing";
 
 const t480 = (l: Partial<Listing>): Listing => ({ ...emptyListing(), category: "laptop", brand: "Lenovo", model: "ThinkPad T480", ...l });
 
@@ -34,9 +34,21 @@ describe("title", () => {
 });
 
 describe("description", () => {
+  it("opens with the item on eBay and Facebook alike (UX): then Tested, then the condition", async () => {
+    const { listingText } = await import("./listingText");
+    const l = t480({ condition: "used_good", tested: "yes", included: ["Charger"] });
+    for (const market of ["ebay", "facebook"] as const) {
+      const text = listingText(l, market);
+      const start = text.indexOf("Lenovo ThinkPad T480 laptop. Tested: turns on and works. Condition: used, good.");
+      expect(start, market).toBeGreaterThanOrEqual(0);
+      expect(text.indexOf("Tested:"), market).toBeGreaterThan(text.indexOf("Lenovo ThinkPad T480 laptop."));
+    }
+    // With no brand or model, it still opens with what it is
+    expect(buildDescription({ ...emptyListing(), category: "laptop", tested: "yes" }).startsWith("Laptop. Tested: turns on and works.")).toBe(true);
+  });
   it("says only what was answered", () => {
     expect(buildDescription(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }))).toBe(
-      "Tested: turns on and works. Lenovo ThinkPad T480 laptop. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
+      "Lenovo ThinkPad T480 laptop. Tested: turns on and works. Condition: used, good. Included: the laptop and its charger. Anything not listed is not included. The photos show the actual item.",
     );
   });
   it("words an issue and untested honestly", () => {
@@ -45,7 +57,7 @@ describe("description", () => {
   });
   it("leads with for parts, and never says used good with it", () => {
     const d = buildDescription(t480({ condition: "for_parts", tested: "no" }));
-    expect(d.startsWith("For parts / not working.")).toBe(true);
+    expect(d.startsWith("For parts / not working. Lenovo ThinkPad T480 laptop.")).toBe(true);
     expect(d).not.toContain("Condition:");
   });
 });
@@ -65,10 +77,10 @@ describe("conditions per marketplace", () => {
 });
 
 describe("readiness", () => {
-  it("counts six equal parts, extras never", () => {
+  it("counts five equal parts, extras never", () => {
     expect(readiness(emptyListing(), false)).toBe(0);
-    expect(readiness(t480({}), false)).toBe(33);
-    expect(readiness(t480({ model: "x", issue_note: "y" }), true)).toBe(50);
+    expect(readiness(t480({}), false)).toBe(20);
+    expect(readiness(t480({ model: "x", issue_note: "y" }), true)).toBe(40);
     expect(readiness(t480({ condition: "used_good", tested: "yes", included: ["Charger"] }), true)).toBe(100);
   });
 });
@@ -80,12 +92,47 @@ it("maps only categories we sell", () => {
   expect(categoryOfGuess(null)).toBeNull();
 });
 
+it("needs no brand: many items have none", () => {
+  const cable = t480({ category: "other", category_other: "HDMI cable", brand: null, model: null, condition: "used_good", tested: "yes", included: ["Only the item"] });
+  expect(readiness(cable, true)).toBe(100);
+  expect(nextStep(cable, true)).toBeUndefined();
+});
+
+describe("where the questions go on", () => {
+  const all = ["what", "brand", "condition", "tested", "included"];
+  it("starts at the first question without an answer, in the cards' order", () => {
+    expect(firstCard(undefined)).toBe(0);
+    expect(firstCard(t480({ cards_done: ["what", "brand"] }))).toBe(2);
+    // Condition was skipped, and included not reached yet
+    expect(firstCard(t480({ tested: "yes", cards_done: ["what", "brand", "condition", "tested"] }))).toBe(2);
+  });
+  it("then goes past what's answered", () => {
+    const l = t480({ condition: "used_good", tested: "yes", cards_done: ["what", "brand", "condition", "tested"] });
+    expect(nextCard(l, 2)).toBe(4);
+    expect(nextCard({ ...l, included: ["Charger"] }, 2)).toBeUndefined();
+  });
+  it("goes on after a skipped question, not back to it", () => {
+    expect(nextCard(t480({ cards_done: ["what", "brand", "condition"] }), 2)).toBe(3);
+  });
+  it("asks for the brand once: it's optional", () => {
+    expect(firstCard(t480({ brand: null, cards_done: ["what"] }))).toBe(1);
+    expect(firstCard(t480({ brand: null, condition: "used_good", included: ["Charger"], cards_done: all }))).toBe(3);
+    expect(firstCard(t480({ condition: "used_good", tested: "yes", included: ["Charger"], cards_done: all }))).toBe(0);
+  });
+});
+
 describe("kept lines", () => {
+  it("has a short line for under the heading", () => {
+    expect(keptLines(new Date(2026, 11, 30, 10).getTime(), 168, new Date(2026, 11, 23)).short).toBe("Kept until Wed, Dec 30");
+    expect(keptLines(undefined, 168).short).toBe("Kept for 7 days");
+    expect(keptLines(undefined, undefined).short).toBeUndefined();
+  });
   const now = new Date(2026, 11, 22, 10);
   it("shows the server's date, and the setting's length", () => {
     expect(keptLines(new Date(2026, 11, 29, 9).getTime(), 168, now)).toEqual({
       kept: "Kept with this photo until Tue, Dec 29. Copy it into your listing before then.",
       more: "Opening the photo again keeps it 7 more days.",
+      short: "Kept until Tue, Dec 29",
     });
   });
   it("adds the year only when it isn't this year", () => {

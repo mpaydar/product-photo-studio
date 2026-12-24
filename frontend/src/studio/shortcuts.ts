@@ -10,6 +10,8 @@ export type Shortcut =
   | { kind: "brush"; step: -1 | 1 }
   /** Edge mode in Fix. */
   | { kind: "edge" }
+  /** Closes the open tool, as Done does. */
+  | { kind: "close" }
   | { kind: "help" };
 
 export interface ShortcutRow {
@@ -69,6 +71,20 @@ export function busyTarget(target: EventTarget | null): boolean {
 
 const NOT_TYPING = ["button", "checkbox", "radio", "range", "submit", "reset", "color", "file"];
 
+/**
+ * Something that moves with the arrow keys (and Home, End, PageUp, PageDown) itself: a field, a native slider
+ * or radio, a select, contenteditable, or an ARIA slider, radio, tab, listbox or menu, or inside one. Those keys
+ * are its, not the next photo's. Letters still follow busyTarget.
+ */
+export function takesArrows(target: EventTarget | null): boolean {
+  const element = target as Element | null;
+  if (typeof element?.closest !== "function") return false;
+  if (busyTarget(target)) return true;
+  if (element.closest("select, [role=slider], [role=radio], [role=radiogroup], [role=tab], [role=tablist], [role=listbox], [role=menu], [role=menubar]")) return true;
+  const field = element.closest("input") as HTMLInputElement | null;
+  return field?.type === "range" || field?.type === "radio";
+}
+
 export interface KeyPress {
   key: string;
   code?: string;
@@ -77,6 +93,8 @@ export interface KeyPress {
   shiftKey: boolean;
   altKey: boolean;
   repeat?: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
   target: EventTarget | null;
 }
 
@@ -91,9 +109,14 @@ export function nextBrushSize(size: number, step: -1 | 1): number {
 
 /**
  * The shortcut this key press means, or nothing. Never while typing in a field or inside a dialog or menu.
- * Next and previous photo are PhotoSwitch's; Escape stays with each sheet.
+ * Next and previous photo are PhotoSwitch's; a sheet or menu closes itself with Escape.
  */
 export function shortcutFor(e: KeyPress): Shortcut | undefined {
+  if (e.key === "Escape") {
+    // Also while typing: the Text tool opens in its text box. A sheet that just closed took the key (defaultPrevented)
+    const own = e.defaultPrevented || e.isComposing || e.repeat || (e.target as Element | null)?.closest?.("[role=menu], [role=dialog], [role=alertdialog]");
+    return own ? undefined : { kind: "close" };
+  }
   if (e.altKey || busyTarget(e.target)) return undefined;
   const command = e.ctrlKey || e.metaKey;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -110,7 +133,8 @@ export function shortcutFor(e: KeyPress): Shortcut | undefined {
   if (key === "b") return { kind: "compare" };
   if (key === "l") return { kind: "listing" };
   if (key === "e") return { kind: "edge" };
-  if (key === "Delete" || key === "Backspace") return { kind: "delete" };
+  // Not from a focused slider, radio, select or tab: just dragged Brightness, Backspace doesn't take the photo
+  if (key === "Delete" || key === "Backspace") return takesArrows(e.target) ? undefined : { kind: "delete" };
   if (/^[1-4]$/.test(key)) return { kind: "look", index: Number(key) - 1 };
   return undefined;
 }

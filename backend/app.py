@@ -1,14 +1,17 @@
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from backend.errors import install_error_handlers
+from backend.caching import CacheDefaults
 from backend.limits import RequestSizeLimit
 from backend.routers import (edge, items, text, images, background, batches, inpaint, export, compose, rules, collages,
                              replace, taps, listings)
@@ -46,6 +49,9 @@ async def _cleanup_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from backend.services.render import warn_without_text_shaping
+
+    warn_without_text_shaping()
     get_library().recover()
     get_library().purge_deleted(everything=True)  # undo never outlives a restart
     if get_library().made_before_colours:
@@ -72,6 +78,7 @@ install_error_handlers(app)
 
 
 app.add_middleware(RequestSizeLimit)
+app.add_middleware(CacheDefaults)
 app.add_middleware(activity.NoteActivity)  # idle work waits while a seller is active
 # The app's code and JSON go compressed (the JS: 501 KB raw, 157 KB gzipped: seconds on a slow phone line).
 # Starlette leaves images, ZIPs and fonts alone, as they are compressed already. Level 6: nearly as small as
@@ -101,9 +108,21 @@ app.include_router(rules.router)
 app.include_router(collages.router)
 
 
+BUILD_COMMIT = Path(__file__).parent.parent / "frontend" / "dist" / ".build-commit"  # written by the build
+
+
+def build_commit() -> str:
+    """The commit this app was built from (for deploy checks), or "unknown"."""
+    try:
+        text = BUILD_COMMIT.read_text(encoding="ascii", errors="replace").strip()[:64]
+    except OSError:
+        return "unknown"
+    return text if re.fullmatch(r"[0-9a-f]{7,40}", text) else "unknown"
+
+
 @app.get("/api/health", tags=["health"])
 async def health():
-    return {"status": "ok"}
+    return JSONResponse({"status": "ok", "commit": build_commit()}, headers={"Cache-Control": "no-store"})
 
 
 # Serve built frontend if it exists. Keep this mount last: "/" catches every path.

@@ -5,9 +5,10 @@ import { ProgressBar } from "../studio/ProgressBar";
 import { photoUrl } from "../studio/server";
 import { Button, Chip } from "../studio/ui";
 import {
-  BRANDS, CARDS, categoryName, categoryOfGuess, CONDITIONS, INCLUDED, MAIN_CATEGORIES, MORE_CATEGORIES, ONLY_ITEM, readiness, TESTED,
+  BRANDS, CARDS, categoryName, categoryOfGuess, CONDITIONS, firstCard, INCLUDED, nextCard, MAIN_CATEGORIES, MORE_CATEGORIES, ONLY_ITEM, readiness, TESTED,
   type Category, type Listing,
 } from "./listing";
+import { FIELD } from "./field";
 import { useListings, type ListingChanges } from "./listings";
 
 /**
@@ -27,7 +28,7 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   const listing = useListings((s) => s.entries[photo.key]?.listing);
   // The guess counts only if it is already there when the first card shows; a later one only tags a chip
   const [askGuess] = useState(() => (categoryOfGuess(photo.guess) && !listing?.category ? categoryOfGuess(photo.guess) : null));
-  const [step, setStep] = useState(() => firstOpen(listing));
+  const [step, setStep] = useState(() => firstCard(listing));
   const [note, setNote] = useState<string>();
   const askStop = useListings((s) => s.askStopFor === photo.key);
   if (!listing) return null;
@@ -37,12 +38,13 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
   const save = (changes: ListingChanges, done = true) => {
     const cards_done = done && card && !listing.cards_done.includes(card) ? [...listing.cards_done, card] : listing.cards_done;
     answer(photo.key, photo.imageId, { ...changes, cards_done });
-    if (done) next();
+    if (done) next({ ...listing, ...changes, cards_done });
   };
-  const next = () => {
+  // Past what's answered already, when the seller came back for the rest
+  const next = (answered: Listing) => {
     setNote(undefined);
-    const following = step + 1;
-    if (following >= CARDS.length) finish(false);
+    const following = nextCard(answered, step);
+    if (following === undefined) finish(false);
     else setStep(following);
   };
   const finish = (notNow: boolean) => {
@@ -98,12 +100,6 @@ export function Cards({ photo, variant, onLeave, onFinish }: {
       </div>
     </Frame>
   );
-}
-
-/** The first card not answered or skipped yet: coming back shows where the seller left off. */
-function firstOpen(listing: Listing | undefined): number {
-  const i = CARDS.findIndex((c) => !listing?.cards_done.includes(c));
-  return i < 0 ? 0 : i;
 }
 
 function Frame({ variant, photo, percent, onChip, footer, children }: {
@@ -207,7 +203,7 @@ function WhatCard({ listing, guess, onPick }: { listing: Listing; guess: Categor
     <Question title="What are you selling?" after={more && (
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (other.trim()) onPick("other", other.trim()); }}>
         <input value={other} maxLength={40} onChange={(e) => setOther(e.target.value)} placeholder="Something else" aria-label="Something else, in your words"
-          className="flex-1 min-w-0 min-h-12 rounded-control border px-3" />
+          className={`flex-1 min-w-0 min-h-12 px-3 ${FIELD}`} />
         <Button type="submit" disabled={!other.trim()}>Use</Button>
       </form>
     )}>
@@ -229,7 +225,7 @@ function BrandCard({ listing, onBrand, onModel }: { listing: Listing; onBrand: (
         {(typing || brands.length === 0) && (
           <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (own.trim()) onBrand(own.trim()); }}>
             <input value={own} maxLength={40} onChange={(e) => setOwn(e.target.value)} placeholder="Brand" aria-label="Brand, in your words"
-              className="flex-1 min-w-0 min-h-12 rounded-control border px-3" />
+              className={`flex-1 min-w-0 min-h-12 px-3 ${FIELD}`} />
             <Button type="submit" disabled={!own.trim()}>Use</Button>
           </form>
         )}
@@ -238,7 +234,7 @@ function BrandCard({ listing, onBrand, onModel }: { listing: Listing; onBrand: (
             <label className="block text-sm font-semibold" htmlFor="listing-model">Model (if you know it)</label>
             <div className="flex gap-2">
               <input id="listing-model" value={model} maxLength={80} onChange={(e) => setModel(e.target.value)} placeholder="e.g. ThinkPad T480"
-                className="flex-1 min-w-0 min-h-12 rounded-control border px-3" />
+                className={`flex-1 min-w-0 min-h-12 px-3 ${FIELD}`} />
               <Button type="submit" kind={model.trim() ? "primary" : "plain"}>{model.trim() ? "Next" : "Add later"}</Button>
             </div>
           </form>
@@ -259,7 +255,7 @@ function TestedCard({ listing, onAnswer }: { listing: Listing; onAnswer: (c: Lis
         <label className="block text-sm font-semibold" htmlFor="listing-issue">What's the issue? (one line)</label>
         <div className="flex gap-2">
           <input id="listing-issue" value={issue} maxLength={200} onChange={(e) => setIssue(e.target.value)} placeholder="e.g. battery lasts 1 hour"
-            className="flex-1 min-w-0 min-h-12 rounded-control border px-3" />
+            className={`flex-1 min-w-0 min-h-12 px-3 ${FIELD}`} />
           <Button type="submit">Next</Button>
         </div>
       </form>

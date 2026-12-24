@@ -54,6 +54,12 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const other=list.find(p=>!fired.includes((p.name||"").replace(/\.jpg$/,"")));
  if(other){await c("Page.navigate",{url:U+"/#/photo/"+other.key});await sleep(2500);await click("Light");await sleep(400);
   const pressed=()=>ev("[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent).map(b=>b.getAttribute('aria-pressed')).join(',')");
+  // Not ready yet until the cutout is in: dimmed, aria-disabled, "Ready once the background is removed"
+  const waiting=()=>ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-disabled')==='true')");
+  const w0=Date.now();const wasWaiting=await waiting();
+  if(wasWaiting){ok("Light chip says why it waits",await has("Ready once the background is removed",500));await click("Richer darks");await sleep(300);ok("Light chip waiting: a tap does nothing",(await pressed())!=="true")}
+  for(let i=0;i<150&&(await waiting());i++)await sleep(100);
+  console.log(W,"Light chip",wasWaiting?`waited ${Date.now()-w0} ms for the cutout`:"ready at once");
   await click("Richer darks");for(let i=0;i<30&&(await pressed())!=="true";i++)await sleep(100);
   const st=await ev("JSON.stringify({light:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Light').map(b=>[b.offsetParent!==null,b.ariaPressed]),chips:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Richer darks').map(b=>[b.offsetParent!==null,b.ariaPressed])})");
   if(!(await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Richer darks'&&b.offsetParent&&b.getAttribute('aria-pressed')==='true')")))console.log(W,"LIGHTDBG",st);

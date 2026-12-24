@@ -127,9 +127,9 @@ export const TESTED: { value: Tested; label: string }[] = [
 const PERSONAL: Category[] = ["phone", "tablet", "laptop", "console", "camera", "watch"];
 export const needsReset = (l: Listing) => l.category !== null && PERSONAL.includes(l.category);
 
-/** The 6 equal parts of "Listing N% ready". Extras (model, notes) never count. */
+/** The 5 equal parts of "Listing N% ready". Extras (brand, model, notes) never count: many items have no brand. */
 export function readiness(l: Listing, photoReady: boolean): number {
-  const parts = [l.category !== null, !!l.brand, l.condition !== null, l.tested !== null, l.included.length > 0, photoReady];
+  const parts = [l.category !== null, l.condition !== null, l.tested !== null, l.included.length > 0, photoReady];
   return Math.round((100 * parts.filter(Boolean).length) / parts.length);
 }
 
@@ -139,7 +139,6 @@ export function readiness(l: Listing, photoReady: boolean): number {
  */
 export function nextStep(l: Listing, photoReady: boolean): string | undefined {
   if (l.category === null) return "Say what it is to finish";
-  if (!l.brand) return "Add the brand to finish";
   if (l.condition === null) return "Add the condition to finish";
   if (l.tested === null) return "Say if it's tested to finish";
   if (l.included.length === 0) return "Add what's included to finish";
@@ -216,10 +215,10 @@ export function buildDescription(l: Listing): string {
   const item = lower(itemWord(l)) || "item";
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const out: string[] = [];
-  // What the title no longer says comes first here
+  // It opens with the item, but for parts says so first: buyers skim the first line (previews show only that)
   if (forParts) out.push("For parts / not working.");
-  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   if (name) out.push(`${name.charAt(0).toUpperCase()}${name.slice(1)}.`);
+  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   const condition = CONDITIONS.find((c) => c.value === l.condition);
   if (condition && !forParts) out.push(`Condition: ${lower(condition.label)}.`);
   if (l.tested === "yes") {
@@ -272,11 +271,22 @@ export { soldSearchUrl } from "./soldSearch";
 export const CARDS = ["what", "brand", "condition", "tested", "included"] as const;
 export type CardId = (typeof CARDS)[number];
 
+/** The next card after this one that still needs an answer. The brand is optional: asked once, never again. */
+export function nextCard(l: Listing, after = -1): number | undefined {
+  const open: Record<CardId, boolean> = {
+    what: l.category === null, brand: !l.brand && !l.cards_done.includes("brand"), condition: l.condition === null, tested: l.tested === null, included: l.included.length === 0,
+  };
+  const at = CARDS.findIndex((c, i) => i > after && open[c]);
+  return at < 0 ? undefined : at;
+}
+/** Where the questions start, or go on when the seller comes back. */
+export const firstCard = (l: Listing | undefined): number => (l && nextCard(l)) ?? 0;
+
 /**
  * How long the draft is kept, in the seller's words: the date from the server's expires_at, and how long opening the
  * photo again adds, from the server's setting. Never a guessed number.
  */
-export function keptLines(expiresAt: number | undefined, retentionHours: number | undefined, now = new Date()): { kept?: string; more?: string } {
+export function keptLines(expiresAt: number | undefined, retentionHours: number | undefined, now = new Date()): { kept?: string; more?: string; short?: string } {
   // Under two days it's said in hours, so 24 never reads as "1 days"
   const length = retentionHours ? (retentionHours < 48 ? { n: Math.round(retentionHours), unit: "hour" } : { n: Math.round(retentionHours / 24), unit: "day" }) : undefined;
   const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -285,8 +295,8 @@ export function keptLines(expiresAt: number | undefined, retentionHours: number 
   if (expiresAt !== undefined && !Number.isNaN(expiresAt)) {
     const date = new Date(expiresAt);
     const label = date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
-    return { kept: `Kept with this photo until ${label}. Copy it into your listing before then.`, more };
+    return { kept: `Kept with this photo until ${label}. Copy it into your listing before then.`, more, short: `Kept until ${label}` };
   }
-  if (span) return { kept: `Kept with this photo for ${span}. Copy it into your listing before then.`, more };
+  if (span) return { kept: `Kept with this photo for ${span}. Copy it into your listing before then.`, more, short: `Kept for ${span}` };
   return {};
 }
