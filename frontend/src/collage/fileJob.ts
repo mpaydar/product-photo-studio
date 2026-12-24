@@ -49,6 +49,13 @@ export function keptJob(key: string): FileJob | undefined {
 export const isCurrent = (job: FileJob | undefined, picture: PictureState | undefined): job is FileJob =>
   !!job?.of && !!picture && job.of === pictureMark(picture);
 
+/**
+ * Whether the server holds this very picture, so a file made there is of it. A save it refused leaves an older copy
+ * there, which could show what was hidden since.
+ */
+export const isHeld = (saved: { picture?: PictureState; unsent?: boolean; serverProblem?: string } | undefined, of: string): boolean =>
+  !!saved?.picture && !saved.unsent && !saved.serverProblem && pictureMark(saved.picture) === of;
+
 /** True while a photo with a hidden part isn't there, so its part can't be applied either. */
 export const notShown = (picture: PictureState, pictures: CollagePictures): boolean =>
   picture.layers.some((l) => !!l.edit.covers?.length && !pictures.layers[l.id]);

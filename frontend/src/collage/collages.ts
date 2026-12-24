@@ -4,9 +4,8 @@ import { create } from "zustand";
 import { readEditState, type EditState } from "../editor/editState";
 import { ApiError, postJson, request } from "../lib/http";
 import { readPictureState, type PictureState } from "./pictureState";
-import { arrange } from "./build";
+import { arrange, designOf, type Design } from "./build";
 import { meetServer } from "./retaken";
-import { readAgain } from "./serials";
 
 /** Refused this many times in a row (another device saving all the while), the seller is told instead. */
 const MEET_ROUNDS = 3;
@@ -157,7 +156,7 @@ interface CollagesState {
 }
 
 const retakeKey = (imageId: string) => `studio.retake.${imageId}`;
-type Before = { until: number; layers: Record<string, Record<string, EditState>> };
+type Before = { until: number; layers: Record<string, Record<string, EditState>>; serials?: Record<string, Design["serials"]> };
 
 /** The seller's collages. Kept in this browser until they are saved on the server. */
 export const useCollages = create<CollagesState>((set, get) => {
@@ -351,7 +350,7 @@ export const useCollages = create<CollagesState>((set, get) => {
     },
 
     retake: (imageId, until) => {
-      const before: Before = { until, layers: {} };
+      const before: Before = { until, layers: {}, serials: {} };
       let coversDropped = 0;
       change((list) => list.map((c) => {
         if (!c.picture?.layers.some((l) => l.photo.imageId === imageId)) return c;
@@ -366,9 +365,12 @@ export const useCollages = create<CollagesState>((set, get) => {
           });
           return { ...l, edit };
         });
-        // Its old thumbnail shows the old photo; the new photo is read for serial numbers before anything is saved
-        const again = c.picture.layers.filter((l) => l.photo.imageId === imageId).map((l) => l.id);
-        return { ...c, picture: readAgain({ ...c.picture, layers }, again), thumb: undefined, updatedAt: Date.now() };
+        // Read for serial numbers again, as the new photo it is. A collage from before that check has no list to add to
+        const { serials } = designOf(c.picture);
+        before.serials![c.key] = serials;
+        const design = serials ? { ...designOf(c.picture), serials: { ...serials, ...Object.fromEntries(Object.keys(before.layers[c.key]).map((id) => [id, "wait" as const])) } } : c.picture.design;
+        // Its old thumbnail shows the old photo
+        return { ...c, picture: { ...c.picture, layers, design }, thumb: undefined, updatedAt: Date.now() };
       }));
       try {
         localStorage.setItem(retakeKey(imageId), JSON.stringify(before));
@@ -435,10 +437,14 @@ export const useCollages = create<CollagesState>((set, get) => {
       }
       if (!before) return;
       const kept = before.layers;
+      const known = before.serials ?? {};
       change((list) => list.map((c) => {
         const layers = kept[c.key];
         if (!layers || !c.picture) return c;
-        return { ...c, thumb: undefined, updatedAt: Date.now(), picture: { ...c.picture, layers: c.picture.layers.map((l) => (layers[l.id] ? { ...l, edit: readEditState(layers[l.id]) } : l)) } };
+        return { ...c, thumb: undefined, updatedAt: Date.now(), picture: {
+          ...c.picture, layers: c.picture.layers.map((l) => (layers[l.id] ? { ...l, edit: readEditState(layers[l.id]) } : l)),
+          ...(known[c.key] && { design: { ...designOf(c.picture), serials: known[c.key] } }),
+        } };
       }));
     },
   };

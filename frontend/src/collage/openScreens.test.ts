@@ -41,7 +41,8 @@ const tellOthers = (from: number) => tabs.forEach((heard, i) => i !== from && he
 
 async function screen(store: Store, key: string, cutoutOf: () => number | undefined) {
   // The screen's own steps, as CollageScreen runs them (openScreen.ts)
-  const { syncScreen, withNewCutouts } = await import("./openScreen");
+  const { syncScreen, freshRevision } = await import("./openScreen");
+  const { withArrivedCutouts } = await import("./arrived");
   const me = () => store.useCollages.getState().collages.find((c) => c.key === key)!;
   let h: History<PictureState> = startHistory(me().picture!);
   const seen = { written: JSON.stringify(h.present) };
@@ -54,7 +55,7 @@ async function screen(store: Store, key: string, cutoutOf: () => number | undefi
     effects,
     /** The photo list changed (a new thumbnail, say). */
     photosChanged: () => {
-      h = mapHistory(h, (p) => withNewCutouts(p, (l) => (l.id === p.layers[0].id ? cutoutOf() : undefined), me().stale));
+      h = mapHistory(h, (p) => withArrivedCutouts(p, (key) => (key === "a" ? freshRevision({ imageId: "a", cutoutRevision: cutoutOf() }, me().stale) : undefined)));
       effects();
     },
     /** The seller changes something. */
