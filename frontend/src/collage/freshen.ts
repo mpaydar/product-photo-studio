@@ -6,12 +6,13 @@ import { getEdit } from "../studio/server";
  * Before a collage opens: each photo's edit as the server has it, when this browser's copy is older (changed on
  * another device) or of the photo before a retake there. The collage takes each photo's covers from these, so an old
  * photo's covers never come back in the wrong place. Answers the photos that were retaken elsewhere (by key).
- * A photo the server can't be asked about keeps this browser's copy.
+ * A photo the server can't be asked about keeps this browser's copy, and is named in `unasked` (by key).
  */
-export async function freshenEdits(photos: { key: string; imageId: string }[], get = getEdit): Promise<string[]> {
+export async function freshenEdits(photos: { key: string; imageId: string }[], get = getEdit, unasked: string[] = []): Promise<string[]> {
   const retaken: string[] = [];
   await Promise.all(photos.map(async ({ key, imageId }) => {
     const saved = await get(imageId).catch(() => undefined);
+    if (!saved) unasked.push(key);
     if (!saved || saved.revision <= 0 || saved.state === null) return;
     const theirs = readEditState(saved.state);
     const here = localEdit(key);

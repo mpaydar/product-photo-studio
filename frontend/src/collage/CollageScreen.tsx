@@ -108,11 +108,6 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} />;
 }
 
-/**
- * Brings the collage and its photos up to date with the server: its newer copy (changed on another device, or a
- * photo retaken there), each photo's newest edit, and a retaken photo's new size and cutout. True when this
- * browser's collage was replaced by the server's: an open collage then starts again from it.
- */
 const CHANGED_ELSEWHERE = "This collage was changed on another device, so it shows the newest copy. Check it, then save.";
 
 function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: string; start: PictureState; changedElsewhere?: boolean }) {
@@ -1023,6 +1018,8 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   });
   // Save couldn't ask the server for a newer copy (no answer in time): the sheet says so before anything is saved
   const [unverified, setUnverified] = useState(false);
+  // While Save asks (CHECK_MS at most)
+  const [checkingCopy, setCheckingCopy] = useState(false);
 
   // ---- Marketplace notes while editing (ux-marketplace-rules §1, §2A, §5) ----
   const [market, setMarketState] = useState<Market | undefined>(() => lastMarket());
@@ -1059,7 +1056,9 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
     setSaveWhenReady(false);
     savingSince.current = undefined;
     // Not answered in time: the sheet says so, and nothing is saved before the seller taps through
+    setCheckingCopy(true);
     void upToDate(collageKey).then((answer) => {
+      setCheckingCopy(false);
       if (answer === "replaced") return;
       setUnverified(answer === "unchecked");
       setSheet(true);
@@ -1077,6 +1076,7 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
   const covered = layer?.edit.covers?.length ?? 0;
 
   const message = problem
+    ?? (checkingCopy ? "Checking for a newer copy…" : undefined)
     ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
     ?? (saveWhenReady ? "Finishing the photos. Save opens again when they're ready." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
@@ -1294,7 +1294,7 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
         )}
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
-        <Button kind="primary" className="ml-1" onClick={() => save()}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={checkingCopy} aria-busy={checkingCopy} onClick={() => save()}>Save</Button>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
