@@ -39,7 +39,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const type=async(sel,val)=>{await ev(`(()=>{const i=document.querySelector(${JSON.stringify(sel)});Object.getOwnPropertyDescriptor(i.constructor.prototype,'value').set.call(i,${JSON.stringify(val)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(150)};
  const text=()=>ev("document.body.innerText");
  const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
- const server=async()=>ev(`(async()=>{const id=JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId;if(!id)return null;return await (await fetch('/api/images/'+id+'/listing')).json()})()`);
+ // The photo open in the editor, or on Home the one opened last: the list also has the photos of the sizes before
+ let mine;const openId=async()=>{for(let i=0;i<40;i++){const id=await ev("JSON.parse(localStorage['studio.photos']||'[]').find(p=>location.hash.split('?')[0]==='#/photo/'+p.key)?.imageId");if(id)return mine=id;if(!(await ev("location.hash.startsWith('#/photo/')")))break;await sleep(200)}return mine};
+ const server=async()=>{const id=await openId();return id?ev(`fetch('/api/images/${id}/listing').then(r=>r.json())`):null};
  await c("Emulation.setFocusEmulationEnabled",{enabled:true});await c("Browser.grantPermissions",{permissions:["clipboardReadWrite","clipboardSanitizedWrite"]}).catch(()=>{});
  await c("Page.navigate",{url:U+"/"});await sleep(900);
  await c("Network.emulateNetworkConditions",{offline:false,latency:20,downloadThroughput:-1,uploadThroughput:60*1024});
@@ -59,7 +61,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   ok("typed words win over the guess",await ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`)==="Retro radio"&&!/Is this an? \w+\?/.test(await text()));await shot("1-typed-over-guess")}
  // Half-typed here, answered in another tab since: Home and back shows the newer answer, not the half
  if(!/Is this an? \w+\?/.test(await text())){const field=()=>ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`);if(await field()===undefined)await click("Other…");await type('[aria-label="Something else, in your words"]',"Radio ol");
-  const here=await ev("location.hash"),id=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId");
+  const here=await ev("location.hash"),id=await openId();
   ok("answered in another tab",(await fetch(U+"/api/images/"+id+"/listing",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({category:"other",category_other:"Desk radio"})})).ok);
   await ev("location.hash='#/'");await sleep(1000);await ev(`location.hash=${JSON.stringify(here)}`);await has("What are you selling?",4000);let now;for(let i=0;i<20&&(now=await field())!=="Desk radio";i++)await sleep(200);
   ok("the newer answer shows, not the half-typed one: "+now,now==="Desk radio");await shot("1-newer-answer")}
@@ -126,7 +128,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Undo");let back=false;for(let i=0;i<20&&!back;i++){await sleep(250);back=await photoCount()===count}
  ok("Undo brings the photo back",back);
  const again=await server();ok("and its answers",again?.brand==="Lenovo"&&again?.model==="ThinkPad T480");
- const backKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");await c("Page.navigate",{url:U+"/#/photo/"+backKey});await sleep(1500);
+ const backKey=await ev(`JSON.parse(localStorage['studio.photos']||'[]').find(p=>p.imageId===${JSON.stringify(mine)})?.key`);await c("Page.navigate",{url:U+"/#/photo/"+backKey});await sleep(1500);
  const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after Undo",after);
  // Not now, three photos in a row: asked once
  let asked=false;
@@ -145,7 +147,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
    // Words typed but not confirmed are there again, and were never saved as an answer
    const away=async()=>{await ev(`${rail("Crop")}.click()`);await sleep(400);ok("Crop took the panel",!(await asking()));await clickStart("Finish the listing")},value=s=>ev(`document.querySelector(${JSON.stringify(s)})?.value`);
    if(/Is this an? \w+\?/.test(await text()))await click("Yes");else await clickStart("Laptop");await has("What brand?");await click("Other…");await type('[aria-label="Brand, in your words"]',"Framew");await away();
-   ok("a typed brand is kept: "+await value('[aria-label="Brand, in your words"]'),await value('[aria-label="Brand, in your words"]')==="Framew");await sleep(600);ok("but not saved as the answer",!(await server())?.listing?.brand&&!JSON.stringify(await server()).includes("Framew"));
+   ok("a typed brand is kept: "+await value('[aria-label="Brand, in your words"]'),await value('[aria-label="Brand, in your words"]')==="Framew");await sleep(600);{const kept=await server();ok("but not saved as the answer: "+kept?.brand,!!kept&&!kept.brand&&!JSON.stringify(kept).includes("Framew"))}
    await click("Lenovo");await away();ok("a brand without its model is asked again",await ev("!!document.querySelector('#listing-model')"));await type("#listing-model","T48");await away();ok("a typed model is kept",await value("#listing-model")==="T48");ok("the picked brand replaces the typed one",!(await value('[aria-label="Brand, in your words"]')));
    // The same on Tested, whose first part is answered already; Skip lets the words go
    await click("Next");await has("What condition?");await click("New, sealed");await has("Tested and working?");await click("Works, with an issue…");await away();ok("an issue nobody named is asked again",await ev("!!document.querySelector('#listing-issue')"));await type("#listing-issue","battery la");await away();
