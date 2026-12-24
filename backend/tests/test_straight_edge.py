@@ -64,12 +64,12 @@ def test_a_bad_edge_is_refused_not_dropped(bad):
         read_edit_state({"version": 4, "covers": [], "brush": [stroke([0.1, 0.1, 0.2, 0.2], bad)]})
 
 
-def test_an_edge_needs_version_4_and_version_5_is_unknown(client, upload):
+def test_an_edge_needs_version_4_and_version_6_is_unknown(client, upload):
     url = f"/api/images/{upload(png(product_photo()))}/edit"
     edged = {"covers": [], "brush": [stroke([0.1, 0.1, 0.2, 0.2], [0, 0, 1, 1])]}
     with pytest.raises(ApiError):  # never drawn without its line
         read_edit_state({**edged, "version": 3})
-    assert_error(client.put(url, json={"state": {**edged, "version": 5}, "base_revision": 0}), 422,
+    assert_error(client.put(url, json={"state": {**edged, "version": 6}, "base_revision": 0}), 422,
                  "unknown_edit_version")
     assert client.put(url, json={"state": {**edged, "version": 4}, "base_revision": 0}).status_code == 200
     assert client.put(url, json={"state": {"version": 4, "covers": []}, "base_revision": 1}).status_code == 200

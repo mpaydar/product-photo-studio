@@ -16,7 +16,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, features
 
 from backend.errors import ApiError
 from backend.limits import MAX_SIDE
-from backend.services.edit_state import Adjust, Cover, EditState, Gradient, Picture, PlainColour, Shadow, Stroke, Text
+from backend.services.edit_state import (Adjust, Cover, EditState, Gradient, Measure, Picture, PlainColour, Shadow,
+                                         Stroke, Text)
 from backend.services.image_io import flatten, load_image, save_plain
 
 FONTS = Path(__file__).parents[1] / "assets" / "fonts"
@@ -78,6 +79,7 @@ def render(state: EditState, sources: Sources, longest_side: Optional[int] = Non
     _draw_covers(canvas, state, photo.size, crop, place)
     for text in state.texts:
         _draw_text(canvas, text)
+    draw_measures(canvas, state, photo.size, crop, place)
     return canvas
 
 
@@ -415,6 +417,40 @@ def _shadow(shadow: Shadow, alpha: Image.Image, crop: Rect, place: Rect, out: Si
     return layer
 
 
+def _unturned(state: EditState, turned: Size) -> Size:
+    width, height = turned
+    return (height, width) if state.orient.rotate in (90, 270) else (width, height)
+
+
+def _to_output(state: EditState, turned: Size, crop: Rect, place: Rect, x: float, y: float,
+               clamp: bool = False) -> tuple[float, float]:
+    """A point in the photo's pixels before turning, onto the output: turned, flipped, cropped and placed."""
+    width, height = turned
+    unturned = _unturned(state, turned)
+    x, y = {0: (x, y), 90: (unturned[1] - y, x), 180: (unturned[0] - x, unturned[1] - y),
+            270: (y, unturned[0] - x)}[state.orient.rotate]
+    if state.orient.flip:
+        x = width - x
+    if clamp:
+        x, y = min(max(x, 0), width), min(max(y, 0), height)  # cut at the photo's edge
+    return place.x + (x - crop.x) * place.width / crop.width, place.y + (y - crop.y) * place.height / crop.height
+
+
+def _cover_corners(state: EditState, turned: Size, crop: Rect, place: Rect, cover: Cover) -> list[tuple[float, float]]:
+    """An angled cover's four corners on the output, in order around it: turned about the box's centre in the
+    photo's pixels (so a non-square photo doesn't skew it), then mapped like any point."""
+    w, h = _unturned(state, turned)
+    x0, y0, x1, y1 = cover.x * w, cover.y * h, (cover.x + cover.width) * w, (cover.y + cover.height) * h
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    a = math.radians(cover.angle or 0)
+    cos, sin = math.cos(a), math.sin(a)
+    out = []
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        dx, dy = x - cx, y - cy
+        out.append(_to_output(state, turned, crop, place, cx + dx * cos - dy * sin, cy + dx * sin + dy * cos))
+    return out
+
+
 def _cover_box(state: EditState, turned: Size, crop: Rect, place: Rect, cover: Cover) -> tuple[int, int, int, int]:
     """A cover in output pixels: widened to whole pixels, so no part of what it hides shows at its edges."""
     width, height = turned
@@ -443,6 +479,9 @@ def _draw_covers(canvas: Image.Image, state: EditState, turned: Size, crop: Rect
     unturned_height = turned[0] if state.orient.rotate in (90, 270) else turned[1]
     scale = place.height / crop.height if state.orient.rotate in (0, 180) else place.width / crop.width
     for cover in state.covers:
+        if cover.angle:
+            _draw_angled_cover(canvas, state, turned, crop, place, cover, seen, unturned_height * scale)
+            continue
         left, top, right, bottom = _cover_box(state, turned, crop, place, cover)
         left, top, right, bottom = max(left, seen[0]), max(top, seen[1]), min(right, seen[2]), min(bottom, seen[3])
         if left < right and top < bottom:
@@ -451,6 +490,44 @@ def _draw_covers(canvas: Image.Image, state: EditState, turned: Size, crop: Rect
                 _mosaic(canvas, (left, top, right, bottom), max(MOSAIC_MIN_BLOCK, round(line)))
             else:
                 draw.rectangle((left, top, right - 1, bottom - 1), fill=(*_rgb(cover.color), 255))
+
+
+def _draw_angled_cover(canvas: Image.Image, state: EditState, turned: Size, crop: Rect, place: Rect, cover: Cover,
+                       seen: tuple[int, int, int, int], photo_height: float) -> None:
+    """A turned cover: the turned rectangle filled, or its mosaic laid out along the box's own edges. Its mask is
+    grown by a pixel, so no part of what it hides shows where its edge cuts a pixel; cut where the photo is seen."""
+    corners = _cover_corners(state, turned, crop, place, cover)
+    xs, ys = [p[0] for p in corners], [p[1] for p in corners]
+    left, top = max(math.floor(min(xs)) - 1, seen[0]), max(math.floor(min(ys)) - 1, seen[1])
+    right, bottom = min(math.ceil(max(xs)) + 1, seen[2]), min(math.ceil(max(ys)) + 1, seen[3])
+    if left >= right or top >= bottom:
+        return
+    mask = Image.new("L", (right - left, bottom - top))
+    ImageDraw.Draw(mask).polygon([(x - left, y - top) for x, y in corners], fill=255)
+    mask = mask.filter(ImageFilter.MaxFilter(3))
+    if cover.style != "mosaic":
+        canvas.paste(Image.new("RGBA", mask.size, (*_rgb(cover.color), 255)), (left, top), mask)
+        return
+    block = max(MOSAIC_MIN_BLOCK, round((cover.line or MOSAIC_DEFAULT_LINE) * photo_height))
+    (ax, ay), (bx, by), _, (dx, dy) = corners  # top-left, top-right and bottom-left of the box, on the output
+    w, h = max(1, round(math.hypot(bx - ax, by - ay))), max(1, round(math.hypot(dx - ax, dy - ay)))
+    # The box upright: its pixel (u, v) is at a + u·(b − a)/w + v·(d − a)/h on the output
+    upright_to_out = np.array([[(bx - ax) / w, (dx - ax) / h, ax], [(by - ay) / w, (dy - ay) / h, ay]], np.float64)
+    rgba = np.asarray(canvas.convert("RGBA"), np.float32)
+    alpha = rgba[..., 3:] / 255
+    flat = rgba[..., :3] * alpha + 255 * (1 - alpha)  # on white where the photo is see-through
+    upright = cv2.warpAffine(flat, upright_to_out, (w, h), flags=cv2.INTER_AREA | cv2.WARP_INVERSE_MAP,
+                             borderMode=cv2.BORDER_REPLICATE)
+    small = cv2.resize(upright, (max(1, round(w / block)), max(1, round(h / block))), interpolation=cv2.INTER_AREA)
+    blocks = cv2.GaussianBlur(cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST), (0, 0), block / 2,
+                              borderType=cv2.BORDER_REPLICATE)
+    # Back onto the output, every pixel of the region from the mosaic (the border repeats its edge blocks)
+    to_region = upright_to_out.copy()
+    to_region[:, 2] -= (left, top)
+    back = cv2.warpAffine(blocks, to_region, (right - left, bottom - top), flags=cv2.INTER_NEAREST,
+                          borderMode=cv2.BORDER_REPLICATE)
+    pixels = np.dstack([np.clip(back + 0.5, 0, 255), np.full(back.shape[:2] + (1,), 255)]).astype(np.uint8)
+    canvas.paste(Image.fromarray(pixels, "RGBA"), (left, top), mask)
 
 
 MOSAIC_MIN_BLOCK = 8  # px at the output size
@@ -639,3 +716,157 @@ def _draw_text(canvas: Image.Image, text: Text) -> None:
         layer = Image.new("RGBA", mask.size, (*_rgb(text.color), 0))
         layer.putalpha(mask)
         canvas.alpha_composite(layer, (0, first))
+
+
+# --- measures (version 5): a size the seller typed, as a line with ticks at its ends and a label
+
+MEASURE_DARK = (20, 22, 26)
+MEASURE_DARK_ALPHA = 0.85
+MEASURE_MIN_LENGTH = 0.02  # of the photo's long side: a shorter line isn't drawn
+
+
+def _hundredths(h: int) -> str:
+    return str(h // 100) if h % 100 == 0 else f"{h // 100}.{(h % 100) // 10}" if h % 10 == 0 else f"{h // 100}.{h % 100:02d}"
+
+
+def measure_label(measure: Measure) -> str:
+    """The seller's number and unit, then the other unit to a tenth: "34 cm (13.4 in)", '15.6" (39.6 cm)'. In
+    whole hundredths, so the browser and the server print the same."""
+    h = round(measure.value * 100)
+    t = (10 * h + 127) // 254 if measure.unit == "cm" else (254 * h + 500) // 1000
+    other = "in" if measure.unit == "cm" else "cm"
+    tenths = str(t // 10) if t % 10 == 0 else f"{t // 10}.{t % 10}"
+
+    def shown(number: str, unit: str) -> str:
+        return f'{number}"' if measure.kind == "screen" and unit == "in" else f"{number} {unit}"
+    own = shown(_hundredths(h), measure.unit)
+    return f"{own} ({shown(tenths, other)})" if t else own
+
+
+def draw_measures(canvas: Image.Image, state: EditState, turned: Size, crop: Rect, place: Rect) -> None:
+    """After texts. The ends are mapped like covers' but never clamped: a crop that cuts an end draws what it's
+    given (the app warns before saving)."""
+    if not state.measures:
+        return
+    u = max(max(canvas.size) / 1600, 0.5)
+    width, height = _unturned(state, turned)
+    for measure in state.measures:
+        x1, y1, x2, y2 = measure.ends
+        if math.hypot((x2 - x1) * width, (y2 - y1) * height) < MEASURE_MIN_LENGTH * max(width, height):
+            continue
+        a = _to_output(state, turned, crop, place, x1 * width, y1 * height)
+        b = _to_output(state, turned, crop, place, x2 * width, y2 * height)
+        draw_measure(canvas, a, b, measure_label(measure), u)
+
+
+def _paint(canvas: Image.Image, origin: tuple[int, int], coverage: np.ndarray, colour: tuple[int, int, int],
+           alpha: float) -> None:
+    layer = np.zeros(coverage.shape + (4,), np.uint8)
+    layer[..., :3] = colour
+    layer[..., 3] = np.clip(coverage * alpha * 255 + 0.5, 0, 255).astype(np.uint8)
+    canvas.alpha_composite(Image.fromarray(layer, "RGBA"), origin)
+
+
+def _segments_coverage(segments: list[tuple[tuple[float, float], tuple[float, float]]], line_width: float,
+                       box: tuple[int, int, int, int]) -> np.ndarray:
+    """How much of each pixel of box the lines cover, with round caps: from each pixel centre's distance."""
+    left, top, right, bottom = box
+    ys, xs = np.mgrid[top:bottom, left:right].astype(np.float64) + 0.5
+    distance = np.full(xs.shape, np.inf)
+    for (ax, ay), (bx, by) in segments:
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        t = np.clip(((xs - ax) * dx + (ys - ay) * dy) / length, 0, 1) if length else 0
+        distance = np.minimum(distance, np.hypot(xs - (ax + t * dx), ys - (ay + t * dy)))
+    return np.clip(line_width / 2 + 0.5 - distance, 0, 1)
+
+
+def draw_measure(canvas: Image.Image, a: tuple[float, float], b: tuple[float, float], label: str, u: float) -> None:
+    """One measure on the output, from end a to end b in output pixels; u is the output's long side / 1600."""
+    W, H = canvas.size
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    px, py = -dy / length, dx / length  # at right angles to the line
+    tick = 9 * u
+    segments = [(a, b)] + [((e[0] - px * tick, e[1] - py * tick), (e[0] + px * tick, e[1] + py * tick)) for e in (a, b)]
+    xs = [p[0] for s in segments for p in s]
+    ys = [p[1] for s in segments for p in s]
+    reach = 2.5 * u + 2
+    box = (max(0, math.floor(min(xs) - reach)), max(0, math.floor(min(ys) - reach)),
+           min(W, math.ceil(max(xs) + reach)), min(H, math.ceil(max(ys) + reach)))
+    if box[0] < box[2] and box[1] < box[3]:
+        _paint(canvas, box[:2], _segments_coverage(segments, 5 * u, box), MEASURE_DARK, MEASURE_DARK_ALPHA)
+        _paint(canvas, box[:2], _segments_coverage(segments, 3 * u, box), (255, 255, 255), 1)
+    _draw_measure_label(canvas, a, b, label, u)
+
+
+def _label_place(a: tuple[float, float], b: tuple[float, float], text_width: float, u: float,
+                 size: Size) -> tuple[float, float, float]:
+    """The label's centre and angle (radians): read along the line, folded into (−90°, 90°], beside the middle on
+    the side away from the output's centre; on the other side if it doesn't fit, else slid back inside."""
+    W, H = size
+    angle = math.atan2(b[1] - a[1], b[0] - a[0])
+    if angle > math.pi / 2 + 1e-12:
+        angle -= math.pi
+    elif angle <= -math.pi / 2 + 1e-12:
+        angle += math.pi
+    if abs(abs(angle) - math.pi / 2) < 1e-9:
+        angle = math.pi / 2  # exactly upright: reads bottom to top
+    cos, sin = math.cos(angle), math.sin(angle)
+    nx, ny = -sin, cos
+    mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    towards_centre = (W / 2 - mx) * nx + (H / 2 - my) * ny
+    if abs(towards_centre) <= 0.5:
+        side = 1 if (ny < -1e-9 or (abs(ny) <= 1e-9 and nx > 0)) else -1
+    else:
+        side = -1 if towards_centre > 0 else 1
+    half_w, half_h, gap = (text_width + 4 * u) / 2, 28 * u / 2, 28 * u
+
+    def corners(s: int) -> list[tuple[float, float]]:
+        cx, cy = mx + s * nx * gap, my + s * ny * gap
+        return [(cx + i * half_w * cos + j * half_h * nx, cy + i * half_w * sin + j * half_h * ny)
+                for i in (-1, 1) for j in (-1, 1)]
+
+    def fits(points: list[tuple[float, float]]) -> bool:
+        return all(-1e-6 <= x <= W + 1e-6 and -1e-6 <= y <= H + 1e-6 for x, y in points)
+
+    for s in (side, -side):
+        if fits(corners(s)):
+            return mx + s * nx * gap, my + s * ny * gap, angle
+    points = corners(side)
+    lo_x, hi_x = min(p[0] for p in points), max(p[0] for p in points)
+    lo_y, hi_y = min(p[1] for p in points), max(p[1] for p in points)
+    shift_x = -lo_x if lo_x < 0 else W - hi_x if hi_x > W else 0
+    shift_y = -lo_y if lo_y < 0 else H - hi_y if hi_y > H else 0
+    return mx + side * nx * gap + shift_x, my + side * ny * gap + shift_y, angle
+
+
+def _draw_measure_label(canvas: Image.Image, a: tuple[float, float], b: tuple[float, float], label: str,
+                        u: float) -> None:
+    """Bold, 28u, centred both ways: a dark outline 4u wide (round joins), then white."""
+    s = LABEL_SUPERSAMPLE
+    font = _font(True, 28 * u * s)
+    text_width = font.getlength(label) / s
+    cx, cy, angle = _label_place(a, b, text_width, u, canvas.size)
+    pad = 4 * u + 2
+    w, h = math.ceil(text_width + 2 * pad), math.ceil(28 * u * 1.6 + 2 * pad)
+    masks = []
+    for stroke in (round(2 * u * s), 0):
+        big = Image.new("L", (w * s, h * s))
+        ImageDraw.Draw(big).text((w * s / 2, h * s / 2), label, fill=255, font=font, anchor="mm",
+                                 stroke_width=stroke, stroke_fill=255)
+        masks.append(big.reduce(s))
+    cos, sin = math.cos(angle), math.sin(angle)
+    reach = math.hypot(w, h) / 2 + 1
+    W, H = canvas.size
+    left, top = max(0, math.floor(cx - reach)), max(0, math.floor(cy - reach))
+    right, bottom = min(W, math.ceil(cx + reach)), min(H, math.ceil(cy + reach))
+    if left >= right or top >= bottom:
+        return
+    # An output pixel (X, Y) of the region, back into the upright label: turned by −angle about its centre
+    ox, oy = cx - left, cy - top
+    coefficients = (cos, sin, w / 2 - cos * ox - sin * oy, -sin, cos, h / 2 + sin * ox - cos * oy)
+    for mask, colour, alpha in zip(masks, (MEASURE_DARK, (255, 255, 255)), (MEASURE_DARK_ALPHA, 1)):
+        turned = mask.transform((right - left, bottom - top), Image.Transform.AFFINE, coefficients,
+                                resample=Image.Resampling.BILINEAR)
+        _paint(canvas, (left, top), np.asarray(turned, np.float32) / 255, colour, alpha)

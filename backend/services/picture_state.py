@@ -73,6 +73,8 @@ class Layer(_Part):
     def _checks(self) -> "Layer":
         if self.edit.texts or self.edit.output is not None:
             raise ValueError("a layer's edit has no texts and no output size")
+        if self.edit.measures:  # no sizes in collages yet; angled covers are fine
+            raise ValueError("a layer's edit has no measures")
         if self.kind == "screenshot" and (self.edit.source.removeBackground or self.edit.brush
                                           or self.edit.adjust.brightness or self.edit.adjust.contrast):
             raise ValueError("a screenshot is never cut out, brushed or brightened")

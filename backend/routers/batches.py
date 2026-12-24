@@ -60,6 +60,7 @@ class CreateExport(BaseModel):
     marketplaces: Annotated[list[Marketplace], Len(1, 1)]  # several at once come later
     format: Literal["jpg", "png", "webp"] = "jpg"
     safe: bool = False  # eBay-safe copies: no added text; covers stay. Names end in "-ebay"
+    keep_measures: bool = False  # eBay and Amazon files leave the seller's sizes out unless this keeps them
 
 
 @router.post("", status_code=201)

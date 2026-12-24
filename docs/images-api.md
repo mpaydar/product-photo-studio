@@ -273,6 +273,10 @@ render, export, collage files and batch ZIPs. Each is a box in fractions of the 
   tests each sample of its 4× mask at its centre, so the line's edge is smoothed like the brush's. An edit with
   an edge must say `"version": 4`; a bad edge is refused, never dropped. Saving version 1–3 over a version 4 edit
   is 409 `edges_would_be_lost` (deleting it on purpose, `state: null`, is allowed).
+- Version 5 adds `measures` (required, 0–4: `id`, `kind` size|screen, `ends` [x1, y1, x2, y2], `value`, `unit`
+  cm|in) and `Cover.angle` (−90…90, 2 decimals). Saving an older version over a version 5 edit is 409
+  `measures_would_be_lost`. eBay and Amazon exports leave measures out unless `keep_measures`; eBay-safe copies
+  and collages never draw them. A retake answers `measures_dropped` and its Undo brings them back.
 
 ## Delete and undo
 

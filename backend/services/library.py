@@ -57,7 +57,9 @@ REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
 MAX_PIXEL_REVISIONS = 20
-EDIT_VERSIONS = {1, 2, 3, 4}  # 2 is 1 plus covers; 3 is 2 plus mosaic covers; 4 is 3 plus straight edges
+NO_ADDED_TEXT = ("ebay", "amazon")  # their exports leave sizes (measures) out, unless the request keeps them
+EDIT_VERSIONS = {1, 2, 3, 4, 5}  # 2 is 1 plus covers; 3 is 2 plus mosaic covers; 4 is 3 plus straight edges;
+# 5 is 4 plus measures and angled covers
 MAX_EDIT_BYTES = 2 * 1024**2
 RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded", "model_unavailable"}  # by the user
 AUTO_RETRY = {"processing_failed"}
@@ -939,6 +941,9 @@ class Library:
         version = state.get("version") if state is not None else 1
         if type(version) is not int or version not in EDIT_VERSIONS:
             raise ApiError(422, "unknown_edit_version", "This edit was made with another version of the app.")
+        if state is not None and (version == 5 or "measures" in state or any(  # checked when saved, never dropped
+                isinstance(c, dict) and c.get("angle") for c in state.get("covers") or [])):
+            read_edit_state(state)
         with self._tx() as db:
             photo = self._editable(owner, photo_id, batch_id)
             revision, old = self._edit(photo_id)
@@ -947,7 +952,11 @@ class Library:
             if state is not None and version == 1 and json.loads(old) and json.loads(old).get("version") == 2:
                 raise ApiError(409, "covers_would_be_lost", "This photo has covers over private details that "
                                "this version of the app would remove. Update the app first.")
-            if state is not None and version < 4 and json.loads(old) and json.loads(old).get("version") == 4:
+            stored = (json.loads(old) or {}).get("version", 1) if json.loads(old) else 1
+            if state is not None and version < 5 and stored == 5:
+                raise ApiError(409, "measures_would_be_lost", "This photo has sizes or turned covers that this "
+                               "version of the app would lose. Update the app first.")
+            if state is not None and version < 4 and stored >= 4:
                 raise ApiError(409, "edges_would_be_lost", "This photo has brush strokes held by a straight edge "
                                "that this version of the app would lose. Update the app first.")
             db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
@@ -1140,6 +1149,7 @@ class Library:
                 self._put(folder, new_files[0], prepared.data)
                 self._put(folder, new_files[1], prepared.thumb)
                 state, dropped = _keep_look(json.loads(old_text))
+                measures_dropped = len((json.loads(old_text) or {}).get("measures") or [])
                 self._drop_text_read(db, photo_id)
                 collages = self._retake_collages(db, photo_id, prepared, stamp, moved)
                 until = time.time() + REPLACED_KEPT
@@ -1178,7 +1188,7 @@ class Library:
         self._delete_replaced_files(folder, earlier)
         return {"edit": {"revision": revision + 1 if revision else 0, "state": state},
                 "width": prepared.width, "height": prepared.height, "cutout": "queued" if queued else "none",
-                "covers_dropped": dropped, "undo_until": int(until),
+                "covers_dropped": dropped, "measures_dropped": measures_dropped, "undo_until": int(until),
                 "collages": [{"id": cid, "covers_dropped": collages[cid]["covers_dropped"]} for cid in sorted(collages)]}
 
     def undo_replace(self, owner: str, photo_id: str, base_revision: int, batch_id: Optional[str] = None) -> dict:
@@ -1927,6 +1937,9 @@ class Library:
                     except ApiError:
                         skipped.append({"photo_id": p["id"], "reason": "edit_not_drawn"})
                         continue
+                    if entry["edit"] and settings["marketplaces"][0] in NO_ADDED_TEXT and not settings.get("keep_measures") \
+                            and entry["edit"]["state"].get("measures"):
+                        entry["edit"]["state"]["measures"] = []  # eBay and Amazon: no added text, sizes included
                     if entry["edit"] and settings.get("safe"):
                         entry["edit"]["state"] = rules.ebay_safe(entry["edit"]["state"])
                         entry["name"] += "-ebay"
@@ -2123,6 +2136,8 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
     state["brush"] = []
     if "covers" in state:
         state["covers"] = []  # version 2 stays 2, so an older app still can't open it and save over it
+    if "measures" in state:
+        state["measures"] = []  # sizes drawn on the old photo; version 5 stays 5
     source = state.get("source") or {}
     state["source"] = {"removeBackground": bool(source.get("removeBackground", True))}
     if (state.get("subject") or {}).get("mode") == "manual":

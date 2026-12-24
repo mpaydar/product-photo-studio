@@ -88,6 +88,8 @@ def ebay_safe(state: dict, collage: bool = False) -> dict:
     """The same picture without added text, labels and coloured panels. Covers always stay."""
     state = json.loads(json.dumps(state))
     state["texts"] = []
+    if "measures" in state:
+        state["measures"] = []  # sizes are added text too
     if collage:
         background = (state.get("background") or {}).get("color", "#ffffff").lower()
         for layer in state.get("layers") or []:

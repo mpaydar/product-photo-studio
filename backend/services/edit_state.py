@@ -1,4 +1,5 @@
-"""The editor's saved state, versions 1 to 4 (2: plus covers; 3: plus mosaic covers; 4: plus straight edges). The browser's side is frontend/src/editor/editState.ts.
+"""The editor's saved state, versions 1 to 5 (2: plus covers; 3: plus mosaic covers; 4: plus straight edges;
+5: plus measures and angled covers). The browser's side is frontend/src/editor/editState.ts.
 
 Anything this server does not know is refused, never ignored: a picture must not silently lose an edit.
 """
@@ -19,6 +20,10 @@ Adjustment = Annotated[Number, Ge(-1), Le(1)]
 Offset = Annotated[Number, Ge(-0.5), Le(0.5)]
 Side = Annotated[int, Ge(1), Le(MAX_SIDE)]
 Revision = Annotated[int, Ge(0)]
+
+
+def _decimals(value: float, places: int) -> bool:
+    return abs(value * 10 ** places - round(value * 10 ** places)) < 1e-6
 
 
 class _Part(BaseModel):
@@ -143,6 +148,34 @@ class Cover(_Part):
     color: Literal["#14161a", "#ffffff"] = "#14161a"
     style: Literal["solid", "mosaic"] = "solid"
     line: Optional[Annotated[Number, Ge(0.0001), Le(1)]] = None  # mosaic: the text's height, a fraction of the photo's
+    # Version 5: turned about the box's own centre, in degrees measured in photo pixels, clockwise on screen (y down)
+    angle: Optional[Annotated[Number, Ge(-90), Le(90)]] = None
+
+    @model_validator(mode="after")
+    def _two_decimals(self) -> "Cover":
+        if self.angle is not None and not _decimals(self.angle, 2):
+            raise ValueError("a cover's angle has at most 2 decimals")
+        return self
+
+
+class Measure(_Part):
+    """Version 5: a size the seller typed, drawn as a line between two ends with its label (render.draw_measures).
+    The number is the seller's own, never measured."""
+    id: Annotated[str, Len(1, 40)]
+    kind: Literal["size", "screen"]
+    ends: tuple[Position, Position, Position, Position]  # [x1, y1, x2, y2], fractions of the photo before turning
+    value: Annotated[Number, Field(gt=0), Le(10000)]
+    unit: Literal["cm", "in"]
+
+    @model_validator(mode="after")
+    def _shape(self) -> "Measure":
+        if not all(_decimals(v, 4) for v in self.ends):
+            raise ValueError("a measure's ends have at most 4 decimals")
+        if list(self.ends[:2]) == list(self.ends[2:]):
+            raise ValueError("a measure needs two different ends")
+        if not _decimals(self.value, 2):
+            raise ValueError("a measure's value has at most 2 decimals")
+        return self
 
 
 class Output(_Part):
@@ -151,7 +184,7 @@ class Output(_Part):
 
 
 class EditState(_Part):
-    version: Literal[1, 2, 3, 4] = 1
+    version: Literal[1, 2, 3, 4, 5] = 1
     source: Source = Source()
     orient: Orient = Orient()
     crop: Crop = Crop()
@@ -163,6 +196,7 @@ class EditState(_Part):
     texts: Annotated[list[Text], Len(0, 20)] = []
     output: Optional[Output] = None
     covers: Annotated[list[Cover], Len(0, 20)] = []
+    measures: Annotated[list[Measure], Len(0, 4)] = []
 
     @model_validator(mode="before")
     @classmethod
@@ -171,16 +205,25 @@ class EditState(_Part):
         if isinstance(value, dict):
             if value.get("version", 1) == 1 and "covers" in value:
                 raise ValueError("covers need version 2")
-            if value.get("version") in (2, 3, 4) and "covers" not in value:
+            if value.get("version") in (2, 3, 4, 5) and "covers" not in value:
                 raise ValueError("version 2 needs covers")
             # Version 3 is 2 plus mosaic covers, so an app that only knows solid ones can't open it and save over them
             styled = any(isinstance(c, dict) and ("style" in c or "line" in c) for c in value.get("covers") or [])
-            if styled and value.get("version") not in (3, 4):
+            if styled and value.get("version") not in (3, 4, 5):
                 raise ValueError("cover styles need version 3")
             # Version 4 is 3 plus straight edges on strokes: an older app would drop them and paint across the line
             edged = any(isinstance(s, dict) and "edge" in s for s in value.get("brush") or [])
-            if edged and value.get("version") != 4:
+            if edged and value.get("version") not in (4, 5):
                 raise ValueError("a straight edge needs version 4")
+            # Version 5 is 4 plus measures and angled covers: always with measures (maybe none), so an older app
+            # can't open it and save over them
+            if value.get("version") == 5 and "measures" not in value:
+                raise ValueError("version 5 needs measures")
+            if value.get("version") != 5 and "measures" in value:
+                raise ValueError("measures need version 5")
+            angled = any(isinstance(c, dict) and c.get("angle") not in (None, 0) for c in value.get("covers") or [])
+            if angled and value.get("version") != 5:
+                raise ValueError("an angled cover needs version 5")
         return value
 
     @property
