@@ -1,4 +1,4 @@
-import { onBack } from "../lib/connection";
+import { onBack, useConnection } from "../lib/connection";
 import { setSave, type SaveState } from "../studio/saves";
 import { create } from "zustand";
 import { readEditState, type EditState } from "../editor/editState";
@@ -10,6 +10,7 @@ import { meetServer } from "./retaken";
 /** Refused this many times in a row (another device saving all the while), the seller is told instead. */
 const MEET_ROUNDS = 3;
 export const KEPT_CHANGING = "This collage keeps changing on another device. Close it there and try again.";
+export const RETAKEN_THERE = "A photo in this collage was retaken on another device. Open the collage again to use the new photo.";
 
 /**
  * Brings a collage's photos up to date (each one's newest edit, a retaken one's new cutout) before a copy that met a
@@ -46,9 +47,10 @@ export interface SavedCollage {
   serverProblem?: string;
   /**
    * Refused every time (MEET_ROUNDS) while another device kept saving: its changes stay unsent here, nothing is sent
-   * by itself until the seller changes something or taps Save, and the screen says KEPT_CHANGING.
+   * by itself until the seller changes something or taps Save, and the screen says this (KEPT_CHANGING, or
+   * RETAKEN_THERE when a retake there was the reason).
    */
-  keptChanging?: boolean;
+  keptChanging?: string;
   /** Photos taken out for good: sent with the next save so the server deletes its copies at once. */
   purge?: string[];
 }
@@ -221,10 +223,17 @@ export const useCollages = create<CollagesState>((set, get) => {
     };
   };
   /** A copy met after a refusal is stored: a retake's photos first, so nothing draws the old cutout meanwhile. */
-  const storeMet = async (key: string, before: PictureState, met: { picture: PictureState; retaken: string[] }, server: PictureState) => {
+  /**
+   * Answers what was stored, to be sent next. A change made here meanwhile (during the PUT, the GET, or the photos'
+   * update) is met with the server's copy too, as refresh() does with `latest`: never overwritten (Arshia's 1).
+   */
+  const storeMet = async (key: string, before: PictureState, met: { picture: PictureState; retaken: string[] }, server: PictureState, raw: unknown): Promise<PictureState> => {
     const imageIds = [...new Set(before.layers.filter((l) => met.retaken.includes(l.id)).map((l) => l.photo.imageId))];
     if (imageIds.length && photosUpToDate) await photosUpToDate(key, imageIds).catch(() => undefined);
-    patch(key, { picture: met.picture, thumb: undefined, ...metFields(key, before, met, server) });
+    const latest = get().collages.find((x) => x.key === key)?.picture;
+    const picture = latest && JSON.stringify(latest) !== JSON.stringify(before) ? meetServer(latest, raw, server, true).picture : met.picture;
+    patch(key, { picture, thumb: undefined, ...metFields(key, before, met, server) });
+    return picture;
   };
   const send = async (key: string): Promise<string | undefined> => {
     const c = get().collages.find((x) => x.key === key);
@@ -234,7 +243,10 @@ export const useCollages = create<CollagesState>((set, get) => {
       return c?.serverId;
     }
     if (c.serverProblem && !c.unsent) throw new ApiError(c.serverProblem, 422);
+    // Kept here after a lasting refusal: sent again only when the seller acts (a change, Save), never by a timer
     let sent = JSON.stringify(c.picture);
+    // Taken out for good: only what this request asks the server to delete is done once it goes through
+    const purging = c.purge ?? [];
     lastTry.set(key, Date.now());
     if (!attempts.has(key)) show("saving");
     try {
@@ -252,7 +264,7 @@ export const useCollages = create<CollagesState>((set, get) => {
             // reloaded, its photos too, and met, so the old photo's hidden parts never go onto the new one
             const pictureChanged = err instanceof ApiError && err.code === "picture_changed";
             if (!(err instanceof ApiError && (err.code === "edit_conflict" || pictureChanged))) throw err;
-            if (round + 1 >= MEET_ROUNDS) throw new ApiError(KEPT_CHANGING, 409, { code: "edit_conflict" });
+            if (round + 1 >= MEET_ROUNDS) throw new ApiError(pictureChanged ? RETAKEN_THERE : KEPT_CHANGING, 409, { code: err.code });
             const there = await api.get(c.serverId);
             const server = readPictureState(there.state);
             revision = there.revision;
@@ -264,8 +276,7 @@ export const useCollages = create<CollagesState>((set, get) => {
               if (fields.stale) patch(key, fields);
               continue;
             }
-            await storeMet(key, base, met, server);
-            base = met.picture;
+            base = await storeMet(key, base, met, server, there.state);
             sent = JSON.stringify(base);
           }
         }
@@ -273,20 +284,24 @@ export const useCollages = create<CollagesState>((set, get) => {
       attempts.delete(key);
       show();
       const now = get().collages.find((x) => x.key === key);
-      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: JSON.stringify(now.picture) !== sent, serverProblem: undefined, keptChanging: undefined, purge: undefined });
-      if (now && JSON.stringify(now.picture) !== sent) later(key);
+      const left = (now?.purge ?? []).filter((id) => !purging.includes(id));
+      const more = !!now && (JSON.stringify(now.picture) !== sent || left.length > 0);
+      if (now) patch(key, { serverId: saved.id, revision: saved.revision, unsent: more, serverProblem: undefined, keptChanging: undefined, purge: left.length ? left : undefined });
+      if (more) later(key);
       return saved.id;
     } catch (err) {
       // Never a final refusal: what was changed here (a part hidden here too) stays unsent, so no refresh replaces it
-      if (err instanceof ApiError && err.message === KEPT_CHANGING) {
+      if (err instanceof ApiError && (err.message === KEPT_CHANGING || err.message === RETAKEN_THERE)) {
         attempts.delete(key);
-        patch(key, { keptChanging: true });
+        patch(key, { keptChanging: err.message });
         show("unsaved");
         return c.serverId;
       }
       if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
-        // Refused (a photo gone, or out of range): kept here, and said once
-        patch(key, { unsent: false, serverProblem: err.message });
+        // Refused for good (a photo gone, or out of range): what was changed here stays unsent, so no refresh replaces
+        // it with the server's copy (a part hidden here would show again); nothing is sent by itself, only after the
+        // seller changes something or taps Save, and the screen says why
+        patch(key, { serverProblem: err.message });
         show();
         return c.serverId;
       }
@@ -306,7 +321,10 @@ export const useCollages = create<CollagesState>((set, get) => {
     if ((attempts.get(c.key) ?? 0) > RETRIES) return;
     later(c.key, Math.max(0, (lastTry.get(c.key) ?? 0) + RETRY_MS - Date.now()));
   });
-  window.addEventListener("online", soon);
+  // A real outage (the connection was marked down) isn't this save failing: back from it, the tries start again, so
+  // changes are sent after any time away (Arshia's 4); the cap stays for a server that answers others but not this
+  useConnection.subscribe((now, was) => { if (was.down && !now.down) attempts.clear(); });
+  window.addEventListener("online", () => { attempts.clear(); soon(); });
   onBack(soon);
   setTimeout(() => waiting().forEach((c) => later(c.key, 0)), 0);
   return {
@@ -463,7 +481,7 @@ export const useCollages = create<CollagesState>((set, get) => {
           const sizes = Object.fromEntries(rest.map((l) => [l.id, sizeOf(l.photo.imageId) ?? { width: 1000, height: 1000 }]));
           const picture = arrange({ ...c.picture, layers: rest }, sizes);
           patch(key, { picture, purge: [...new Set([...(c.purge ?? []), imageId])], unsent: true, thumb: undefined, updatedAt: Date.now() });
-        } else if (!c.unsent) patch(key, { unsent: true, serverProblem: undefined });
+        } else if (!c.unsent || c.serverProblem) patch(key, { unsent: true, serverProblem: undefined });
         try {
           await get().sync(key);
         } catch {

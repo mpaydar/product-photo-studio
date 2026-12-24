@@ -1,4 +1,5 @@
 import { readEditState } from "../editor/editState";
+import { ApiError } from "../lib/http";
 import { localEdit, setSavedEdit } from "../studio/edits";
 import { getEdit } from "../studio/server";
 
@@ -11,8 +12,11 @@ import { getEdit } from "../studio/server";
 export async function freshenEdits(photos: { key: string; imageId: string }[], get = getEdit, unasked: string[] = []): Promise<string[]> {
   const retaken: string[] = [];
   await Promise.all(photos.map(async ({ key, imageId }) => {
-    const saved = await get(imageId).catch(() => undefined);
-    if (!saved) unasked.push(key);
+    // Answered "not there" (a photo deleted or expired) is an answer: the collage keeps its own copy, no warning
+    const saved = await get(imageId).catch((err: unknown) => {
+      if (!(err instanceof ApiError && err.status === 404)) unasked.push(key);
+      return undefined;
+    });
     if (!saved || saved.revision <= 0 || saved.state === null) return;
     const theirs = readEditState(saved.state);
     const here = localEdit(key);

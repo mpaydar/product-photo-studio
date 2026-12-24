@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edit, readEditState, type Cover } from "../editor/editState";
 import { change as step, mapHistory, startHistory, type History } from "../lib/history";
 import { newCollage } from "./build";
@@ -58,6 +58,8 @@ async function screen(store: Store, key: string, cutoutOf: () => number | undefi
       h = mapHistory(h, (p) => withArrivedCutouts(p, (key) => (key === "a" ? freshRevision({ imageId: "a", cutoutRevision: cutoutOf() }, me().stale) : undefined)));
       effects();
     },
+    /** The seller hides a part of the first photo here. */
+    hide: (c: Cover) => { h = step(h, { ...h.present, layers: h.present.layers.map((l, i) => (i === 0 ? { ...l, edit: edit(readEditState(l.edit), { covers: [...(readEditState(l.edit).covers ?? []), c] }) } : l)) } as PictureState); effects(); },
     /** The seller changes something. */
     change: (color: string) => { h = step(h, { ...h.present, background: { kind: "color", color } } as PictureState); effects(); },
     save: async () => { await store.useCollages.getState().sync(key); effects(); await store.useCollages.getState().sync(key); await settle(); },
@@ -133,7 +135,7 @@ it("FINDING 5: refused twice in a row, it reloads, meets and sends again; refuse
   expect(puts.length).toBe(1);
   // Never a final refusal: this device's change stays unsent (no refresh replaces it), and the screen says why
   const c = store.useCollages.getState().collages[0];
-  expect(c.keptChanging).toBe(true);
+  expect(c.keptChanging).toBe(store.KEPT_CHANGING);
   expect(c.unsent).toBe(true);
   expect(c.serverProblem).toBeUndefined();
   // The other device stops: the next change here is saved, with what was hidden there, and the note goes
@@ -189,4 +191,48 @@ it("409 picture_changed (#182): reloaded and met like edit_conflict; the old pho
   expect(((server.state as PictureState).design as { serials?: Record<string, string> } | undefined)?.serials?.[layer.id], "read again").toBe("wait");
   expect(store().serverProblem).toBeUndefined();
   function store() { return JSON.parse(storage[KEY])[0] as { serverProblem?: string }; }
+});
+
+describe("a part hidden HERE while the server refuses every save: never lost (Akil's NO on 6fdf6bb)", () => {
+  const mine: Cover = { x: 0.6, y: 0.6, width: 0.2, height: 0.1, color: "#14161a" };
+  const hiddenHere = (p: unknown) => (readEditState((p as PictureState).layers[0].edit).covers ?? []).some((c) => Math.abs(c.x - 0.6) < 1e-6);
+  const stored = () => (JSON.parse(storage[KEY]) as { picture: PictureState; unsent?: boolean; serverProblem?: string; keptChanging?: boolean }[])[0];
+  for (const [name, refuse] of [
+    ["kept changing (409 every time)", () => { server.revision++; return null; }],
+    ["a lasting 422", () => new Response(JSON.stringify({ error: { code: "unsupported_edit", message: "Not accepted." } }), { status: 422, headers: { "Content-Type": "application/json" } })],
+  ] as const) {
+    it(`${name}: hidden after the refusal, a refresh, a reload, and the save that goes through`, async () => {
+      put(collage());
+      const store = await openTab();
+      const a = await screen(store, "k", () => 5);
+      let refusing = true;
+      const real = fetch as unknown as (u: string, i?: { method?: string }) => Promise<Response>;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+        if (init?.method === "PUT" && refusing) { const r = refuse(); if (r) return r; }
+        return real(url, init);
+      }));
+      a.hide(mine); await a.save();
+      expect(puts.length, "nothing accepted").toBe(0);
+      expect(stored().unsent, "kept unsent").toBe(true);
+      expect(!!(stored().keptChanging || stored().serverProblem), "and said").toBe(true);
+      expect(hiddenHere(a.first() && { layers: [a.first()] }), "hidden on screen").toBe(true);
+      // Another device saves meanwhile; this one looks again (opening, Save, back to the tab)
+      server.revision += 2;
+      await store.useCollages.getState().refresh("k"); a.effects(); await settle();
+      expect(hiddenHere(stored().picture), "hidden after a refresh").toBe(true);
+      expect(hiddenHere({ layers: [a.first()] }), "and on screen").toBe(true);
+      // Reloaded: what's stored is all there is
+      const again = await openTab();
+      const b = await screen(again, "k", () => 5);
+      await again.useCollages.getState().refresh("k"); b.effects(); await settle();
+      expect(hiddenHere({ layers: [b.first()] }), "hidden after a reload").toBe(true);
+      // The server takes it again: the next change saves it, hidden
+      refusing = false;
+      b.change("#444444"); await b.save();
+      expect(puts.length, "saved").toBeGreaterThan(0);
+      expect(hiddenHere(server.state), "hidden on the server").toBe(true);
+      expect(stored().keptChanging ?? false).toBe(false);
+      expect(stored().serverProblem).toBeUndefined();
+    });
+  }
 });

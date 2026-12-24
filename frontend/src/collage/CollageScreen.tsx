@@ -14,7 +14,7 @@ import { LOOKS } from "../editor/looks";
 import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/ui";
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
-import { KEPT_CHANGING, useCollages } from "./collages";
+import { useCollages } from "./collages";
 import { upToDate } from "./upToDate";
 import { startsUnverified, type CheckAnswer } from "./saveHold";
 import { freshRevision, syncScreen, type ScreenSeen } from "./openScreen";
@@ -1078,7 +1078,8 @@ function CollageScreen({ collageKey, start, changedElsewhere, opened }: { collag
   const offered = picture.kind === "layout" ? suggest(shapes, design.shape, { inset: true }) : [];
   const covered = layer?.edit.covers?.length ?? 0;
 
-  const message = (stored?.keptChanging ? KEPT_CHANGING : undefined)
+  const message = stored?.keptChanging
+    ?? (stored?.serverProblem ? `Couldn't save this collage (${stored.serverProblem.replace(/\.$/, "")}). Your changes stay on this device.` : undefined)
     ?? problem
     ?? (checkingCopy ? "Checking for a newer copy…" : undefined)
     ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)

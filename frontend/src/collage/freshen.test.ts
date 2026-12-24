@@ -43,3 +43,14 @@ it("retaken on this device: its new covers, not sent yet, stay", async () => {
   expect(await freshenEdits([{ key: "k", imageId: "i" }], async () => ({ revision: 5, state: resetByRetake }) as never)).toEqual([]);
   expect(localEdit("k")!.state.covers ?? []).toHaveLength(1);
 });
+
+it("a photo the server says is gone (404) was answered: not counted as unchecked", async () => {
+  const { ApiError } = await import("../lib/http");
+  setSavedEdit("k", hidden, 4);
+  const unasked: string[] = [];
+  await freshenEdits([{ key: "k", imageId: "i" }], async () => { throw new ApiError("Not found.", 404); }, unasked);
+  expect(unasked).toEqual([]);
+  await freshenEdits([{ key: "k", imageId: "i" }], async () => { throw new ApiError("Can't reach the server.", 0); }, unasked);
+  expect(unasked).toEqual(["k"]);
+  expect(localEdit("k")!.state.covers ?? []).toHaveLength(1);
+});
