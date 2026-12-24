@@ -47,7 +47,7 @@ type Why = "edits" | "server" | "both" | "picture";
 /** Under the page's buttons, one line per reason: "Not printed: Front, Back. We can't reach the server." */
 export function missingLine(titles: string[], why: Why): string {
   const its = titles.length === 1 ? "its" : "their";
-  return `Not printed: ${upToThree(titles)}. ${why === "server" ? "We can't reach the server." : why === "both" ? bothWhy(titles.length).replace("save.", "print.")
+  return `Not printed: ${upToThree(titles)}. ${why === "server" ? "We can't reach the server." : why === "both" ? bothWhy(titles.length)
     : why === "edits" ? `We couldn't load ${its} edits.` : `We couldn't load ${its} ${titles.length === 1 ? "picture" : "pictures"}.`}`;
 }
 

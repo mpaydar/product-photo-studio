@@ -16,7 +16,7 @@ const kill = () => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* go
 process.on("exit", kill);
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => process.exit(1));
 for (const s of ["uncaughtException", "unhandledRejection"]) process.on(s, (e) => { console.log("ERROR", e?.stack); process.exit(1); });
-setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, +(process.env.LIMIT || 150000));
+setTimeout(() => { console.log("TIMEOUT"); process.exit(1); }, +(process.env.LIMIT || 200000));
 let up; for (let i = 0; i < 60 && !up; i++) { await sleep(250); up = await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false); }
 const target = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -95,12 +95,33 @@ await click("This version: show smaller");
 
 // 2. Closed without choosing: nothing is saved, and it can be opened again
 await click("Close");
-ok("the line stays", await says("This photo was edited on two devices."));
+ok("the line stays", await says("This photo was edited in two places."));
 await sleep(1500);
 ok("nothing saved over either, and Save still waits", (await api("GET")).revision === rev && !(await canSave()) && (await ev(`JSON.parse(localStorage['studio.edit.${key}']).unsent`)) === true);
 await shot("closed");
 await click("Choose version");
 ok("asked again", await asked());
+
+// Left without choosing. Home makes no file of it, also while the server can't say what the other device has
+await click("Close");
+await ev("location.hash='/'");
+const noFinds = onPaused;
+let refused = 0;
+onPaused = (p) => (/\/edit(\?|$)/.test(p.request.url) ? (refused++, void c("Fetch.failRequest", { requestId: p.requestId, errorReason: "ConnectionFailed" })) : noFinds(p));
+await c("Fetch.enable", { patterns: [{ urlPattern: "*/api/images/*/text*", requestStage: "Request" }, { urlPattern: "*/api/images/*/edit*", requestStage: "Request" }] });
+await ev("window.__files=0;(()=>{const click=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){if(this.download)window.__files++;return click.call(this)}})()");
+await click("Select…");
+await click("Select handheld.jpg");
+await click(touch ? "Save all for eBay" : "Download a ZIP instead");
+ok("left out, named, and why", await says("Not saved: handheld. This photo was edited in two places."), await text('[aria-label="Selected photos"]'));
+ok("and no file was made", (await ev("window.__files")) === 0);
+ok("the server really couldn't be asked", (await ev(`fetch('/api/images/${imageId}/edit').then(()=>'answered',()=>'failed')`)) === "failed" && refused > 0);
+await shot("home");
+onPaused = noFinds;
+await c("Fetch.enable", { patterns: [{ urlPattern: "*/api/images/*/text*", requestStage: "Request" }] });
+await ev(`location.hash='/photo/${key}'`);
+await c("Page.reload");
+ok("opened again: asked again, with both versions", (await asked()) && /Parts brought back/.test(await card("This version")) && /1 part hidden/.test(await card("Another version")));
 
 // 3. This version kept: saved exactly as it is, and the Save sheet says what shows
 await click("Keep this version");
@@ -109,7 +130,7 @@ ok("saved as it is, without the other's", await until(async () => { const { stat
 await shot("kept");
 ok("Save is back", await until(canSave));
 await click("Save");
-ok("the Save sheet warns", await until(() => ev("!!document.querySelector('[data-other-hides]')")), await text("[role=dialog]"));
+ok("the Save sheet warns of what's hidden and erased there", (await until(() => ev("!!document.querySelector('[data-other-hides]')"))) && /shows a part that's hidden[\s\S]*may show a part that's erased/.test(await text("[data-other-hides]")), await text("[data-other-hides]"));
 await shot("save");
 await click("Close");
 

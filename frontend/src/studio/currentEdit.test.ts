@@ -119,3 +119,11 @@ describe("right before the files leave", () => {
     expect(await changedSince(drawn(cover(0.1)), 20)).toEqual({ changed: [], unasked: ["k"] });
   });
 });
+
+it("a choice between two versions that wasn't made yet: no file of either, also when the server can't be asked", async () => {
+  for (const answer of ["down", "slow", { revision: 2, state: cover(0.4) }] as const) {
+    server.set("k", answer);
+    here.set("k", { state: cover(0.4), base: 2, unsent: false, open: { here: cover(0.1) } });
+    expect(await currentEdit(photo(), now)).toEqual({ kind: "both" });
+  }
+});
