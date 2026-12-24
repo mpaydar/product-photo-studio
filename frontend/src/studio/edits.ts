@@ -11,7 +11,12 @@ export const COMBINED = "This photo was also changed on another device. What was
 export const KEPT_HERE = "This photo was also changed on another device. It is kept as it is here.";
 export const RETAKEN = "This photo was retaken on another device, so the new photo shows. Changes made here to the old one aren't kept.";
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** The same look, whatever order its fields were written in (a met look is built field by field). */
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
+    ? Object.fromEntries(Object.keys(v).filter((k) => (v as Record<string, unknown>)[k] !== undefined).sort().map((k) => [k, canonical((v as Record<string, unknown>)[k])]))
+    : v;
+const same = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 const FULL = { x: 0, y: 0, width: 1, height: 1 };
 
 /**

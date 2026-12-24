@@ -44,6 +44,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let st;for(let i=0;i<120;i++){st=await api("/api/images/"+(await id())+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}
  ok("cutout done",!!st?.version_revisions?.nobg);await sleep(2500);
  const iid=await id(),key=await ev("JSON.parse(localStorage['studio.photos']||'[]')[0]?.key"),route=await ev("location.hash");
+ // This browser's editor closes first, its last save settled: from here it plays the second device only
+ await ev("location.hash='#/'");await sleep(2500);
  // The first device's work, on the server: cropped, a part hidden, brighter
  const got=await api("/api/images/"+iid+"/edit");
  const mine={...(got.state||{}),version:2,crop:{x:0.2,y:0.1,width:0.6,height:0.8},covers:[{x:0.4,y:0.4,width:0.1,height:0.05,color:"#14161a"}],adjust:{...(got.state?.adjust||{}),brightness:0.3}};

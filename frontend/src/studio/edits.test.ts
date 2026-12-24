@@ -677,3 +677,31 @@ it("retired while its save is on the way: the retake's new copy is never written
   expect(localEdit("k")).toEqual({ state: fresh, base: 9, unsent: false });
   expect(server.putEdit).toHaveBeenCalledTimes(1);
 });
+
+it("a met look the same as the server's, in another field order, isn't sent again", async () => {
+  const plain = newEditState(2);
+  const there = edit(plain, { covers: [{ x: 0.4, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" }], crop: { x: 0.2, y: 0.1, width: 0.6, height: 0.8 } });
+  // The server's copy as JSON with its keys in another order
+  const reordered = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(there).reverse())));
+  server.getEdit.mockResolvedValue({ revision: 2, state: reordered });
+  server.putEdit.mockRejectedValueOnce(new ApiError("conflict", 409, { code: "edit_conflict" })).mockResolvedValue(3);
+  setSavedEdit("k", plain, 1);
+  const s = saver();
+  s.save(edit(plain, { covers: [{ x: 0.4, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" }], crop: { x: 0.2, y: 0.1, width: 0.6, height: 0.8 } }));
+  for (let i = 0; i < 10; i++) await settle();
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  expect(localEdit("k")).toMatchObject({ base: 2, unsent: false });
+});
+
+it("the slowload case: an editor's plain start look refused, met with the other device's edit: nothing sent again", async () => {
+  const start = startState();
+  const mine = { ...JSON.parse(JSON.stringify(start)), version: 2, crop: { x: 0.2, y: 0.1, width: 0.6, height: 0.8 }, covers: [{ x: 0.4, y: 0.4, width: 0.1, height: 0.05, color: "#14161a" }], adjust: { ...start.adjust, brightness: 0.3 } };
+  server.getEdit.mockResolvedValue({ revision: 2, state: mine });
+  server.putEdit.mockRejectedValueOnce(new ApiError("conflict", 409, { code: "edit_conflict" })).mockResolvedValue(3);
+  setSavedEdit("k", start, 1, true);
+  const s = saver();
+  void s.send();
+  for (let i = 0; i < 10; i++) await settle();
+  expect(server.putEdit).toHaveBeenCalledTimes(1);
+  expect(localEdit("k")?.unsent).toBe(false);
+});
