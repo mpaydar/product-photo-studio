@@ -87,6 +87,21 @@ it("a retake drops the photo's cutout, strokes and covers in collages, and Undo 
   expect(layer("c1")).toEqual(before);
 });
 
+it("a retaken photo is checked for serial numbers again, and Undo puts back what was known", async () => {
+  store["studio.collages"] = JSON.stringify([
+    { key: "c1", picture: { ...picture("p1"), design: { serials: {} } }, updatedAt: 1 }, { key: "c2", picture: { ...picture("p1"), design: {} }, updatedAt: 1 }]);
+  vi.resetModules();
+  const fresh = (await import("./collages")).useCollages;
+  const serials = (key: string) => (fresh.getState().collages.find((c) => c.key === key)!.picture!.design as { serials?: object }).serials;
+  const id = fresh.getState().collages[0].picture!.layers[0].id;
+  fresh.getState().retake("p1", Date.now() + 1000);
+  expect(serials("c1")).toEqual({ [id]: "wait" });
+  // Made before the check: opened, it isn't known to be checked at all
+  expect(serials("c2")).toBeUndefined();
+  fresh.getState().undoRetake("p1");
+  expect(serials("c1")).toEqual({});
+});
+
 // Earlier tests' stores keep sending their own collages; only this test's requests count
 const mine = () => server.mock.calls.filter((c) => String(c[1]?.body ?? "").includes("sync-"));
 /** Answers this test's requests in turn; anything else stays offline. */

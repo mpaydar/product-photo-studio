@@ -4,12 +4,15 @@ import pytest
 
 from backend.services import collages as collages_module
 from backend.services import library as library_module
+from backend.services import text_read
 from backend.services.library import Library
 
 from .conftest import png, product_photo
+from .test_collage_finds import collage_file, inked, label, layout, read_all
 from .test_collages import cut, state
 from .test_replace import _replace
 from .test_safety import assert_error
+from .test_text_read import LABEL, ocr  # noqa: F401 (a fixture)
 
 COVER = {"x": 0.1, "y": 0.1, "width": 0.2, "height": 0.1}
 
@@ -224,3 +227,35 @@ def test_undo_of_a_retake_made_before_the_update(client, library, photos, monkey
     now = get(client, collage)
     assert now["state"] == covered(a, b) and now["layers"]["l0"]["picture"] is None
     assert put(client, collage, covered(a, b, picture=0), 3).status_code == 200, "not known: only revisions are checked"
+
+
+@pytest.mark.usefixtures("ocr")
+def test_the_photos_finds_are_not_put_on_another_picture(client, library, upload, monkeypatch):
+    """Made between a retake and its Undo: the earlier picture's serial is somewhere else than in this copy."""
+    monkeypatch.setattr(text_read, "read_lines",
+                        lambda rgb, turns, stop_when=None: LABEL if inked(rgb) > 200 else [])
+    image = upload(png(label()))
+    before = make(client, layout(image))
+    assert _replace(client, image, 0).status_code == 200
+    between = make(client, layout(image))
+    undo(client, image)
+    revision = get(client, between)["revision"]
+    read_all(library)
+    assert get(client, before)["state"]["layers"][0]["edit"]["covers"], "its copy is the picture that was read"
+    now = get(client, between)
+    assert now["revision"] == revision and "covers" not in now["state"]["layers"][0]["edit"]
+    collage_file(client, library, between)
+    assert "covers" not in get(client, between)["state"]["layers"][0]["edit"]
+    plan = collages_module.Collages(library).with_finds(between, now["state"])
+    assert plan == now["state"], "nor in its file"
+
+
+@pytest.mark.parametrize("kind", ["layout", "group"])
+def test_the_number_changes_nothing_in_the_file(client, library, photos, kind):
+    body = {**covered(*photos, cutouts={photos[0]: cut(client, library, photos[0])}), "kind": kind}
+    plain = make(client, body)
+    for layer in body["layers"]:
+        layer["photo"]["picture"] = 0
+    numbered = make(client, body)
+    assert get(client, numbered)["state"] == body
+    assert (collage_file(client, library, numbered) == collage_file(client, library, plain)).all()

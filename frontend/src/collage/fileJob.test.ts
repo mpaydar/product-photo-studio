@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { isCurrent, JOB, keptJob, notShown, pictureMark, type FileJob } from "./fileJob";
+import { isCurrent, isHeld, JOB, keptJob, notShown, pictureMark, type FileJob } from "./fileJob";
 import { newCollage, placeLabels } from "./build";
 import { edit } from "../editor/editState";
 import { readPictureState, type PictureState } from "./pictureState";
@@ -29,6 +29,17 @@ it("a file made before a part was hidden is not this collage's file any more", (
   // Kept by an older version, which didn't say what it was made from: made again
   expect(isCurrent({ ...job(plain), of: undefined }, plain)).toBe(false);
   expect(isCurrent(job(plain), undefined)).toBe(false);
+});
+
+it("a file is only asked for when the server holds this very picture", () => {
+  const p = hiding(plain);
+  const of = pictureMark(p);
+  expect(isHeld({ picture: p }, of)).toBe(true);
+  // Refused: what the server has is older, without the hidden part
+  expect(isHeld({ picture: p, unsent: false, serverProblem: "Photo not found" }, of)).toBe(false);
+  expect(isHeld({ picture: p, unsent: true }, of)).toBe(false);
+  expect(isHeld({ picture: plain }, of)).toBe(false);
+  expect(isHeld(undefined, of)).toBe(false);
 });
 
 it("still is after a reload, with its labels measured again", () => {

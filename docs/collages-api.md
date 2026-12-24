@@ -57,7 +57,7 @@ says which picture it means, with the photo's `picture` number (images API, "Ret
 Compare the two for each layer. If they differ, treat the layer as retaken: drop its cutout, strokes and covers, and
 set its number to the copy's. If one is missing, a layer without `cutoutRevision` after a retake is the only sign.
 Compare with the copy, not with the photo: a collage made between a retake and its Undo goes on showing the retaken
-picture. `cutout_ready` is null there, as the photo's new cutouts are of another picture.
+picture. `cutout_ready` is null there, and the photo's text read adds no covers there, as both are of another picture.
 
 409 `picture_changed`, and nothing is saved, if
 - a layer's `photo.picture` isn't the copy's number (for a photo new to the collage, and in POST: the photo's), or
@@ -77,6 +77,10 @@ collages' revisions (images API).
 | `GET /api/collages/{id}/exports/{file_id}` | The same; `status` is `waiting`, `working`, `done` or `failed` |
 | `GET /api/collages/{id}/exports/{file_id}/download` | The file, named after the collage's title |
 
+- **Serials first:** 409 `text_pending` while a layer's photo's text read is still to come for its current
+  picture (a retake, say): the read goes first in line; try again in a moment. The error carries `photo_ids` (the
+  photos still being read) and `estimate_seconds`; `Retry-After` is set (at most 30 s). What it covers is merged into the
+  layers (text-api.md "Collages").
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or
   a dropped connection loses nothing. It is kept for 24 hours.
 - **It waits while a photo is in the AI model,** as memory is short then (`STUDIO_FILES_WAIT_FOR_MODEL=0`
