@@ -158,6 +158,15 @@ export class EditSaver {
     return local?.base ?? 0;
   }
 
+  private retired = false;
+  /**
+   * The photo was retaken, or that was undone: this editor still shows the other picture and saves once more as it
+   * closes, which would put that picture's hidden parts and strokes on this one.
+   */
+  retire() {
+    this.retired = true;
+  }
+
   /** The photo is being deleted: nothing more is sent, also not a save that was waiting or due again. */
   stop() {
     this.blocked = true;
@@ -165,6 +174,7 @@ export class EditSaver {
   }
 
   save(state: EditState) {
+    if (this.retired) return;
     const local = readLocal(this.key);
     if (local && JSON.stringify(local.state) === JSON.stringify(state)) return;
     writeLocal(this.key, { state, base: local?.base ?? 0, unsent: true });

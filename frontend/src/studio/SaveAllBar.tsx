@@ -275,10 +275,10 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
     <div ref={bar} role="region" aria-label="Selected photos"
       className="fixed z-30 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto max-w-3xl rounded-sheet bg-panel shadow-float border p-3 space-y-2">
       {step.kind === "cover" ? (
-        <div role="alertdialog" aria-label="A serial number cover was undone" data-missing-cover className="space-y-2">
-          <p className="text-sm font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{step.name}: a serial number cover was undone.</p>
+        <div role="alertdialog" aria-label="A hidden serial number was shown again by Undo" data-missing-cover className="space-y-2">
+          <p className="text-sm font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />{step.name}: a hidden serial number was shown again by Undo.</p>
           <div className="flex flex-wrap gap-2">
-            <Button kind="primary" className="min-h-11" onClick={() => step.answer(true)}>Cover it again</Button>
+            <Button kind="primary" className="min-h-11" onClick={() => step.answer(true)}>Hide it again</Button>
             <Button className="min-h-11" onClick={() => step.answer(false)}>Save without it</Button>
           </div>
         </div>

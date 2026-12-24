@@ -102,8 +102,8 @@ export function LabelNote({ onLook, onDone }: { onLook: () => void; onDone: () =
 export function MissingCoverNote({ onCover }: { onCover: () => void }) {
   return (
     <div data-keep role="alert" data-missing-cover className={line}>
-      <span className="mr-auto py-1.5 font-semibold text-warn">A serial number cover was undone.</span>
-      <Button kind="primary" className={small} onClick={onCover}>Cover it again</Button>
+      <span className="mr-auto py-1.5 font-semibold text-warn">A hidden serial number was shown again by Undo.</span>
+      <Button kind="primary" className={small} onClick={onCover}>Hide it again</Button>
     </div>
   );
 }

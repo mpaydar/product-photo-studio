@@ -86,11 +86,11 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  ok("Undo of Show brings the cover back",await coversAre(1));
  for(let i=0;i<6&&!(await missing());i++){await ev("[...document.querySelectorAll('button')].filter(b=>/^undo$/i.test(b.ariaLabel||b.textContent.trim())&&b.offsetParent&&!b.disabled).at(-1)?.click()");await sleep(600)}
  console.log(W,"after the Undos:",await btns(),"covers",await covers());
- ok("an undone cover is said",await has("A serial number cover was undone.",2000));await shot("2-undone");
+ ok("an undone cover is said",await has("A hidden serial number was shown again by Undo.",2000));await shot("2-undone");
  await click("Save");await sleep(1200);
  ok("Save asks first",await ev("!!document.querySelector('[role=dialog] [data-missing-cover]')"));
  ok("no Download while it asks",!(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)")));await shot("3-save-asks");
- await click("Cover it again");ok("covered again from Save",await coversAre(1));
+ await click("Hide it again");ok("covered again from Save",await coversAre(1));
  ok("then Download",await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"));
  console.log(`${W}x${H}: `+(problems.length?"PROBLEMS: "+problems.join("; "):"all ok"));if(bad.length)console.log("page errors",bad.join(" | "));
  await c("Page.close").catch(()=>{});close();return problems.length};

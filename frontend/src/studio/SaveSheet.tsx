@@ -188,9 +188,9 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {/* The save buttons stay in view at the sheet's bottom, however long the notes above are */}
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             {missingCover && !withoutCover ? (
-              <div role="alertdialog" aria-label="A serial number cover was undone" data-missing-cover className="space-y-2">
-                <p className="text-sm font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />A serial number cover was undone.</p>
-                <Button kind="primary" className="min-h-13 w-full" onClick={onCoverAgain}>Cover it again</Button>
+              <div role="alertdialog" aria-label="A hidden serial number was shown again by Undo" data-missing-cover className="space-y-2">
+                <p className="text-sm font-semibold text-warn"><Icon name="warn" className="inline size-4 -mt-0.5 mr-1" />A hidden serial number was shown again by Undo.</p>
+                <Button kind="primary" className="min-h-13 w-full" onClick={onCoverAgain}>Hide it again</Button>
                 <Button className="min-h-13 w-full" onClick={() => setWithoutCover(true)}>Save without it</Button>
               </div>
             ) : (<>
