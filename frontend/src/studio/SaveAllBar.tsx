@@ -5,7 +5,8 @@ import { changedSince } from "./currentEdit";
 import { checkingLine, coveredPart, saveCheckingLabel, uncheckedLine } from "./saveAllCovers";
 import { reading, readText } from "./textRead";
 import { getListing } from "../listing/listings";
-import { download, extraNote, type LatePlan, hasDraft, leaveOut, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
+import { SavingCard } from "../items/SavingCard";
+import { download, extraNote, folderSafe, type LatePlan, hasDraft, leaveOut, localDraft, prepareSaveAll, sharesFiles, zipOf, type SaveAllResult, type SaveAllTarget } from "./saveAllRun";
 import { EbayHowTo, howToSeen } from "./EbayHowTo";
 import type { StudioPhoto } from "./photos";
 import { Button, Chip } from "./ui";
@@ -27,6 +28,11 @@ const savedLine = (result: SaveAllResult) => {
   const part = coveredPart(result.covered);
   const count = result.files.length + result.extra.length;
   return part ? `Saved ${count} photo${count === 1 ? "" : "s"} \u00b7 ${part}` : undefined;
+};
+/** Save folder's done line: where it went, then the serials hidden, as Save all says it. */
+const folderLine = (where: string, result: SaveAllResult) => {
+  const part = coveredPart(result.covered);
+  return part ? `${where} \u00b7 ${part}` : where;
 };
 const unaskedOf = (result: SaveAllResult) => unaskedLine(result.unasked.length, result.files.length + result.extra.length);
 type Step =
@@ -62,12 +68,15 @@ const TARGETS: { id: SaveAllTarget; label: string }[] = [{ id: "ebay", label: "e
  * computer, Chrome and Edge save straight into a folder picked once, one folder per item; other browsers get
  * a ZIP. Built in this browser from what the app has.
  */
-export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }: {
+export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight, asFolder }: {
   chosen: StudioPhoto[];
+  /** Save folder: all of them into one folder of this name (a ZIP named after it, or one share), same pipeline. */
+  asFolder?: string;
   collage?: { label: string; onClick: () => void };
   /** Folders (Items on): put the chosen photos in a folder. */
   putInFolder?: () => void;
-  onDelete: () => void;
+  /** None (Save folder): no Delete on the bar. */
+  onDelete?: () => void;
   /** The bar's height, so the page can leave room for it below the photos. */
   onHeight: (height: number) => void;
 }) {
@@ -120,6 +129,7 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
       signal: controller.signal,
       onProgress: (done, total) => setStep({ kind: "preparing", done, total }),
       late: late?.plan,
+      asOne: asFolder,
     });
     if (result.files.length === 0) {
       const checks = checksOf(result, photos, to, via, late);
@@ -166,10 +176,10 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
       // Sharing needs a fresh tap, so the phone asks once more when the files are ready
       if (sharesFiles(result.files)) return setStep({ kind: "share", result, to, photos, late });
       if (!result.files.length && !result.extra.length) return setStep({ kind: "idle", checks: checksOf(result, photos, to, "files", late) });
-      const zip = await zipOf(result, late ? moreZipName(result) : undefined);
+      const zip = await zipOf(result, late ? moreZipName(result) : asFolder ? `${folderSafe(asFolder)}.zip` : undefined);
       // The late ones: a second small ZIP, with the same listing numbers inside
       download(zip);
-      setStep({ kind: "idle", unasked: unaskedOf(result), saved: savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
+      setStep({ kind: "idle", unasked: unaskedOf(result), saved: asFolder && !late ? folderLine(`Saved ${folderSafe(asFolder)}.zip to Downloads`, result) : savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, true), extraNote(result, to), phone ? undefined : zipNote()].filter(Boolean).join(" ") });
     } catch (err) {
       failed(err);
     }
@@ -180,7 +190,7 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
     let to = choose ? undefined : folder;
     try {
       if (!to) {
-        to = await pickFolder();
+        to = await pickFolder(asFolder ? "downloads" : "documents");
         // Cancelled: nothing saved, nothing downloaded, nothing said (an earlier message goes too)
         if (!to) return setStep({ kind: "idle" });
         setFolder(to);
@@ -251,7 +261,7 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
     try {
       await navigator.share({ files: result.files });
       // The phone shares only the listing's photos (Facebook 7); it says what stayed in the app
-      setStep({ kind: "idle", unasked: unaskedOf(result), saved: savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
+      setStep({ kind: "idle", unasked: unaskedOf(result), saved: asFolder ? folderLine(`Shared ${result.files.length} photo${result.files.length === 1 ? "" : "s"} of ${asFolder}`, result) : savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
       if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
@@ -305,6 +315,9 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
   return (
     <div ref={bar} role="region" aria-label="Selected photos"
       className="fixed z-30 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto max-w-3xl rounded-sheet bg-panel shadow-float border p-3 space-y-2">
+      {asFolder && (step.kind === "preparing" || step.kind === "writing") && (
+        <SavingCard photos={chosen} name={asFolder} done={step.kind === "preparing" ? step.done : chosen.length} total={step.kind === "preparing" ? step.total : chosen.length} />
+      )}
       {step.kind === "preparing" ? (
         <div className="flex items-center gap-3">
           <p role="status" className="flex-1 text-sm">Preparing {step.total} photo{step.total === 1 ? "" : "s"}… {step.done} of {step.total}</p>
@@ -372,9 +385,9 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
           {phone ? (
             <div className="flex flex-wrap items-center gap-2 *:whitespace-nowrap max-sm:*:flex-1">
               {putInFolder && <Button className="min-h-11 basis-full" disabled={none} onClick={putInFolder}>Put in folder</Button>}
-              <Button kind="primary" className="min-h-11" disabled={none} onClick={() => void saveFiles("ebay")}>Save all for eBay</Button>
-              <Button className="min-h-11" disabled={none} onClick={() => void saveFiles("facebook")}>Save all for Facebook</Button>
-              <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>
+              <Button kind="primary" className="min-h-11" disabled={none} onClick={() => void saveFiles("ebay")}>{asFolder ? "Save folder" : "Save all"} for eBay</Button>
+              <Button className="min-h-11" disabled={none} onClick={() => void saveFiles("facebook")}>{asFolder ? "Save folder" : "Save all"} for Facebook</Button>
+              {onDelete && <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>}
               {collage && <Button className="min-h-11" onClick={collage.onClick}>{collage.label}</Button>}
             </div>
           ) : (
@@ -388,13 +401,13 @@ export function SaveAllBar({ chosen, collage, putInFolder, onDelete, onHeight }:
               <div className="flex flex-col">
                 {folders ? (
                   <Button kind="primary" className="min-h-11 whitespace-nowrap" disabled={none} onClick={() => void saveToFolder(false)}>
-                    {folder ? `Save to ${folder.name}` : "Save to folder…"}
+                    {folder ? `Save to ${folder.name}` : asFolder ? "Save to Downloads…" : "Save to folder…"}
                   </Button>
                 ) : (
                   <Button kind="primary" className="min-h-11 whitespace-nowrap" disabled={none} onClick={() => void saveFiles(target)}>Save as ZIP</Button>
                 )}
               </div>
-              <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>
+              {onDelete && <Button className="min-h-11 text-warn" disabled={none} onClick={onDelete}>Delete</Button>}
               {collage && <Button className="min-h-11 whitespace-nowrap" onClick={collage.onClick}>{collage.label}</Button>}
               <label className={`ml-auto flex min-h-11 items-center gap-2 text-sm ${drafts ? "cursor-pointer" : "text-muted"}`}>
                 <input type="checkbox" className="size-5 accent-accent" disabled={!drafts} checked={withText && drafts} onChange={(e) => setWithText(e.target.checked)} />

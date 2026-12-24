@@ -66,10 +66,10 @@ export async function forgetFolder() {
   await store("readwrite", (s) => s.delete(KEY)).catch(() => undefined);
 }
 
-/** The computer's folder picker. undefined when the seller cancels. */
-export async function pickFolder(): Promise<FolderHandle | undefined> {
+/** The computer's folder picker, opening in Documents (Save folder: Downloads). undefined when the seller cancels. */
+export async function pickFolder(startIn: "documents" | "downloads" = "documents"): Promise<FolderHandle | undefined> {
   try {
-    const folder = await picker()!({ id: "photo-studio", mode: "readwrite", startIn: "documents" });
+    const folder = await picker()!({ id: "photo-studio", mode: "readwrite", startIn });
     await store("readwrite", (s) => s.put(folder, KEY)).catch(() => undefined);
     return folder;
   } catch (err) {

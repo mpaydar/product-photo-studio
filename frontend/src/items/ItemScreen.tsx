@@ -8,6 +8,8 @@ import { categoryLabel } from "./CategoryPicker";
 import { isWear, listFor, listingOrder, photoFor, readiness, type Item, type Shot } from "./shots";
 import { MatchPhotos } from "./MatchPhotos";
 import { isGone } from "./problems";
+import { SaveAllBar } from "../studio/SaveAllBar";
+import { usePhotos } from "../studio/photos";
 import { PhoneDialog } from "./PhoneDialog";
 import { ShotWalk } from "./ShotWalk";
 
@@ -21,6 +23,8 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   const [matched, setMatched] = useState(false);
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
   const matching = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const studioPhotos = usePhotos((st) => st.photos);
   const [phone, setPhone] = useState(false);
   const onComputer = useState(() => !window.matchMedia("(pointer: coarse)").matches)[0];
   // The turn-on tip, once per item
@@ -145,6 +149,9 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
           <a href="#/" className="min-h-11 px-3 grid place-items-center rounded-control text-sm font-semibold outline-none focus-visible:ring-2 ring-accent">‹ Home</a>
           <h1 className="flex-1 truncate text-lg font-bold">{item.title || categoryLabel(item.category)}</h1>
           <span className="text-sm text-muted tabular-nums pr-3" aria-label={`${ready.done} of ${ready.total} required shots`}>{ready.done}/{ready.total}</span>
+          {/* The user's ask by name: the whole folder, straight to Downloads (or shared on a phone) */}
+          <Button kind={saving ? "plain" : "primary"} icon={saving ? undefined : "download"} className="min-h-11 shrink-0" aria-expanded={saving}
+            onClick={() => setSaving((on) => !on)}>{saving ? "Done" : "Save folder"}</Button>
         </div>
         {main && <img src={photoUrl(main, { preview: true })} alt="Main photo" className="w-full max-h-[50dvh] lg:max-h-[70dvh] object-contain bg-panel lg:rounded-sheet" />}
         {order.length > 1 && (
@@ -193,6 +200,10 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
         setWalk(undefined);
         void load();
       }} />}
+      {saving && (
+        <SaveAllBar asFolder={item.title || categoryLabel(item.category)} onHeight={() => undefined}
+          chosen={order.map((id) => studioPhotos.find((p) => p.imageId === id)).filter((p) => p !== undefined)} />
+      )}
     </div>
   );
 }

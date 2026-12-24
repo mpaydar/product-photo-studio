@@ -230,3 +230,20 @@ input[type="range"].slider:focus-visible {
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 35%, transparent);
   }
 }
+
+/* Save folder: a done photo flies into the folder on the right, which bumps as it lands */
+@keyframes fly-into-folder {
+  from {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(calc(100cqw - 4rem)) translateY(10px) scale(0.3) rotate(8deg);
+    opacity: 0;
+  }
+}
+@keyframes folder-bump {
+  50% {
+    transform: scale(1.12);
+  }
+}
