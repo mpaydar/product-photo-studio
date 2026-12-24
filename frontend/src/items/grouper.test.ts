@@ -118,3 +118,63 @@ it("Combine with previous item: the one made just before", async () => {
   expect(previousItem(items, items[0])).toBeUndefined();
   expect(previousItem(undefined, items[0])).toBeUndefined();
 });
+
+it("New item on a sent photo: a shot taken while it still moves joins the new item, not the old one", async () => {
+  vi.resetModules();
+  let finish: (v: unknown) => void = () => undefined;
+  vi.doMock("./api", () => ({ moveToItem: vi.fn(), newItemOf: vi.fn(() => new Promise((r) => (finish = r))) }));
+  vi.stubGlobal("window", { dispatchEvent: () => true, addEventListener: () => undefined, removeEventListener: () => undefined });
+  const g = await import("./grouper");
+  shoot(g, "a");
+  shoot(g, "b");
+  const arrival = async (key: string) => (key === "a" ? "img-a" : "img-b");
+  expect(await g.itemIdFor("b", arrival, items("img-a"))).toBe("item-A");
+  // New item on b, already on the server: the move is slow
+  const moving = g.splitOff("b", "img-b", true);
+  expect(g.useGrouping.getState().moving).toBe("Moving…");
+  shoot(g, "c");
+  const target = g.itemIdFor("c", arrival, items("img-a"));
+  // c is planned, and waits, while the move is still running
+  await new Promise((r) => setTimeout(r, 20));
+  expect(g.useGrouping.getState().line).toEqual({ key: "c", name: undefined, count: 2 });
+  finish({ item: { id: "item-B" }, from: [{ item_id: "item-A", emptied: false }] });
+  expect(await target).toBe("item-B");
+  await moving;
+  expect(g.useGrouping.getState().moving).toBe("New item started.");
+  // And the next one too, now without waiting
+  shoot(g, "d");
+  expect(await g.itemIdFor("d", arrival, items("img-a"))).toBe("item-B");
+  expect(g.cameFrom("item-B")).toBe("item-A");
+  vi.doUnmock("./api");
+});
+
+it("New item whose move fails: the shot that waited starts its own item", async () => {
+  vi.resetModules();
+  vi.doMock("./api", () => ({ moveToItem: vi.fn(), newItemOf: vi.fn(async () => { throw new Error("offline"); }) }));
+  vi.stubGlobal("window", { dispatchEvent: () => true, addEventListener: () => undefined, removeEventListener: () => undefined });
+  const g = await import("./grouper");
+  shoot(g, "a");
+  shoot(g, "b");
+  const arrival = async (key: string) => (key === "a" ? "img-a" : "img-b");
+  await g.itemIdFor("b", arrival, items("img-a"));
+  const moving = g.splitOff("b", "img-b", true);
+  shoot(g, "c");
+  expect(await g.itemIdFor("c", arrival, items("img-a"))).toBeUndefined();
+  await moving;
+  expect(g.useGrouping.getState().moving).toBe("Couldn't move the photo. Try again from its item.");
+  vi.doUnmock("./api");
+});
+
+it("Not this item remembers where the photo came from, for Put back", async () => {
+  vi.resetModules();
+  const moveToItem = vi.fn(async () => ({ item: { id: "item-A" }, from: [] }));
+  vi.doMock("./api", () => ({ moveToItem, newItemOf: vi.fn(async () => ({ item: { id: "item-N" }, from: [{ item_id: "item-A", emptied: false }] })) }));
+  vi.stubGlobal("window", { dispatchEvent: () => true, addEventListener: () => undefined, removeEventListener: () => undefined });
+  const g = await import("./grouper");
+  await g.notThisItem("img-x");
+  expect(g.cameFrom("item-N")).toBe("item-A");
+  await g.putBack({ id: "item-A" } as never, { id: "item-N" } as never, ["img-x"]);
+  expect(moveToItem).toHaveBeenCalledWith({ id: "item-A" }, ["img-x"]);
+  expect(g.cameFrom("item-N")).toBeUndefined();
+  vi.doUnmock("./api");
+});

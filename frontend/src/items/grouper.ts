@@ -3,7 +3,7 @@ import { exifTakenAt } from "./exifTime";
 import { groupFor, MAX_PHOTOS, splitPick, type RecentItem, type ShotPhoto, type TimeSource } from "./groupShots";
 import type { Item } from "./shots";
 import { reloadItems, itemsOnOnce } from "./useItems";
-import { moveToItem, newItemOf } from "./api";
+import { moveToItem, newItemOf, type Moved } from "./api";
 import { ApiError } from "../lib/http";
 
 /**
@@ -11,14 +11,19 @@ import { ApiError } from "../lib/http";
  * page only: an item counts as "recent" only when it was started here, in this session.
  */
 
-/** What a photo's upload sends: an item to join, the photo whose item it joins, or nothing (its own item). */
-type Plan = { itemId?: string; afterKey?: string; joined?: boolean };
+/**
+ * What a photo's upload sends: an item to join, the photo whose item it joins, an item still being made by a
+ * move (New item), or nothing (its own item).
+ */
+type Plan = { itemId?: string; afterKey?: string; made?: Promise<string | undefined>; joined?: boolean };
 
 // TODO(closed): an item marked done or listed must take no more photos (groupFor's RecentItem.closed). Items have
 // no such field yet; until the listing flow adds one, "recent" means started on this page, within 90 s.
 interface Recent {
   /** Known once its first photo is on the server. */
   itemId?: string;
+  /** New item on a photo already sent: the item its move is making. Photos taken meanwhile wait for it. */
+  made?: Promise<string | undefined>;
   firstKey: string;
   name?: string;
   photoCount: number;
@@ -108,14 +113,14 @@ export function planGroups(photos: { key: string; name: string; file: File }[], 
       const choice = groupFor(first, { enabled: useGrouping.getState().enabled, chosen, recent: recent && asRecent(recent) });
       let target: Plan;
       if (choice.kind === "chosen") target = { itemId: choice.itemId };
-      else if (choice.kind === "join" && recent) target = recent.itemId ? { itemId: recent.itemId, joined: true } : { afterKey: recent.firstKey, joined: true };
+      else if (choice.kind === "join" && recent) target = recent.itemId ? { itemId: recent.itemId, joined: true } : recent.made ? { made: recent.made, joined: true } : { afterKey: recent.firstKey, joined: true };
       else target = {};
       if (choice.kind === "join" && recent) {
         recent = { ...recent, photoCount: recent.photoCount + group.length, lastTakenAt: group.at(-1)!.takenAt, lastSource: group.at(-1)!.source };
       } else if (choice.kind === "new") {
         recent = { firstKey: first.key, photoCount: group.length, lastTakenAt: group.at(-1)!.takenAt, lastSource: group.at(-1)!.source, kind: first.kind };
       }
-      group.forEach((p, i) => out.set(p.key, i === 0 || target.itemId || target.afterKey ? target : { afterKey: first.key }));
+      group.forEach((p, i) => out.set(p.key, i === 0 || target.itemId || target.afterKey || target.made ? target : { afterKey: first.key }));
       if (target.joined && recent) useGrouping.setState({ line: { key: group.at(-1)!.key, name: recent.name, count: Math.min(recent.photoCount, MAX_PHOTOS) }, moving: undefined });
       else if (useGrouping.getState().line) useGrouping.setState({ line: undefined }); // the next photo arrived
     }
@@ -136,6 +141,8 @@ export async function itemIdFor(key: string, arrival: Arrival, listItems: () => 
   const plan = await plans.get(key);
   if (!plan) return undefined;
   if (plan.itemId) return plan.itemId;
+  // Its item is being made by New item's move: once made, it goes there; if the move failed, its own item
+  if (plan.made) return plan.made;
   if (!plan.afterKey) return undefined;
   const imageId = await arrival(plan.afterKey, key);
   if (imageId === "gone") {
@@ -208,12 +215,24 @@ async function whenFree<T>(move: () => Promise<T>, wait = (ms: number) => new Pr
  */
 export async function splitOff(key: string, imageId: string, startNew: boolean): Promise<void> {
   useGrouping.setState({ line: undefined, moving: "Moving…" });
+  const move = whenFree(() => newItemOf("", [imageId]));
+  // Decided at the tap, not when the server is done: shots taken while it moves join the new item (they wait for it)
+  const mine: Recent | undefined = startNew
+    ? { firstKey: key, photoCount: 1, lastTakenAt: recent?.lastTakenAt, lastSource: recent?.lastSource ?? "none", made: move.then((m) => m.item.id, () => undefined) }
+    : undefined;
+  if (mine) recent = mine;
+  else if (recent) recent.photoCount = Math.max(1, recent.photoCount - 1);
   try {
-    const moved = await whenFree(() => newItemOf("", [imageId]));
-    if (startNew) recent = { itemId: moved.item.id, firstKey: key, photoCount: 1, lastTakenAt: recent?.lastTakenAt, lastSource: recent?.lastSource ?? "none" };
-    else if (recent) recent.photoCount = Math.max(1, recent.photoCount - 1);
+    const moved = await move;
+    rememberFrom(moved);
+    if (mine && recent === mine) {
+      recent.itemId = moved.item.id;
+      recent.made = undefined;
+    }
     useGrouping.setState({ moving: startNew ? "New item started." : "Moved to its own item." });
   } catch {
+    // Not moved: the shots that waited for it each start their own item; the next ones start afresh
+    if (mine && recent === mine) recent = undefined;
     useGrouping.setState({ moving: "Couldn't move the photo. Try again from its item." });
   } finally {
     reloadItems();
@@ -222,7 +241,40 @@ export async function splitOff(key: string, imageId: string, startNew: boolean):
 
 /** "Not this item": the photo goes to a new item of its own. */
 export async function notThisItem(imageId: string): Promise<void> {
-  await whenFree(() => newItemOf("", [imageId]));
+  rememberFrom(await whenFree(() => newItemOf("", [imageId])));
+  reloadItems();
+}
+
+/** Where a moved-out photo came from: item id, for "Put back in <item>" on the new item. Kept in this browser. */
+const CAME_FROM = "studio.cameFrom";
+function rememberFrom(moved: Moved) {
+  const source = (moved.from as { item_id?: string; emptied?: boolean }[]).find((f) => f.item_id && !f.emptied);
+  if (!source?.item_id) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(CAME_FROM) ?? "{}");
+    all[moved.item.id] = source.item_id;
+    localStorage.setItem(CAME_FROM, JSON.stringify(all));
+  } catch {
+    // Storage off: no Put back
+  }
+}
+export function cameFrom(itemId: string): string | undefined {
+  try {
+    return JSON.parse(localStorage.getItem(CAME_FROM) ?? "{}")[itemId];
+  } catch {
+    return undefined;
+  }
+}
+/** Put back: this item's photos go back to the item they came from (at its end), and it's forgotten. */
+export async function putBack(origin: Item, item: Item, photoIds: string[]): Promise<void> {
+  await whenFree(() => moveToItem(origin, photoIds));
+  try {
+    const all = JSON.parse(localStorage.getItem(CAME_FROM) ?? "{}");
+    delete all[item.id];
+    localStorage.setItem(CAME_FROM, JSON.stringify(all));
+  } catch {
+    // Nothing kept
+  }
   reloadItems();
 }
 

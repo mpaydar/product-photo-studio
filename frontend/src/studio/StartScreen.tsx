@@ -295,12 +295,15 @@ export function StartScreen({ missing }: { missing: boolean }) {
               <div className="w-full flex flex-col gap-3 not-pointer-coarse:items-center">
                 <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
                 <Button icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
+                {/* Before the first photo there's no Your photos header: the switch is here, by the buttons it's about, on the first screen */}
+                {items !== undefined && photos.length === 0 && <div className="flex justify-center -mb-3"><GroupSwitch /></div>}
               </div>
               <p className="mt-4 text-muted text-balance lg:text-lg">
                 <span className="font-semibold text-ink">Made for resellers:</span> many photos at once, marketplace sizes, eBay rule warnings, location removed.
               </p>
             </>
           )}
+          {returning && items !== undefined && photos.length === 0 && <div className="mt-3"><GroupSwitch /></div>}
           {returning ? (
             <button type="button" className="mt-2 flex w-full items-center gap-3 min-h-11 text-left rounded-control outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => collagePicker.current?.click()}>
               <CollageIcon />
@@ -324,8 +327,6 @@ export function StartScreen({ missing }: { missing: boolean }) {
           )}
           <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden not-pointer-coarse:block`}>You can also drop photos here or paste one.</p>
           </div>
-          {/* Before the first photo there's no Your photos header: the switch is here instead, so it can be set first */}
-          {items !== undefined && photos.length === 0 && <div className="mt-3"><GroupSwitch /></div>}
           {input(camera, { capture: "environment" })}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {

@@ -12,7 +12,7 @@ process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});proces
 setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||600000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
 const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[],down={};
- ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Fetch.requestPaused"){const{requestId,request:q}=m.params;if(m.params.responseStatusCode?down.answer?.(q):down.on?.(q))c("Fetch.failRequest",{requestId,errorReason:"ConnectionReset"});else c("Fetch.continueRequest",{requestId})}else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Fetch.requestPaused"){const{requestId,request:q}=m.params;const wait=!m.params.responseStatusCode&&down.delay?.(q);if(wait)setTimeout(()=>c("Fetch.continueRequest",{requestId}),wait);else if(m.params.responseStatusCode?down.answer?.(q):down.on?.(q))c("Fetch.failRequest",{requestId,errorReason:"ConnectionReset"});else c("Fetch.continueRequest",{requestId})}else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
  const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
  const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
  return{c,ev,bad,down,close:()=>ws.close()}};
@@ -58,6 +58,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  await home();
  ok("the switch on Home, on",await ev("document.querySelector('[data-group-switch] input')?.checked===true"));
  ok("switch label",(await text()).includes("Group photos taken together"));
+ // On an empty Home it's on the first screen, by the buttons it's about
+ const sw=await ev("(()=>{const r=document.querySelector('[data-group-switch]').getBoundingClientRect();return Math.round(r.bottom)+' of '+innerHeight})()");
+ ok("the switch on the first screen: "+sw,parseInt(sw)<=H);
+ await shot("0-empty");
  // 5 shots, a few seconds apart, back on Home between them as a seller would be
  for(let n=1;n<=5;n++){ok("shot "+n+" taken",(await camera(n))==="ok");await sleep(n===1?1500:900);await home();await sleep(300)}
  const five=await waitSent(5);ok("5 photos sent: "+five.length,five.length===5);
@@ -81,23 +85,45 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("Not this item said",await has("Moved to an item of its own.",130000));
  let left;for(let t=0;t<20;t++){left=(await api("/api/items/"+first)).photo_ids?.length;if(left===3)break;await sleep(300)}
  ok("3 left after Not this item: "+left,left===3);
- // Combine: the Undo's item back into the one before it
+ // Put back: the Undo's item back where it came from. That's also the item made before it, so Combine isn't offered twice
  await c("Page.navigate",{url:U+"/#/item/"+undone});await sleep(1500);
- ok("Combine offered",await has("Combine with previous item",8000));
- await click("Combine with previous item");
+ ok("Put back offered",await has("Put back in ",8000));
+ ok("no Combine for the same item",!(await text()).includes("Combine with previous item"));
+ await clickStart("Put back in ");
  for(let t=0;t<40;t++){if((await ev("location.hash"))==="#/item/"+first)break;await sleep(300)}
- ok("Combine opens the previous item",(await ev("location.hash"))==="#/item/"+first);
+ ok("Put back opens the item it came from",(await ev("location.hash"))==="#/item/"+first);
  let back;for(let t=0;t<20;t++){back=(await api("/api/items/"+first)).photo_ids?.length;if(back===4)break;await sleep(300)}
- ok("Combine: 4 photos again: "+back,back===4);
+ ok("Put back: 4 photos again: "+back,back===4);
  await shot("3-combined");
  await home();await sleep(600);
  // ✕ closes the line
  if(await ev("!!document.querySelector('[data-joined]')")){await click("Dismiss");await sleep(200)}ok("dismissed",!(await ev("!!document.querySelector('[data-joined]')")));
+ // New item on a slow network: a shot taken while it's still moving goes to the new item, not the old one
+ const sent=async(n)=>{for(let t=0;t<80;t++){const ids=await imageIds();if(ids.length>=n)return ids;await sleep(250)}return imageIds()};
+ const before=(await imageIds()).length;
+ ok("shot 8 taken",(await camera(8))==="ok");await sleep(900);await home();await sleep(300);
+ const ids8=new Set(await sent(before+1));
+ ok("shot 9 taken",(await camera(9))==="ok");await sleep(900);await home();await sleep(300);
+ const id9=(await sent(before+2)).find(i=>!ids8.has(i));
+ ok("9 joined 8: "+await ev("document.querySelector('[data-joined]')?.textContent||''"),await has("New item",8000));
+ await c("Fetch.enable",{patterns:[{urlPattern:"*/api/items",requestStage:"Request"}]});
+ down.delay=q=>q.method==="POST"&&/\/api\/items$/.test(q.url)?6000:0;
+ const ids9=new Set(await imageIds());
+ await click("New item");
+ ok("moving while the next shot is taken",await has("Moving…",2000));
+ ok("shot 10 taken",(await camera(10))==="ok");await sleep(900);await home();
+ const ten=await sent(before+3);const id10=ten.find(i=>!ids9.has(i));
+ let with10,with9;for(let t=0;t<200;t++){const all=(await api("/api/items")).items||[];with10=all.find(i=>i.photo_ids.includes(id10));with9=with10?.photo_ids.includes(id9);if(with10&&with10.photo_ids.length===2&&(await text()).includes("New item started."))break;await sleep(700)}
+ ok("New item started said",(await text()).includes("New item started."));
+ ok("shot 10 is in the new item, with shot 9 only: "+JSON.stringify(with10?.photo_ids?.length)+" with 9 "+with9,!!with10&&with10.photo_ids.length===2&&!!with9);
+ down.delay=undefined;await c("Fetch.disable");
+ await shot("2-newitem-slow");
  // Off: two more shots are two items of their own
  await ev("document.querySelector('[data-group-switch] input').click()");await sleep(200);
  ok("switch off is kept",await ev("localStorage['studio.groupShots']")==="off");
+ const known=new Set(await imageIds());
  for(const n of[6,7]){ok("shot "+n+" taken",(await camera(n))==="ok");await sleep(1500);await home();await sleep(300)}
- const seven=await waitSent(7);const more=seven.filter(i=>!five.includes(i));
+ const seven=await waitSent(known.size+2);const more=seven.filter(i=>!known.has(i));
  let apart=[];for(let t=0;t<20;t++){apart=await itemsOf(more);if(apart.length===2)break;await sleep(300)}
  ok("off: each shot its own item: "+JSON.stringify(apart.map(g=>g.photo_ids.length)),apart.length===2&&apart.every(g=>g.photo_ids.length===1));
  ok("no line when off",!(await ev("!!document.querySelector('[data-joined]')")));

@@ -8,7 +8,7 @@ import { categoryLabel } from "./CategoryPicker";
 import { isWear, listFor, listingOrder, photoFor, readiness, type Item, type Shot } from "./shots";
 import { MatchPhotos } from "./MatchPhotos";
 import { isGone } from "./problems";
-import { chooseItem, combineWith, notThisItem } from "./grouper";
+import { cameFrom, chooseItem, combineWith, notThisItem, putBack } from "./grouper";
 import { useItems } from "./useItems";
 import { previousItem } from "./groupShots";
 import { PhoneDialog } from "./PhoneDialog";
@@ -128,6 +128,8 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   const plain = shots.filter((s) => !s.shows_it_works && !isWear(s));
   const ready = readiness(item);
   const order = listingOrder(item);
+  // Where its photos came from, if that item is still there
+  const origin = (() => { const id = cameFrom(item.id); return id ? items?.find((i) => i.id === id) : undefined; })();
   const main = order[0];
   const cutouts = item.cutouts;
   const tip = works.length > 0 && tipShown;
@@ -174,7 +176,15 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
           </ol>
         )}
         <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
-          {previousItem(items, item) && (
+          {/* Moved out of another item (Not this item, New item): back where it came from, whatever was made since */}
+          {origin && (
+            <Button kind="quiet" className="text-sm! min-h-11" data-put-back onClick={() => {
+              setMoveSaid("Moving…");
+              putBack(origin, item, order).then(() => void (window.location.hash = `#/item/${origin.id}`), () => setMoveSaid("Couldn't put it back. Try again."));
+            }}>Put back in {origin.title?.trim() || "the item it came from"}</Button>
+          )}
+          {/* The item made just before; when that's where it came from, Put back says it */}
+          {previousItem(items, item) && previousItem(items, item)!.id !== origin?.id && (
             <Button kind="quiet" className="text-sm! min-h-11" data-combine onClick={() => {
               const prev = previousItem(items, item)!;
               setMoveSaid("Moving…");
