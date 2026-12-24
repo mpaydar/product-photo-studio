@@ -215,10 +215,10 @@ export function buildDescription(l: Listing): string {
   const item = lower(itemWord(l)) || "item";
   const forParts = l.condition === "for_parts" || l.tested === "no";
   const out: string[] = [];
-  // What the title no longer says comes first here
+  // It opens with the item, but for parts says so first: buyers skim the first line (previews show only that)
   if (forParts) out.push("For parts / not working.");
-  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   if (name) out.push(`${name.charAt(0).toUpperCase()}${name.slice(1)}.`);
+  if (l.tested === "yes" && !forParts) out.push("Tested: turns on and works.");
   const condition = CONDITIONS.find((c) => c.value === l.condition);
   if (condition && !forParts) out.push(`Condition: ${lower(condition.label)}.`);
   if (l.tested === "yes") {
@@ -271,14 +271,16 @@ export { soldSearchUrl } from "./soldSearch";
 export const CARDS = ["what", "brand", "condition", "tested", "included"] as const;
 export type CardId = (typeof CARDS)[number];
 
-/** The first card not answered or skipped yet, so coming back shows where the seller left off; then the first answer still missing. */
-export function firstCard(l: Listing | undefined): number {
-  if (!l) return 0;
-  const unseen = CARDS.findIndex((c) => !l.cards_done.includes(c));
-  if (unseen >= 0) return unseen;
-  const missing: Record<CardId, boolean> = { what: l.category === null, brand: false, condition: l.condition === null, tested: l.tested === null, included: l.included.length === 0 };
-  return Math.max(0, CARDS.findIndex((c) => missing[c]));
+/** The next card after this one that still needs an answer. The brand is optional: asked once, never again. */
+export function nextCard(l: Listing, after = -1): number | undefined {
+  const open: Record<CardId, boolean> = {
+    what: l.category === null, brand: !l.brand && !l.cards_done.includes("brand"), condition: l.condition === null, tested: l.tested === null, included: l.included.length === 0,
+  };
+  const at = CARDS.findIndex((c, i) => i > after && open[c]);
+  return at < 0 ? undefined : at;
 }
+/** Where the questions start, or go on when the seller comes back. */
+export const firstCard = (l: Listing | undefined): number => (l && nextCard(l)) ?? 0;
 
 /**
  * How long the draft is kept, in the seller's words: the date from the server's expires_at, and how long opening the

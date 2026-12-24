@@ -91,6 +91,12 @@ CREATE TABLE IF NOT EXISTS photos (
     UNIQUE (batch_id, client_key)
 );
 CREATE INDEX IF NOT EXISTS photos_state ON photos (batch_id, state, position);
+-- An upload's own id from the app (POST /api/upload client_id): one current photo per owner and id
+CREATE TABLE IF NOT EXISTS upload_ids (
+    owner TEXT NOT NULL, client_id TEXT NOT NULL, photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE,
+    PRIMARY KEY (owner, client_id)
+);
+CREATE INDEX IF NOT EXISTS upload_ids_photo ON upload_ids (photo_id);
 CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, position INTEGER NOT NULL, sku TEXT
 );
@@ -185,6 +191,16 @@ UPDATE OR IGNORE listings SET key = 'item' WHERE key != 'item' AND batch_id IN (
 _PHOTOS = ("SELECT *, COALESCE((SELECT edits.revision FROM edits WHERE photo_id = photos.id), 0) AS edit_revision,"
            " (SELECT edge_check FROM revisions r WHERE r.photo_id = photos.id AND r.number = photos.cutout) AS edge_check"
            " FROM photos")
+
+
+CLIENT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")  # the app sends 128 random bits as hex
+
+
+class AlreadyUploaded(Exception):
+    """This client_id's photo is here already: its id, nothing new was made."""
+
+    def __init__(self, photo_id: str):
+        self.photo_id = photo_id
 
 
 @dataclass
@@ -917,11 +933,37 @@ class Library:
 
     # --- single images, used by the editor
 
+    def uploaded(self, owner: str, client_id: str, upload_bytes: Optional[int] = None) -> Optional[str]:
+        """The photo sent with this client_id, if it arrived (and isn't deleted). With upload_bytes, a different
+        file sent with the same id is a 409 key_conflict."""
+        row = self._one("SELECT p.id, p.upload_bytes FROM upload_ids u JOIN photos p ON p.id = u.photo_id"
+                        " JOIN batches b ON b.id = p.batch_id WHERE u.owner = ? AND u.client_id = ? AND b.owner = ?"
+                        f" AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}", owner, client_id, owner)
+        if row is None:
+            return None
+        if upload_bytes is not None and row["upload_bytes"] != upload_bytes:
+            raise ApiError(409, "key_conflict", "A different photo was already sent with this client_id.")
+        return row["id"]
+
+    def client_id(self, photo_id: str) -> Optional[str]:
+        row = self._one("SELECT client_id FROM upload_ids WHERE photo_id = ?", photo_id)
+        return row["client_id"] if row else None
+
+    def _keep_client_id(self, db: sqlite3.Connection, owner: str, client_id: Optional[str], photo_id: str) -> None:
+        """Called in the transaction that checked uploaded(): a row still there is a deleted photo's (in its undo
+        window), which the new photo takes over: it is never brought back by this id."""
+        if client_id:
+            db.execute("INSERT INTO upload_ids (owner, client_id, photo_id) VALUES (?, ?, ?)"
+                       " ON CONFLICT (owner, client_id) DO UPDATE SET photo_id = excluded.photo_id",
+                       (owner, client_id, photo_id))
+
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single",
-                  item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None) -> str:
+                  item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None,
+                  client_id: Optional[str] = None) -> str:
         """kind is "single" for a photo, or "background" for a picture placed behind products.
 
-        With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item."""
+        With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item.
+        With client_id, a photo already sent with it is not made again: AlreadyUploaded says which it is."""
         self._check_disk()
         if shot is not None:
             _check_shot(*shot)
@@ -932,17 +974,23 @@ class Library:
                 # the others are idle until queued (remove_bg on upload, POST .../cutout, becoming the main photo)
                 if item["mode"] != "active":
                     db.execute("UPDATE photos SET state = 'idle' WHERE batch_id = ? AND state = 'waiting'", (item_id,))
+                if client_id and (existing := self.uploaded(owner, client_id, upload_bytes)):
+                    raise AlreadyUploaded(existing)
                 photo_id = self._insert_photo(db, item_id, secrets.token_urlsafe(8), upload_bytes, name, None, prepared)
+                self._keep_client_id(db, owner, client_id, photo_id)
                 db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (photo_id,))
                 if shot is not None:
                     db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
                 return photo_id
         batch_id, now = secrets.token_urlsafe(16), time.time()
         with self._tx() as db:
+            if client_id and (existing := self.uploaded(owner, client_id, upload_bytes)):
+                raise AlreadyUploaded(existing)
             db.execute(
                 "INSERT INTO batches (id, owner, kind, mode, model, marketplaces, created, last_activity)"
                 " VALUES (?, ?, ?, 'manual', '', '[]', ?, ?)", (batch_id, owner, kind, now, now))
             photo_id = self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
+            self._keep_client_id(db, owner, client_id, photo_id)
             if shot is not None:
                 db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
             return photo_id
@@ -1361,11 +1409,16 @@ class Library:
     def image_name(self, owner: str, image_id: str) -> str:
         return self._image(owner, image_id)["name"]
 
-    def list_images(self, owner: str) -> list[tuple[str, str]]:
-        """Pairs of image id and file name, oldest first."""
+    def list_images(self, owner: str, client_ids: Optional[list[str]] = None) -> list[tuple[str, str]]:
+        """Pairs of image id and file name, oldest first. With client_ids, only the photos sent with those
+        (POST /api/upload client_id): "did these arrive?" """
+        only = ""
+        if client_ids is not None:
+            only = (" AND p.id IN (SELECT photo_id FROM upload_ids WHERE owner = b.owner AND client_id IN"
+                    f" ({','.join('?' * len(client_ids))}))")
         rows = self._all("SELECT p.id, p.name FROM photos p JOIN batches b ON b.id = p.batch_id"
-                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}"
-                         " ORDER BY b.created, b.rowid, p.position", owner)
+                         f" WHERE b.owner = ? AND b.kind = 'single' AND {_SHOWN} AND {_PHOTO_SHOWN}{only}"
+                         " ORDER BY b.created, b.rowid, p.position", owner, *(client_ids or []))
         return [(r["id"], r["name"]) for r in rows]
 
     def delete_image(self, owner: str, image_id: str, collages: Optional[str] = None) -> float:

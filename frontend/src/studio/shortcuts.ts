@@ -71,6 +71,20 @@ export function busyTarget(target: EventTarget | null): boolean {
 
 const NOT_TYPING = ["button", "checkbox", "radio", "range", "submit", "reset", "color", "file"];
 
+/**
+ * Something that moves with the arrow keys (and Home, End, PageUp, PageDown) itself: a field, a native slider
+ * or radio, a select, contenteditable, or an ARIA slider, radio, tab, listbox or menu, or inside one. Those keys
+ * are its, not the next photo's. Letters still follow busyTarget.
+ */
+export function takesArrows(target: EventTarget | null): boolean {
+  const element = target as Element | null;
+  if (typeof element?.closest !== "function") return false;
+  if (busyTarget(target)) return true;
+  if (element.closest("select, [role=slider], [role=radio], [role=radiogroup], [role=tab], [role=tablist], [role=listbox], [role=menu], [role=menubar]")) return true;
+  const field = element.closest("input") as HTMLInputElement | null;
+  return field?.type === "range" || field?.type === "radio";
+}
+
 export interface KeyPress {
   key: string;
   code?: string;
@@ -119,7 +133,8 @@ export function shortcutFor(e: KeyPress): Shortcut | undefined {
   if (key === "b") return { kind: "compare" };
   if (key === "l") return { kind: "listing" };
   if (key === "e") return { kind: "edge" };
-  if (key === "Delete" || key === "Backspace") return { kind: "delete" };
+  // Not from a focused slider, radio, select or tab: just dragged Brightness, Backspace doesn't take the photo
+  if (key === "Delete" || key === "Backspace") return takesArrows(e.target) ? undefined : { kind: "delete" };
   if (/^[1-4]$/.test(key)) return { kind: "look", index: Number(key) - 1 };
   return undefined;
 }

@@ -24,7 +24,7 @@ export interface UploadResult {
 /** Uploads what it can. Unusable files don't stop the others. */
 export async function uploadFiles(
   files: File[],
-  options: { removeBackground?: boolean; onProgress?: (sent: number, total: number) => void } = {},
+  options: { removeBackground?: boolean; clientId?: string; onProgress?: (sent: number, total: number) => void } = {},
 ): Promise<UploadResult> {
   const refused: { filename: string; message: string }[] = [];
   const form = new FormData();
@@ -35,6 +35,8 @@ export async function uploadFiles(
   }
   // Queued on the server in the same request, so a phone that locks right after uploading loses nothing
   if (options.removeBackground) form.append("remove_bg", "true");
+  // One file's own id: sent again, the server answers with the photo it already has
+  if (options.clientId) form.append("client_id", options.clientId);
   let images: ImageEntry[] = [];
   if (refused.length < files.length) {
     // With onProgress the real bytes sent are reported, for the seller's progress line

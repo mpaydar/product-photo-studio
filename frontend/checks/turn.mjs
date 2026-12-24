@@ -65,12 +65,20 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await click("Bring back");await drag(line(mid(.15,.2),mid(.3,.25)));
   await done()};
  await strokes();
- await click("Crop");await has("Turn",4000);await click("Turn");await sleep(600);await done();
+ await click("Crop");await has("Turn",4000);await sleep(400);
+ // Crop's round handles are white: a dark ring keeps them visible on a white photo
+ const handles=await ev("JSON.stringify([...document.querySelectorAll('span.bg-white.rounded-full.border-accent')].map(e=>getComputedStyle(e).boxShadow))").then(JSON.parse);
+ ok("crop handles have a dark ring: "+handles[0],handles.length===8&&handles.every(s=>/rgb\(20, 22, 26\) 0px 0px 0px 1px/.test(s)));await shot("0-crop");
+ await click("Turn");await sleep(600);await done();
  // The strokes held the item as a manual position; turned, it is placed afresh (the tester's cut-off file)
  await sleep(1500);{const e=(await api("/api/images/"+iid+"/edit"))?.state;ok("placed afresh after Turn: "+JSON.stringify(e?.subject),e?.subject?.mode==="fit")}
  await strokes();
  if(!touch)await click("Looks");await sleep(1500);
  await shot("1-turned");
+ // More shadow settings shows the theme's ring when a keyboard reaches it
+ await click("Background");await has("Shadow",3000);const shadow=on=>ev(`(()=>{const s=[...document.querySelectorAll('[role=switch]')].find(b=>/Shadow/.test(b.ariaLabel||b.textContent||b.closest('label')?.textContent));const was=s?.ariaChecked==='true'||s?.checked===true;if(s&&was!==${on})s.click();return was})()`);const had=await shadow(true);await sleep(400);
+ await key("Shift");const ring=await ev("(()=>{const s=[...document.querySelectorAll('summary')].find(x=>x.textContent.includes('More shadow settings'));s?.scrollIntoView({block:'center'});s?.focus({focusVisible:true});const c=s&&getComputedStyle(s);return c?c.boxShadow+' / '+c.outlineStyle:'none found'})()");
+ ok("More shadow settings has the theme's ring: "+ring,/rgb\(200, 243, 90\) 0px 0px 0px 2px/.test(ring)&&/none$/.test(ring));await shot("1b-shadow");await shadow(had);await sleep(300);await done();if(!touch)await click("Looks");
  // The eBay file, as Save makes it in this browser
  await click("Save");await sleep(400);await click("eBay");await sleep(300);
  let url;for(let i=0;i<60&&!url;i++){await sleep(250);url=await ev("document.querySelector('[role=dialog] img[alt=\"Your finished photo\"]')?.src||''")}
