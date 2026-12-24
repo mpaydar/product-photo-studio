@@ -17,6 +17,7 @@ import { Segments } from "./ProgressBar";
 import { tileLabel } from "./tile";
 import { StartSteps } from "./StartSteps";
 import { Button, IconButton, Notice } from "./ui";
+import { UploadNotes } from "./UploadNotes";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
@@ -24,6 +25,7 @@ const ACCEPT = "image/jpeg,image/png,image/webp";
 function tileStatus(photo: StudioPhoto): string {
   switch (photo.status) {
     case "uploading":
+      if (photo.note) return "Waiting";
       return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
     case "waiting":
       return photo.waitReason === "low_memory" ? "Waiting for room" : (photo.ahead ?? 0) > 0 ? "Waiting" : "Starting…";
@@ -214,6 +216,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
             </a>
           );
         })()}
+        <UploadNotes />
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
