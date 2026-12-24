@@ -396,3 +396,21 @@ def test_hide_them_too_ends_the_question_however_the_layer_is_cropped_or_turned(
     s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}
     assert client.put(url, json={"state": s, "base_revision": 1}).status_code == 200
     assert client.get(url).json()["layers_covers_outdated"] == []
+
+
+def test_after_a_retake_the_layer_draws_the_new_picture_and_asks_about_its_covers(client, library, photos):
+    collage = client.post("/api/collages", json={"state": state(*photos)}).json()["id"]
+    url = f"/api/collages/{collage}"
+    res = client.post(f"/api/images/{photos[0]}/replace", files={"file": ("new.png", png(product_photo((320, 240))))},
+                      data={"base_revision": "0"})
+    assert res.status_code == 200, res.text
+    drawn = client.get(f"/api/collages/{collage}/files/{photos[0]}/0")
+    assert Image.open(__import__("io").BytesIO(drawn.content)).size == (320, 240), "the retake reached the collage"
+    edit = {"version": 2, "covers": [COVER]}  # hidden on the new picture
+    assert client.put(f"/api/images/{photos[0]}/edit", json={"state": edit, "base_revision": 0}).status_code == 200
+    body = client.get(url).json()
+    assert body["layers_covers_outdated"] == ["l0"]
+    s = body["state"]
+    s["layers"][0]["edit"] = {**s["layers"][0]["edit"], "version": 2, "covers": [COVER]}  # "Hide them too"
+    assert client.put(url, json={"state": s, "base_revision": body["revision"]}).status_code == 200
+    assert client.get(url).json()["layers_covers_outdated"] == []
