@@ -34,8 +34,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>(f==="two-handhelds"?DRAWN:P)+f+".jpg")})};
  const names=["two-handhelds","handheld","console","laptop","headphones","watch"];
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
+ // Photos already on the server (an earlier size's) come back into the list once storage is cleared: never taken for this size's
+ const old=new Set(((await api("/api/images")).images||[]).map(i=>i.image_id));
  await files(names);
- let list=[];for(let i=0;i<80;i++){list=await photos();if(list.length===names.length&&list.every(p=>p.imageId))break;await sleep(250)}
+ let list=[];for(let i=0;i<120;i++){list=(await photos()).filter(p=>!old.has(p.imageId));if(list.length===names.length&&list.every(p=>p.imageId))break;await sleep(250)}
  ok("all uploaded",list.length===names.length&&list.every(p=>p.imageId));
  for(const p of list){for(let i=0;i<160;i++){const st=await api("/api/images/"+p.imageId+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}}
  const fired=[];
