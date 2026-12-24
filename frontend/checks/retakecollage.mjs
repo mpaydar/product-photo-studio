@@ -87,6 +87,11 @@ const photos = await ev("JSON.parse(localStorage['studio.photos']).map(p=>({key:
 const firstId = (await picture()).layers[0].photo.imageId;
 const layerPhoto = async () => photos.find((p) => p.imageId === firstId);
 const first = await layerPhoto();
+// The tester's collage: whole photos, backgrounds kept ("Remove backgrounds" off)
+await ev(`(()=>{const list=JSON.parse(localStorage['studio.collages']);const c=list.find(c=>location.hash.endsWith(c.key));for(const l of c.picture.layers)l.edit.source.removeBackground=false;c.unsent=true;localStorage['studio.collages']=JSON.stringify(list)})()`);
+await c("Page.reload");
+await until(() => ev("!!document.querySelector('[data-collage]')"), 15000);
+await sleep(1500);
 // A by-hand cover on that layer, as the tester did
 const mid = await point(0);
 await pointer("down", mid); await sleep(60); await pointer("up", mid); await sleep(400);
@@ -111,6 +116,16 @@ ok("retaken", await says("New photo in.", 15000));
 await until(async () => (await photoNow()).stamp !== undefined, 3000);
 await sleep(2500);
 const next = await photoNow();
+// The collage before the serial is found: the same picture and layout, no cover yet
+const pixels = () => ev("(()=>{const c=document.querySelector('[data-collage]');const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let h=[];for(let i=0;i<d.length;i+=4)h.push(d[i]);return h})()");
+const editorHash = await ev("location.hash");
+await ev(`location.hash=${JSON.stringify(collageHash)}`);
+await until(() => ev("!!document.querySelector('[data-collage]')"), 15000);
+await sleep(2500);
+ok("before the read: the layer has no cover", ((await picture()).layers[0].edit.covers ?? []).length === 0, JSON.stringify((await picture()).layers[0].edit.covers));
+const bare = await pixels();
+await ev(`location.hash=${JSON.stringify(editorHash)}`);
+await sleep(1500);
 answer = { ...serial(next.width, next.height, 0.3, 0.4) };
 const photoCovers = async () => (await ev(`JSON.stringify(JSON.parse(localStorage['studio.edit.${first.key}']||'null')?.state?.covers??[])`));
 ok("its serial is hidden in the editor", await until(async () => JSON.parse(await photoCovers()).length === 1, 20000), await photoCovers());
@@ -125,6 +140,10 @@ const want = JSON.parse(await photoCovers())[0];
 const has = (layer.edit.covers ?? []).some((k) => Math.abs(k.x - want.x) < 1e-6 && Math.abs(k.y - want.y) < 1e-6 && Math.abs(k.width - want.width) < 1e-6);
 ok("the collage layer hides the new serial", has, `layer ${JSON.stringify(layer.edit.covers)} source ${JSON.stringify(layer.edit.source)} photo ${JSON.stringify(want)} photoSource ${await ev(`JSON.stringify(JSON.parse(localStorage['studio.edit.${first.key}']||'null')?.state?.source)`)}`);
 await shot("collage");
+const covered = await pixels();
+let differ = 0;
+for (let i = 0; i < Math.min(bare.length, covered.length); i++) if (Math.abs(bare[i] - covered[i]) > 8) differ++;
+ok("the cover is drawn on the collage", bare.length === covered.length && differ > 50, `${differ} pixels differ of ${covered.length}`);
 ok("no page errors", errors.length === 0, JSON.stringify(errors).slice(0, 300));
 console.log(failed ? `${failed} FAILED` : "all ok");
 process.exit(failed ? 1 : 0);
