@@ -15,6 +15,9 @@ import { Button, buttonClass, Chip, Icon, IconButton, Switch } from "../studio/u
 import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
+import { upToDate } from "./upToDate";
+import { startsUnverified, type CheckAnswer } from "./saveHold";
+import { freshRevision, syncScreen, type ScreenSeen } from "./openScreen";
 import { withArrivedCutouts } from "./arrived";
 import { asLeft } from "./asLeft";
 import { erasedLine, erasedOn, needsOriginal, showsErased } from "./erased";
@@ -65,6 +68,23 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       setUnread({ why: first ?? "unread", photos: made.filter((p) => p.left === first).map((p) => ready.find((r) => r.key === p.key)!) });
     }, () => setUnread({ why: "unread", photos: ready }));
   });
+  // Opened from the server's newest copy, with each photo's newest edit: a photo retaken on another device shows as
+  // the new one, read for serial numbers before anything is saved, and never with the old one's covers or cutout
+  const [opened, setOpened] = useState<string>();
+  const openedAt = useRef(0);
+  // Its answer: an unchecked opening starts the Save sheet with its warning (also one opened at once)
+  const openAnswer = useRef<CheckAnswer>(undefined);
+  const hasPicture = !!saved?.picture;
+  useEffect(() => {
+    if (!hasPicture || opened === collageKey) return;
+    let gone = false;
+    void upToDate(collageKey).then((answer) => { openAnswer.current = answer; }).finally(() => {
+      if (gone) return;
+      openedAt.current = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed ?? 0;
+      setOpened(collageKey);
+    });
+    return () => { gone = true; };
+  }, [collageKey, hasPicture, opened]);
   if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
     const failed = chosen.length < (pending?.length ?? 0) || chosen.some((p) => p.status === "failed" && !p.imageId);
@@ -87,10 +107,13 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       </div>
     );
   }
-  return <CollageScreen collageKey={collageKey} start={saved.picture} />;
+  if (opened !== collageKey) return <div className="h-dvh grid place-items-center p-6"><p role="status" className="text-muted">Opening the collage…</p></div>;
+  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} opened={openAnswer.current} />;
 }
 
-function CollageScreen({ collageKey, start }: { collageKey: string; start: PictureState }) {
+const CHANGED_ELSEWHERE = "This collage was changed on another device, so it shows the newest copy. Check it, then save.";
+
+function CollageScreen({ collageKey, start, changedElsewhere, opened }: { collageKey: string; start: PictureState; changedElsewhere?: boolean; opened?: CheckAnswer }) {
   const { update, setThumb } = useCollages();
   const { photos, retry } = usePhotos();
   const [history, setHistory] = useState<History<PictureState>>(() => startHistory(start));
@@ -104,7 +127,9 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       const key = photos.find((p) => p.imageId === id)?.key;
       return [id, key ? loadLocalEdit(key) : undefined] as const;
     }));
-    const seen = JSON.stringify(ids.map((id) => [id, edits.get(id)?.covers ?? null, edits.get(id)?.source.originalRevision ?? null]));
+    // The cutout too: a retake drops it (#176's sign, until photos carry a picture number), so a retake whose covers
+    // happen to be equal still runs this again
+    const seen = JSON.stringify(ids.map((id) => [id, edits.get(id)?.covers ?? null, edits.get(id)?.source.originalRevision ?? null, edits.get(id)?.source.cutoutRevision ?? null]));
     if (seen === coversSeen.current) return;
     coversSeen.current = seen;
     setHistory((h) => historyWithPhotoCovers(h, (id) => edits.get(id)));
@@ -118,7 +143,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const [problem, setProblem] = useState<string | undefined>(() => {
     const note = sessionStorage.getItem("studio.collageNote") ?? undefined;
     sessionStorage.removeItem("studio.collageNote");
-    return note;
+    return note ?? (changedElsewhere ? CHANGED_ELSEWHERE : undefined);
   });
   // "Photo 3 removed." with Undo, for a few seconds or until the next change
   const [removed, setRemoved] = useState<string>();
@@ -153,8 +178,14 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   })));
   const commit = (next: PictureState, group?: string) => { setRemoved(undefined); setHistory((h) => change(h, next, group)); };
 
-  // Saved as it changes, in this browser
-  useEffect(() => update(collageKey, picture), [collageKey, picture, update]);
+  // Saved as it changes, in this browser; a copy stored by anyone else (another tab, a refused save) is taken in
+  const stored = useCollages((s) => s.collages.find((c) => c.key === collageKey));
+  const written = useRef<ScreenSeen>({ written: JSON.stringify(start) });
+  useEffect(() => {
+    const { history: next, write } = syncScreen(history, stored, written.current);
+    if (next !== history) setHistory(next);
+    if (write) update(collageKey, write);
+  }, [collageKey, history, stored, update]);
 
   useEffect(() => {
     void loadFonts().then(() => {
@@ -170,8 +201,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   // A cutout that arrives is used by the layers that want it, without an undo step
   useEffect(() => {
-    setHistory((h) => mapHistory(h, (p) => withArrivedCutouts(p, (key) => photos.find((ph) => ph.key === key)?.cutoutRevision)));
-  }, [photos]);
+    // Never a cutout of a picture the photo no longer shows, while the list may still hold it (a retake met here)
+    const stale = useCollages.getState().collages.find((c) => c.key === collageKey)?.stale;
+    setHistory((h) => mapHistory(h, (p) => withArrivedCutouts(p, (key) => freshRevision(photos.find((ph) => ph.key === key), stale))));
+  }, [photos, collageKey]);
 
   // Pictures: previews, except screenshots, which stay sharp from their full file
   const [loaded, setLoaded] = useState<Record<string, Picture>>({});
@@ -986,6 +1019,10 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
     if (open) sessionStorage.removeItem("studio.openSave");
     return open;
   });
+  // Save couldn't ask the server for a newer copy (no answer in time): the sheet says so before anything is saved
+  const [unverified, setUnverified] = useState(() => startsUnverified(opened));
+  // While Save asks (CHECK_MS at most)
+  const [checkingCopy, setCheckingCopy] = useState(false);
 
   // ---- Marketplace notes while editing (ux-marketplace-rules §1, §2A, §5) ----
   const [market, setMarketState] = useState<Market | undefined>(() => lastMarket());
@@ -1017,17 +1054,34 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const note: Broken | undefined = breaks.find((b) => b.rule.id === open);
   const wide = useWide();
   /** Opens the Save sheet; after Wait, it opens again by itself once the photos are in (or after 2 minutes). */
+  // Save first looks at the server: a photo retaken on another device while this was open is read before saving
   const save = (_force = false) => {
     setSaveWhenReady(false);
     savingSince.current = undefined;
-    setSheet(true);
+    // Not answered in time: the sheet says so, and nothing is saved before the seller taps through
+    setCheckingCopy(true);
+    void upToDate(collageKey).then((answer) => {
+      setCheckingCopy(false);
+      if (answer === "replaced") return;
+      setUnverified(answer === "unchecked");
+      setSheet(true);
+    });
   };
+  // Back to this tab or app: the same look, so what's on screen is the newest copy
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === "visible") void upToDate(collageKey); };
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [collageKey]);
 
   const shapes = picture.layers.map((l) => (sizes[l.id].width / sizes[l.id].height));
   const offered = picture.kind === "layout" ? suggest(shapes, design.shape, { inset: true }) : [];
   const covered = layer?.edit.covers?.length ?? 0;
 
-  const message = problem
+  const message = stored?.keptChanging
+    ?? (stored?.serverProblem ? `Couldn't save this collage (${stored.serverProblem.replace(/\.$/, "")}). Your changes stay on this device.` : undefined)
+    ?? problem
+    ?? (checkingCopy ? "Checking for a newer copy…" : undefined)
     ?? (storageFull && !fullHidden ? (fullDownloaded ? STORAGE_FULL_DOWNLOADED : STORAGE_FULL) : undefined)
     ?? (saveWhenReady ? "Finishing the photos. Save opens again when they're ready." : undefined)
     ?? (mode === "cover" ? "Drag across what to hide." : mode === "move" ? "Tap the frame where this photo should go." : undefined)
@@ -1245,7 +1299,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
         )}
         <IconButton icon="undo" label="Undo" disabled={history.past.length === 0} onClick={() => { setRemoved(undefined); setHistory(undo); }} />
         <IconButton icon="redo" label="Redo" disabled={history.future.length === 0} onClick={() => { setRemoved(undefined); setHistory(redo); }} />
-        <Button kind="primary" className="ml-1" onClick={() => save()}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={checkingCopy} aria-busy={checkingCopy} onClick={() => save()}>Save</Button>
       </header>
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -1368,6 +1422,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
       </div>
       {sheet && (
         <SaveCollageSheet
+          unverified={unverified}
           collageKey={collageKey} photoName={photos.find((p) => p.imageId === picture.layers.find((l) => l.kind === "photo")?.photo.imageId)?.name ?? "photo"} picture={picture} pictures={pictures} sizes={sizes}
           waiting={removing.filter((l) => !failedCut(l)).length + picture.layers.filter((l) => !removing.includes(l) && !loaded[urls.find((u) => u.id === l.id)?.url ?? ""]).length}
           onResize={(output) => setHistory((h) => mapHistory(h, (p) => ({ ...p, output })))}
