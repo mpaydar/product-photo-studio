@@ -15,7 +15,7 @@ from backend.errors import ApiError
 from backend.services.edit_state import Picture
 from backend.services import library as library_module
 from backend.services import rules
-from backend.services.library import Library, _iso, copy_file, drop_small_copies, not_found
+from backend.services.library import Library, _iso, copy_file, drop_small_copies, merge_layer_covers, not_found
 from backend.services.picture_state import PictureState, read_picture_state
 from backend.services.render import Sources
 
@@ -211,10 +211,30 @@ class Collages:
 
     # --- finished files, made as a queued job so a locked phone loses nothing
 
+    def with_finds(self, state: dict) -> dict:
+        """The state with each layer's photo's current text-read covers merged in (Library.find_covers), as the app
+        does: a layer's edit is its own copy, so a serial found after a retake would show otherwise. 409
+        text_pending while a photo's read is still to come; it is asked for first in line."""
+        state = json.loads(json.dumps(state))
+        pending = []
+        for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
+            if not image_id:
+                continue
+            covers = self.lib.find_covers(image_id)
+            if covers is None:
+                pending.append(image_id)
+            elif covers:
+                merge_layer_covers(state, image_id, covers)
+        if pending:
+            for image_id in pending:
+                self.lib.ask_text_soon(image_id)
+            raise ApiError(409, "text_pending", "Checking the photos for serial numbers first. Try again in a moment.")
+        return state
+
     def create_file(self, owner: str, collage_id: str, fmt: str, quality: int, marketplace: Optional[str],
                     safe: bool) -> dict:
         row = self._collage(owner, collage_id)
-        state = json.loads(row["state"])
+        state = self.with_finds(json.loads(row["state"]))
         if safe:
             state = rules.ebay_safe(state, collage=True)
         self.lib._check_disk()

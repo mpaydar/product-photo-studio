@@ -146,6 +146,11 @@ CREATE TABLE IF NOT EXISTS text_reads (
     photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, source TEXT NOT NULL, state TEXT NOT NULL,
     requested REAL, screen INTEGER NOT NULL DEFAULT 0, result TEXT, hashes TEXT, error TEXT, updated REAL NOT NULL
 );
+-- Finds of the text read (their ids, as text_info gives them) the seller chose to show: never covered again by the
+-- server in the photo's collage layers (find_covers). Ids are the picture's own, so a retake's never match
+CREATE TABLE IF NOT EXISTS text_shown (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, find_id TEXT NOT NULL, PRIMARY KEY (photo_id, find_id)
+);
 CREATE TABLE IF NOT EXISTS deleting (
     batch_id TEXT PRIMARY KEY REFERENCES batches ON DELETE CASCADE, until REAL NOT NULL, collages TEXT
 );
@@ -1873,12 +1878,95 @@ class Library:
             return {"status": "none", **empty}
         state = {"queued": "queued", "working": "running"}.get(row["state"], row["state"])
         timing = {"estimate_seconds": self._text_estimate(row)} if state in ("queued", "running") else {}
-        result = json.loads(row["result"]) if row["result"] else {}
+        result = self._public_finds(photo_id, json.loads(row["result"]) if row["result"] else {})
+        return {"status": state, **empty, **result, "error": row["error"], **timing}
+
+    def _public_finds(self, photo_id: str, result: dict) -> dict:
+        """Each picture's finds have ids of their own: an app's "handled c1" never fits a retake's c1."""
         picture = self.picture(photo_id)
-        if picture:  # each picture's finds have ids of their own: an app's "handled c1" never fits a retake's c1
+        if picture:
             for c in result.get("cover") or []:
                 c["id"] = f"{c['id']}-p{picture}"
-        return {"status": state, **empty, **result, "error": row["error"], **timing}
+        return result
+
+    def show_finds(self, owner: str, photo_id: str, ids: list[str], shown: bool = True,
+                   batch_id: Optional[str] = None) -> dict:
+        """The seller showed these finds (or hid them again): the server leaves shown ones out of collage layers."""
+        with self._tx() as db:
+            self._editable(owner, photo_id, batch_id)
+            for find_id in ids:
+                if shown:
+                    db.execute("INSERT OR IGNORE INTO text_shown VALUES (?, ?)", (photo_id, find_id))
+                else:
+                    db.execute("DELETE FROM text_shown WHERE photo_id = ? AND find_id = ?", (photo_id, find_id))
+        return {"shown": sorted(r["find_id"] for r in self._all("SELECT find_id FROM text_shown WHERE photo_id = ?",
+                                                                 photo_id))}
+
+    # --- collage layers and the text read: a layer's edit is its own copy, so the finds of its photo's current
+    # picture are merged into it by the server too (a device that never opened the photo, or a server render)
+
+    def find_covers(self, photo_id: str) -> Optional[list[dict]]:
+        """The covers the app applies by default for the photo's current picture (mosaic, in fractions of the photo
+        before turning, as textRead.ts mosaic()), less those the seller showed. None: the read is still to come
+        (not read, queued or running) for this picture; [] if there's nothing to cover or no OCR on this server."""
+        from backend.services import text_read
+
+        photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+        if photo is None or not text_read.available():
+            return []
+        try:
+            source = self._text_source(photo)[1]
+        except FileNotFoundError:
+            return []
+        row = self._one("SELECT * FROM text_reads WHERE photo_id = ?", photo_id)
+        if row is None or row["source"] != source or row["state"] in ("queued", "working"):
+            return None
+        if row["state"] != "done" or not row["result"]:
+            return []
+        shown = {r["find_id"] for r in self._all("SELECT find_id FROM text_shown WHERE photo_id = ?", photo_id)}
+        result = self._public_finds(photo_id, json.loads(row["result"]))
+        width, height = photo["width"], photo["height"]
+        covers = []
+        for c in result.get("cover") or []:
+            if not c.get("apply") or c["id"] in shown:
+                continue
+            x0, y0, x1, y1 = c["box"]
+            x, y = max(0, x0) / width, max(0, y0) / height
+            cover = {"x": x, "y": y, "width": min(1 - x, (x1 - x0) / width), "height": min(1 - y, (y1 - y0) / height),
+                     "color": "#14161a", "style": "mosaic"}
+            if c.get("line_height"):
+                cover["line"] = min(1, c["line_height"] / height)
+            if cover["width"] > 0 and cover["height"] > 0:
+                covers.append(cover)
+        return covers
+
+    def ask_text_soon(self, photo_id: str) -> None:
+        """A collage waits for this photo's read: first in line, as if the seller asked, unless it's queued already."""
+        from backend.services import text_read
+
+        photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+        if photo is None or not text_read.available():
+            return
+        source, now = self._text_source(photo)[1], time.time()
+        with self._tx() as db:
+            db.execute("INSERT INTO text_reads (photo_id, source, state, requested, updated) VALUES (?, ?, 'queued', ?, ?)"
+                       " ON CONFLICT (photo_id) DO UPDATE SET source = excluded.source, state = 'queued',"
+                       " requested = excluded.requested, result = NULL, hashes = NULL, error = NULL,"
+                       " updated = excluded.updated WHERE text_reads.state NOT IN ('queued', 'working')"
+                       " OR text_reads.source != excluded.source", (photo_id, source, now, now))
+
+    def _cover_collage_layers(self, db: sqlite3.Connection, photo_id: str) -> None:
+        """A read finished: its covers join every collage layer of the photo (their copies show its current picture:
+        _retake_collages), each collage's revision bumped so open devices load it."""
+        covers = self.find_covers(photo_id)
+        if not covers:
+            return
+        for row in db.execute("SELECT c.id, c.state FROM collages c JOIN collage_files f ON f.collage_id = c.id"
+                              " WHERE f.image_id = ? AND f.number = 0", (photo_id,)).fetchall():
+            state = json.loads(row["state"])
+            if merge_layer_covers(state, photo_id, covers):
+                db.execute("UPDATE collages SET revision = revision + 1, state = ?, updated = ? WHERE id = ?",
+                           (json.dumps(state, separators=(",", ":")), time.time(), row["id"]))
 
     def _text_estimate(self, row: sqlite3.Row) -> int:
         """Seconds until this read is done, from now: the read running, the seller's reads ahead in line, then its
@@ -1961,6 +2049,8 @@ class Library:
                        " WHERE photo_id = ? AND source = ? AND state = 'working'",
                        ("failed" if error else "done", json.dumps(result) if result is not None else None,
                         json.dumps(hashes), error, time.time(), photo_id, source))
+            if not error:
+                self._cover_collage_layers(db, photo_id)
 
     def release_text(self, photo_id: str, asked: bool) -> None:
         """Not enough memory just now: back in line as it was."""
@@ -2188,6 +2278,37 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
     if (state.get("subject") or {}).get("mode") == "manual":
         state["subject"] = {"mode": "fit"}  # a dragged position fitted the old photo; fit's own padding
     return state, dropped
+
+
+COVER_SAME = 1e-4  # mergeCovers: the same box within this, in photo fractions
+
+
+def _inside(inner: dict, outer: dict) -> bool:
+    """mergeCovers: an unturned box within another (or the same), so adding it would change nothing."""
+    if inner.get("angle") or outer.get("angle"):
+        return all(abs(inner[k] - outer[k]) <= COVER_SAME for k in ("x", "y", "width", "height")) \
+            and abs((inner.get("angle") or 0) - (outer.get("angle") or 0)) <= 0.01
+    return (inner["x"] >= outer["x"] - COVER_SAME and inner["y"] >= outer["y"] - COVER_SAME
+            and inner["x"] + inner["width"] <= outer["x"] + outer["width"] + COVER_SAME
+            and inner["y"] + inner["height"] <= outer["y"] + outer["height"] + COVER_SAME)
+
+
+def merge_layer_covers(state: dict, photo_id: str, covers: list[dict]) -> bool:
+    """The covers join each layer of this photo in a collage's state (mergeCovers' rules: one already there, or
+    inside one, isn't added again; nothing is ever taken away). Its edit becomes version 3 at least, for mosaic
+    covers. True if anything changed."""
+    changed = False
+    for layer in state.get("layers") or []:
+        if (layer.get("photo") or {}).get("imageId") != photo_id:
+            continue
+        edit = layer.setdefault("edit", {})
+        own = edit.setdefault("covers", [])
+        added = [c for c in covers if not any(_inside(c, o) for o in own)]
+        if added:
+            own.extend(dict(c) for c in added)
+            edit["version"] = max(3, edit.get("version") or 1)
+            changed = True
+    return changed
 
 
 def _new_file_name(photo_id: str) -> str:
