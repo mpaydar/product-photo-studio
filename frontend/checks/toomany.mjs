@@ -69,13 +69,14 @@ try {
   const p = await photo();
   answer = finds(p.width, p.height, 21);
   await ev(`location.hash=${JSON.stringify("/photo/" + p.key)}`);
+  // Phones open on the first listing card; the editor and its notes come once it's put aside, as a seller does
+  if (await until(() => shown("Not now ×"), 4000)) await click("Not now ×");
   const lineShown = await says("Too many parts to hide automatically; check this photo.", 20000);
   ok("the editor says so, without tapping Save", lineShown, lineShown ? "" : JSON.stringify(String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 700)) + " in DOM: " + await ev("document.body.textContent.includes('Too many parts')"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.txt`, String(await ev("document.body.innerText")).slice(0, 3000));
   await sleep(1500);
   ok("none hidden, never 20 of 21", (await covers()).length === 0, String((await covers()).length));
-  if (await shown("Not now ×")) await click("Not now ×");
   await click("Save");
   await sleep(1500);
   ok("Save sheet: the note", await says("Too many parts to hide automatically; check this photo.", 3000));
