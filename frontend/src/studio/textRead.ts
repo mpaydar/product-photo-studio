@@ -170,7 +170,7 @@ export function withoutCovers(state: EditState, covers: Cover[]): EditState {
 
 /** What was applied or answered on this device, per photo: auto-covered ids, and whether the screen note was seen. */
 export function textMemory(key: string) {
-  const name = `studio.text.${key}`;
+  const name = memoryName(key);
   let saved: { applied?: string[]; screenSeen?: boolean; labelSeen?: boolean } = {};
   try {
     saved = JSON.parse(localStorage.getItem(name) ?? "{}") as typeof saved;
@@ -193,4 +193,42 @@ export function textMemory(key: string) {
     markApplied: (ids: string[]) => write({ ...saved, applied: [...new Set([...(saved.applied ?? []), ...ids])] }),
     markScreenSeen: () => write({ ...saved, screenSeen: true }),
   };
+}
+
+const memoryName = (key: string) => `studio.text.${key}`;
+const asideName = (key: string) => `studio.text-before.${key}`;
+
+/**
+ * A photo was retaken: what was handled belongs to the old one, and a find on the new one can have the same id, so it
+ * would pass for one the seller showed again. The whole note is put aside as it is, whatever it holds, for Undo.
+ */
+export function putMemoryAside(key: string) {
+  const before = read(memoryName(key));
+  try {
+    localStorage.removeItem(memoryName(key));
+    if (before) localStorage.setItem(asideName(key), before);
+    else localStorage.removeItem(asideName(key));
+  } catch {
+    // Storage full or off: after Undo it may hide a part once more
+  }
+}
+
+/** Undo of the retake: as it was for the earlier photo. */
+export function bringBackMemory(key: string) {
+  const before = read(asideName(key));
+  try {
+    localStorage.removeItem(memoryName(key));
+    if (before) localStorage.setItem(memoryName(key), before);
+    localStorage.removeItem(asideName(key));
+  } catch {
+    // As above
+  }
+}
+
+function read(name: string): string | null {
+  try {
+    return localStorage.getItem(name);
+  } catch {
+    return null;
+  }
 }
