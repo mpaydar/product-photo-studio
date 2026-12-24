@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { exifTakenAt } from "./exifTime";
 import { groupFor, MAX_PHOTOS, splitPick, type RecentItem, type ShotPhoto, type TimeSource } from "./groupShots";
 import type { Item } from "./shots";
-import { itemsOnOnce } from "./useItems";
+import { reloadItems, itemsOnOnce } from "./useItems";
+import { moveToItem, newItemOf } from "./api";
+import { ApiError } from "../lib/http";
 
 /**
  * Which item each new photo goes in, decided once before it's sent (groupShots.ts holds the rule). Kept for this
@@ -53,11 +55,13 @@ export interface JoinLine {
 interface GroupingState {
   enabled: boolean;
   line?: JoinLine;
+  /** While a move runs, then what it did (a polite status). */
+  moving?: string;
   dismiss: () => void;
 }
 export const useGrouping = create<GroupingState>((set) => ({
   enabled: groupingOn(),
-  dismiss: () => set({ line: undefined }),
+  dismiss: () => set({ line: undefined, moving: undefined }),
 }));
 
 let recent: Recent | undefined;
@@ -112,7 +116,7 @@ export function planGroups(photos: { key: string; name: string; file: File }[], 
         recent = { firstKey: first.key, photoCount: group.length, lastTakenAt: group.at(-1)!.takenAt, lastSource: group.at(-1)!.source, kind: first.kind };
       }
       group.forEach((p, i) => out.set(p.key, i === 0 || target.itemId || target.afterKey ? target : { afterKey: first.key }));
-      if (target.joined && recent) useGrouping.setState({ line: { key: group.at(-1)!.key, name: recent.name, count: Math.min(recent.photoCount, MAX_PHOTOS) } });
+      if (target.joined && recent) useGrouping.setState({ line: { key: group.at(-1)!.key, name: recent.name, count: Math.min(recent.photoCount, MAX_PHOTOS) }, moving: undefined });
       else if (useGrouping.getState().line) useGrouping.setState({ line: undefined }); // the next photo arrived
     }
     return out;
@@ -180,6 +184,52 @@ export function newItemFrom(key: string, sent = false): boolean {
   chain = done.catch(() => undefined);
   plans.set(key, done.then(() => ({})));
   return true;
+}
+
+/** How long a move waits while the photo is busy (its cutout right after upload, most often). */
+export const BUSY_WAIT_MS = 120_000;
+
+/** A move, tried again while the server says the photo is busy. */
+async function whenFree<T>(move: () => Promise<T>, wait = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<T> {
+  const until = Date.now() + BUSY_WAIT_MS;
+  for (;;) {
+    try {
+      return await move();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "busy") || Date.now() > until) throw err;
+      await wait(2000);
+    }
+  }
+}
+
+/**
+ * Undo or New item once the photo is on the server: it moves to a new item of its own. New item also makes that
+ * the item the next back-to-back photos join; Undo leaves them joining the earlier one.
+ */
+export async function splitOff(key: string, imageId: string, startNew: boolean): Promise<void> {
+  useGrouping.setState({ line: undefined, moving: "Moving…" });
+  try {
+    const moved = await whenFree(() => newItemOf("", [imageId]));
+    if (startNew) recent = { itemId: moved.item.id, firstKey: key, photoCount: 1, lastTakenAt: recent?.lastTakenAt, lastSource: recent?.lastSource ?? "none" };
+    else if (recent) recent.photoCount = Math.max(1, recent.photoCount - 1);
+    useGrouping.setState({ moving: startNew ? "New item started." : "Moved to its own item." });
+  } catch {
+    useGrouping.setState({ moving: "Couldn't move the photo. Try again from its item." });
+  } finally {
+    reloadItems();
+  }
+}
+
+/** "Not this item": the photo goes to a new item of its own. */
+export async function notThisItem(imageId: string): Promise<void> {
+  await whenFree(() => newItemOf("", [imageId]));
+  reloadItems();
+}
+
+/** "Combine with previous item": every photo of this item goes to the end of the previous one. */
+export async function combineWith(previous: Item, photoIds: string[]): Promise<void> {
+  await whenFree(() => moveToItem(previous, photoIds));
+  reloadItems();
 }
 
 /** For tests: a fresh page. */

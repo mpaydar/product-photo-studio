@@ -89,3 +89,9 @@ export function splitPick(photos: ShotPhoto[]): ShotPhoto[][] {
 
 /** "Added to Dell Latitude · 3 photos" (or "this item" without a name). */
 export const addedLine = (name: string | undefined, count: number) => `Added to ${name?.trim() || "this item"} \u00b7 ${count} ${count === 1 ? "photo" : "photos"}`;
+
+/** The item made just before this one, for "Combine with previous item". */
+export function previousItem<T extends { id: string; created_at?: string }>(items: T[] | undefined, item: T): T | undefined {
+  const at = (i: T) => String((i as { created_at?: string }).created_at ?? "");
+  return items?.filter((i) => i.id !== item.id && at(i) < at(item)).sort((a, b) => at(b).localeCompare(at(a)))[0];
+}

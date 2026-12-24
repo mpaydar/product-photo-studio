@@ -9,7 +9,7 @@ const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
-setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
+setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||600000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
 const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[],down={};
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Fetch.requestPaused"){const{requestId,request:q}=m.params;if(m.params.responseStatusCode?down.answer?.(q):down.on?.(q))c("Fetch.failRequest",{requestId,errorReason:"ConnectionReset"});else c("Fetch.continueRequest",{requestId})}else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
@@ -66,8 +66,31 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  ok("the line is a status",await ev("document.querySelector('[data-joined]')?.getAttribute('role')")==="status");
  ok("no sideways scroll",!(await overflow()));ok("44 px targets: "+await small(),!(await small()));
  await shot("1-five");
+ // Undo after upload: the last photo to an item of its own (waits out its cutout)
+ const first=groups[0].id;
+ await click("Undo");ok("moved: "+await ev("document.querySelector('[data-joined]')?.textContent"),await has("Moved to its own item.",130000));
+ let after=[];for(let t=0;t<20;t++){after=await itemsOf(five);if(after.length===2)break;await sleep(300)}
+ const sizes=JSON.stringify(after.map(g=>g.photo_ids.length).sort());ok("Undo split 4 + 1: "+sizes,sizes==="[1,4]");
+ const undone=after.find(g=>g.id!==first)?.id;
+ // Not this item, on the item screen
+ await c("Page.navigate",{url:U+"/#/item/"+first});ok("the item screen",await has("Not this item",8000));
+ ok("44 px targets on the item: "+await small(),!(await small()));await shot("2-item");
+ await ev("document.querySelectorAll('[data-not-this]')[1].click()");
+ ok("Not this item said",await has("Moved to an item of its own.",130000));
+ let left;for(let t=0;t<20;t++){left=(await api("/api/items/"+first)).photo_ids?.length;if(left===3)break;await sleep(300)}
+ ok("3 left after Not this item: "+left,left===3);
+ // Combine: the Undo's item back into the one before it
+ await c("Page.navigate",{url:U+"/#/item/"+undone});await sleep(1500);
+ ok("Combine offered",await has("Combine with previous item",8000));
+ await click("Combine with previous item");
+ for(let t=0;t<40;t++){if((await ev("location.hash"))==="#/item/"+first)break;await sleep(300)}
+ ok("Combine opens the previous item",(await ev("location.hash"))==="#/item/"+first);
+ let back;for(let t=0;t<20;t++){back=(await api("/api/items/"+first)).photo_ids?.length;if(back===4)break;await sleep(300)}
+ ok("Combine: 4 photos again: "+back,back===4);
+ await shot("3-combined");
+ await home();await sleep(600);
  // ✕ closes the line
- await click("Dismiss");await sleep(200);ok("dismissed",!(await ev("!!document.querySelector('[data-joined]')")));
+ if(await ev("!!document.querySelector('[data-joined]')")){await click("Dismiss");await sleep(200)}ok("dismissed",!(await ev("!!document.querySelector('[data-joined]')")));
  // Off: two more shots are two items of their own
  await ev("document.querySelector('[data-group-switch] input').click()");await sleep(200);
  ok("switch off is kept",await ev("localStorage['studio.groupShots']")==="off");

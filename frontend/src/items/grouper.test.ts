@@ -85,3 +85,36 @@ it("Items off on the server: nothing is planned", async () => {
   shoot(g, "b");
   expect(await g.itemIdFor("b", async () => "img-a", items("img-a"))).toBeUndefined();
 });
+
+it("Undo after upload waits while the photo is busy (its cutout), then moves it to its own item", async () => {
+  vi.resetModules();
+  const { ApiError } = await import("../lib/http");
+  let tries = 0;
+  vi.doMock("./api", () => ({
+    moveToItem: vi.fn(),
+    newItemOf: vi.fn(async () => {
+      if (tries++ < 2) throw new ApiError("busy", 409, { code: "busy" });
+      return { item: { id: "new-1" }, from: [] };
+    }),
+  }));
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { dispatchEvent: () => true });
+  const g = await import("./grouper");
+  const done = g.splitOff("k", "img-k", true);
+  expect(g.useGrouping.getState().moving).toBe("Moving…");
+  await vi.advanceTimersByTimeAsync(5000);
+  await done;
+  expect(tries).toBe(3);
+  expect(g.useGrouping.getState().moving).toBe("New item started.");
+  vi.useRealTimers();
+  vi.doUnmock("./api");
+});
+
+it("Combine with previous item: the one made just before", async () => {
+  const { previousItem } = await import("./groupShots");
+  const at = (id: string, created_at: string) => ({ id, created_at });
+  const items = [at("a", "2026-12-23T20:00"), at("b", "2026-12-23T21:00"), at("c", "2026-12-23T22:00")];
+  expect(previousItem(items, items[2])?.id).toBe("b");
+  expect(previousItem(items, items[0])).toBeUndefined();
+  expect(previousItem(undefined, items[0])).toBeUndefined();
+});

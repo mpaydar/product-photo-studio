@@ -8,7 +8,9 @@ import { categoryLabel } from "./CategoryPicker";
 import { isWear, listFor, listingOrder, photoFor, readiness, type Item, type Shot } from "./shots";
 import { MatchPhotos } from "./MatchPhotos";
 import { isGone } from "./problems";
-import { chooseItem } from "./grouper";
+import { chooseItem, combineWith, notThisItem } from "./grouper";
+import { useItems } from "./useItems";
+import { previousItem } from "./groupShots";
 import { PhoneDialog } from "./PhoneDialog";
 import { ShotWalk } from "./ShotWalk";
 
@@ -22,6 +24,8 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   const [matched, setMatched] = useState(false);
   // Once shown, the Match card stays until Done, so its last "Placed in…" and the missing-shots prompt are seen
   const matching = useRef(false);
+  const items = useItems();
+  const [moveSaid, setMoveSaid] = useState<string>();
   // An open item screen is the seller's choice: photos added meanwhile go in it, whatever their times
   useEffect(() => {
     chooseItem(itemId);
@@ -155,9 +159,30 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
         {main && <img src={photoUrl(main, { preview: true })} alt="Main photo" className="w-full max-h-[50dvh] lg:max-h-[70dvh] object-contain bg-panel lg:rounded-sheet" />}
         {order.length > 1 && (
           <ol aria-label="Photos in listing order" className="flex gap-2 overflow-x-auto p-3">
-            {order.map((id, i) => <li key={id}><img src={photoUrl(id, { preview: true })} alt={i === 0 ? "Main photo" : `Photo ${i + 1}`} className="size-16 rounded-control object-cover" /></li>)}
+            {order.map((id, i) => (
+              <li key={id} className="shrink-0 flex flex-col items-center gap-1">
+                <img src={photoUrl(id, { preview: true })} alt={i === 0 ? "Main photo" : `Photo ${i + 1}`} className="size-16 rounded-control object-cover" />
+                {/* Taken back to back but not this thing: a new item of its own */}
+                <button type="button" data-not-this aria-label={`Not this item: ${i === 0 ? "main photo" : `photo ${i + 1}`}`}
+                  className="min-h-11 px-1 text-xs underline underline-offset-2 rounded outline-none focus-visible:ring-2 ring-accent"
+                  onClick={() => {
+                    setMoveSaid("Moving…");
+                    notThisItem(id).then(() => { setMoveSaid("Moved to an item of its own."); void load(); }, () => setMoveSaid("Couldn't move the photo. Try again."));
+                  }}>Not this item</button>
+              </li>
+            ))}
           </ol>
         )}
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+          {previousItem(items, item) && (
+            <Button kind="quiet" className="text-sm! min-h-11" data-combine onClick={() => {
+              const prev = previousItem(items, item)!;
+              setMoveSaid("Moving…");
+              combineWith(prev, order).then(() => void (window.location.hash = `#/item/${prev.id}`), () => setMoveSaid("Couldn't combine them. Try again."));
+            }}>Combine with previous item</Button>
+          )}
+          <span role="status" aria-live="polite" className="text-sm">{moveSaid}</span>
+        </div>
       </div>
       <aside className="space-y-3 p-3 lg:w-[456px] lg:shrink-0 lg:border-l lg:bg-panel lg:h-dvh lg:overflow-y-auto thin-scroll">
         {cutouts && cutouts.queued > 0 && <p role="status" className="text-sm text-muted">Cleaning {cutouts.done} of {cutouts.done + cutouts.queued} photos…</p>}
