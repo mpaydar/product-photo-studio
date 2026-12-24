@@ -69,8 +69,13 @@ try {
   const p = await photo();
   answer = finds(p.width, p.height, 21);
   await ev(`location.hash=${JSON.stringify("/photo/" + p.key)}`);
-  // Phones open on the first listing card; the editor and its notes come once it's put aside, as a seller does
-  if (await until(() => shown("Not now ×"), 4000)) await click("Not now ×");
+  // Phones open on the first listing card: the privacy line is pinned above it, and a tap opens the photo
+  if (touch) {
+    ok("phone: the line is pinned above the listing card", await until(() => ev("document.querySelector('[data-privacy-pin]')?.textContent.includes('Too many parts')"), 20000));
+    await ev("document.querySelector('[data-privacy-pin]')?.click()");
+    await sleep(800);
+    ok("phone: a tap opens the photo", !(await shown("Not now ×")));
+  } else if (await until(() => shown("Not now ×"), 3000)) await click("Not now ×");
   const lineShown = await says("Too many parts to hide automatically; check this photo.", 20000);
   ok("the editor says so, without tapping Save", lineShown, lineShown ? "" : JSON.stringify(String(await ev("document.body.innerText")).replace(/\s+/g, " ").slice(0, 700)) + " in DOM: " + await ev("document.body.textContent.includes('Too many parts')"));
   fs.writeFileSync(`${OUT}/toomany-${W}-editor.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));

@@ -725,7 +725,17 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       </header>
 
       {cardsShown && !wide ? (
-        <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+        <>
+          {/* Privacy is never hidden behind the listing card: one line above it, a tap opens the photo */}
+          {(privacy.tooMany || privacy.covered) && (
+            <button type="button" data-keep data-privacy-pin onClick={() => setCardsHidden(true)}
+              className={`shrink-0 w-full min-h-11 px-4 py-2 flex items-center gap-2 text-left text-sm font-semibold border-b bg-panel outline-none focus-visible:ring-2 ring-inset ring-accent ${privacy.tooMany ? "text-warn" : ""}`}>
+              <span className="flex-1 min-w-0">{privacy.tooMany ?? privacy.covered}</span>
+              <span className="shrink-0 underline underline-offset-2 text-ink">See photo</span>
+            </button>
+          )}
+          <Cards photo={photo} variant="screen" onLeave={() => setCardsHidden(true)} onFinish={() => { setCardsHidden(true); setDraftOpen(true); }} />
+        </>
       ) : (
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse relative">
         {cardsShown && wide && !listingInPanel && (
