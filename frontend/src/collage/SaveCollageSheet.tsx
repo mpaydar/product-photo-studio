@@ -7,7 +7,7 @@ import { croppedSize, placeSubject } from "../editor/geometry";
 import { useCollages } from "./collages";
 import { coveredPart, uncheckedLine } from "../studio/saveAllCovers";
 import { namesOf } from "./serials";
-import { JOB, type FileJob, type ServerFile } from "./fileJob";
+import { isCurrent, JOB, keptJob, pictureMark, type FileJob, type ServerFile } from "./fileJob";
 import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
 import { RuleBox, RuleWhy } from "./RuleBox";
@@ -83,13 +83,9 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState<string>();
   const [anyway, setAnyway] = useState(false);
-  const [job, setJob] = useState<FileJob | undefined>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(JOB(collageKey)) ?? "null") ?? undefined;
-    } catch {
-      return undefined;
-    }
-  });
+  const [kept, setJob] = useState<FileJob | undefined>(() => keptJob(collageKey));
+  // Only a file made from the collage as it is now
+  const job = useMemo(() => (isCurrent(kept, picture) ? kept : undefined), [kept, picture]);
   useEffect(() => void readRules().then(setRules), []);
 
   // The chosen marketplace's size, on the collage itself
@@ -108,7 +104,8 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   const waitingNames = namesOf(serials.waiting);
   const holding = checking || (waiting > 0 && !anyway);
 
-  // Made on the phone, at once, whenever that loses nothing
+  // Made on the phone, at once, whenever that loses nothing; again when a photo comes in
+  const there = Object.keys(pictures.layers).length;
   const making = useRef(0);
   const makeHere = async (safe: boolean): Promise<Made | undefined> => {
     const n = safe ? 0 : ++making.current;
@@ -122,10 +119,8 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
         setTimeout(() => URL.revokeObjectURL(next.url), 60_000);
         return next;
       }
-      setMade((old) => {
-        if (old) URL.revokeObjectURL(old.url);
-        return next;
-      });
+      setProblem(undefined);
+      setMade(next);
       return next;
     } catch (err) {
       setProblem((err as Error).message);
@@ -133,11 +128,13 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
     }
   };
   useEffect(() => {
+    // The one before is of another collage by now, and mustn't be offered while this one is made, or can't be
+    setMade((old) => (old && URL.revokeObjectURL(old.url), undefined));
     if (stretch || holding) return;
     setSaved(undefined);
     void makeHere(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picture, format, stretch, holding]);
+  }, [picture, format, stretch, holding, there]);
   useEffect(() => () => setMade((old) => (old && URL.revokeObjectURL(old.url), undefined)), []);
 
   // Made on the computer from the full photos: it carries on when the page is left
@@ -154,6 +151,8 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
   const makeThere = async (safe: boolean) => {
     setProblem(undefined);
     setSaved(undefined);
+    setFetched(undefined);
+    const of = pictureMark(picture);
     try {
       const serverId = await sync(collageKey);
       if (!serverId) throw new Error("This collage couldn't be saved on the computer.");
@@ -162,7 +161,7 @@ export function SaveCollageSheet({ collageKey, picture, pictures, sizes, waiting
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ format, marketplace: market === "other" ? null : market, safe }),
       });
-      keepJob({ serverId, file: (await res.json()) as ServerFile });
+      keepJob({ serverId, of, file: (await res.json()) as ServerFile });
     } catch (err) {
       setProblem(`${(err as Error).message} You can save a smaller version now.`);
     }
