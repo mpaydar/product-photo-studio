@@ -5,6 +5,7 @@ import { ApiError } from "../lib/http";
 import { setSavedEdit, type EditSaver } from "./edits";
 import { usePhotos } from "./photos";
 import { replacePhoto, undoReplace } from "./server";
+import { bringBackMemory, putMemoryAside } from "./textRead";
 import { forgetCheck } from "./useTaps";
 
 /**
@@ -63,8 +64,11 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
     });
     // No edit saved on the server yet: the look is kept here, the same way, and saved from here
     const kept = answer.edit.state ? { state: readEditState(answer.edit.state), coversDropped: answer.covers_dropped } : keepLook(current);
+    saver?.retire();
     setSavedEdit(key, kept.state, answer.edit.revision, !answer.edit.state);
     forgetCheck(key);
+    // Before the editor opens afresh below, or it would start with the old photo's note
+    putMemoryAside(key);
     const local = useCollages.getState().retake(imageId, answer.undo_until * 1000);
     const serverCollages = answer.collages.map((c) => c.id);
     say(key, {
@@ -91,7 +95,9 @@ export async function undoRetake(key: string, saver: EditSaver | null) {
     const base = saver ? await saver.flush() : 0;
     const answer = await undoReplace(imageId, base);
     const state = answer.edit.state ? readEditState(answer.edit.state) : undefined;
+    saver?.retire();
     if (state) setSavedEdit(key, state, answer.edit.revision);
+    bringBackMemory(key);
     useCollages.getState().undoRetake(imageId);
     say(key, { kind: "undone" });
     usePhotos.getState().unreplaced(key, { width: answer.width, height: answer.height, cutoutRevision: state?.source.cutoutRevision ?? null });
