@@ -39,7 +39,9 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const type=async(sel,val)=>{await ev(`(()=>{const i=document.querySelector(${JSON.stringify(sel)});Object.getOwnPropertyDescriptor(i.constructor.prototype,'value').set.call(i,${JSON.stringify(val)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);await sleep(150)};
  const text=()=>ev("document.body.innerText");
  const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
- const server=async()=>ev(`(async()=>{const id=JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.imageId;if(!id)return null;return await (await fetch('/api/images/'+id+'/listing')).json()})()`);
+ // The photo open in the editor, or on Home the one opened last: the list also has the photos of the sizes before
+ let mine;const openId=async()=>{for(let i=0;i<40;i++){const id=await ev("JSON.parse(localStorage['studio.photos']||'[]').find(p=>location.hash.split('?')[0]==='#/photo/'+p.key)?.imageId");if(id)return mine=id;if(!(await ev("location.hash.startsWith('#/photo/')")))break;await sleep(200)}return mine};
+ const server=async()=>{const id=await openId();return id?ev(`fetch('/api/images/${id}/listing').then(r=>r.json())`):null};
  await c("Emulation.setFocusEmulationEnabled",{enabled:true});await c("Browser.grantPermissions",{permissions:["clipboardReadWrite","clipboardSanitizedWrite"]}).catch(()=>{});
  await c("Page.navigate",{url:U+"/"});await sleep(900);
  await c("Network.emulateNetworkConditions",{offline:false,latency:20,downloadThroughput:-1,uploadThroughput:60*1024});
@@ -53,6 +55,16 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("no page overflow",!(await overflow()));
  await shot("1-what-guess");
  const tiny=await small();ok("small targets: "+tiny,!tiny.split("|").some(x=>/^(Laptop|Phone|Skip|Not now|‹ Back)/.test(x)));
+ // What the seller began to type wins over the guess, which is in by now
+ if((!touch||W>H)&&!/Is this an? \w+\?/.test(await text())){const crop="[...document.querySelectorAll('nav button')].find(b=>b.textContent.trim()==='Crop')";await click("Other…");await type('[aria-label="Something else, in your words"]',"Retro radio");
+  for(let i=0;i<40&&await ev(`${crop}?.disabled!==false`);i++)await sleep(200);await ev(`${crop}.click()`);await sleep(400);await clickStart("Finish the listing");
+  ok("typed words win over the guess",await ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`)==="Retro radio"&&!/Is this an? \w+\?/.test(await text()));await shot("1-typed-over-guess")}
+ // Half-typed here, answered in another tab since: Home and back shows the newer answer, not the half
+ if(!/Is this an? \w+\?/.test(await text())){const field=()=>ev(`document.querySelector('[aria-label="Something else, in your words"]')?.value`);if(await field()===undefined)await click("Other…");await type('[aria-label="Something else, in your words"]',"Radio ol");
+  const here=await ev("location.hash"),id=await openId();
+  ok("answered in another tab",(await fetch(U+"/api/images/"+id+"/listing",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({category:"other",category_other:"Desk radio"})})).ok);
+  await ev("location.hash='#/'");await sleep(1000);await ev(`location.hash=${JSON.stringify(here)}`);await has("What are you selling?",4000);let now;for(let i=0;i<20&&(now=await field())!=="Desk radio";i++)await sleep(200);
+  ok("the newer answer shows, not the half-typed one: "+now,now==="Desk radio");await shot("1-newer-answer")}
  if(/Is this a laptop\?/.test(await text()))await click("Yes");else await clickStart("Laptop");
  ok("brand card",await has("What brand?"));
  await click("Lenovo");
@@ -116,7 +128,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Undo");let back=false;for(let i=0;i<20&&!back;i++){await sleep(250);back=await photoCount()===count}
  ok("Undo brings the photo back",back);
  const again=await server();ok("and its answers",again?.brand==="Lenovo"&&again?.model==="ThinkPad T480");
- const backKey=await ev("JSON.parse(localStorage['studio.photos']||'[]').at(-1)?.key");await c("Page.navigate",{url:U+"/#/photo/"+backKey});await sleep(1500);
+ const backKey=await ev(`JSON.parse(localStorage['studio.photos']||'[]').find(p=>p.imageId===${JSON.stringify(mine)})?.key`);await c("Page.navigate",{url:U+"/#/photo/"+backKey});await sleep(1500);
  const after=await ev("!!document.querySelector('button[aria-label=\"Listing draft\"]')&&!document.querySelector('[role=dialog]')");if(!after)console.log("AFTERDBG",(await text()).slice(0,300));ok("editor after Undo",after);
  // Not now, three photos in a row: asked once
  let asked=false;
@@ -125,7 +137,33 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
   await files(["headphones"]);
   ok("cards for photo "+(n+2),await card1(2500));
   if(n===1&&!process.env.REAL){await click("Skip ›");ok("skip goes on",await has("What brand?"));await click("‹ Back");ok("back",await has("What are you selling?"))}
-  if(n===0&&touch){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");if(!(await has("Finish the listing",1500)))await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim()))?.click()");ok("finish line",await has("Finish the listing (5 left)",3000));await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await has("What are you selling?"))}
+  // Beside the stage, a tool on the rail opens in the panel, and the questions wait behind Finish the listing. It isn't a Not now
+  if(n===0&&(!touch||W>H)){
+   const rail=t=>`[...document.querySelectorAll('nav button')].find(b=>b.textContent.trim()==='${t}')`,panel=t=>ev(`[...document.querySelectorAll('aside')].some(a=>a.ariaLabel==='${t}'&&a.offsetParent)`),asking=()=>panel("Your listing");
+   for(let i=0;i<40&&await ev(`${rail("Background")}?.disabled!==false`);i++)await sleep(200);const row=await ev("localStorage['studio.notNowInARow']");
+   ok("the questions are in the panel",await asking());await ev(`${rail("Background")}.click()`);await sleep(400);ok("Background opens from the rail",await panel("Background")&&!(await asking()));await shot("10-rail");
+   ok("the questions wait",await has("Finish the listing",1500));await clickStart("Finish the listing");ok("and come back",await asking());
+   await ev(`${rail("Looks")}.click()`);await sleep(400);ok("Looks opens from the rail",await panel("Looks")&&!(await asking()));ok("not counted as Not now",await ev("localStorage['studio.notNowInARow']")===row);await clickStart("Finish the listing");
+   // Words typed but not confirmed are there again, and were never saved as an answer
+   const away=async()=>{await ev(`${rail("Crop")}.click()`);await sleep(400);ok("Crop took the panel",!(await asking()));await clickStart("Finish the listing")},value=s=>ev(`document.querySelector(${JSON.stringify(s)})?.value`);
+   if(/Is this an? \w+\?/.test(await text()))await click("Yes");else await clickStart("Laptop");await has("What brand?");await click("Other…");await type('[aria-label="Brand, in your words"]',"Framew");await away();
+   ok("a typed brand is kept: "+await value('[aria-label="Brand, in your words"]'),await value('[aria-label="Brand, in your words"]')==="Framew");await sleep(600);{const kept=await server();ok("but not saved as the answer: "+kept?.brand,!!kept&&!kept.brand&&!JSON.stringify(kept).includes("Framew"))}
+   await click("Lenovo");await away();ok("a brand without its model is asked again",await ev("!!document.querySelector('#listing-model')"));await type("#listing-model","T48");await away();ok("a typed model is kept",await value("#listing-model")==="T48");ok("the picked brand replaces the typed one",!(await value('[aria-label="Brand, in your words"]')));
+   // The same on Tested, whose first part is answered already; Skip lets the words go
+   await click("Next");await has("What condition?");await click("New, sealed");await has("Tested and working?");await click("Works, with an issue…");await away();ok("an issue nobody named is asked again",await ev("!!document.querySelector('#listing-issue')"));await type("#listing-issue","battery la");await away();
+   ok("a typed issue is kept",await value("#listing-issue")==="battery la");await click("Skip ›");await away();ok("after Skip, the next question",(await text()).includes("What's included?")&&!(await value("#listing-issue")));
+   // A text label on the stage: on a computer it opens Text; on a phone on its side the questions stay, as it's easy to touch by accident
+   await ev(`${rail("Text")}.click()`);await sleep(300);await click("Add text");await type("textarea[aria-label=Text]","Label");await sleep(400);
+   const spot=await ev(`(()=>{const f=document.querySelector('.border-dashed.border-accent')?.getBoundingClientRect();return f?{x:f.x+f.width/2,y:f.y+f.height/2}:null})()`);ok("a label on the stage",!!spot);
+   await ev(`${rail("Looks")}.click()`);await sleep(300);await clickStart("Finish the listing");ok("the questions before touching the label",await asking());
+   if(spot){if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[spot]});await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})}else for(const type of["mousePressed","mouseReleased"])await c("Input.dispatchMouseEvent",{type,button:"left",clickCount:1,...spot});await sleep(500)}
+   ok(touch?"the label leaves the questions open":"the label opens Text",touch?await asking():await panel("Text")&&!(await asking()));await shot("10-label");if(!touch)await clickStart("Finish the listing")}
+  // Upright, the questions are the whole screen: a touch where the photo would be reaches no label
+  if(n===0&&touch&&H>W){const on=await ev(`(()=>{const e=document.elementFromPoint(${W/2},${H/2});return !!e?.closest('[data-stage]')||e?.tagName==='CANVAS'||[...document.querySelectorAll('canvas')].some(c=>c.checkVisibility()&&c.getBoundingClientRect().height>200)})()`);ok("no stage behind the questions",!on)}
+  if(n===0&&touch&&H>W){await ev("document.querySelector('section[aria-label=\"Your listing\"]').previousElementSibling.click()");
+   // It may fold into "2 notes" at any moment, and the guess may be in by the time the questions are back
+   let line=false;for(let i=0;i<20&&!line;i++){line=await has("Finish the listing (5 left)",300);if(!line)await ev("[...document.querySelectorAll('button')].find(b=>/^\\d+ notes$/.test(b.textContent.trim())&&b.ariaExpanded!=='true')?.click()")}
+   ok("finish line",line);await shot("10-finish-line");await clickStart("Finish the listing");ok("cards again",await card1(3000))}
   await click("Not now ×");
   if(await has("Stop asking about the item",800)){asked=n===2;await shot("9-stop-asking");await click("Keep asking")}
   else console.log("NOTNOWDBG",n,JSON.stringify(await ev("localStorage['studio.notNowInARow']")));
