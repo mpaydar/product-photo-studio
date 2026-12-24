@@ -338,7 +338,8 @@ def _build_collage_file(library: Library, export_id: str, collage_id: str, plan:
     target = library.root / collage_id / f"export-{export_id}.{plan['format']}"
     temp = target.with_name(target.name + ".tmp")
     try:
-        picture = read_picture_state(plan["state"])
+        # Checked again when drawn: a retake since the plan, and its read, cover what they found
+        picture = read_picture_state(get_collages().with_finds(plan["state"]))
         sources, background = get_collages().sources(plan["owner"], collage_id, picture)
         data, _ = encode(render_picture(picture, sources, background), plan["format"], plan["quality"])
         temp.write_bytes(data)
