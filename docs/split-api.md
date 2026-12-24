@@ -34,6 +34,13 @@ Boxes are whole pixels, inside the image, in reading order (top to bottom, then 
 
 One new photo id per box, in the same order. The original photo is kept.
 
+**Hidden parts (required).** If the photo's saved edit has covers (hidden serials, names, labels), every new
+photo must keep each cover that overlaps its box, moved into the piece's own coordinates and in the same
+style, in its first saved edit. A piece is never made without them. If a cover can't be carried over (the
+edit can't be read, or a cover's style is unknown), confirm makes no photo at all and answers `409
+covers_not_applied` with `error.boxes` (their indexes), so the app can ask the seller. Like collages
+(`layers_covers_outdated`), never silently.
+
 ## Errors
 Same shape as the other APIs (`{error: {code, message}}`); `404` when the photo is gone.
 
