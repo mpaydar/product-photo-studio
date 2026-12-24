@@ -65,7 +65,8 @@ for schema 5 code.
 
 Before every upgrade the app keeps a copy of the database as the older version left it, beside `library.db` in the
 library folder: `library.db.before-vN-<UTC time>`, such as `library.db.before-v9-20261224T021500Z`. A copy is never
-overwritten; an upgrade that fails without changing anything removes its own. The photos are files in the same folder
+overwritten. An upgrade that fails removes the copy it just made, and no other, if it is certain that nothing in
+`library.db` changed; after a crash or in any doubt the copy stays. The photos are files in the same folder
 and aren't copied. The copies are the sellers' data like `library.db` and have its permissions: leave them out of
 anything copied off the computer. Each takes about as much space as `library.db`, and the app never deletes them:
 delete one by hand once the new version has run well and you won't go back to before it.

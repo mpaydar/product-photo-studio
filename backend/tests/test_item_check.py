@@ -1,6 +1,10 @@
 """The first-photo question ("Is this the item?"): its answer per photo and the app's event log."""
 import re
 import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -255,14 +259,102 @@ def test_every_upgrade_keeps_its_own_copy(client, upload, library):
     assert len(copies(library.root)) == 2, "nothing to upgrade: no copy"
 
 
-def test_an_upgrade_that_keeps_failing_does_not_fill_the_disk(client, upload, library, monkeypatch):
+@pytest.fixture
+def old_library(client, upload, library):
+    """The folder of a closed library at schema 9, with one photo."""
     upload(png(product_photo()))
+    library._db.execute("UPDATE photos SET name = 'mine'")
     library._db.execute("PRAGMA user_version = 9")
     library.close()
-    monkeypatch.setitem(library_module._UPGRADES, 9, "UPDATE photos SET no_such_column = 1;")
+    return library.root
+
+
+BROKEN = "UPDATE photos SET name = 'half'; UPDATE photos SET no_such_column = 1;"
+
+
+def test_an_upgrade_that_keeps_failing_does_not_fill_the_disk(old_library, monkeypatch):
+    monkeypatch.setitem(library_module._UPGRADES, 9, BROKEN)
     for _ in range(3):
+        with pytest.raises(sqlite3.OperationalError, match="no_such_column"):
+            library_module.Library(old_library)
+    assert copies(old_library) == []
+    assert _names_in(old_library / "library.db") == ["mine"], "library.db is still as it was"
+
+
+def test_a_failed_upgrade_removes_only_the_copy_it_made_itself(old_library, monkeypatch):
+    monkeypatch.setattr(time, "strftime", lambda *_: "20261224T000000Z")  # every copy in the same second
+    earlier = [old_library / f"library.db.before-v9{end}" for end in ("", "-20261224T000000Z", "-20261224T000000Z-2")]
+    for path in earlier:
+        path.write_text(path.name)
+    monkeypatch.setitem(library_module._UPGRADES, 9, BROKEN)
+    with pytest.raises(sqlite3.OperationalError):
+        library_module.Library(old_library)
+    assert copies(old_library) == sorted(earlier)
+    assert all(path.read_text() == path.name for path in earlier)
+
+
+def test_the_copy_stays_when_an_earlier_step_was_saved(old_library, monkeypatch):
+    """From 8 to 9 worked, from 9 to 10 failed: the copy is the only one of version 8."""
+    db = sqlite3.connect(old_library / "library.db")
+    db.execute("PRAGMA user_version = 8")
+    db.close()
+    monkeypatch.setitem(library_module._UPGRADES, 8, "UPDATE photos SET name = 'step 9';")
+    monkeypatch.setitem(library_module._UPGRADES, 9, BROKEN)
+    with pytest.raises(sqlite3.OperationalError):
+        library_module.Library(old_library)
+    assert _names_in(old_library / "library.db") == ["step 9"]
+    [copy] = copies(old_library)
+    assert ".before-v8-" in copy.name and _names_in(copy) == ["mine"]
+
+
+@pytest.mark.parametrize("stamp", [(9, -1), sqlite3.OperationalError("disk I/O error")])
+def test_the_copy_stays_when_it_is_not_certain_that_nothing_changed(old_library, monkeypatch, stamp):
+    real, calls = library_module.Library._stamp, []
+
+    def doubtful(self):
+        calls.append(1)
+        if len(calls) == 1:
+            return real(self)
+        if isinstance(stamp, Exception):
+            raise stamp
+        return stamp
+
+    monkeypatch.setattr(library_module.Library, "_stamp", doubtful)
+    monkeypatch.setitem(library_module._UPGRADES, 9, BROKEN)
+    with pytest.raises(sqlite3.OperationalError, match="no_such_column"):  # the first error, not the later one
+        library_module.Library(old_library)
+    assert len(calls) == 2
+    [copy] = copies(old_library)
+    assert _names_in(copy) == ["mine"]
+
+
+KILLED = """
+import os, sqlite3, sys
+from pathlib import Path
+from backend.services import library
+connect = sqlite3.connect
+def with_kill(*args, **kwargs):
+    db = connect(*args, **kwargs)
+    db.create_function("kill_now", 0, lambda: os._exit(9))
+    return db
+sqlite3.connect = with_kill
+library._UPGRADES[9] = "UPDATE photos SET name = 'half'; SELECT kill_now();"
+library.Library(Path(sys.argv[1]))
+"""
+
+
+def test_killed_halfway_nothing_is_removed_at_the_next_start(old_library, monkeypatch):
+    repo = Path(library_module.__file__).parents[2]
+    killed = subprocess.run([sys.executable, "-c", KILLED, str(old_library)], cwd=repo, timeout=60)
+    assert killed.returncode == 9
+    [first] = copies(old_library)
+    assert _names_in(first) == ["mine"]
+    # The next start fails, then one works: the killed attempt's copy stays through both
+    with monkeypatch.context() as m:
+        m.setitem(library_module._UPGRADES, 9, BROKEN)
         with pytest.raises(sqlite3.OperationalError):
-            library_module.Library(library.root)
-    assert copies(library.root) == [], "library.db is still as it was"
-    assert len(_names_in(library.root / "library.db")) == 1
-    monkeypatch.undo()
+            library_module.Library(old_library)
+    assert copies(old_library) == [first]
+    library_module.Library(old_library).close()
+    assert first in copies(old_library) and len(copies(old_library)) == 2
+    assert _names_in(old_library / "library.db") == ["mine"], "the half-done step was never saved"

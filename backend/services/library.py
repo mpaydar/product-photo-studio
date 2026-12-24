@@ -281,7 +281,7 @@ class Library:
         self.made_before_colours = 0 < version < 7  # its small copies of P3 photos have the wrong colours
         if self._db.execute("SELECT 1 FROM sqlite_master").fetchone():
             copy = self._keep_copy(root, version) if version in _UPGRADES else None
-            found = version
+            before = self._stamp()
             while version in _UPGRADES:
                 script = _UPGRADES[version]
                 if version == 9 and self._has_column("photos", "item_check"):  # upgraded before, then rolled back
@@ -289,10 +289,7 @@ class Library:
                 try:
                     self._db.executescript(f"BEGIN; {script} PRAGMA user_version = {version + 1}; COMMIT;")
                 except BaseException:
-                    if self._db.in_transaction:
-                        self._db.execute("ROLLBACK")
-                    if version == found:  # library.db is as it was: without this every restart would add a copy
-                        copy.unlink(missing_ok=True)
+                    self._drop_needless_copy(copy, before)
                     raise
                 version += 1
             if version != SCHEMA_VERSION:
@@ -302,6 +299,25 @@ class Library:
 
     def _has_column(self, table: str, column: str) -> bool:
         return any(r["name"] == column for r in self._db.execute(f"PRAGMA table_info({table})"))
+
+    def _stamp(self) -> tuple[int, int]:
+        """The library's version, and SQLite's count of changes to its tables."""
+        return tuple(self._db.execute(f"PRAGMA {name}").fetchone()[0] for name in ("user_version", "schema_version"))
+
+    def _drop_needless_copy(self, copy: Path, before: tuple[int, int]) -> None:
+        """After a failed upgrade: the copy this attempt made goes if library.db is provably as it was, or every
+        restart would add one. Each step sets the version in its own transaction, so with that rolled back and the
+        version the same, no step was saved. In any doubt the copy stays."""
+        try:
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
+            if not self._db.in_transaction and self._stamp() == before:
+                copy.unlink()
+                logger.error("The library upgrade failed and changed nothing; %s is removed again", copy.name)
+                return
+        except (sqlite3.Error, OSError):
+            logger.exception("After a failed library upgrade")
+        logger.error("The library upgrade failed; the database from before it is kept as %s", copy.name)
 
     def _keep_copy(self, root: Path, version: int) -> Path:
         """Before upgrading: a consistent copy of the database as the older version left it, for a rollback
