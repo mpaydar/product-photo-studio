@@ -1,5 +1,4 @@
 """Edit version 5: measures (sizes the seller typed, drawn as a labelled line) and angled covers."""
-import io
 import json
 import math
 
