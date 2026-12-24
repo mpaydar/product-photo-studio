@@ -51,12 +51,12 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});
  await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg",P+"headphones.jpg"]});
  let keys=[];for(let i=0;i<120;i++){keys=await stored();if(keys.length===2&&keys.every(k=>!k.endsWith("|")))break;await sleep(250)}
- const first=keys[0].split("|")[0];await ev(`location.hash='#/photo/${first}'`);await sleep(4000);if(await has("Not now",500))await click("Not now ×");
+ const first=keys[0].split("|")[0];await ev(`location.hash='#/photo/${first}'`);await sleep(4000);if(await has("Not now",500))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
  await ev("document.querySelectorAll('[aria-label=\"Hide this message\"], [aria-label=Close]').forEach(()=>{})");
  // the tip, once per device
  if(!touch){ok("tip shown",await has("Tip: press ? for keyboard shortcuts",2000));await shot("1-tip");
  await ev("document.querySelector('[aria-label=\"Hide this tip\"]').click()");await sleep(300);ok("tip gone",!(await body()).includes("Tip: press ?"));
- await c("Page.reload");await sleep(3500);ok("tip stays gone after a reload",!(await body()).includes("Tip: press ?"));if(await has("Not now",300))await click("Not now ×")}
+ await c("Page.reload");await sleep(3500);ok("tip stays gone after a reload",!(await body()).includes("Tip: press ?"));if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};}
  // ? opens the sheet; Escape closes it
  await down("?",SHIFT);await up("?");ok("? opens the sheet",(await has("Keyboard shortcuts",1500))&&(await body()).includes("In a collage"));await shot("2-sheet");
  await key("Escape");await sleep(300);ok("Escape closes it",!(await dialog()));

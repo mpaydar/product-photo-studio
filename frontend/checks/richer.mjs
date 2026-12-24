@@ -36,7 +36,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const fired=[];
  for(const p of list){
   const name=(p.name||"").replace(/\.jpg$/,"");
-  await c("Page.navigate",{url:U+"/#/photo/"+p.key});await sleep(2500);if(await has("Not now",300))await click("Not now ×");
+  await c("Page.navigate",{url:U+"/#/photo/"+p.key});await sleep(2500);if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
   const on=await has("Richer darks applied",4000);
   if(on){fired.push(name);
    // The chip sits on the stage, inside the screen, with a 44 px Undo

@@ -64,7 +64,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("cutout done",!!st?.version_revisions?.nobg);
  w=st.width;h=st.height;
  await sleep(1200);
- if(await has("Not now",300))await click("Not now ×");
+ if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
  const covers=async()=>(await api("/api/images/"+iid+"/edit"))?.state;
  let s;for(let i=0;i<80;i++){s=await covers();if((s?.covers||[]).length>=2)break;await sleep(250)}
  ok(`covered by default: version 3 with 2 mosaics (${s?.version}, ${(s?.covers||[]).length})`,s?.version===3&&(s?.covers||[]).filter(c=>c.style==="mosaic").length===2);

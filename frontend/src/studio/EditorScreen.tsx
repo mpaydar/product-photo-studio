@@ -58,7 +58,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const tall = useMedia("(min-height: 700px)");
   // A real computer screen (the CSS 'desk' variant)
   const desk = useMedia(DESK);
-  const [cardsHidden, setCardsHidden] = useState(false);
+  // Just retaken: the new cutout is looked at first, and the listing questions wait behind their line
+  const [cardsHidden, setCardsHidden] = useState(photo.checkBefore !== undefined);
   const [draftOpen, setDraftOpen] = useState(false);
   const listingInPanel = desk && draftOpen;
   // Back to the tool, and focus back on the Listing pill
@@ -567,6 +568,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     if (was.kept !== kept) answerItem(key, "no_tapped");
     else setTool("looks");
   }, [kept, cancels, tapItem, key, answerItem]);
+  // Worked on by hand in Fix: the seller has seen the cutout, so it isn't asked about afterwards
+  const edits = history.past.length;
+  const editsSeen = useRef(edits);
+  useEffect(() => {
+    const more = edits > editsSeen.current;
+    editsSeen.current = edits;
+    if (more && due && !tapItem && tool === "touchup") answerItem(key, "skipped");
+  }, [edits, due, tapItem, tool, key, answerItem]);
   // Taps only where the server can tap; otherwise Fix is the brush, as before
   const tapping = wantsTaps && taps.canTap;
   const onFixMode = (mode: FixMode) => {
@@ -712,7 +721,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       <StatusPill photo={photo} problem={problem} quietDone={due} over={!wide ? stageEl : undefined} slot={statusSlot} toolOpen={tool !== "looks"} />
       <RetakeMessage photoKey={key} cutting={!cutoutRevision && (photo.status === "waiting" || photo.status === "removing")} onUndo={() => void undoRetake(key, saver.current)} onAgain={(file) => void retakePhoto(key, file, saver.current, state)} />
-      {listingEntry?.open && cardsHidden && cardsLeft > 0 && (
+      {listingEntry?.open && cardsHidden && cardsLeft > 0 && !tapItem && !(question && !wide) && (
         <div className="flex items-center gap-2 px-3 lg:px-4 min-h-11 bg-panel border-t pointer-events-auto">
           <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
@@ -794,7 +803,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           </aside>
         )}
         {original && !(cardsShown && wide) && !listingInPanel && (
-          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" && !(question && !wide) ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
+          <aside key={tool} ref={panelRef} aria-label={heading} className={`order-3 lg:order-none shrink-0 lg:w-88 land:w-75 ${tool === "touchup" ? "h-[calc(40dvh-4.125rem-2px)] lg:h-auto" : question ? "max-h-[60dvh]" : tool === "looks" ? "max-h-[calc(40dvh-7.875rem-2px)]" : "max-h-[calc(40dvh-4.125rem-2px)]"} lg:max-h-none overflow-y-auto overscroll-contain thin-scroll bg-panel lg:border-l rise-in desk:my-4 desk:mr-4 desk:w-114 desk:rounded-[2rem] desk:border desk:border-line desk:shadow-float ${tool === "looks" && !(question && !wide) ? "mx-2.5 rounded-t-sheet lg:mx-0 lg:rounded-none" : "mx-2.5 mb-2.5 shadow-sheet lg:shadow-none rounded-sheet lg:m-0 lg:rounded-none safe-bottom"}`}>
             {notesInPanel && messages}
             <div className={`max-w-xl mx-auto lg:px-6 lg:py-5 land:px-4 land:py-3 ${tool === "looks" ? "pt-3 pb-3" : "px-4 pt-2 pb-8 lg:pb-5"}`}>
               <div className={`items-center justify-between min-h-11 lg:flex ${tool === "looks" ? "hidden" : "flex"}`}>
@@ -815,7 +824,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
                   <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={(next) => { if (question) answer("implied"); onEdit(next); }} />
                 </div>)
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge, tapItem } : undefined} />
               )}
             </div>
             {/* A fade at the bottom on a computer: the next card reads as "scroll for more", not cut off */}

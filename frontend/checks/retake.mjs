@@ -50,7 +50,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let st;for(let i=0;i<+(process.env.CUTLOOPS||120);i++){st=await api("/api/images/"+(await id())+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}
  ok("cutout done",!!st?.version_revisions?.nobg);
  await sleep(1200);
- if(await has("Not now",300))await click("Not now ×");
+ if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
  // the editor shows the cutout (the look the seller sees), then the retake comes at once
  for(let i=0;i<40&&!(await ev("document.body.innerText.includes('Choose now')===false"));i++)await sleep(100);
  const iid=await id();const dims0=[st.width,st.height];
@@ -103,7 +103,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  // Busy: a photo whose cutout runs says so before asking for a photo
  await c("Page.navigate",{url:U+"/"});await sleep(900);
  await files(["watch"]);await sleep(1500);
- if(await has("Not now",300))await click("Not now ×");
+ if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
  await openMenu("watch.jpg");await click("Retake photo");
  ok("busy line",await has("Wait until this photo's background is removed, then retake.",2000));
  await shot("4-busy");

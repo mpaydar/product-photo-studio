@@ -52,8 +52,11 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg",P+"headphones.jpg",P+"watch.jpg"]});
  let keys=[];for(let i=0;i<120;i++){keys=await stored();if(keys.length===3&&keys.every(k=>!k.endsWith("|")))break;await sleep(250)}
  ok("3 photos uploaded",keys.length===3);keys=keys.map(k=>k.split("|")[0]);
+ // Each new photo asks "Is this your item?" first; answered here for all three, as this check is about moving between them
+ await ev("fetch('/api/images').then(r=>r.json()).then(d=>Promise.all(d.images.map(i=>fetch('/api/images/'+i.image_id+'/item-check',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:'yes'})}))))");
+ await c("Page.reload");await sleep(1500);
  const order=await ev("JSON.stringify(JSON.parse(localStorage['studio.photos']).map(p=>p.key))").then(JSON.parse);
- await ev(`location.hash='#/photo/${order[0]}'`);await sleep(4000);if(await has("Not now",500))await click("Not now ×");await sleep(300);
+ await ev(`location.hash='#/photo/${order[0]}'`);await sleep(4000);if(await has("Not now",500))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};await sleep(300);
  // the menu says where we are
  await ev("document.querySelector('[aria-haspopup=menu]').click()");await sleep(300);const menu=await ev("document.querySelector('[role=menu]')?.innerText||''");
  ok("menu shows 1 of 3: "+menu.replace(/\n/g," | "),menu.includes("1 of 3")&&menu.includes("Next photo")&&!menu.includes("Previous photo"));await shot("1-menu");await key("Escape");await sleep(200);

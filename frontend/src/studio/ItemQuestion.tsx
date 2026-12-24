@@ -61,7 +61,7 @@ export function TapItemMessage({ taps, onExtra }: { taps: Taps; onExtra: () => v
     return () => clearInterval(timer);
   }, [ready]);
   const small = "text-sm! shrink-0";
-  const extra = <Button className={`${small} basis-full sm:basis-auto`} onClick={onExtra}>Only something extra? Tap it to remove</Button>;
+  const extra = <Button className={`${small} basis-full desk:basis-auto whitespace-normal!`} onClick={onExtra}>Only something extra? Tap it to remove</Button>;
   if (!ready) {
     const kept = taps.waiting.length;
     return (

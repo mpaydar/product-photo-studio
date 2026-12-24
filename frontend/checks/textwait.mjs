@@ -54,7 +54,7 @@ let T0=0;const innerHeightOf=h=>h;const run=async(W,H)=>{const touch=W<1024;cons
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
  const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg"]});
  for(let i=0;i<60&&!(await id());i++)await sleep(250);await sleep(3000);
- if(await has("Not now",500))await click("Not now ×");await sleep(500);
+ if(await has("Not now",500))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};await sleep(500);
  if(await has("Got it",500))await click("Got it");await sleep(300);
  const coversNow=()=>ev("(()=>{const k=Object.keys(localStorage).find(k=>k.startsWith('studio.edit.'));return k?(JSON.parse(localStorage[k]).state?.covers??[]).length:0})()");
  const before=await coversNow();

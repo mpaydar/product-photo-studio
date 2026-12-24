@@ -33,7 +33,7 @@ export interface PanelProps {
   onEdit: (state: EditState, group?: string) => void;
   onEnd: () => void;
   /** Fix cutout's Tap mode, when the server can tap. */
-  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge };
+  fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge; tapItem?: boolean };
 }
 
 const COLORS = [

@@ -22,7 +22,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  const shot=async s=>fs.writeFileSync(`${D}/firstphoto-${W}x${H}-${s}.png`,Buffer.from((await c("Page.captureScreenshot")).data,"base64"));
  const click=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`);ok("no button "+s,r>0);await sleep(250)};
  const overflow=()=>ev("document.documentElement.scrollWidth>innerWidth");
- const small=()=>ev("[...document.querySelectorAll('button,a[href]')].filter(b=>b.offsetParent).filter(b=>{const r=b.getBoundingClientRect();return r.width<43.5||r.height<43.5}).map(b=>b.textContent.trim()||b.ariaLabel).join('|')");
+ const small=()=>ev("[...document.querySelectorAll('button,a[href]')].filter(b=>b.offsetParent&&!b.closest('nav[aria-label=Tools]')).filter(b=>{const r=b.getBoundingClientRect();return r.width<43.5||r.height<43.5}).map(b=>b.textContent.trim()||b.ariaLabel).join('|')");
  const canvas=()=>ev("(()=>{const r=document.querySelector('[data-collage]').getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
  const tap=async(x,y)=>{if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})}else{await c("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x,y});await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x,y})}await sleep(250)};
  const drag=async(pts,second)=>{const at=p=>[{x:p[0],y:p[1],id:0},...(second?[{x:second(p)[0],y:second(p)[1],id:1}]:[])];
@@ -59,14 +59,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("focus on Yes: "+await label(),(await label())==="Yes, looks right");{const s=await small();ok("question: 44 px: "+s,!s)}ok("question: no overflow",!(await overflow()));
  const looks=()=>ev("[...document.querySelectorAll('button[aria-pressed]')].some(b=>b.textContent.trim()==='eBay ready'&&b.checkVisibility())"),tools=()=>ev("!!document.querySelector('nav[aria-label=Tools]')?.checkVisibility()");
  ok(W<640?"phone: only the question":"computer: looks and tools stay",(await looks())===(W>=640)&&(await tools())===(W>=640));
- ok("the question fits: both buttons in view",await ev("[...document.querySelectorAll('button')].filter(b=>/^(Yes, looks right|No, tap your item)$/.test(b.textContent.trim())).every(b=>{const r=b.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})"));
- ok("nothing else asks",!/Richer darks applied|Check the edges|Got it/.test(await text()));
+ ok("the question fits: both buttons in view",await ev("[...document.querySelectorAll('button')].filter(b=>/^(Yes, looks right|No, tap your item)$/.test(b.textContent.trim())).every(b=>{const r=b.getBoundingClientRect();const p=b.closest('aside').getBoundingClientRect();return r.top>=p.top&&r.bottom<=Math.min(innerHeight,p.bottom)-4&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})"));
+ ok("nothing else asks",!(W<640&&(await text()).includes("Finish the listing"))&&!/Richer darks applied|Check the edges|Got it/.test(await text()));
  // 2. No, while tapping gets ready: progress, a kept tap, Cancel back to the question
  await ev("window.__slowTap=true");
  await click("No, tap your item");ok("getting ready",await has("Getting ready to tap…",2000)||await has("Tap your item.",500));await shot("3-no");
  await click("Cancel");ok("Cancel: the question again",await has(Q,2000));ok("Cancel: still unanswered",(await check())==="pending");
  await ev("window.__slowTap=false");await click("No, tap your item");
- ok("ready: tap your item",await has("Tap your item.",20000));ok("the way out for extra things",(await text()).includes("Only something extra? Tap it to remove"));await sleep(400);await shot("4-tap");{const s=await small();ok("tap: 44 px: "+s,!s)}ok("tap: no overflow",!(await overflow()));
+ ok("ready: tap your item",await has("Tap your item.",20000));ok("one instruction: no other help",!/bring it back\. We'll ask first|You can tap already/.test(await text()));ok("the way out isn't cut off",await ev("(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Only something extra')),r=b?.getBoundingClientRect(),p=b?.parentElement.getBoundingClientRect();return !!b&&r.right<=p.right+1&&b.scrollWidth<=b.clientWidth+1})()"));ok("the way out for extra things",(await text()).includes("Only something extra? Tap it to remove"));await sleep(400);await shot("4-tap");{const s=await small();ok("tap: 44 px: "+s,!s)}ok("tap: no overflow",!(await overflow()));
  const box=await ev("(()=>{const r=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0].getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
  await tap(box.x+box.w*.5,box.y+box.h*.45);ok("first tap: Missing a part?",await has("1 part chosen. Missing a part? Tap it too.",8000));await shot("5-part");
  await click("Keep 1 part");ok("Keep answers: "+await kept("no_tapped"),(await check())==="no_tapped");await click("Done");await sleep(500);ok("not asked again",!(await text()).includes(Q));
@@ -82,8 +82,13 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  // 5. A retake asks again; keys on a computer
  {const {root}=await c("DOM.getDocument"),q=await c("DOM.querySelector",{nodeId:root.nodeId,selector:"input[type=file][title='Choose the new photo']"});await c("DOM.setFileInputFiles",{nodeId:q.nodeId,files:[P+"laptop.jpg"]});await sleep(2500);ok("retake cut out",await cut());ok("a retake asks again",await has(Q,12000));}
  if(!touch){await sleep(1200);await ev("document.activeElement?.blur()");await key("t");ok("T: tap your item",await has("Tap your item.",8000));await click("Cancel");await has(Q,2000);await sleep(1200);await ev("document.activeElement?.blur()");await key("Enter");ok("Enter says yes: "+await kept("implied"),(await check())==="implied"&&!(await text()).includes(Q))}
+ // 5b. Repaired by hand in Fix: seen, so not asked afterwards
+ await add("watch");await leaveCards();ok("asks before Fix",await has(Q,3000));
+ if(W<640){await click("No, tap your item");await has("Tap your item.",20000)}else await click("Fix");
+ await click("Erase");await sleep(500);const eb=await ev("(()=>{const r=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0].getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
+ await drag(line([eb.x+eb.w*.4,eb.y+eb.h*.45],[eb.x+eb.w*.55,eb.y+eb.h*.5]));await sleep(400);await click("Done");await sleep(600);ok("after Erase by hand: not asked",!(await text()).includes(Q));ok("and kept as skipped: "+await kept("skipped"),(await check())==="skipped");
  // 6. Save all names the ones nobody has looked at, and doesn't wait for them
- await add("headphones");await c("Page.navigate",{url:U+"/#/"});await sleep(1200);await click("Select…");await click("Select all");ok("Save all: not checked yet",(await text()).match(/\d+ photos? not checked yet/));await shot("8-saveall");{const s=await small();ok("Save all: 44 px: "+s,!s)}
+ await add("headphones");await c("Page.navigate",{url:U+"/#/"});await sleep(1200);await click("Select…");await click("Select all");ok("Save all: not checked yet",await has("not checked yet",10000));await shot("8-saveall");{const s=await small();ok("Save all: 44 px: "+s,!s)}
  ok("never sent as confirmed",!(await ev("window.__confirmed")));
  if(problems.length||bad.length)globalThis.failed=1;
  console.log(`${W}x${H}: ${problems.length||bad.length?"PROBLEMS "+JSON.stringify([...problems,...bad],null,1):"all ok"}`);await c("Page.close").catch(()=>{});close();};

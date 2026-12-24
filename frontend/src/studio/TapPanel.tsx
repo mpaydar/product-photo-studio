@@ -9,7 +9,14 @@ import type { EdgeOffer } from "./edge";
 export type FixMode = "tap" | "edge" | "erase" | "restore";
 
 /** The top of Fix cutout: Tap opens first, Erase and Bring back are the brush. */
-export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge }) {
+export function FixModes({ mode, onMode, taps, edge, tapItem }: {
+  mode: FixMode;
+  onMode: (mode: FixMode) => void;
+  taps: Taps;
+  edge?: Edge;
+  /** After "No" to "Is this your item?": the message over the photo says what to do, and nothing here says otherwise. */
+  tapItem?: boolean;
+}) {
   const ready = taps.prep === "ready";
   // Start over is rare: behind ⋯, so a short phone keeps the help line whole (UX, Spotlight step 3)
   const [more, setMore] = useState(false);
@@ -22,7 +29,7 @@ export function FixModes({ mode, onMode, taps, edge }: { mode: FixMode; onMode: 
         <Chip active={mode === "erase"} onClick={() => onMode("erase")}>Erase</Chip>
         <Chip active={mode === "restore"} onClick={() => onMode("restore")}>Bring back</Chip>
       </div>
-      {mode === "tap" && (
+      {mode === "tap" && !(tapItem && taps.prep !== "failed") && (
         <>
           {taps.prep === "failed" ? (
             <p className="text-sm text-muted">Tapping isn't available for this photo. Erase and Bring back still work.</p>

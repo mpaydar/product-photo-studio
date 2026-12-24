@@ -49,7 +49,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let st;for(let i=0;i<+(process.env.CUTLOOPS||120);i++){st=await api("/api/images/"+(await id())+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}
  ok("cutout done",!!st?.version_revisions?.nobg);
  await sleep(1200);
- if(await has("Not now",300))await click("Not now ×");
+ if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
  const iid=await id();
  const sideways=H<500&&W>=640;
  const geo=()=>ev(`JSON.stringify((()=>{const r=e=>{if(!e)return null;const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)}};

@@ -49,7 +49,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  let st;for(let i=0;i<+(process.env.CUTLOOPS||120);i++){st=await api("/api/images/"+(await id())+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}
  ok("cutout done",!!st?.version_revisions?.nobg);
  await sleep(1200);
- if(await has("Not now",300))await click("Not now ×");
+ if(await has("Not now",300))await click("Not now ×");if(await has("Is this your item?",800)){await sleep(1200);await click("Yes, looks right")};
  const iid=await id();
  // The item's box in a picture: what differs from its corner, as fractions of each side from each edge
  const margins=async url=>ev(`(async()=>{const b=await (await fetch(${JSON.stringify("")}+${"url"})).blob();const i=await createImageBitmap(b);const cv=new OffscreenCanvas(i.width,i.height),x=cv.getContext("2d");x.drawImage(i,0,0);const d=x.getImageData(0,0,i.width,i.height).data,w=i.width,h=i.height,c0=[d[0],d[1],d[2],d[3]];let L=w,R=-1,T=h,B=-1;for(let y=0;y<h;y+=2)for(let q=0;q<w;q+=2){const k=(y*w+q)*4;if(Math.abs(d[k]-c0[0])+Math.abs(d[k+1]-c0[1])+Math.abs(d[k+2]-c0[2])+Math.abs(d[k+3]-c0[3])>40){if(q<L)L=q;if(q>R)R=q;if(y<T)T=y;if(y>B)B=y}}return {w,h,left:+(L/w).toFixed(3),right:+(1-R/w).toFixed(3),top:+(T/h).toFixed(3),bottom:+(1-B/h).toFixed(3)}})()`.replace('""+url',JSON.stringify(url)));
