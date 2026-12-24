@@ -72,6 +72,36 @@ describe("a photo changed on two devices: what either erased never shows again",
     expect(meetSince(look(), look({ brush: many(0.1) }), look({ brush: many(0.6) }))).toBeUndefined();
   });
 
+  it("the photo with its background never shows when the background was removed on either", () => {
+    const none = { removeBackground: false, originalRevision: null, cutoutRevision: null };
+    const original = { ...newEditState(5).source, removeBackground: false };
+    // No cutout yet on one: the other's is used, and shown
+    expect(meetEdits(look({ source: none, crop: small }), look())?.state.source).toMatchObject({ removeBackground: true, cutoutRevision: 5 });
+    expect(meetEdits(look({ crop: small }), look({ source: none }))?.state.source).toMatchObject({ removeBackground: true, cutoutRevision: 5 });
+    // The same cutout, and one shows the original
+    expect(meetEdits(look({ source: original, crop: small }), look())?.state.source.removeBackground).toBe(true);
+    expect(meetEdits(look({ crop: small }), look({ source: original }))?.state.source.removeBackground).toBe(true);
+    expect(meetEdits(look({ source: original, crop: small }), look({ source: original }))?.state.source.removeBackground).toBe(false);
+  });
+
+  it("an editor open meanwhile: the original shown on one doesn't bring back what the other erased since", () => {
+    const original = { ...newEditState(5).source, removeBackground: false }, tapped = newEditState(6).source, opened = look();
+    expect(meetSince(opened, look({ source: original }), look({ source: tapped }))).toBeUndefined();
+    expect(meetSince(opened, look({ source: original }), look({ brush: [erase] }))).toBeUndefined();
+    expect(meetSince(opened, look({ source: tapped }), look({ source: original }))).toBeUndefined();
+    expect(meetSince(opened, look({ brush: [erase] }), look({ source: original }))).toBeUndefined();
+    // Nothing erased elsewhere since: the seller's own choice here
+    expect(meetSince(opened, look({ source: original }), look({ crop: small }))?.state.source.removeBackground).toBe(false);
+  });
+
+  it("an editor open meanwhile: a part brought back, and undone here, stays away", () => {
+    const opened = look({ brush: [back] }), light = { brightness: 0.3, contrast: 0 };
+    expect(meetSince(opened, look(), look({ brush: [back], adjust: light }))?.state.brush).toEqual([]);
+    expect(meetSince(opened, look({ source: newEditState(6).source }), look({ brush: [back], adjust: light }))?.state.brush).toEqual([]);
+    // Undone here, and more erased there: asked
+    expect(meetSince(opened, look(), look({ brush: [back, erase] }))).toBeUndefined();
+  });
+
   it("still brought together when nothing can show", () => {
     // Erased on both
     expect(meetEdits(look({ brush: [erase] }), look({ brush: [other] }))?.state.brush).toEqual([other, erase]);

@@ -101,15 +101,21 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
   // Strokes painted here since opening go on top of the server's
   const added = here.brush.length >= opened.brush.length && same(here.brush.slice(0, opened.brush.length), opened.brush)
     ? here.brush.slice(opened.brush.length) : here.brush;
-  const brush = changed("brush") ? [...server.brush, ...added] : server.brush;
+  const brushThere = !same(server.brush, opened.brush);
+  const brush = !changed("brush") ? server.brush : brushThere ? [...server.brush, ...added] : here.brush;
   // The cutout version holds Tap erases: the server's, unless a new one was made here (and not there too)
   const cutHere = here.source.cutoutRevision !== opened.source.cutoutRevision;
   const cutThere = server.source.cutoutRevision !== opened.source.cutoutRevision;
   if (cutHere && cutThere && here.source.cutoutRevision !== server.source.cutoutRevision) return undefined;
   // A part brought back on one is never painted over what was erased on the other since
   const theirs = same(server.brush.slice(0, opened.brush.length), opened.brush) ? server.brush.slice(opened.brush.length) : server.brush;
-  if (changed("brush") && restores(added) && (cutThere || !same(server.brush, opened.brush))) return undefined;
-  if (cutHere && !same(server.brush, opened.brush) && restores(theirs)) return undefined;
+  if (changed("brush") && restores(added) && (cutThere || brushThere)) return undefined;
+  if (cutHere && brushThere && restores(theirs)) return undefined;
+  // One brought back before, and undone here: the server's strokes still have it
+  if (brushThere && opened.brush.some((s) => s.mode === "restore" && !here.brush.some((h) => same(h, s)))) return undefined;
+  // The original photo shown on one, and more erased on the other since
+  const original = (s: EditState) => !s.source.removeBackground && opened.source.removeBackground;
+  if ((original(here) && (cutThere || brushThere)) || (original(server) && (cutHere || changed("brush")))) return undefined;
   const source = {
     ...(cutHere ? here.source : server.source),
     removeBackground: here.source.removeBackground !== opened.source.removeBackground ? here.source.removeBackground : server.source.removeBackground,
@@ -157,7 +163,9 @@ function meetAny(here: EditState, server: EditState): { state: EditState; note?:
   if (!crop) return undefined;
   const brush = bothStrokes(here.brush, server.brush);
   if (!brush) return undefined;
-  const state = readEditState({ ...here, covers, crop, brush, source: { ...here.source, cutoutRevision: cuts[0] ?? cuts[1] } });
+  // The background was removed on either: it stays away
+  const source = { ...here.source, cutoutRevision: cuts[0] ?? cuts[1], removeBackground: here.source.removeBackground || server.source.removeBackground };
+  const state = readEditState({ ...here, covers, crop, brush, source });
   if (state.brush.length < brush.length) return undefined;
   if (same(state, here)) return { state: here, note: KEPT_HERE };
   return { state, note: COMBINED };
