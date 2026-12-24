@@ -120,12 +120,13 @@ def test_every_way_to_a_cutout_uses_the_models_own_doubt(client, library, upload
     assert check["check"] is flagged and check["share"] > 0.9 and check["stretches"]
 
 
-@pytest.mark.parametrize("cut", [_at_once, _queued])
-def test_a_model_the_rule_was_not_tested_on_keeps_the_contrast_rule(client, library, upload, model_says, cut):
+def test_a_model_the_rule_was_not_tested_on_keeps_the_contrast_rule(tmp_path, model_says):
+    """Requests may ask only for the lite model (bg_removal.PUBLIC_MODELS); another one, run from code, gives no
+    raw mask, so its cutouts keep C1's contrast rule."""
     model_says(254)
-    image_id = upload(png(dark_on_dark()))
-    cut(client, library, image_id, model="birefnet-general")
-    assert status(client, image_id)["edge_check"]["check"] is True
+    dark_on_dark().save(tmp_path / "p.png")
+    assert bg_removal.predict(tmp_path / "p.png").raw is not None
+    assert bg_removal.predict(tmp_path / "p.png", model="birefnet-general").raw is None
 
 
 def test_the_stand_in_models_keep_the_contrast_rule(tmp_path, monkeypatch):
