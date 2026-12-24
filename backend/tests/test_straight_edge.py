@@ -118,7 +118,7 @@ def test_the_server_draws_the_shared_fixture_as_the_browser_does():
 
     data = Path(__file__).parent / "data"
     strokes = json.loads((data / "straight_edge.json").read_text())
-    browser = np.array(Image.open(data / "straight_edge_browser.png").convert("L")).astype(int)
+    browser = np.array(Image.open(Path(__file__).parent / "fixtures" / "straight_edge_browser.png").convert("L")).astype(int)
     server = np.zeros_like(browser)
     for s in strokes:
         server = np.maximum(server, painted(s))
