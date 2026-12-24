@@ -23,10 +23,12 @@ const same = (a: EditState, b: EditState) => JSON.stringify(a) === JSON.stringif
 const AGAIN_MS = 700;
 const TRIES = 4;
 
-export async function currentEdit(photo: Photo, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<Current> {
+/** `onBoth`: told at the first sign of a change made elsewhere, for a caller that can't wait for the last look. */
+export async function currentEdit(photo: Photo, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), onBoth?: () => void): Promise<Current> {
   for (let i = 1; ; i++) {
     const now = await look(photo);
     if (now.kind !== "both" || i === TRIES) return now;
+    onBoth?.();
     await wait(AGAIN_MS);
   }
 }
@@ -59,20 +61,26 @@ export const drawnFrom = (photo: Photo, state: EditState) => ({ photo, state, he
  * couldn't be looked up on the server. `within`: a share must follow its tap closely, so a slow server counts as one that didn't answer.
  */
 export async function changedSince(drawn: DrawnFrom, within = 10_000): Promise<{ changed: string[]; unasked: string[] }> {
-  const changed: string[] = [];
+  const changed = new Set<string>();
   const unasked = new Set(drawn.keys());
+  /** Looks changed elsewhere, but may be a save on its way: it stays behind if the time runs out before that's known. */
+  const unsure = new Set<string>();
   // What was changed in this browser, in any tab, is known at once, whatever the server does
-  for (const [key, { state, here }] of drawn) {
-    const now = copyHere(key);
-    if (now !== undefined && now !== here && now !== JSON.stringify(state)) changed.push(key);
-  }
-  if (changed.length) return { changed, unasked: [] };
-  const queue = [...drawn];
+  const lookHere = () => {
+    for (const [key, { state, here }] of drawn) {
+      const now = copyHere(key);
+      if (now !== undefined && now !== here && now !== JSON.stringify(state)) changed.add(key);
+    }
+  };
+  lookHere();
+  // Every other photo is still asked about: those may be saved without the changed ones
+  const queue = [...drawn].filter(([key]) => !changed.has(key));
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [key, { photo, state }] = next;
-      const now = await currentEdit(photo);
-      if (now.kind === "both" || (now.kind === "edit" && !same(now.state, state))) changed.push(key);
+      const now = await currentEdit(photo, undefined, () => unsure.add(key));
+      unsure.delete(key);
+      if (now.kind === "both" || (now.kind === "edit" && !same(now.state, state))) changed.add(key);
       if (now.kind === "edit" && !now.unasked) unasked.delete(key);
     }
   };
@@ -80,5 +88,7 @@ export async function changedSince(drawn: DrawnFrom, within = 10_000): Promise<{
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([all, new Promise<void>((r) => { timer = setTimeout(r, within); })]);
   clearTimeout(timer);
-  return { changed: [...changed], unasked: [...unasked] };
+  lookHere(); // Something may have been hidden while the server was asked
+  for (const key of unsure) changed.add(key);
+  return { changed: [...changed], unasked: [...unasked].filter((key) => !changed.has(key)) };
 }
