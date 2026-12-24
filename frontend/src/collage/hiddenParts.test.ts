@@ -41,6 +41,13 @@ it("a read that failed, or takes too long, is never 'nothing hidden'", async () 
   expect(await hiddenParts(photo, 10)).toBeUndefined();
 });
 
+it("more hidden in the two copies than a photo can have isn't a failed read: trying again won't help", async () => {
+  const many = (y: number) => Array.from({ length: 12 }, (_, i) => ({ ...cover(i / 20), y }));
+  server.getEdit.mockResolvedValue({ revision: 3, state: state(...many(0.1)) });
+  here.set("k", { state: state(...many(0.5)), base: 2, unsent: true });
+  expect(await hiddenParts(photo)).toBe("full");
+});
+
 it("reads what was hidden here while the server was answering", async () => {
   server.getEdit.mockImplementation(async () => { here.set("k", { state: state(cover(0.2)), base: 0, unsent: true }); return { revision: 0, state: null }; });
   expect(await hiddenParts(photo)).toEqual([cover(0.2)]);
