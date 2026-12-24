@@ -1,8 +1,9 @@
 /** Making a collage from photos, and laying it out again when its kind, shape or template changes. */
 import { footprint } from "./handles";
-import { edit, newEditState, type EditState } from "../editor/editState";
+import { edit, newEditState, type Cover, type EditState } from "../editor/editState";
 import { arrangeGroup, bestShape, framesFor, GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import type { Layer, PictureState } from "./pictureState";
+import type { SerialCheck } from "./serials";
 
 /** What the collage needs to know about a photo. */
 export interface CollagePhoto {
@@ -14,6 +15,8 @@ export interface CollagePhoto {
   editRevision: number;
   /** A PNG without camera details or transparency: probably a screenshot. */
   screenshot?: boolean;
+  /** What is hidden on it (hiddenParts): it stays hidden here. */
+  covers: Cover[];
 }
 
 /** What the app keeps about the choice, inside the collage's design. */
@@ -24,11 +27,13 @@ export interface Design {
   photoKeys: Record<string, string>;
   /** Layers whose label the seller moved by hand in a Group. It keeps its place beside the item. */
   placed: string[];
+  /** Layers whose serial number check isn't done, or couldn't be. */
+  serials?: Record<string, SerialCheck>;
 }
 
 export const designOf = (picture: PictureState): Design => {
   const d = (picture.design ?? {}) as Partial<Design>;
-  return { shape: d.shape ?? "square", template: d.template ?? null, photoKeys: d.photoKeys ?? {}, placed: d.placed ?? [] };
+  return { shape: d.shape ?? "square", template: d.template ?? null, photoKeys: d.photoKeys ?? {}, placed: d.placed ?? [], ...(d.serials && { serials: d.serials }) };
 };
 
 const shapeOf = (layer: Layer, photo: { width: number; height: number }) => {
@@ -43,7 +48,7 @@ export function newCollage(photos: CollagePhoto[], kind: PictureState["kind"] = 
   const layers: Layer[] = photos.map((p, i) => {
     const screenshot = p.screenshot === true;
     const cut = (kind === "group" || allCut) && !screenshot && p.cutoutRevision !== null;
-    const state: EditState = edit(newEditState(p.cutoutRevision), { source: { removeBackground: cut, originalRevision: null, cutoutRevision: p.cutoutRevision } });
+    const state: EditState = edit(newEditState(p.cutoutRevision), { source: { removeBackground: cut, originalRevision: null, cutoutRevision: p.cutoutRevision }, ...(p.covers.length > 0 && { covers: p.covers }) });
     return {
       id: `layer-${i + 1}`, photo: { imageId: p.imageId, batchId: null }, kind: screenshot ? "screenshot" : "photo",
       frame: { x: 0, y: 0, width: 1, height: 1 }, clip: kind === "layout", edit: state, copiedFrom: p.editRevision, label: null,
@@ -53,7 +58,8 @@ export function newCollage(photos: CollagePhoto[], kind: PictureState["kind"] = 
   const picture: PictureState = {
     version: 1, kind, output: SHAPES.square, background: { kind: "color", color: "#ffffff" }, shadow: null,
     labels: { style: "plain" }, layers, texts: [],
-    design: { shape: "square", template: null, photoKeys: Object.fromEntries(photos.map((p, i) => [layers[i].id, p.key])), placed: [] } satisfies Design,
+    design: { shape: "square", template: null, photoKeys: Object.fromEntries(photos.map((p, i) => [layers[i].id, p.key])), placed: [],
+      serials: Object.fromEntries(layers.map((l) => [l.id, "wait" as const])) } satisfies Design,
   };
   const shape = bestShape(layers.map((l) => shapeOf(l, sizes[l.id])));
   return arrange(picture, sizes, { shape });

@@ -351,11 +351,26 @@ def test_default_model_is_offered_and_bria_is_not(client):
     assert all(m.startswith("birefnet") for m in body["models"])
 
 
-@pytest.mark.parametrize("model", ["bria-rmbg", "u2net", "nonsense"])
+@pytest.mark.parametrize("model", ["bria-rmbg", "u2net", "nonsense", "birefnet-general", "birefnet-portrait"])
 def test_unlisted_models_are_rejected(client, upload, model):
+    """Only the pinned lite file from outside: the other BiRefNet names would download rembg's unchecked, larger
+    files and run them under lite's memory check."""
     image_id = upload(png(product_photo()))
     assert client.post("/api/remove-bg", json={"image_id": image_id, "model": model}).status_code == 422
     assert client.post("/api/remove-bg/batch", json={"image_ids": [image_id], "model": model}).status_code == 422
+    assert client.post(f"/api/images/{image_id}/cutout", json={"model": model}).status_code == 422
+    assert client.post("/api/batches", json={"model": model}).status_code == 422
+
+
+def test_only_lite_is_offered(client):
+    assert client.get("/api/models/bg").json()["models"] == ["birefnet-general-lite"]
+
+
+def test_lite_is_still_accepted_by_name(client, upload):
+    image_id = upload(png(product_photo()))
+    assert client.post("/api/remove-bg", json={"image_id": image_id, "model": "birefnet-general-lite"}).status_code == 200
+    assert client.post(f"/api/images/{image_id}/cutout", json={"model": "birefnet-general-lite"}).status_code in (200, 202)
+    assert client.post("/api/batches", json={"model": "birefnet-general-lite"}).status_code == 201
 
 
 def test_model_name_is_always_passed_to_rembg(client, upload, monkeypatch):
