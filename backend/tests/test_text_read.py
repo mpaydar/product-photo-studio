@@ -424,3 +424,27 @@ def test_the_model_itself_is_never_offered_as_a_serial():
                         None, b"k" * 32)
     assert result["model"] and result["model"]["value"] == "AB 123456"
     assert result["cover"] == []
+
+
+def test_find_ids_are_the_pictures_own(client, upload, library, ocr):
+    """The app notes which finds a seller handled (studio.text.<key>): a retake's finds must not look handled,
+    and after its Undo the earlier picture's ids come back as they were. A photo never retaken keeps c1, c2…"""
+    from .test_replace import _replace
+
+    image = upload(png(product_photo()))
+
+    def ids():
+        while batch_work.process_next_text(library, idle=True):
+            pass
+        return [c["id"] for c in client.get(f"/api/images/{image}/text").json()["cover"]]
+
+    first = ids()
+    assert first == ["c1", "c2", "c3", "c4"], "never retaken: unchanged"
+    retake = _replace(client, image, 0).json()
+    after = ids()
+    assert after and not set(after) & set(first), "the new picture's finds are new"
+    again = _replace(client, image, retake["edit"]["revision"]).json()
+    assert not set(ids()) & (set(after) | set(first)), "and each retake's its own"
+    undo = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": again["edit"]["revision"]})
+    assert undo.status_code == 200, undo.text
+    assert ids() == after, "Undo: the earlier picture's ids again"

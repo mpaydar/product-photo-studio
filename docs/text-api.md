@@ -46,7 +46,9 @@ text = {
             "turned": false,      // read from sideways text
             "suggest": true,      // "Is this right? Dell · P26S": conf ≥ 0.90, keyed, not corrected or turned
             "box": [x0, y0, x1, y1]} | null,
-  "cover": [{"id": "c1",
+  "cover": [{"id": "c1",     // the picture's own: c1, c2… on a photo never retaken; after a retake "c1-p7"
+                            // (each picture its own, so a note of handled finds never fits a retake's; Undo
+                            // gives the earlier picture its ids back)
              "kind": "serial" | "imei" | "name" | "address" | "contact" | "barcode" | "serial-like",
              // serial: after S/N, Serial, IMEI… or "No." / "№" / "Nr." / "N" with 5+ digits (No. 004732);
              // serial-like (medium, not applied): letters and digits shaped like one (Y 0274519)
@@ -74,3 +76,12 @@ text = {
   the seller can undo them. The app says "We hid 2 things that look like serial numbers. Show · Undo".
 - **Never applied silently:** a model or brand is a suggestion the seller confirms. A covered value is never
   offered as the model.
+- **Collages:** a collage layer's edit is its own copy, so the server merges in what the read covers by default
+  (`apply`) for the photo's current picture: when a read finishes, into every layer of that photo, with the
+  collage's `revision` bumped; and again into the state a collage file is drawn from. mergeCovers' rules: a cover
+  already there, or inside one, isn't added; nothing is taken away. A collage file waits for the read: 409
+  `text_pending` (the read is put first in line), so no file shows a serial the read is still to find.
+- **Shown:** `POST /api/images/{id}/text/shown` (or `/api/batches/{b}/photos/{p}/text/shown`)
+  `{"ids": ["c1-p1"], "shown"?: true}` → `{"shown": [ids]}`. When the seller taps Show (on the photo or in a
+  collage), the app sends the find's id, so the server never covers it again in collage layers; `"shown": false`
+  when it's hidden again. Ids are the picture's own, so a retake's finds are never treated as shown.

@@ -220,7 +220,7 @@ class Taps:
         if ahead is None or model_process.models.busy or self.lib.has_waiting():
             return False
         owner, photo_id, batch_id = ahead
-        if not self.lib._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = 'nobg'", photo_id):
+        if not self.lib.has_cutout(photo_id):
             return False  # its cutout isn't done yet
         if not fake_models.enabled() and not model_process.models.has_memory("tap"):
             return False
@@ -415,7 +415,7 @@ class Taps:
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
         data, thumb = self._draw(original, base, selection, area, [Stroke(**s) for s in brush])
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
-                                        based_on=selection.revision)
+                                        based_on=selection.revision, made_from=selection.revision)
         if instead_of is not None:
             self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
         return number

@@ -212,7 +212,7 @@ class EdgeJobs:
 
                 thumb = _thumb(result)
             job.revision = self.lib.save_revision(job.owner, job.photo_id, "nobg", _png(result), job.batch_id, thumb,
-                                                  source="edge_brush", based_on=base)
+                                                  source="edge_brush", based_on=base, made_from=base)
             job.state = "done"
         except ApiError as exc:
             job.state, job.error = "failed", exc.code
