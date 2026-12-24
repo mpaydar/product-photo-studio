@@ -195,7 +195,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                 </Button>
               ) : null}
               {finished ? (
-                <a ref={downloadLink} hidden={holding} href={finished.url} download={finished.file.name} onClick={() => {
+                <a ref={downloadLink} hidden={holding} style={holding ? { display: "none" } : undefined} href={finished.url} download={finished.file.name} onClick={() => {
                   setDownloaded(true);
                   markSaved(key);
                 }} className={`${buttonClass(shareFirst ? "plain" : "primary")} min-h-13`}>

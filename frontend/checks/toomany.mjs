@@ -44,7 +44,9 @@ const ok = (name, good, more = "") => { if (!good) failed++; console.log(W, good
 
 const until = async (f, ms = 15000) => { for (let t = 0; t < ms; t += 150) { if (await f()) return true; await sleep(150); } return false; };
 const says = (t, ms = 8000) => until(() => ev(`document.body.innerText.includes(${JSON.stringify(t)})`), ms);
-const shown = (s) => ev(`[...document.querySelectorAll('button,a')].some(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&!b.hidden)`);
+// Seen: laid out and not hidden by its styles (a hidden attribute can lose to a class that sets display)
+const shown = (s) => ev(`[...document.querySelectorAll('button,a')].some(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&getComputedStyle(b).display!=='none'&&getComputedStyle(b).visibility!=='hidden')`);
+const offered = async () => (await ev("JSON.stringify([...document.querySelectorAll('[role=dialog] button,[role=dialog] a')].filter(b=>b.offsetParent&&getComputedStyle(b).display!=='none').map(b=>b.textContent.trim()||b.ariaLabel))"));
 const click = async (s) => { ok(`button ${s}`, await until(() => shown(s), 5000)); await ev(`[...document.querySelectorAll('button,a')].find(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent)?.click()`); };
 for (const d of ["Page", "DOM", "Runtime"]) await c(d + ".enable");
 await c("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: touch ? 2 : 1, mobile: touch });
@@ -82,7 +84,7 @@ try {
   // Save before the read: held, and the read is asked for
   await click("Save");
   ok("Save waits for the check", await says("Still checking this photo for serials", 3000));
-  ok("while checking: no Share, no Download", !(await shown("Share or save to Photos")) && !(await shown("Share")) && !(await shown("Download")));
+  ok("while checking: no Share, no Download", !(await shown("Share or save to Photos")) && !(await shown("Share")) && !(await shown("Download")), await offered());
   ok("Save asks for the read", await until(async () => asked > 0, 3000), String(asked));
   ok("then the sheet says too many", await says("Too many parts to hide automatically; check this photo.", 15000));
   ok("with Save as it is, and still no file", (await shown("Save as it is")) && !(await shown("Share")) && !(await shown("Share or save to Photos")) && !(await shown("Download")));
