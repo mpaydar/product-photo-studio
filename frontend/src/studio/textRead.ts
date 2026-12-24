@@ -13,6 +13,9 @@ export interface TextRead {
   /** Every line on a screen, only after asking with { screen: true }. Boxes already padded by half a line. */
   screen?: { box: Box4; conf: number; line_height: number }[];
   error?: string | null;
+  /** While queued or running: seconds left from the moment of this answer (the server's own measure). */
+  estimate_seconds?: number;
+  started_at?: string | null;
 }
 
 type Box4 = [number, number, number, number];
@@ -39,6 +42,22 @@ export async function askText(imageId: string, screen = false): Promise<TextRead
   return (await (await postJson(url(imageId), screen ? { screen: true } : {})).json()) as TextRead;
 }
 
+/** Stop a read the seller asked for: out of the queue, or stopped. Answers the read as it is then ("none"). */
+export async function cancelText(imageId: string): Promise<TextRead> {
+  return (await (await request(url(imageId), { method: "DELETE" })).json()) as TextRead;
+}
+
+/**
+ * How long a read has left, as the app says it: "about 30 s", "about a minute", "about 3 min". Rounded up to 5 s
+ * so it doesn't flicker; past the estimate, honest that it's longer (photos being cut out go first).
+ */
+export function waitText(left: number): string {
+  if (!(left > 0)) return "taking a little longer";
+  if (left < 55) return `about ${Math.max(5, Math.ceil(left / 5) * 5)} s`;
+  const minutes = Math.round(left / 60);
+  return minutes <= 1 ? "about a minute" : `about ${minutes} min`;
+}
+
 export const reading = (t: TextRead | undefined) => t?.status === "queued" || t?.status === "running";
 
 /** A box in photo pixels as a mosaic cover: fractions of the photo before turning, the same space. */
@@ -61,6 +80,18 @@ export function autoCovers(text: TextRead, photo: { width: number; height: numbe
   // all: the seller asked (Hide serials), so the medium finds the server only offers are covered too
   const found = (text.cover ?? []).filter((c) => (all || c.apply) && !applied.has(c.id));
   return { ids: found.map((c) => c.id), kinds: found.map((c) => c.kind), covers: found.map((c) => mosaic(c.box, c.line_height, photo)) };
+}
+
+/**
+ * The read's covers that are on the photo now. Each is matched whatever its kind: a medium find (apply false)
+ * gets there by Hide serials, so it is drawn as one too (all), and one that makes no cover is skipped.
+ */
+export function coversOnPhoto(found: CoverFound[], photo: { width: number; height: number }, state: { covers?: { x: number; y: number; width: number }[] }) {
+  return found.filter((c) => {
+    const [cover] = autoCovers({ status: "done", cover: [c] }, photo, new Set(), true).covers;
+    if (!cover) return false;
+    return (state.covers ?? []).some((d) => Math.abs(d.x - cover.x) < 1e-6 && Math.abs(d.y - cover.y) < 1e-6 && Math.abs(d.width - cover.width) < 1e-6);
+  });
 }
 
 /** UX Items §4: blurred, not covered, so the screen stays visibly lit. The server's boxes are already padded. */

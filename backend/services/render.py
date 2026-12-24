@@ -3,6 +3,7 @@
 Both are checked against the same cases (tests/render_cases.json).
 """
 import io
+import logging
 import math
 from dataclasses import dataclass
 from functools import lru_cache
@@ -11,7 +12,7 @@ from typing import NamedTuple, Optional
 
 import cv2
 import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, features
 
 from backend.errors import ApiError
 from backend.limits import MAX_SIDE
@@ -563,6 +564,22 @@ def _stroke_mask(stroke: Stroke, size: Size) -> tuple[Optional[Image.Image], Siz
 
 
 # --- text
+
+
+def text_shaping() -> bool:
+    """Whether Pillow lays text out with Raqm, as browsers do (kerning, ligatures). Without it letters are placed
+    one by one: saved pictures with text are spaced slightly differently from the editor (app start says so)."""
+    return features.check_feature("raqm")
+
+
+def warn_without_text_shaping() -> bool:
+    """At start: say so if text won't be laid out as in the editor. Returns whether it warned."""
+    if text_shaping():
+        return False
+    logging.getLogger(__name__).warning(
+        "Pillow has no Raqm: text in saved pictures is spaced slightly differently from the editor. Install a"
+        " Pillow with Raqm (the Linux wheels have it).")
+    return True
 
 
 @lru_cache(maxsize=8)

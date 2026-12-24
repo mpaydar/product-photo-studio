@@ -4,7 +4,7 @@ import { itemOf, useItems } from "../items/useItems";
 import { loadLocalEdit } from "./edits";
 import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
-import { JOB, type FileJob } from "../collage/fileJob";
+import { isCurrent, JOB, keptJob, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
 import { useNear } from "../lib/useNear";
 import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
@@ -17,6 +17,7 @@ import { Segments } from "./ProgressBar";
 import { tileLabel } from "./tile";
 import { StartSteps } from "./StartSteps";
 import { Button, IconButton, Notice } from "./ui";
+import { UploadNotes } from "./UploadNotes";
 
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
@@ -24,6 +25,7 @@ const ACCEPT = "image/jpeg,image/png,image/webp";
 function tileStatus(photo: StudioPhoto): string {
   switch (photo.status) {
     case "uploading":
+      if (photo.note) return "Waiting";
       return photo.size && photo.sent !== undefined ? `Uploading ${Math.round((100 * Math.min(photo.sent, photo.size)) / photo.size)}%` : "Uploading…";
     case "waiting":
       return photo.waitReason === "low_memory" ? "Waiting for room" : (photo.ahead ?? 0) > 0 ? "Waiting" : "Starting…";
@@ -214,6 +216,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
             </a>
           );
         })()}
+        <UploadNotes />
         {missing && <Notice>That photo is no longer available. Please add it again.</Notice>}
         {problem && (
           <Notice onClose={clearProblem}>
@@ -478,14 +481,9 @@ function useCollageFiles(keys: string[]): Record<string, "making" | "done"> {
     const look = async () => {
       const next: Record<string, "making" | "done"> = {};
       for (const key of list.split("|").filter(Boolean)) {
-        let job: FileJob | null = null;
-        try {
-          job = JSON.parse(localStorage.getItem(JOB(key)) ?? "null") as FileJob | null;
-        } catch {
-          job = null;
-        }
-        // Left by another version of the app: not ours to read
-        if (!job?.serverId || !job.file?.id) continue;
+        // Left by another version of the app, or made before the collage changed: not its file
+        let job = keptJob(key);
+        if (!isCurrent(job, useCollages.getState().collages.find((c) => c.key === key)?.picture)) continue;
         if (job.file.status !== "done") {
           try {
             const file = (await (await request(`/api/collages/${job.serverId}/exports/${job.file.id}`)).json()) as FileJob["file"];
