@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Literal, Optional
 
-from backend.routers.common import Lib, Owner, save_edit
+from backend.routers.common import Lib, Owner, held_lookup, save_edit
 from backend.services import worker
 from backend.services.inpainter import inpaint_image
 
@@ -19,6 +19,6 @@ class InpaintApiRequest(BaseModel):
 
 @router.post("/inpaint")
 async def inpaint(req: InpaintApiRequest, owner: Owner, library: Lib):
-    path = library.image_path(owner, req.image_id, req.version, req.revision)
+    held, path = held_lookup(library, [req.image_id], lambda: library.image_path(owner, req.image_id, req.version, req.revision))
     return await save_edit(worker.models, library, owner, req.image_id, "inpainted",
-                           inpaint_image, path, req.mask, mode=req.mode)
+                           inpaint_image, path, req.mask, mode=req.mode, held=held)

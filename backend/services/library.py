@@ -2021,11 +2021,13 @@ class Library:
         return row
 
     def _check_not_busy(self, photos: list[sqlite3.Row]) -> None:
-        """409 busy if any photo is queued or being cut out, having its text read, in an export being made, being
-        deleted (with undo), or held (an edit, tap or edge job, or an upload still running: hold())."""
+        """409 busy if any photo is being cut out (claimed by the worker), having its text read, in an export being
+        made, being deleted (with undo), or held (an edit, tap or edge job, or an upload still running: hold()). One
+        only queued for its cutout moves with its place in the queue (_place): claim() looks its path up when it
+        takes it, under the lock, so the job follows the photo."""
         ids = {p["id"] for p in photos}
         marks = ",".join("?" * len(ids))
-        if (any(_in_progress(p) for p in photos) or ids & self.text_cancelled or self._held(ids)
+        if (any(p["state"] == "working" for p in photos) or ids & self.text_cancelled or self._held(ids)
                 or self._one(f"SELECT 1 FROM text_reads WHERE state IN ('queued', 'working') AND photo_id IN ({marks})",
                              *ids)
                 or self._one(f"SELECT 1 FROM deleting_photos WHERE photo_id IN ({marks})", *ids)
@@ -2042,16 +2044,31 @@ class Library:
 
     def _place(self, db: sqlite3.Connection, photos: list[sqlite3.Row], item_id: str, position: int,
                shot: tuple[Optional[str], Optional[int]] = (None, None)) -> None:
-        """Record photos in an item from this position on. An idle photo stays idle (in an item "waiting" is
-        idle unless the item is queued, so it becomes "idle"); client_key, unused for items, stays unique."""
+        """Record photos in an item from this position on. A photo queued for its cutout stays queued: the item it
+        joins is queued as queue_cutout() does, with the model it was queued with. Any other "waiting" photo becomes
+        "idle" (in an item "waiting" is idle unless the item is queued); client_key, unused for items, stays unique."""
         revision = self._bump(item_id)
         keys = {r["client_key"] for r in self._all("SELECT client_key FROM photos WHERE batch_id = ?", item_id)}
+        queued_model: Optional[str] = None
+        queued = False
         for offset, photo in enumerate(photos):
             key = photo["client_key"] if photo["client_key"] not in keys else secrets.token_urlsafe(8)
             keys.add(key)
+            source = self._one("SELECT mode, model FROM batches WHERE id = ?", photo["batch_id"])
+            keep = photo["state"] == "waiting" and source is not None and source["mode"] == "active"
+            if keep:
+                queued, queued_model = True, queued_model or source["model"]
+            state = "waiting" if keep else "idle" if photo["state"] == "waiting" else photo["state"]
             db.execute("UPDATE photos SET batch_id = ?, position = ?, shot_id = ?, shot_index = ?, client_key = ?,"
-                       " item_id = NULL, state = CASE WHEN state = 'waiting' THEN 'idle' ELSE state END, revision = ?"
-                       " WHERE id = ?", (item_id, position + offset, *shot, key, revision, photo["id"]))
+                       " item_id = NULL, state = ?, revision = ? WHERE id = ?",
+                       (item_id, position + offset, *shot, key, state, revision, photo["id"]))
+        if queued:
+            db.execute("UPDATE batches SET mode = 'active', model = COALESCE(?, model), last_claim = ? WHERE id = ?",
+                       (queued_model, time.time(), item_id))
+        # A source left with nothing queued is no longer queued, as cancel_cutout() leaves it
+        for source_id in {p["batch_id"] for p in photos if p["state"] == "waiting"} - {item_id}:
+            if not self._one("SELECT 1 FROM photos WHERE batch_id = ? AND state IN ('waiting', 'working')", source_id):
+                db.execute("UPDATE batches SET mode = 'manual' WHERE id = ? AND mode = 'active'", (source_id,))
 
     def _after_move(self, owner: str, mains: dict[str, Optional[str]], emptied: list[str]) -> None:
         """An item whose main photo changed gets the new one's cutout; emptied items go now if there is no undo."""
