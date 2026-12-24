@@ -1,4 +1,5 @@
 import { useMedia, WIDE } from "../lib/screen";
+import { capture } from "../lib/pointer";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { RuleWhy } from "./RuleBox";
 import { edit, MAX_COVERS, withCutout, type EditState, type Rect } from "../editor/editState";
@@ -341,7 +342,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   };
 
   const onDown = (e: ReactPointerEvent) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    capture(e.currentTarget, e.pointerId);
     fingers.current.set(e.pointerId, toCollage(e));
     if (fingers.current.size === 2) {
       // Two fingers: zoom the photo in its frame (Layout), or resize the item (Group)
@@ -556,7 +557,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
   const handleDrag = (key: string, onDelta: (dx: number, dy: number, from: PictureState, e: ReactPointerEvent) => void) => ({
     onPointerDown: (e: ReactPointerEvent) => {
       e.stopPropagation();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      capture(e.currentTarget, e.pointerId);
       handleDragging.current = { key, x: e.clientX, y: e.clientY, picture };
       dismissHint();
     },
@@ -698,7 +699,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
           style={{ left: box.left + box.width / 2, top: box.top + (atTop ? (coarse ? 18 : 14) : 0) }}
           onPointerDown={(e) => {
             e.stopPropagation();
-            e.currentTarget.setPointerCapture(e.pointerId);
+            capture(e.currentTarget, e.pointerId);
             dismissHint();
             lift(layer.id, toCollage(e));
           }}

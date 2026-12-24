@@ -1,4 +1,5 @@
 import { alongOutline, cutoutMap, type AlphaMap } from "./edge";
+import { capture } from "../lib/pointer";
 import { focusView, onFocusRequest, onZoomRequest } from "./zoom";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { brushPoints, edit, editText, isBrushFull, MAX_BRUSH_POINTS, MAX_STROKE_POINTS, type EditState, type Rect, type Stroke } from "../editor/editState";
@@ -407,7 +408,7 @@ export function Stage(props: StageProps) {
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || pointers.current.size >= 2) return;
     if ((e.target as Element).closest("button")) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    capture(e.currentTarget, e.pointerId);
     const p = local(e);
     pointers.current.set(e.pointerId, p);
     onTouching(true);

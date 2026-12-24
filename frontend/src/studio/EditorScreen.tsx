@@ -1,4 +1,5 @@
 import { useTextRead } from "./useTextRead";
+import { capture } from "../lib/pointer";
 import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
 import { autoBackdrop, cutoutMap, EDGE_WIDTH, edgeOffer, outlineLuminance, NUDGE_AFTER, NUDGE_KEY, stretchBands } from "./edge";
@@ -617,7 +618,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     <button type="button" aria-label="Hold to see the photo before" title="Hold to see the photo before" aria-pressed={comparing}
             className={`${shape} grid place-items-center select-none touch-none outline-none focus-visible:ring-2 ring-accent ${comparing ? "text-accent bg-accent-soft" : ""}`}
             onContextMenu={(e) => e.preventDefault()} onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
+              capture(e.currentTarget, e.pointerId);
               setComparing(true);
             }} onPointerUp={showBefore(false)} onPointerCancel={showBefore(false)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && setComparing(true)} onKeyUp={showBefore(false)} onBlur={showBefore(false)}>
             <Icon name="compare" />{label}

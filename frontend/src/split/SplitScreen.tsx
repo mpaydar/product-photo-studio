@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { capture } from "../lib/pointer";
 import { getImageUrl } from "../lib/api";
 import { usePhotos } from "../studio/photos";
 import { Button } from "../studio/ui";
@@ -78,7 +79,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
 
   const onDown = (e: React.PointerEvent, d: Drag, select?: string) => {
     e.stopPropagation();
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    capture(e.currentTarget as Element, e.pointerId);
     drag.current = d;
     if (select) setReview((r) => pick(r, select, several || e.shiftKey));
   };

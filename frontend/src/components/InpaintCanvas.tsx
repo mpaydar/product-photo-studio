@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { capture } from "../lib/pointer";
 
 interface InpaintCanvasProps {
   imageSrc: string;
@@ -177,7 +178,7 @@ export function InpaintCanvas({ imageSrc, brushSize, maskCanvasRef }: InpaintCan
 
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
     isDrawing.current = true;
-    displayCanvasRef.current?.setPointerCapture(e.pointerId);
+    capture(displayCanvasRef.current, e.pointerId);
     const pos = toCanvasCoords(e);
     lastPos.current = pos;
     paintDot(pos.x, pos.y);

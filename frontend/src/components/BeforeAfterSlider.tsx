@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { capture } from "../lib/pointer";
 
 interface BeforeAfterSliderProps {
   beforeSrc: string;
@@ -22,7 +23,7 @@ export function BeforeAfterSlider({ beforeSrc, afterSrc }: BeforeAfterSliderProp
       ref={containerRef}
       className="relative w-full h-full overflow-hidden rounded-xl select-none cursor-col-resize touch-pan-y"
       onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        capture(e.currentTarget, e.pointerId);
         moveTo(e.clientX);
       }}
       onPointerMove={(e) => {
