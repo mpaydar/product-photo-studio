@@ -34,7 +34,8 @@ export function withPhotoCovers(picture: PictureState, editOf: (imageId: string)
 /**
  * Met with the server's copy after an edit conflict: what the seller sees here wins, except that a layer keeps every
  * cover the server's copy has (the server hides serials in a collage's photos by itself). Hidden anywhere stays
- * hidden; a layer too full for them is named in tooMany and kept as the server has it, never with some of them.
+ * hidden. A layer too full for both is named in tooMany and kept as this device has it: never some of them, and never
+ * this device's covers dropped. The caller holds its Save and asks the seller to look (serials.cannotMeet).
  */
 export function withServerCovers(here: PictureState, server: PictureState | undefined): { picture: PictureState; tooMany: string[] } {
   if (!server?.layers) return { picture: here, tooMany: [] };
@@ -47,8 +48,7 @@ export function withServerCovers(here: PictureState, server: PictureState | unde
     const merged = mergeCovers(l.edit.covers, there.edit.covers);
     if (!merged) {
       tooMany.push(l.id);
-      changed = true;
-      return { ...l, edit: edit(l.edit, { covers: there.edit.covers }) };
+      return l;
     }
     if (sameCovers(merged, l.edit.covers ?? [])) return l;
     changed = true;

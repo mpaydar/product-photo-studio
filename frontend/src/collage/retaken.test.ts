@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { edit, newEditState } from "../editor/editState";
-import { fromServer, retakenOnServer } from "./retaken";
+import { fromServer, meetServer, retakenOnServer } from "./retaken";
 import { serialsOf } from "./serials";
 import { freshenEdits } from "./freshen";
 import { localEdit, setSavedEdit } from "../studio/edits";
@@ -74,5 +74,38 @@ describe("each photo's newest edit before a collage opens", () => {
     setSavedEdit("k1", at(1), 4);
     expect(await freshenEdits([{ key: "k1", imageId: "i1" }], async () => { throw new Error("offline"); })).toEqual([]);
     expect(localEdit("k1")?.state.covers).toEqual([old]);
+  });
+});
+
+describe("meeting the server's newer copy with changes here (the Mac review's A and B)", () => {
+  const mine = { ...old, x: 0.7 }, theirs = { ...old, x: 0.1, y: 0.8 };
+  it("a part hidden on the other device stays hidden, with what was changed here", () => {
+    const here = picture(layer("a", "laptop", cut(5, [mine])));
+    const server = picture(layer("a", "laptop", cut(5, [theirs])));
+    const { picture: p, retaken } = meetServer(here, { layers: [] }, server, true);
+    expect(retaken).toEqual([]);
+    expect(p.layers[0].edit.covers).toEqual(expect.arrayContaining([mine, theirs]));
+    expect(serialsOf(p).unchecked).toEqual([]);
+  });
+  it("unchanged here: the server's copy whole", () => {
+    const server = picture(layer("a", "laptop", cut(5, [theirs])));
+    expect(meetServer(picture(layer("a", "laptop", cut(5, [mine]))), { layers: [] }, server, false).picture.layers[0].edit.covers).toEqual([theirs]);
+  });
+  it("too many for one layer: this device's covers stay, and Save waits for the seller to look", () => {
+    const many = (n: number, y: number) => Array.from({ length: n }, (_, i) => ({ ...old, x: i * 0.04, y }));
+    const here = picture(layer("a", "laptop", cut(5, many(15, 0.1))));
+    const server = picture(layer("a", "laptop", cut(5, many(10, 0.8))));
+    const { picture: p } = meetServer(here, { layers: [] }, server, true);
+    expect(p.layers[0].edit.covers).toEqual(here.layers[0].edit.covers);
+    expect(serialsOf(p).unchecked).toEqual(["a"]);
+  });
+  it("retaken there: the layer is the server's, read again, and meeting it twice changes nothing more", () => {
+    const here = picture(layer("a", "laptop", cut(5, [mine])));
+    const server = picture(layer("a", "laptop", cut(null, [])));
+    const raw = { layers: [{ id: "a", edit: { source: { removeBackground: true } } }] };
+    const once = meetServer(here, raw, server, true).picture;
+    expect(once.layers[0].edit.covers ?? []).toEqual([]);
+    expect(serialsOf(once).waiting).toEqual(["a"]);
+    expect(JSON.stringify(meetServer(once, raw, server, true).picture)).toBe(JSON.stringify(once));
   });
 });

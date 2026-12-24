@@ -1,5 +1,6 @@
 import type { PictureState } from "./pictureState";
-import { readAgain } from "./serials";
+import { withServerCovers } from "./photoCovers";
+import { cannotMeet, readAgain } from "./serials";
 
 /**
  * Layers the server reset for a retake made on another device: it writes their source as only removeBackground (no
@@ -34,4 +35,17 @@ export function fromServer(here: PictureState | undefined, server: PictureState,
   if (!here || !changedHere) return { picture: readAgain(server, ids), retaken: ids };
   const layers = here.layers.map((l) => (ids.includes(l.id) && theirs.get(l.id)!.photo.imageId === l.photo.imageId ? theirs.get(l.id)! : l));
   return { picture: readAgain({ ...here, layers }, ids), retaken: ids };
+}
+
+/**
+ * This device's collage met with the server's newer copy (after a 409, or a refresh with changes here): fromServer,
+ * then, when the seller changed it here too, every cover the server's copy has. So a part hidden on another device stays
+ * hidden; a layer too full for both keeps this device's covers and holds Save for the seller to look.
+ * The retake sign is #176's (retakenOnServer) until layers carry the photo's picture number (studio/picture.ts).
+ */
+export function meetServer(here: PictureState | undefined, raw: unknown, server: PictureState, changedHere: boolean): { picture: PictureState; retaken: string[] } {
+  const met = fromServer(here, server, retakenOnServer(raw), changedHere);
+  if (!here || !changedHere) return met;
+  const covered = withServerCovers(met.picture, server);
+  return { picture: covered.tooMany.length ? cannotMeet(covered.picture, covered.tooMany) : covered.picture, retaken: met.retaken };
 }
