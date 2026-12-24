@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newEditState, type EditState } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import type { Check } from "./select";
-import { applyTapResult, checkMessage, fingerprint, isThin, photoToOutput, withTapResult } from "./tap";
+import { applyTapResult, checkMessage, fingerprint, isThin, photoToOutput, removeRisk, riskier, withTapResult } from "./tap";
 
 const place = { x: 30, y: 20, width: 400, height: 300 };
 const check = (kind: Check["kind"], name: string | null): Check => ({
@@ -20,6 +20,28 @@ describe("photoToOutput", () => {
         expect(back.y).toBeCloseTo(95, 6);
       }
     }
+  });
+});
+
+describe("removeRisk", () => {
+  const area = (share: number, inside_item?: number | null) => ({ share, inside_item });
+  it("warns about part of the item, and about most of the picture when no item was chosen", () => {
+    expect(removeRisk([area(0.1, 0.2)])).toBe("plain");
+    expect(removeRisk([area(0.1, 0.6)])).toBe("part");
+    expect(removeRisk([area(0.6, 0.6)])).toBe("part");
+    expect(removeRisk([area(0.6, null)])).toBe("most");
+    expect(removeRisk([area(0.5)])).toBe("plain");
+  });
+  it("adds parts up, and a smaller size takes the warning away", () => {
+    expect(removeRisk([area(0.3), area(0.3)])).toBe("most");
+    expect(removeRisk([area(0.3), area(0.1)])).toBe("plain");
+    expect(removeRisk([area(0.1), area(0.1, 0.9)])).toBe("part");
+  });
+  it("knows more than was agreed to", () => {
+    expect(riskier("most", "plain")).toBe(true);
+    expect(riskier("part", "most")).toBe(true);
+    expect(riskier("most", "most")).toBe(false);
+    expect(riskier("plain", "part")).toBe(false);
   });
 });
 

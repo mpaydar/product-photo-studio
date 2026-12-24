@@ -676,7 +676,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       {tool === "looks" && !saving && flagged && edgesAnswered !== flagged.revision && !taps.confirming && !taps.checking && taps.canTap && (
         <EdgeCheckLine offer={edgeCard} onCheck={edgeCard.rim ? fixRim : checkEdges} onRetake={retakeForEdges} onKeep={() => answerEdges("keep_as_is")} />
       )}
-      {/* One card at a time: a tap's note (such as "part of your item") first; the check card waits for it, and on a phone for Done */}
+      {/* One card at a time: a tap's note first; the check card waits for it, and on a phone for Done */}
       {!taps.note && (wide || tool === "looks") && <CheckCard taps={taps} onRetake={askRetake} onErase={() => {
         openFix();
         void taps.eraseChecks();

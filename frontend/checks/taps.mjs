@@ -1,4 +1,4 @@
-// node taps.mjs <base url> <WxH...>: Fix taps ask first (nothing changes until Remove), Cancel changes nothing, a second tap on the same thing within 5 s goes on without asking; an Erase tap still draws a dot (#44)
+// node taps.mjs <base url> <WxH...>: Fix taps ask first (nothing changes until Remove), Cancel changes nothing, a second tap on the same thing within 5 s goes on without asking; an area that is part of the item, or most of the picture, always warns first, also at More; an Erase tap still draws a dot (#44)
 import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
@@ -85,6 +85,39 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  console.log(W,"second tap:",asked?"asked":"no question",removed?"removed":"not removed","|",(await ev("[...document.querySelectorAll('[role=status],[role=alert]')].map(e=>e.textContent.trim()).filter(Boolean).join(' / ')")).slice(0,160));
  ok("second tap on the same thing goes on without asking",!asked&&removed);
  await shot("3-again");
+ // 3b. Never the item without asking. The fake model's areas are discs, so the sizes the server reports are set here
+ const PART="This looks like part of your item. Remove anyway?",MOST="This is most of your picture. Remove it?";
+ await ev(`(()=>{const real=window.fetch;window.fetch=async(u,i)=>{const r=await real(u,i);if(!String(u).endsWith('/select')||i?.method!=='POST'||!window.__areas)return r;const j=await r.json();j.areas.forEach((a,n)=>Object.assign(a,window.__areas[n]));return new Response(JSON.stringify(j),{status:r.status,headers:{'Content-Type':'application/json'}})}})()`);
+ const areas=async(...l)=>ev("window.__areas="+JSON.stringify(l)+";1");
+ const settled=async(old)=>{for(let i=0;i<40&&(await rev())===old;i++)await sleep(250);return rev()};
+ await sleep(5200);// past the time in which a tap on the same thing isn't asked about
+ // More from the question into the item, and Less out of it again; nothing is confirmed, so only the size warns
+ await areas({share:.1,inside_item:null},{share:.2,inside_item:null},{share:.7,inside_item:null});
+ let r0=await rev();await tap(...mid(.5,.7));ok("a plain area asks plainly",await has("Remove this?",8000));
+ while((await text()).includes("Remove this?")&&await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='More')"))await click("More");
+ ok("More to most of the picture says so",(await text()).includes(MOST));await shot("4-most");
+ await click("Less");ok("Less takes the warning away",(await text()).includes("Remove this?")&&!(await text()).includes(MOST));
+ await click("Cancel");await sleep(600);ok("nothing changed by looking",(await rev())===r0);
+ // A first tap that is part of the item asks too, and Erase stays the second choice
+ await areas({share:.1,inside_item:.9},{share:.2,inside_item:.9},{share:.7,inside_item:.9});
+ await tap(...mid(.5,.7));ok("part of the item asks",await has(PART,8000));ok("Erase is offered",await ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Use Erase')"));
+ ok("no overflow with the warning",!(await overflow()));await shot("5-part");await click("Cancel");await sleep(600);ok("Cancel keeps the item",(await rev())===r0);
+ // More after Removed.: asks first, Cancel keeps what was removed, Remove goes on
+ await areas({share:.1,inside_item:0},{share:.2,inside_item:0},{share:.4,inside_item:.8});
+ await tap(...mid(.5,.7));await has("Remove this?",8000);await click("Remove");ok("removed",await has("Removed.",8000));const r1=await settled(r0);
+ for(let i=0;i<2&&!(await text()).includes(PART);i++){await click("More");await sleep(1200)}
+ const r2=await rev();ok("More after Removed. asks",(await text()).includes(PART));await sleep(1500);ok("nothing more goes while it asks",(await rev())===r2);await shot("6-more-part");
+ await click("Cancel");ok("Cancel is back at Removed.",await has("Removed."));await sleep(800);ok("Cancel keeps what was removed",(await rev())===r2);
+ await click("More");await has(PART);await click("Remove");ok("Remove goes on",await has("Removed.",8000));ok("the larger area is removed",(await settled(r2))!==r2);
+ await click("Undo");await sleep(1200);ok(`one Undo takes all of it back (${r0} → ${await rev()})`,(await rev())===r0);
+ // Two parts, each small, together most of it
+ await areas({share:.3,inside_item:null},{share:.3,inside_item:null},{share:.3,inside_item:null});
+ await tap(...mid(.38,.7));ok("one part asks plainly",await has("Remove this?",8000));await tap(...mid(.62,.7));ok("together they warn",await has("Together this is most of your picture. Remove it?",8000));
+ // The second part, found again, turns out to be the item: it asks before going on
+ await areas({share:.3,inside_item:.9},{share:.3,inside_item:.9},{share:.3,inside_item:.9});
+ await click("Remove");ok("a part that became the item asks again",await has(PART,8000));await click("Cancel");ok("the first part stays removed",await has("Removed.")&&(await settled(r0))!==r0);
+ await click("Undo");await sleep(1200);ok("Undo after that",(await rev())===r0);
+ await ev("window.__areas=null;1");
  // 4. Brush tap fix (#44): a single Erase tap still changes the picture
  await click("Erase");await sleep(400);
  const before=await stagePixels();

@@ -171,26 +171,14 @@ export function TapMessage({ taps, onUseErase, onPaintEdge }: { taps: Taps; onUs
     case "ask-remove":
       return (
         <Line legend={<><Red />Red will be removed. Tap more to add to it.</>}>
-          <Text>{note.parts > 1 ? `Remove ${note.parts} parts?` : "Remove this?"}</Text>
-          <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Remove</Button>
+          <Text>{note.risk === "part" ? "This looks like part of your item. Remove anyway?"
+            : note.risk === "most" ? (note.parts > 1 ? "Together this is most of your picture. Remove it?" : "This is most of your picture. Remove it?")
+              : note.parts > 1 ? `Remove ${note.parts} parts?` : "Remove this?"}</Text>
+          <Button kind={note.risk === "plain" ? "primary" : undefined} className={small} onClick={() => void taps.confirm()}>Remove</Button>
           {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
           {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
-          <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
-        </Line>
-      );
-    case "part-of-item":
-      return (
-        <Line>
-          <Text>That's part of your item. <span className="font-normal text-muted">To clean a small spot, use Erase.</span></Text>
-          <Button kind="quiet" className={small} onClick={onUseErase}>Use Erase</Button>
-          <Close taps={taps} />
-        </Line>
-      );
-    case "ask-most":
-      return (
-        <Line legend={<><Red />Red will be removed.</>}>
-          <Text>This is most of your picture. Remove it?</Text>
-          <Button className={small} onClick={() => void taps.confirm()}>Remove</Button>
+          {/* To clean a small spot on the item */}
+          {note.risk === "part" && <Button kind="quiet" className={small} onClick={onUseErase}>Use Erase</Button>}
           <Button kind="quiet" className={small} onClick={taps.cancel}>Cancel</Button>
         </Line>
       );
