@@ -1,4 +1,5 @@
 import type { EdgeCheck } from "./edge";
+import type { CutoutSources } from "./cutout";
 import { create } from "zustand";
 import { forgetRicher } from "./richerAuto";
 import { deleteImage, listImages, removeBg, restoreImage, uploadFiles } from "../lib/api";
@@ -68,6 +69,8 @@ export interface StudioPhoto {
   guess?: string;
   /** Where the outline may be a guess, for the cutout it names. */
   edgeCheck?: EdgeCheck;
+  /** What made each cutout, as the server said last (cutout.ts). */
+  cutoutSources?: CutoutSources;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -82,6 +85,7 @@ export interface StudioPhoto {
 const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   const out: Partial<StudioPhoto> = {};
   if (image.guess_state === "done" && image.guess?.category) out.guess = image.guess.category;
+  if (image.cutout_sources) out.cutoutSources = image.cutout_sources;
   const expires = Date.parse(image.expires_at ?? "");
   if (!Number.isNaN(expires)) out.expiresAt = expires;
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;

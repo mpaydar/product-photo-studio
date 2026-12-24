@@ -9,12 +9,13 @@ import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
 import { EditSaver, isPlainLook, loadLocalEdit, localEdit, meetSince, startState } from "./edits";
 import { usePhotos, type StudioPhoto } from "./photos";
+import { landCutout } from "./cutout";
 import { progressLine } from "./progress";
 import { ProgressBar } from "./ProgressBar";
 import { usePictures } from "./usePictures";
@@ -104,7 +105,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => noteSetting("fixMode", fixMode), [fixMode]);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpFrom = useRef<HTMLElement | null>(null);
-  const { key, imageId, file, cutoutRevision, width, height } = photo;
+  const { key, imageId, file, cutoutRevision, cutoutSources, width, height } = photo;
   // The quick listing cards use the wait for the first cutout; a photo opened when ready doesn't ask
   useEffect(() => {
     if (photo.status !== "ready") useListings.getState().start(key);
@@ -201,10 +202,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!cutout || !cutoutRevision || touching) return;
     // Not an edit of its own, so undo never brings the background back by surprise
-    // A tap's revision is newer than the photo's cutout and is kept
-    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision !== null && s.source.cutoutRevision >= cutoutRevision ? s : withCutout(s, cutoutRevision))));
+    setHistory((h) => mapHistory(h, (s) => landCutout(s, cutoutRevision, cutoutSources)));
     // Also after edits from another device were opened, which may not know this cutout
-  }, [cutout, cutoutRevision, touching, state.source.cutoutRevision]);
+  }, [cutout, cutoutRevision, cutoutSources, touching, state.source.cutoutRevision]);
 
   const backdropId = state.background.kind === "image" ? state.background.imageId : undefined;
   useEffect(() => {

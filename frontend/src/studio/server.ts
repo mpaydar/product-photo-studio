@@ -3,6 +3,7 @@ import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
 import { ApiError, postFormWithProgress, postJson, request } from "../lib/http";
 import type { ImageEntry } from "../lib/types";
+import type { CutoutSources } from "./cutout";
 
 /** A photo as the newer server describes it. Older servers leave out the optional fields. */
 export interface ServerPhoto extends ImageEntry {
@@ -16,6 +17,8 @@ export interface ServerPhoto extends ImageEntry {
   ahead?: number | null;
   /** Check the edges, for the cutout it names. Servers with the edge check only. */
   edge_check?: EdgeCheck | null;
+  /** What made each cutout it keeps, by number. */
+  cutout_sources?: CutoutSources;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */
