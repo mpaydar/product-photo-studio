@@ -803,7 +803,8 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
 
   const addCover = (l: Layer, r: Rect) => {
     const pics = pictures.layers[l.id];
-    if (!pics) return;
+    // Never dropped in silence: the seller would think a serial number is hidden
+    if (!pics) return setProblem("Nothing is hidden yet: this photo is still loading. Drag over it again in a moment.");
     const { place } = renderer.placeOf(l, pics, out);
     const toPhoto = (x: number, y: number) => outputToPhoto({ x: x * out.width, y: y * out.height }, place, l.edit);
     const a = toPhoto(r.x, r.y);
@@ -1043,7 +1044,7 @@ function CollageScreen({ collageKey, start }: { collageKey: string; start: Pictu
                   {layer.kind === "photo" && <Chip className="shrink-0" active={cut} onClick={() => setCut(layer, !cut)}>{cut ? "Cut out" : "Whole"}</Chip>}
                   {failedCut(layer) && <Chip className="shrink-0" active={false} onClick={() => retry(photoOf(layer)!.key)}>Try again</Chip>}
                   <Chip className="shrink-0" active={!!layer.label} onClick={() => setMode("label")}>Label</Chip>
-                  <Chip className="shrink-0" active={mode === "cover"} onClick={() => setMode(mode === "cover" ? undefined : "cover")}>Cover{covered ? ` (${covered})` : ""}</Chip>
+                  <Chip className="shrink-0" active={mode === "cover"} disabled={mode !== "cover" && !pictures.layers[layer.id]} onClick={() => setMode(mode === "cover" ? undefined : "cover")}>Cover{covered ? ` (${covered})` : ""}</Chip>
                   {picture.kind === "layout" ? (
                     <Chip className="shrink-0" active={mode === "move"} onClick={() => setMode(mode === "move" ? undefined : "move")}>Move</Chip>
                   ) : (

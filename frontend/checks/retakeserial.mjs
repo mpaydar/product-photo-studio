@@ -1,9 +1,11 @@
-// node retakeserial.mjs <base url> <WxH> : a serial number on a retaken photo is hidden, in the editor and by Save all; Undo brings back what was.
+// node retakeserial.mjs <base url> <WxH...> : a serial number on a retaken photo is hidden, in the editor and by Save all; Undo brings back what was.
 // Only stand-in photos; needs the app served with fake models.
 import fs from "node:fs";
 import os from "node:os";
 import { spawn } from "node:child_process";
-const [U, size = "390x844"] = process.argv.slice(2), sleep = (t) => new Promise((r) => setTimeout(r, t));
+import { eachSize } from "./sizes.mjs";
+await eachSize(import.meta.url);
+const [U, size] = process.argv.slice(2), sleep = (t) => new Promise((r) => setTimeout(r, t));
 const OUT = process.env.OUT || (process.env.TMPDIR || "/tmp") + "/checks", P = (process.env.STANDINS || os.homedir() + "/photo-studio/standins") + "/";
 const PORT = +(process.env.CDP || 9348), prof = `${OUT}/prof-cut-${process.pid}`, [W, H] = size.split("x").map(Number), touch = W < 1024;
 if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false)) { console.log(`Port ${PORT} is in use`); process.exit(1); }
@@ -119,9 +121,9 @@ await click("Select…");
 await click("Select all");
 await sleep(400);
 await click((await visible("Save all for eBay")) ? "Save all for eBay" : "Download a ZIP instead");
-// A phone shares on a second tap; headless has no share sheet, so it is answered here
+// A phone that can share does so on a second tap (headless has no share sheet, so it is answered here); else a ZIP is saved
 await ev("navigator.share = async () => {}");
-if (await until(() => visible("Save 1 to Photos"), W < 700 ? 40000 : 0)) await click("Save 1 to Photos");
+if (await until(async () => (await visible("Save 1 to Photos")) || (await ev("document.body.innerText.includes('Serial numbers covered on 1')")), 40000) && (await visible("Save 1 to Photos"))) await click("Save 1 to Photos");
 ok("Save all hides the new one", await says("Serial numbers covered on 1", 40000));
 await shot("saveall");
 answer = { status: "running" };

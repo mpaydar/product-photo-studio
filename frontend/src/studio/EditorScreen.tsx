@@ -277,12 +277,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   );
 
   const saver = useRef<EditSaver>(null);
+  // The server's edits couldn't be read and none are kept here: what shows may lack its hidden parts, so Save waits
+  const [editsFailed, setEditsFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
     saver.current = next;
     let current = true;
-    void next.newer().then((newer) => {
+    void next.load().then(({ state: newer, failed }) => {
+      if (current) setEditsFailed(failed);
       // Someone who has already started editing keeps what they see
       // Richer darks put on by itself doesn't count as starting: the newer edit comes in, and gets it if its Light is untouched
       if (newer && current) setHistory((h) => {
@@ -297,7 +301,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     return () => {
       current = false;
     };
-  }, [key, imageId]);
+  }, [key, imageId, loadTry]);
 
   // Saves the edits and a small picture for the start screen, shortly after the last change
   const thumbRenderer = useRef<Renderer>(null);
@@ -343,7 +347,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         setHistory(shortcut.kind === "undo" ? undo : redo);
         break;
       case "save":
-        if (pictures && imageId) setSaving(true);
+        if (pictures && imageId && !editsFailed) setSaving(true);
         break;
       case "compare":
         if (!original || !usesCutout || tool === "crop") return;
@@ -628,6 +632,12 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const messages = (
     <>
       {/* Privacy first (UX smart camera §10), and never folded away */}
+      {editsFailed && (
+        <div data-keep role="alert" id="edits-failed" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 lg:px-4 py-1 text-sm pointer-events-auto w-full bg-panel lg:bg-panel/95 border-t min-h-11">
+          <span className="mr-auto py-1.5 font-semibold text-warn">Couldn&apos;t load this photo&apos;s edits.</span>
+          <Button kind="primary" className="text-sm! shrink-0 px-3!" onClick={() => setLoadTry((n) => n + 1)}>Try again</Button>
+        </div>
+      )}
       {privacy.screen && <ScreenTextNote compact={compactNotes} note={privacy.screen} wait={privacy.wait} onRetake={() => { privacy.endScreen(); askRetake(); }} onBlur={() => void privacy.blurScreen()} onKeep={privacy.endScreen} onCancel={() => void privacy.cancel()} />}
       {privacy.hiding && <ReadingNote what="Reading the photo for serials" wait={privacy.wait} onCancel={() => void privacy.cancel()} />}
       {!privacy.hiding && privacy.hideSaid && <div data-keep data-hide-said className="flex items-center px-3 lg:px-4 py-1 text-sm w-full bg-panel lg:bg-panel/95 border-t min-h-11"><span role="status" className="py-1.5">{privacy.hideSaid}</span></div>}
@@ -709,7 +719,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
         </>}
-        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId} onClick={() => setSaving(true)}>Save</Button>
+        <Button kind="primary" className="ml-1" disabled={!pictures || !imageId || editsFailed} aria-describedby={editsFailed ? "edits-failed" : undefined} onClick={() => setSaving(true)}>Save</Button>
       </header>
 
       {cardsShown && !wide ? (
@@ -813,7 +823,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       )}
       {draftOpen && !listingInPanel && <DraftSheet photo={photo} retentionHours={retentionHours} onClose={() => setDraftOpen(false)} onDelete={deleteNow} onAsk={askAgain} />}
       {helpOpen && <ShortcutsSheet returnTo={helpFrom.current} onClose={() => setHelpOpen(false)} />}
-      {saving && imageId && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
+      {saving && imageId && !editsFailed && <SaveSheet photo={{ key, name: photo.name, imageId, size: original }} state={state} removing={pending} checking={privacy.checking} checkingWait={privacy.wait} onEdit={onEdit} onClose={() => setSaving(false)} />}
     </div>
   );
 }
