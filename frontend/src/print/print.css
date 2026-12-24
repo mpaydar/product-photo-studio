@@ -140,6 +140,8 @@
 @media print {
   html, body { background: #fff !important; }
   .no-print { display: none !important; }
+  /* A photo that couldn't be loaded: named on the screen, an empty frame on paper */
+  .item .pic.empty, .flyer .feat .empty { color: transparent; }
   .print-root { padding: 0 !important; margin: 0 !important; display: block !important; }
   .sheet {
     width: 7.5in;
