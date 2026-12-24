@@ -52,7 +52,7 @@ export async function makeFile(edited: EditState, imageId: string, name: string,
 
 const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function SaveSheet({ photo, state, removing, checking = false, checkingWait, tooMany, onEdit, onClose }: {
+export function SaveSheet({ photo, state, removing, checking = false, checkingWait, tooMany, otherHides = false, onEdit, onClose }: {
   photo: { key: string; name: string; imageId: string; size?: Size };
   state: EditState;
   removing: boolean;
@@ -62,6 +62,8 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   checkingWait?: string;
   /** The parts found didn't fit, so none were hidden: held until the seller chooses to save as it is. */
   tooMany?: string;
+  /** The seller kept this version of two, and the other one hides a part that shows here. */
+  otherHides?: boolean;
   onEdit: (state: EditState) => void;
   onClose: () => void;
 }) {
@@ -201,6 +203,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
               {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh] sm:max-h-[26dvh]" : "max-h-[30dvh] sm:max-h-[38dvh]"} checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
             {problem && <p role="alert" className="text-warn">{problem}</p>}
+            {otherHides && <p data-other-hides role="status" className="text-sm text-warn">This version shows a part that&apos;s hidden on the other one.</p>}
             {warned && (
               <div role="alert" className="text-sm text-warn">
                 <p>Not saved yet. This photo was changed in another window or on another device, and something hidden there may show here.</p>

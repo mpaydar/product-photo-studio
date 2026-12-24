@@ -191,6 +191,21 @@ export interface LocalEdit {
   unsent: boolean;
 }
 
+/** One photo's two versions that can't be combined: this editor's, and the one from another device, window or tab. */
+export interface Versions {
+  kind: "versions";
+  here: EditState;
+  there: EditState;
+  /** The server's revision `there` was read at, also when it's shown changed. Not set for another tab's version. */
+  revision?: number;
+  /** Nobody can tell whether `here` was made on the photo before a retake: the seller is told to check that it fits. */
+  maybeRetaken?: true;
+}
+
+/** What only the seller can decide. Until then nothing is saved, and Save, Share and Copy wait. */
+export type Question = Versions;
+export type Which = "here" | "there";
+
 const storageKey = (key: string) => `studio.edit.${key}`;
 
 /** Edits this browser couldn't keep, as text like the stored ones: they live as long as the page, and are sent from here. */
@@ -275,6 +290,8 @@ export class EditSaver {
   private seen?: EditState;
   /** Another tab's edit came in: `whole` when nothing had changed here. */
   onMet?: (state: EditState, whole: boolean, note?: string) => void;
+  /** Two versions that can't be combined: nothing more is saved until the seller chose one (keep). */
+  onChoice?: (question: Question) => void;
 
   constructor(key: string, imageId: string, onProblem: (message: string) => void) {
     this.key = key;
@@ -294,10 +311,11 @@ export class EditSaver {
    */
   /**
    * `state`: the edit to show, when the server's is newer than this browser's. `server`: the server's own, for an
-   * editor already changed on screen, to meet it there too. `note`: what to tell the seller.
+   * editor already changed on screen, to meet it there too. `note`: what to tell the seller. `question`, with
+   * `failed`: the edits could be read, but only the seller can decide.
    */
   /** `hadLocal`: whether this browser had its own copy when the editor opened; without one a failed load holds Save. */
-  async load(hadLocal = true): Promise<{ state?: EditState; server?: EditState; note?: string; failed: boolean }> {
+  async load(hadLocal = true): Promise<{ state?: EditState; server?: EditState; note?: string; question?: Question; failed: boolean }> {
     try {
       const { revision, state } = await getEdit(this.imageId);
       const local = readLocal(this.key);
@@ -311,8 +329,8 @@ export class EditSaver {
       // Changed here too, and not sent yet: never one side dropped in silence
       if (local?.unsent && !isStartLook(local.state, newer) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
         const met = meetEdits(local.state, newer);
-        // Too many hidden parts to keep both: nothing is saved over either until the seller has looked
-        if (!met) return { failed: true };
+        // Can't be combined: nothing is saved over either until the seller has chosen
+        if (!met) return { failed: true, question: { kind: "versions", here: local.state, there: newer, revision } };
         writeLocal(this.key, { state: met.state, base: revision, unsent: true });
         this.seen = met.state;
         void this.send();
@@ -329,9 +347,39 @@ export class EditSaver {
     }
   }
 
+  /**
+   * The seller chose: `chosen` is saved as the newest, whatever the other one has. Answers the look to show (after a
+   * retake elsewhere the new photo's), or the versions to ask about again when the photo was changed once more
+   * meanwhile. Throws when the server can't be asked.
+   */
+  async keep(asked: Versions, chosen: EditState): Promise<{ again: Versions } | { again?: undefined; state: EditState; note?: string }> {
+    const { revision, state } = await getEdit(this.imageId);
+    const server = state === null ? undefined : readEditState(state);
+    const local = readLocal(this.key);
+    if (this.retired) throw new Error("This photo was retaken. Reload the page to continue with the new photo.");
+    if (server && server.source.originalRevision !== chosen.source.originalRevision) {
+      writeLocal(this.key, { state: server, base: revision, unsent: false });
+      this.seen = server;
+      this.blocked = false;
+      return { state: server, note: RETAKEN };
+    }
+    // Saved with a raised version it's still the same look
+    const { here, there } = asked;
+    const known = (s: EditState) => [here, there, chosen].some((v) => same(atLeast(v, s.version), atLeast(s, v.version)));
+    if (local && !known(local.state)) return { again: { ...asked, here: chosen, there: local.state } };
+    if (server && revision !== local?.base && revision !== asked.revision && !known(server)) return { again: { ...asked, here: chosen, there: server, revision } };
+    const kept = atLeast(chosen, Math.max(here.version, there.version, server?.version ?? 0));
+    writeLocal(this.key, { state: kept, base: revision, unsent: !server || !same(kept, server) });
+    this.seen = kept;
+    this.blocked = false;
+    this.conflicts = 0;
+    void this.send();
+    return { state: chosen };
+  }
+
   private conflicts = 0;
   /** A save refused as out of date: the server's copy and this one meet. False when they can't, or after 3 in a row. */
-  private async meetConflict(): Promise<boolean> {
+  private async meetConflict(): Promise<boolean | "asked"> {
     if (++this.conflicts > 3 || this.retired) return false;
     try {
       const { revision, state } = await getEdit(this.imageId);
@@ -339,7 +387,12 @@ export class EditSaver {
       if (!local || !state || this.retired) return false;
       const server = readEditState(state);
       const met = meetEdits(local.state, server);
-      if (!met) return false;
+      if (!met) {
+        if (!this.onChoice) return false;
+        this.blocked = true;
+        this.onChoice({ kind: "versions", here: local.state, there: server, revision });
+        return "asked";
+      }
       writeLocal(this.key, { state: met.state, base: revision, unsent: !same(met.state, server) });
       this.seen = met.state;
       this.onMet?.(met.state, same(met.state, server), met.note);
@@ -416,6 +469,7 @@ export class EditSaver {
       const met = meetSince(from, shown, local.state);
       if (!met) {
         this.blocked = true;
+        if (this.onChoice) return this.onChoice({ kind: "versions", here: shown, there: local.state });
         this.onProblem("This photo was changed in another tab. Reload the page to continue from there.");
         return;
       }
@@ -465,8 +519,9 @@ export class EditSaver {
         this.stop();
       } else if (err.code === "edit_conflict") {
         // Saved elsewhere since: met with the server's copy and sent again (a few times at most, never a loop)
-        if (await this.meetConflict()) {
-          again = true;
+        const met = await this.meetConflict();
+        if (met) {
+          again = met !== "asked";
           return;
         }
         this.blocked = true;
