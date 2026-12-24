@@ -362,7 +362,11 @@ def _cover_from_copies(library: Library, collage_id: str, state: dict, covered: 
     if not text_read.available():
         return look
     for image_id in dict.fromkeys((layer.get("photo") or {}).get("imageId") for layer in state.get("layers") or []):
-        if not image_id or library.finds_fit(collage_id, image_id):
+        if not image_id:
+            continue
+        if library.finds_fit(collage_id, image_id):
+            if library.deleted_unread(collage_id, image_id):
+                look.append(image_id)  # only said: nothing is read or covered for a photo that is gone
             continue
         try:
             source, covers, unsure = _copy_read(library, collage_id, image_id)

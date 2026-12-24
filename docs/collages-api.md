@@ -86,7 +86,9 @@ collages' revisions (images API).
   text read isn't of. If that picture was never read, the server reads the collage's own copy before it makes this
   file, for at most twice the time a read usually takes there (`status` stays `working`), and puts what it finds into the file and the saved
   collage (`revision` goes up). A photo is in `unchecked` if that read failed or took too long (tried again with the
-  next file), or found print it couldn't read well. The file is made either way. Each copy is read once; a cover the
+  next file), or found print it couldn't read well. So is a photo deleted
+  before its text was ever read: its copy isn't read, only named, with every file made from it. That is noted
+  when the photo is deleted, so photos deleted before this version are never named. The file is made either way. Each copy is read once; a cover the
   seller takes off afterwards stays off. Only files made by the server are checked like this.
 - Made in the background from the collage's saved state at that moment (`revision`), so a locked phone or
   a dropped connection loses nothing. It is kept for 24 hours.

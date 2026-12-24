@@ -147,7 +147,8 @@ CREATE TABLE IF NOT EXISTS collage_pictures (
 );
 -- The text read of a collage's own copy, when it shows another picture than its photo (made between a retake and its
 -- Undo): the photo's read doesn't fit it. source: the copy's file; covers: what to hide; layers: those that got them
--- already, so one the seller took off stays off; look: the seller should look too (print it couldn't read well)
+-- already, so one the seller took off stays off; look: the seller should look too (print it couldn't read well, or the
+-- photo was deleted before it was ever read: _note_unread)
 CREATE TABLE IF NOT EXISTS collage_reads (
     collage_id TEXT NOT NULL REFERENCES batches ON DELETE CASCADE, image_id TEXT NOT NULL, source TEXT NOT NULL,
     covers TEXT NOT NULL, layers TEXT NOT NULL, look INTEGER NOT NULL, PRIMARY KEY (collage_id, image_id)
@@ -654,6 +655,7 @@ class Library:
         retaken = self._all("SELECT r.file FROM revisions r JOIN photos p ON p.id = r.photo_id"
                             " WHERE p.batch_id = ? AND r.name = ?", batch_id, REPLACED)
         with self._tx() as db:
+            self._note_unread("batch_id", batch_id)
             db.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
         self._delete_replaced_files(batch_id, retaken)
         self._delete_folder(self.root / batch_id)
@@ -805,6 +807,7 @@ class Library:
     def _remove_photo(self, db: sqlite3.Connection, batch_id: str, photo_id: str) -> list[sqlite3.Row]:
         """Returns the exports whose files must go once this is saved, and the photo's retake notes."""
         retaken = self._all("SELECT file FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)
+        self._note_unread("id", photo_id)
         db.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
         db.execute("INSERT INTO removed_photos VALUES (?, ?, ?)", (photo_id, batch_id, self._bump(batch_id)))
         db.execute("DELETE FROM items WHERE batch_id = ? AND id NOT IN"
@@ -1070,6 +1073,30 @@ class Library:
             layers = [y["id"] for y in state.get("layers") or [] if (y.get("photo") or {}).get("imageId") == image_id]
             db.execute("UPDATE collage_reads SET layers = ? WHERE collage_id = ? AND image_id = ?",
                        (json.dumps(sorted({*done, *layers})), collage_id, image_id))
+
+    def _note_unread(self, key: str, value: str) -> None:
+        """Before photos are deleted (key: id or batch_id): collages keep their copies, and only now is it known
+        whether the text on them was ever read. If not, the seller is told to look, with every file made from them.
+        Photos deleted by a version without this aren't known, so nothing is said about them."""
+        from backend.services import text_read
+
+        if not text_read.available():
+            return
+        for row in self._all("SELECT f.collage_id, f.image_id, t.state FROM collage_files f"
+                             f" JOIN photos p ON p.id = f.image_id AND p.{key} = ?"
+                             " LEFT JOIN text_reads t ON t.photo_id = p.id WHERE f.number = 0", value):
+            collage, image = row["collage_id"], row["image_id"]
+            try:
+                source, own = self.copy_read(collage, image)[1:]
+            except FileNotFoundError:
+                continue
+            if own is None and not (row["state"] == "done" and self.finds_fit(collage, image)):
+                self.save_copy_read(collage, image, source, [], look=True)
+
+    def deleted_unread(self, collage_id: str, image_id: str) -> bool:
+        """The photo is gone, and its copy here was never read, or not read well."""
+        return self._one("SELECT 1 FROM collage_reads WHERE collage_id = ? AND image_id = ? AND look = 1 AND NOT EXISTS"
+                         " (SELECT 1 FROM photos WHERE id = image_id)", collage_id, image_id) is not None
 
     def _keep_read_for_copies(self, photo_id: str) -> None:
         """Before an Undo: collages made since the retake go on showing the retaken picture. If it was read, that
@@ -1876,6 +1903,7 @@ class Library:
         for row in self._all("SELECT * FROM deleting_photos WHERE ? OR until < ?", everything, time.time()):
             self._check_collages(row["photo_id"], row["collages"] or "keep")
             with self._tx() as db:
+                self._note_unread("id", row["photo_id"])
                 db.execute("DELETE FROM photos WHERE id = ?", (row["photo_id"],))  # and its revisions and edit
                 self._bump(row["batch_id"])
             self._delete_photo_files(row["batch_id"], row["photo_id"])

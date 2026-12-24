@@ -387,6 +387,49 @@ def test_a_copy_nobody_knows_the_picture_of_is_read_itself(client, library, uplo
     assert inked(the_file(client, library, collage)[0]) == 0
 
 
+@pytest.mark.parametrize("how", ["single", "batch", "one of an item"])
+@pytest.mark.parametrize("read", [False, True])
+def test_a_photo_deleted_before_it_was_read_says_please_check(client, library, upload, reads, monkeypatch, how, read):
+    """Only if it was never read; nothing is read or covered then, and other photos aren't named."""
+    other = upload(png(blank()), "other.png")
+    read_all(library)
+    if how == "batch":
+        batch = client.post("/api/batches", json={}).json()["id"]
+        image = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(label()))},
+                            data={"client_key": "a"}).json()["id"]
+    elif how == "single":
+        image = upload(png(label()))
+    else:
+        monkeypatch.setenv("STUDIO_ITEMS", "1")
+        sent = [("files", (f"{n}.png", png(label()))) for n in "ab"]
+        image = client.post("/api/upload", files=sent, data={"one_item": "true"}).json()["images"][0]["image_id"]
+    if read:
+        read_all(library)
+    body = layout(image)
+    body["layers"] += [{**layer, "id": "l9"} for layer in layout(other)["layers"]]
+    if how == "batch":
+        body["layers"][0]["photo"]["batchId"] = batch
+    collage = make(client, body)
+    url = f"/api/batches/{batch}/photos/{image}" if how == "batch" else f"/api/images/{image}"
+    before = covers(client, collage)
+    assert client.delete(f"{url}?collages=keep").status_code in (200, 204)
+    library.purge_deleted(everything=True)
+    assert library._one("SELECT 1 FROM photos WHERE id = ?", image) is None
+    read_all(library)
+    reads.clear()
+    for _ in range(2):
+        assert the_file(client, library, collage)[1] == ([] if read else [image])
+    assert reads == [] and covers(client, collage) == before
+
+
+def test_a_photo_deleted_by_an_older_version_is_not_named(client, library, upload, reads):
+    image = upload(png(label()))
+    collage = make(client, layout(image))
+    with library._tx() as db:
+        db.execute("DELETE FROM photos WHERE id = ?", (image,))
+    assert the_file(client, library, collage)[1] == []
+
+
 def test_without_ocr_such_a_file_is_made_as_before(client, library, upload):
     _, collage = between(client, upload, blank(), label())
     assert the_file(client, library, collage)[1] == []
