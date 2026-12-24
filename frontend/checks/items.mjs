@@ -196,6 +196,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  else console.log("skip 4: no Take left on the item page");
  // Not uploaded: a link to another shot keeps it; Back asks before leaving it behind
  await c("Fetch.enable",{patterns:[{urlPattern:"*/api/*"},{urlPattern:"*/api/upload*",requestStage:"Response"}]});// off since the offline steps
+ // From the item page, so Back from the walk leaves it (the steps before may leave a walk address behind)
+ await ev(`location.hash=${JSON.stringify(itemPage)}`);await sleep(1000);
  await ev(`location.hash=${JSON.stringify(itemPage+"/walk?shot=laptop.system-info")}`);await has("Take photo: Specs screen",8000);
  down.on=q=>q.url.includes("/api/upload");await upFile("input[type=file][capture]",P+"laptop.jpg");
  const lostOk=async()=>{for(let i=0;i<40;i++){if((await chipOf("Specs")||"").endsWith("not sent"))return true;await sleep(200)}return false};
