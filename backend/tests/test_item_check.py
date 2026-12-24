@@ -90,6 +90,7 @@ def test_events_are_checked_and_kept_small(client, upload, library, monkeypatch)
 
 def test_photos_from_before_the_question_never_ask(client, upload, library):
     image = upload(png(product_photo()))
+    (library.root / "library.db").chmod(0o600)
     library._db.executescript("DROP TABLE item_check_events; ALTER TABLE photos DROP COLUMN item_check;"
                               " PRAGMA user_version = 9;")
     library.close()
@@ -108,6 +109,8 @@ def test_photos_from_before_the_question_never_ask(client, upload, library):
         assert kept.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 1
     finally:
         kept.close()
+    assert (library.root / "library.db.before-v9").stat().st_mode & 0o777 == 0o600, "as private as library.db"
+    assert [p.name for p in library.root.iterdir() if "before" in p.name] == ["library.db.before-v9"]
 
 
 def test_rolled_back_to_schema_9_and_upgraded_again(client, upload, library):

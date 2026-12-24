@@ -286,11 +286,15 @@ class Library:
 
     def _keep_copy(self, root: Path, version: int) -> None:
         """Before upgrading: a consistent copy of the database as the older version left it, for a rollback
-        (docs/deployment.md). Kept once per version; photos themselves aren't in it."""
+        (docs/deployment.md). Kept once per version; photos themselves aren't in it. It is the seller's data:
+        only beside library.db, never in a temp folder, and with library.db's permissions from the start."""
         copy = root / f"library.db.before-v{version}"
         if copy.exists():
             return
         part = copy.with_name(copy.name + ".part")
+        mode = (root / "library.db").stat().st_mode & 0o777
+        os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode))
+        os.chmod(part, mode)  # whatever the umask
         target = sqlite3.connect(part)
         try:
             self._db.backup(target)
