@@ -24,8 +24,11 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const shot=async s=>fs.writeFileSync(`${D}/covermove-${W}-${s}.png`,Buffer.from((await c("Page.captureScreenshot")).data,"base64"));
  const click=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`);ok("no button "+s,r>0);await sleep(300);return r>0};
  const body=()=>ev("document.body.innerText");const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await body()).includes(s))return true;await sleep(100)}return false};
- const photo=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]");
- const covers=()=>ev("(()=>{const p=JSON.parse(localStorage['studio.photos']||'[]')[0];const e=JSON.parse(localStorage['studio.edit.'+p.key]||'null');return (e?.state?.covers||[]).length})()");
+ // The photo open in the editor, else the newest (the server may hold photos from an earlier size's run)
+ // A different stand-in at each size, so neither is taken for one uploaded before
+ const stand=touch?"console":"laptop";
+ const photo=()=>ev("(()=>{const ps=JSON.parse(localStorage['studio.photos']||'[]');const k=decodeURIComponent(location.hash.split('/').pop());return ps.find(p=>p.key===k)||ps.find(p=>p.name===NAME)||ps[0]})()".replace("NAME",JSON.stringify(stand+".jpg")));
+ const covers=()=>ev("(()=>{const ps=JSON.parse(localStorage['studio.photos']||'[]');const k=decodeURIComponent(location.hash.split('/').pop());const p=ps.find(p=>p.key===k)||ps[0];const e=JSON.parse(localStorage['studio.edit.'+p.key]||'null');return (e?.state?.covers||[]).length})()");
  // The edit is written to storage a moment after it changes: wait for it
  // On the photo: the stored edit, or the editor's own "Serial covered" chip (the store can lag on a phone)
  const coversAre=async(n,ms=4000)=>{for(let t=0;t<ms;t+=200){const chip=await ev("/Serial covered/.test(document.body.innerText)");if((await covers())===n||(n===1&&chip))return true;await sleep(200)}return false};
@@ -37,7 +40,7 @@ const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),pro
  const save=async()=>{const before=fs.readdirSync(DL);await click("Save");for(let i=0;i<60;i++){if(await ev("!![...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)"))break;await sleep(250)}
   await ev("[...document.querySelectorAll('[role=dialog] a[download]')].find(a=>a.offsetParent)?.click()");const f=await newFile(before);if(f){const kept=`${D}/covermove-${W}-${++saves}-${f}`;fs.copyFileSync(DL+"/"+f,kept);fs.unlinkSync(DL+"/"+f);await closeSheet();return kept}await closeSheet();return undefined};
  await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
- const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+"laptop.jpg"]});
+ const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:[P+stand+".jpg"]});
  for(let i=0;i<60&&!(await photo())?.imageId;i++)await sleep(250);
  const p=await photo();for(let i=0;i<160;i++){const st=await (await fetch(U+"/api/images/"+p.imageId+"/status")).json();if(st?.version_revisions?.nobg)break;await sleep(250)}
  const st=await (await fetch(U+"/api/images/"+p.imageId+"/status")).json();const [w,h]=[st.width,st.height];
