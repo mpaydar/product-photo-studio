@@ -78,6 +78,34 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  let apart=[];for(let t=0;t<30;t++){apart=await holding();if(apart.length===2)break;await sleep(300)}
  ok("Undo puts them back: "+JSON.stringify(apart.map(i=>i.photo_ids.length)),apart.length===2&&apart.every(i=>i.photo_ids.length===1));
  await shot("4-undone");
+ // Save folder (the user's ask by name): the whole folder through Save all's pipeline, from the folder's screen
+ const name="Test folder "+W;
+ await ev(`(()=>{window.__sawCard=false;new MutationObserver(()=>{if(document.querySelector('[data-saving-card]'))window.__sawCard=true}).observe(document.body,{childList:true,subtree:true});
+  window.__files={};const dir=(n,path)=>({kind:'directory',name:n,
+   getDirectoryHandle:async(m,o)=>{const k=path+m+'/';if(!o?.create&&!Object.keys(__files).some(f=>f.startsWith(k)))throw new DOMException('no','NotFoundError');return dir(m,k)},
+   removeEntry:async(m)=>{delete __files[path+m]},
+   getFileHandle:async(m,o)=>{const k=path+m;if(!(k in __files)){if(!o?.create)throw new DOMException('no','NotFoundError');__files[k]=null}return{createWritable:async()=>({write:async d=>{__files[k]=d},close:async()=>{},abort:async()=>{}})}},
+   queryPermission:async()=>'granted',requestPermission:async()=>'granted'});
+  window.showDirectoryPicker=async(o)=>{window.__startIn=o?.startIn;return dir('eBay photos','')};
+  navigator.canShare=()=>true;navigator.share=async d=>{window.__shared=d.files.map(f=>f.name)};return 1})()`);
+ const again=await ev(`fetch('/api/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:${JSON.stringify("Test folder "+W)},photo_ids:${JSON.stringify(ids)}})}).then(r=>r.json()).then(j=>j.item?.id)`);
+ ok("the folder again, for Save folder: "+again,typeof again==="string"&&!again.startsWith("ERR"));
+ await ev(`location.hash='#/item/${again}'`);ok("the folder's screen",await has("Save folder",8000));
+ await click("Save folder");await sleep(500);
+ ok("no Delete on Save folder's bar",!(await ev("[...document.querySelectorAll('[aria-label=\"Selected photos\"] button')].some(b=>b.textContent.trim()==='Delete')")));
+ ok("44 px targets on Save folder: "+await small(),!(await small()));ok("no sideways scroll on Save folder",!(await overflow()));await shot("5-save-folder");
+ if(touch){
+  await click("Save folder for eBay");ok("2 photos are ready",await has("2 photos are ready",30000));
+  await click("Save 2 to Photos");ok("shared: "+name,await has("Shared 2 photos of "+name,8000));
+  const sent=await ev("window.__shared");ok("both shared: "+sent,Array.isArray(sent)&&sent.length===2&&sent[0]==="01-"+name.toLowerCase().replace(/ /g,"-")+"-ebay.jpg");
+ }else{
+  await click("Save to Downloads…");ok("saved: where it went",await has("Saved to eBay photos › "+name,30000));
+  ok("the picker opens in Downloads",await ev("window.__startIn")==="downloads");
+  const keys=await ev("JSON.stringify(Object.keys(window.__files))").then(JSON.parse);
+  ok("one folder named "+name+": "+keys.join(", "),keys.length===2&&keys.every(k=>k.startsWith(name+"/")));
+ }
+ ok("the progress card showed",await ev("window.__sawCard"));await shot("6-saved");
+ await click("Done");await ev("location.hash=''");await sleep(1200);
  ok("no page errors: "+bad.join(" | "),bad.length===0);
  await c("Page.close").catch(()=>{});close();
  if(problems.length)console.log(`${W}x${H}: PROBLEMS`,JSON.stringify(problems));else console.log(`${W}x${H}: all ok`);
