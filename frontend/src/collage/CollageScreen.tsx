@@ -16,6 +16,7 @@ import { GAP, SHAPES, suggest, TEMPLATES, type Shape } from "./arrange";
 import { arrange, designOf, LABEL_SIZE, newCollage, placeLabels, setPhotoShapes, setTextMeasure } from "./build";
 import { useCollages } from "./collages";
 import { upToDate } from "./upToDate";
+import { startsUnverified, type CheckAnswer } from "./saveHold";
 import { freshRevision, syncScreen, type ScreenSeen } from "./openScreen";
 import { withArrivedCutouts } from "./arrived";
 import { asLeft } from "./asLeft";
@@ -71,11 +72,13 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
   // the new one, read for serial numbers before anything is saved, and never with the old one's covers or cutout
   const [opened, setOpened] = useState<string>();
   const openedAt = useRef(0);
+  // Its answer: an unchecked opening starts the Save sheet with its warning (also one opened at once)
+  const openAnswer = useRef<CheckAnswer>(undefined);
   const hasPicture = !!saved?.picture;
   useEffect(() => {
     if (!hasPicture || opened === collageKey) return;
     let gone = false;
-    void upToDate(collageKey).finally(() => {
+    void upToDate(collageKey).then((answer) => { openAnswer.current = answer; }).finally(() => {
       if (gone) return;
       openedAt.current = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed ?? 0;
       setOpened(collageKey);
@@ -105,12 +108,12 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
     );
   }
   if (opened !== collageKey) return <div className="h-dvh grid place-items-center p-6"><p role="status" className="text-muted">Opening the collage…</p></div>;
-  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} />;
+  return <CollageScreen key={saved.refreshed ?? 0} collageKey={collageKey} start={saved.picture} changedElsewhere={(saved.refreshed ?? 0) > openedAt.current} opened={openAnswer.current} />;
 }
 
 const CHANGED_ELSEWHERE = "This collage was changed on another device, so it shows the newest copy. Check it, then save.";
 
-function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: string; start: PictureState; changedElsewhere?: boolean }) {
+function CollageScreen({ collageKey, start, changedElsewhere, opened }: { collageKey: string; start: PictureState; changedElsewhere?: boolean; opened?: CheckAnswer }) {
   const { update, setThumb } = useCollages();
   const { photos, retry } = usePhotos();
   const [history, setHistory] = useState<History<PictureState>>(() => startHistory(start));
@@ -1017,7 +1020,7 @@ function CollageScreen({ collageKey, start, changedElsewhere }: { collageKey: st
     return open;
   });
   // Save couldn't ask the server for a newer copy (no answer in time): the sheet says so before anything is saved
-  const [unverified, setUnverified] = useState(false);
+  const [unverified, setUnverified] = useState(() => startsUnverified(opened));
   // While Save asks (CHECK_MS at most)
   const [checkingCopy, setCheckingCopy] = useState(false);
 

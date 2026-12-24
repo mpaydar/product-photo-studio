@@ -13,6 +13,7 @@ import { framePixels, type PictureState } from "./pictureState";
 import { exportCollage, type CollagePictures } from "./render";
 import { RuleBox, RuleWhy } from "./RuleBox";
 import { brokenRules, lastMarket, rememberMarket, ruleLine, ruleLink, safeCopy, safeCopyNote, saveSize, type Broken, type Market, type RulesList } from "./rules";
+import { holdsFiles } from "./saveHold";
 
 type Format = "jpg" | "png";
 
@@ -111,7 +112,7 @@ export function SaveCollageSheet({ unverified, collageKey, photoName, picture, p
   const [unseen, setUnseen] = useState(false);
   const checking = serials.waiting.length > 0 && !unseen;
   const waitingNames = namesOf(serials.waiting);
-  const holding = checking || (waiting > 0 && !anyway);
+  const holding = holdsFiles({ unverified, goOn, checking, waiting, anyway });
 
   // Made on the phone, at once, whenever that loses nothing; again when a photo comes in
   const there = Object.keys(pictures.layers).length;

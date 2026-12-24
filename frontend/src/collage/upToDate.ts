@@ -1,6 +1,7 @@
 import { usePhotos } from "../studio/photos";
 import { setPhotosUpToDate, useCollages } from "./collages";
 import { freshenEdits } from "./freshen";
+import type { CheckAnswer } from "./saveHold";
 import { serialsOf } from "./serials";
 
 /** How long opening or saving a collage waits for the server's newest copy, before going on with this one. */
@@ -31,7 +32,7 @@ setPhotosUpToDate(photosUpToDate);
  * connection gives no error), or a photo's edit couldn't be: this device's copy stays as it is, and a late answer
  * changes nothing.
  */
-export async function upToDate(collageKey: string, ms = CHECK_MS): Promise<"replaced" | "same" | "unchecked"> {
+export async function upToDate(collageKey: string, ms = CHECK_MS): Promise<CheckAnswer> {
   const was = useCollages.getState().collages.find((c) => c.key === collageKey)?.refreshed;
   const stop = new AbortController();
   let done = false, unasked: string[] = [];
