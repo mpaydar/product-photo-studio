@@ -1,4 +1,4 @@
-"""The editor's saved state, versions 1 and 2 (1 plus covers). The browser's side is frontend/src/editor/editState.ts.
+"""The editor's saved state, versions 1 to 4 (2: plus covers; 3: plus mosaic covers; 4: plus straight edges). The browser's side is frontend/src/editor/editState.ts.
 
 Anything this server does not know is refused, never ignored: a picture must not silently lose an edit.
 """
@@ -14,6 +14,7 @@ Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Number = Annotated[float, Field(allow_inf_nan=False)]
 Fraction = Annotated[Number, Ge(0), Le(1)]
 Position = Annotated[Number, Ge(-1), Le(2)]
+EdgeEnd = Annotated[Number, Ge(-10), Le(11)]  # a ruler may be laid well past the photo's edge
 Adjustment = Annotated[Number, Ge(-1), Le(1)]
 Offset = Annotated[Number, Ge(-0.5), Le(0.5)]
 Side = Annotated[int, Ge(1), Le(MAX_SIDE)]
@@ -58,11 +59,17 @@ class Stroke(_Part):
     mode: Literal["erase", "restore"]
     size: Annotated[Number, Ge(0.001), Le(1)] = 0.05
     points: Annotated[list[Position], Len(2, 4000)]
+    # Version 4, the straight edge: [x1, y1, x2, y2] in the points' coordinates. The stroke paints only on the side
+    # of that infinite line where its first point lies (points on the line count as that side; a first point on
+    # the line: no clip). The line itself is never drawn
+    edge: Optional[tuple[EdgeEnd, EdgeEnd, EdgeEnd, EdgeEnd]] = None
 
     @model_validator(mode="after")
     def _pairs(self) -> "Stroke":
         if len(self.points) % 2:
             raise ValueError("points must be pairs")
+        if self.edge is not None and [round(v, 4) for v in self.edge[:2]] == [round(v, 4) for v in self.edge[2:]]:
+            raise ValueError("a straight edge needs two different ends")
         return self
 
 
@@ -144,7 +151,7 @@ class Output(_Part):
 
 
 class EditState(_Part):
-    version: Literal[1, 2, 3] = 1
+    version: Literal[1, 2, 3, 4] = 1
     source: Source = Source()
     orient: Orient = Orient()
     crop: Crop = Crop()
@@ -164,12 +171,16 @@ class EditState(_Part):
         if isinstance(value, dict):
             if value.get("version", 1) == 1 and "covers" in value:
                 raise ValueError("covers need version 2")
-            if value.get("version") in (2, 3) and "covers" not in value:
+            if value.get("version") in (2, 3, 4) and "covers" not in value:
                 raise ValueError("version 2 needs covers")
             # Version 3 is 2 plus mosaic covers, so an app that only knows solid ones can't open it and save over them
             styled = any(isinstance(c, dict) and ("style" in c or "line" in c) for c in value.get("covers") or [])
-            if styled and value.get("version") != 3:
+            if styled and value.get("version") not in (3, 4):
                 raise ValueError("cover styles need version 3")
+            # Version 4 is 3 plus straight edges on strokes: an older app would drop them and paint across the line
+            edged = any(isinstance(s, dict) and "edge" in s for s in value.get("brush") or [])
+            if edged and value.get("version") != 4:
+                raise ValueError("a straight edge needs version 4")
         return value
 
     @property

@@ -8,7 +8,7 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 import cv2
 import numpy as np
@@ -560,7 +560,25 @@ def _stroke_mask(stroke: Stroke, size: Size) -> tuple[Optional[Image.Image], Siz
         cv2.polylines(mask, [fixed.reshape(-1, 1, 2)], False, 255, _round(line * factor), cv2.LINE_8, 4)
     for end in (fixed[0], fixed[-1]):
         cv2.circle(mask, (int(end[0]), int(end[1])), round(line * factor / 2 * 16), 255, -1, cv2.LINE_8, 4)
+    if stroke.edge is not None:
+        _clip_to_side(mask, stroke, size, (left, top), factor)
     return Image.fromarray(mask).reduce(factor), (left, top)
+
+
+def _clip_to_side(mask: np.ndarray, stroke: Stroke, size: Size, corner: Size, factor: int) -> None:
+    """The straight edge: paint stays only on the first point's side of the line (on it counts as that side),
+    tested at each sample's centre of the larger mask, so the line's edge is smoothed like the brush's."""
+    w, h = size
+    ax, ay, bx, by = stroke.edge[0] * w, stroke.edge[1] * h, stroke.edge[2] * w, stroke.edge[3] * h
+    def side(px: Any, py: Any) -> Any:
+        return (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+    first = side(stroke.points[0] * w, stroke.points[1] * h)
+    if first == 0:
+        return  # the first point on the line: no clip
+    xs = corner[0] + (np.arange(mask.shape[1]) + 0.5) / factor
+    ys = corner[1] + (np.arange(mask.shape[0]) + 0.5) / factor
+    s = side(xs[None, :], ys[:, None])
+    mask[(s > 0) if first < 0 else (s < 0)] = 0
 
 
 # --- text

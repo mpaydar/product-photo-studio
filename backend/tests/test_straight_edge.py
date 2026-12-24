@@ -1,0 +1,83 @@
+"""The straight edge (edit version 4): a stroke paints only on its first point's side of a line."""
+import numpy as np
+import pytest
+
+from backend.errors import ApiError
+from backend.services.edit_state import read_edit_state
+from backend.services.render import _stroke_mask
+
+from .conftest import png, product_photo
+from .test_safety import assert_error
+
+SIZE = (400, 300)
+
+
+def stroke(points, edge=None, size=0.05):
+    s = {"mode": "erase", "size": size, "points": points}
+    return {**s, "edge": edge} if edge is not None else s
+
+
+def painted(s):
+    """The stroke's mask over the whole photo, 0-255."""
+    state = read_edit_state({"version": 4, "covers": [], "source": {"removeBackground": True, "cutoutRevision": 1},
+                             "brush": [s]})
+    mask, (left, top) = _stroke_mask(state.brush[0], SIZE)
+    full = np.zeros((SIZE[1], SIZE[0]), np.uint8)
+    full[top:top + mask.height, left:left + mask.width] = np.asarray(mask)
+    return full
+
+
+def test_a_stroke_across_a_line_stays_on_its_first_side():
+    line = [0.5, 0, 0.5, 1]  # x = 200 px
+    full = painted(stroke([0.25, 0.5, 0.75, 0.5], line))
+    assert full[150, 100] == 255 and full[150, 199] == 255, "the first point's side"
+    assert full[150, 201:].max() == 0, "nothing past the line, not even the brush's round end"
+    free = painted(stroke([0.25, 0.5, 0.75, 0.5]))
+    assert free[150, 300] == 255, "without an edge, as before"
+
+
+def test_a_slanted_line_and_a_fat_brush():
+    line = [0, 0, 1, 1]  # y = 0.75 x in pixels
+    full = painted(stroke([0.2, 0.8, 0.8, 0.2], line, size=0.2))
+    ys, xs = np.nonzero(full == 255)
+    assert len(xs) and np.all(ys >= 0.75 * xs - 1), "only below the diagonal, where the stroke starts"
+
+
+def test_a_first_point_on_the_line_means_no_clip():
+    line = [0.5, 0, 0.5, 1]
+    full = painted(stroke([0.5, 0.5, 0.75, 0.5], line))
+    assert full[150, 290] == 255 and full[150, 195] == 255, "its round start crosses the line: not clipped"
+
+
+def test_the_line_edge_is_smooth_like_the_brush():
+    line = [0.50125, 0, 0.50125, 1]  # x = 200.5 px: through the middle of a pixel
+    full = painted(stroke([0.25, 0.5, 0.75, 0.5], line))
+    assert 0 < full[150, 200] < 255, "half a pixel: half covered"
+
+
+@pytest.mark.parametrize("bad", [
+    [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.50001, 0.5], [0, 0, 1], [0, 0, 1, float("nan")], [0, 0, 12, 1], ["a", 0, 1, 1],
+])
+def test_a_bad_edge_is_refused_not_dropped(bad):
+    with pytest.raises(ApiError):
+        read_edit_state({"version": 4, "covers": [], "brush": [stroke([0.1, 0.1, 0.2, 0.2], bad)]})
+
+
+def test_an_edge_needs_version_4_and_version_5_is_unknown(client, upload):
+    url = f"/api/images/{upload(png(product_photo()))}/edit"
+    edged = {"covers": [], "brush": [stroke([0.1, 0.1, 0.2, 0.2], [0, 0, 1, 1])]}
+    with pytest.raises(ApiError):  # never drawn without its line
+        read_edit_state({**edged, "version": 3})
+    assert_error(client.put(url, json={"state": {**edged, "version": 5}, "base_revision": 0}), 422,
+                 "unknown_edit_version")
+    assert client.put(url, json={"state": {**edged, "version": 4}, "base_revision": 0}).status_code == 200
+    assert client.put(url, json={"state": {"version": 4, "covers": []}, "base_revision": 1}).status_code == 200
+
+
+def test_an_older_app_cannot_save_over_straight_edges(client, upload):
+    url = f"/api/images/{upload(png(product_photo()))}/edit"
+    edged = {"version": 4, "covers": [], "brush": [stroke([0.1, 0.1, 0.2, 0.2], [0, 0, 1, 1])]}
+    assert client.put(url, json={"state": edged, "base_revision": 0}).status_code == 200
+    for older in ({"version": 3, "covers": []}, {"version": 2, "covers": []}):
+        assert_error(client.put(url, json={"state": older, "base_revision": 1}), 409, "edges_would_be_lost")
+    assert client.put(url, json={"state": None, "base_revision": 1}).status_code == 200, "deleting on purpose"

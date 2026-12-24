@@ -56,7 +56,7 @@ REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
 MAX_PIXEL_REVISIONS = 20
-EDIT_VERSIONS = {1, 2, 3}  # 2 is 1 plus covers; 3 is 2 plus mosaic covers
+EDIT_VERSIONS = {1, 2, 3, 4}  # 2 is 1 plus covers; 3 is 2 plus mosaic covers; 4 is 3 plus straight edges
 MAX_EDIT_BYTES = 2 * 1024**2
 RETRYABLE = {"processing_failed", "processing_timeout", "interrupted", "low_memory", "overloaded", "model_unavailable"}  # by the user
 AUTO_RETRY = {"processing_failed"}
@@ -904,6 +904,9 @@ class Library:
             if state is not None and version == 1 and json.loads(old) and json.loads(old).get("version") == 2:
                 raise ApiError(409, "covers_would_be_lost", "This photo has covers over private details that "
                                "this version of the app would remove. Update the app first.")
+            if state is not None and version < 4 and json.loads(old) and json.loads(old).get("version") == 4:
+                raise ApiError(409, "edges_would_be_lost", "This photo has brush strokes held by a straight edge "
+                               "that this version of the app would lose. Update the app first.")
             db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
             db.execute("UPDATE photos SET stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
                        (len(text) - (len(old) if revision else 0), self._bump(photo["batch_id"]), photo_id))

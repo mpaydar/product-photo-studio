@@ -263,6 +263,12 @@ render, export, collage files and batch ZIPs. Each is a box in fractions of the 
   `line`, blocks are 2% of the photo's height.
 - **Version 3** is version 2 plus `style` and `line`. An edit using either must say `"version": 3`, so an app that
   only knows solid covers can't open it and save over a mosaic.
+- **Version 4** is version 3 plus the straight edge: a brush stroke may have `"edge": [x1, y1, x2, y2]` (the
+  points' coordinates, each −10…11, two different ends). It paints only on the side of that infinite line where
+  its first point lies; on the line counts as that side, and a first point on the line means no clip. The server
+  tests each sample of its 4× mask at its centre, so the line's edge is smoothed like the brush's. An edit with
+  an edge must say `"version": 4`; a bad edge is refused, never dropped. Saving version 1–3 over a version 4 edit
+  is 409 `edges_would_be_lost` (deleting it on purpose, `state: null`, is allowed).
 
 ## Delete and undo
 
