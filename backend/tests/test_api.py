@@ -373,7 +373,6 @@ def test_lite_is_still_accepted_by_name(client, upload):
     assert client.post("/api/batches", json={"model": "birefnet-general-lite"}).status_code == 201
 
 
-
 def test_model_name_is_always_passed_to_rembg(client, upload, monkeypatch):
     names = []
     monkeypatch.setattr(sys.modules["rembg"], "new_session", lambda name, **kwargs: names.append(name))

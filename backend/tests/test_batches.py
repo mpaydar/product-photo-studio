@@ -473,3 +473,20 @@ def test_a_batch_stored_with_another_model_runs_lite(client, library, batch, add
     monkeypatch.setattr(bg_removal, "predict", lambda path, model=bg_removal.DEFAULT_MODEL: asked.append(model) or real(path, model))
     run_all(library)
     assert asked == ["birefnet-general-lite"]
+
+
+def test_without_the_pinned_model_photos_wait_and_nothing_fails(client, library, batch, add, monkeypatch, caplog):
+    monkeypatch.setattr(bg_removal, "UNPINNED_FOR_TESTS", False)
+    monkeypatch.setattr(bg_removal, "LITE_FILE", None)
+    assert add(batch).status_code in (200, 201)
+    with caplog.at_level("ERROR"):
+        assert batch_work.process_next_photo(library) is False
+        assert batch_work.process_next_photo(library) is False
+    assert [r.getMessage() for r in caplog.records if "Photos wait" in r.getMessage()] == [
+        "Photos wait: STUDIO_MODEL_FILE is not set: cutouts need the pinned birefnet-general-lite file"
+        f" (sha256 {bg_removal.LITE_SHA256})"], "said once, plainly"
+    photo = get(client, batch)["photos"][0]
+    assert photo["state"] == "waiting" and not photo.get("error")
+    monkeypatch.setattr(bg_removal, "UNPINNED_FOR_TESTS", True)  # set up again: it runs
+    run_all(library)
+    assert get(client, batch)["photos"][0]["state"] == "done"
