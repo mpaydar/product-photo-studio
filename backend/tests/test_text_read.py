@@ -506,6 +506,34 @@ def test_a_rating_is_not_a_serial_but_a_code_ending_in_a_letter_is():
     assert text_read.looks_like_serial("CN0RT8K71233A")
 
 
+@pytest.mark.parametrize("value", ["02:00:5E:10:00:3B", "02-00-5E-10-00-3B", "0200.5E10.003B", "O2:00:5E:10:00:3B",
+                                   "02 : 00 : 5E : 10 : 00 : 3B"])
+def test_a_mac_address_is_covered_whatever_its_key_says(value):
+    """The tester's tablet About screen: "Bluetooth" alone beside the address, far right (made-up address)."""
+    rows = [line("Bluetooth", [120, 595, 246, 615]), line(value, [1076, 596, 1320, 615])]
+    result, hashes = analyse(rows, None, SECRET)
+    assert len(result["cover"]) == 1
+    (cover,) = _cover_of(result, "address")
+    assert (cover["kind"], cover["conf"]) == ("address", "high") and _inside(rows[1]["box"], cover["box"])
+    assert cover["box"][0] > 1000, "the key stays readable"
+    assert result["summary"]["personal"] is True and len(hashes) == 1
+
+
+@pytest.mark.parametrize("text", ["12:30:45", "10:24:36:48", "2026-12-24", "Input 19.5V 3.34A", "ABCD.EF01"])
+def test_times_dates_and_ratings_are_not_mac_addresses(text):
+    result, _ = analyse([line(text, [10, 10, 200, 30])], None, SECRET)
+    assert result["cover"] == [], text
+
+
+@pytest.mark.parametrize("text", ["TESTRAM 8GB 1Rx8 PC4-2666V", "16GB 2Rx8 PC4-2666V-SA1-11", "DDR4-3200 CL22",
+                                  "8GB PC3L-12800S", "LPDDR5X-8533"])
+def test_a_memory_modules_speed_is_not_offered_as_a_serial(text):
+    """The tester's lab01: the RAM's title line had a hide suggestion for PC4-2666V."""
+    result, _ = analyse([line(text, [10, 10, 400, 30])], None, SECRET)
+    assert result["cover"] == [], text
+    assert result["summary"]["check_serials"] is False
+
+
 def test_a_screen_covers_the_value_far_right_not_its_key():
     screen = [line("Serial Number", [50, 880, 380, 930]), line("4X9QB2ZLM6", [730, 880, 1020, 930])]
     result, _ = analyse(screen, None, SECRET, screen=True)

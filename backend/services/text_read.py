@@ -179,6 +179,12 @@ NOT_SECRET = re.compile(r"\b(?:FCC|IC|P/N|PN|CMII|REF|ICES|ETA|ANATEL|NOM|BLUETO
 NUMBER_KEY = re.compile(r"(?<![A-Za-z0-9])(?:No\.?|NO\.?|№|Nr\.?|NR\.?|N(?=\s))\s*[:#]?\s*(\d[\d \-]{3,}\d)(?![\dA-Za-z])")
 # Capital letters, a space, then a long run of digits (Y 0274519): often a serial, not sure enough to cover
 SPACED_SERIAL = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,3} \d{6,12}(?![\dA-Za-z])")
+# A MAC (Wi-Fi, Bluetooth or Ethernet address) by its shape, whatever its key says ("Bluetooth" alone on an About
+# screen): six hex pairs with colons or dashes, or three groups of four with dots. The reader may see 0 as O
+MAC_ADDRESS = re.compile(r"(?<![0-9A-Za-z:.-])(?:[0-9A-FO]{2}(?:\s?[:-]\s?[0-9A-FO]{2}){5}"
+                         r"|[0-9A-FO]{4}\.[0-9A-FO]{4}\.[0-9A-FO]{4})(?![0-9A-Za-z:.-])", re.I)
+# A memory module's speed or kind, not a serial: PC4-2666V, PC3L-12800S, PC4-2666V-SA1-11, DDR4-3200, LPDDR5X-8533
+MEMORY_SPEC = re.compile(r"(?:PC\d{1,2}L?|(?:LP)?DDR\d[LX]?)-\d{3,5}[A-Z]{0,3}(?:-[A-Z0-9]{2,4}){0,2}", re.I)
 USER_PATH = re.compile(r"[A-Z]:\\{1,2}Users\\{1,2}[^\\\s]+", re.I)  # C:\Users\alex\battery-report.html
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 PHONE = re.compile(r"(?<![\d])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)")
@@ -216,6 +222,8 @@ def looks_like_serial(token: str) -> bool:
         return False  # a model number: HAC-001, CUH-1215A
     if re.fullmatch(r"\d+(?:\.\d+)?(?:V|W|A|MA|MAH|WH|VA|HZ|KHZ|MHZ|GHZ)", t, re.I):
         return False  # a rating: 65W, 19.5V, 5000mAh, 60Hz
+    if MEMORY_SPEC.fullmatch(t):
+        return False  # a memory module's speed: PC4-2666V, DDR4-3200
     return letters >= 2 and digits >= 3 and t.upper() == t
 
 
@@ -628,7 +636,9 @@ def analyse(lines: list[dict], rgb: Optional[np.ndarray], secret: bytes, screen:
             add("serial", line, "a number after No.", "high", number.group(1))
             continue
         digits = re.sub(r"[\s-]", "", text)
-        if re.fullmatch(r"\d{15}", digits) and luhn_ok(digits):
+        if mac := MAC_ADDRESS.search(text):
+            add("address", line, "a Wi-Fi, Bluetooth or network address", "high", mac.group(0))
+        elif re.fullmatch(r"\d{15}", digits) and luhn_ok(digits):
             add("imei", line, "15 digits with an IMEI check digit", "high", digits)
         elif re.search(r"\b\w+['’]s\s+(?:phone|iphone|ipad|mac|macbook|galaxy|pixel|laptop|pc|switch|watch)\b", text, re.I):
             add("name", line, "someone's device name", "high", text)
