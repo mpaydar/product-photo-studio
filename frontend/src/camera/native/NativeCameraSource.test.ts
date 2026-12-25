@@ -4,11 +4,12 @@ import { studioCamera, studioCameraWeb } from "./definitions";
 import { NativeCameraSource } from "./NativeCameraSource";
 import { cameraSource } from "./pick";
 import { WebCameraSource } from "../source";
+import { canUseCamera } from "../views";
 
 // The plugin as the contract says, recording every call
 function fakePlugin(over: Partial<Record<keyof StudioCameraPlugin, unknown>> = {}) {
   const calls: [string, unknown][] = [];
-  const handlers: Record<string, () => void> = {};
+  const handlers: Record<string, (data?: { width?: number; height?: number }) => void> = {};
   const base: Record<string, unknown> = {
     start: async (o: unknown) => { calls.push(["start", o]); return { width: 4032, height: 3024, lens: "Back Camera" }; },
     capabilities: async () => ({
@@ -124,14 +125,61 @@ it("events: iOS taking the camera, an interruption, a turn", async () => {
   expect(seen).toEqual(["mute", "unmute", "size", "ended"]);
 });
 
+it("a turn brings the picture's new size with it", async () => {
+  const { plugin, handlers } = fakePlugin();
+  const src = new NativeCameraSource(plugin);
+  await src.start();
+  await Promise.resolve();
+  handlers.size({ width: 3024, height: 4032 });
+  expect(src.size()).toEqual({ width: 3024, height: 4032 });
+});
+
+it("an old start that answers late never stops the newer one", async () => {
+  const answers: (() => void)[] = [];
+  const { plugin, calls } = fakePlugin({ start: () => new Promise((r) => { answers.push(() => r({ width: 1, height: 1, lens: "Back Camera" })); }) });
+  const src = new NativeCameraSource(plugin);
+  const first = src.start();
+  const second = src.start();
+  answers[0]();
+  await expect(first).rejects.toMatchObject({ code: "stopped" });
+  answers[1]();
+  await second;
+  expect(src.alive()).toBe(true);
+  expect(calls.map((c) => c[0])).not.toContain("stop");
+  // Closed while the newest was still starting: that one is stopped
+  const third = src.start();
+  src.stop();
+  answers[2]();
+  await expect(third).rejects.toMatchObject({ code: "stopped" });
+  expect(calls.filter((c) => c[0] === "stop")).toHaveLength(2);
+});
+
+it("the photo's file is given back once read, also when reading it fails", async () => {
+  for (const fetching of [async () => ({ ok: true, blob: async () => new Blob(["jpeg"]) }), async () => ({ ok: false }), async () => { throw new Error("x"); }]) {
+    const { plugin, calls } = fakePlugin();
+    const src = new NativeCameraSource(plugin);
+    await src.start();
+    vi.stubGlobal("fetch", fetching);
+    await src.capture();
+    expect(calls.at(-1)).toEqual(["releasePhoto", { webPath: "capacitor://localhost/_capacitor_file_/tmp/p.jpg" }]);
+  }
+});
+
 it("lenses and capture: the plugin's main lens; the full-size file with its EXIF", async () => {
   const { plugin } = fakePlugin();
   const src = new NativeCameraSource(plugin);
   await src.start();
   expect((await src.listLenses()).main?.deviceId).toBe("w");
-  vi.stubGlobal("fetch", async () => ({ blob: async () => new Blob(["jpeg"], { type: "image/jpeg" }) }));
+  vi.stubGlobal("fetch", async () => ({ ok: true, blob: async () => new Blob(["jpeg"], { type: "image/jpeg" }) }));
   const got = await src.capture();
   expect(got?.width).toBe(8064);
   expect(got?.exif).toEqual({ ISOSpeedRatings: [100] });
   expect(got?.meta).toMatchObject({ source: "native", lens: "Back Camera", iso: 100, exposureTime: 8 });
+});
+
+it("the iPhone app's camera counts as one where the browser hides its own (plain http on the same Wi-Fi)", () => {
+  vi.stubGlobal("isSecureContext", false);
+  expect(canUseCamera()).toBe(false);
+  vi.stubGlobal("Capacitor", { isNativePlatform: () => true, Plugins: { StudioCamera: fakePlugin().plugin } });
+  expect(canUseCamera()).toBe(true);
 });

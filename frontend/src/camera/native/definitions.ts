@@ -5,7 +5,7 @@
  *
  * Points are 0..1 of the preview as the seller sees it, from its top left (the plugin turns them into the
  * device's own coordinates). Every call rejects with { code } from StudioCameraErrorCode when it can't do it.
- * Nothing about the person or place leaves the plugin: capture drops GPS from the EXIF.
+ * Nothing about the person or place leaves the plugin: capture takes it out of the photo's file and its EXIF.
  */
 
 export type StudioCameraErrorCode = "denied" | "unavailable" | "lens" | "unsupported" | "busy" | "stopped";
@@ -94,10 +94,12 @@ export interface StudioCameraPlugin {
   setZoom(opts: { zoom: number }): Promise<void>;
   setTorch(opts: { on: boolean }): Promise<void>;
   capture(opts: { maxDimensions?: { width: number; height: number }; quality?: number }): Promise<NativeCaptureResult>;
+  /** The page has read the photo: the plugin deletes its file. */
+  releasePhoto(opts: { webPath: string }): Promise<void>;
   /** The newest preview frame, `maxSide` on its long side, as a small JPEG (base64), for the live checks. */
   previewFrame(opts: { maxSide: number }): Promise<{ width: number; height: number; jpeg: string }>;
-  /** "ended": iOS took the camera (another app); "interrupted"/"resumed": for a while (a call); "size": it turned. */
-  addListener(event: "ended" | "interrupted" | "resumed" | "size", f: () => void): Promise<{ remove: () => Promise<void> }>;
+  /** "ended": iOS took the camera (another app); "interrupted"/"resumed": for a while (a call); "size": it turned, with the new size. */
+  addListener(event: "ended" | "interrupted" | "resumed" | "size", f: (data?: { width?: number; height?: number }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
 /** The plugin, when the app runs in the iPhone shell with it installed; undefined in a browser. */

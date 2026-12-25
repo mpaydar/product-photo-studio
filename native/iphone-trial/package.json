@@ -1,0 +1,15 @@
+{
+  "name": "photo-studio-iphone-trial",
+  "private": true,
+  "version": "0.0.1",
+  "license": "UNLICENSED",
+  "description": "The iPhone trial app: our page in a web view, the phone's own camera underneath.",
+  "dependencies": {
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1",
+    "studio-camera": "file:../studio-camera"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}

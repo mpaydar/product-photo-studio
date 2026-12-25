@@ -1,3 +1,5 @@
+import { studioCamera } from "./native/definitions";
+import "./native/register";
 import { useEffect, useState } from "react";
 import type { Angle } from "../items/shots";
 import type { View } from "./level";
@@ -19,8 +21,8 @@ export function viewOf(angle?: Angle, shotId?: string): View | undefined {
 /** Shots whose camera angle differs from their list's angle. */
 const BY_SHOT: Record<string, View> = { "desktop_monitor.stand": "three-quarter" };
 
-/** The camera works in the page: the browser has one, and the page is secure (https or this computer). */
-export const canUseCamera = (): boolean => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && (globalThis.isSecureContext ?? false);
+/** The camera works in the page: the iPhone app's own, or the browser has one and the page is secure (https or this computer). */
+export const canUseCamera = (): boolean => !!studioCamera() || typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && (globalThis.isSecureContext ?? false);
 
 /** Whether this device has a camera at all: a computer often doesn't, and then there's no Take photos there. */
 export function useHasCamera(): boolean {

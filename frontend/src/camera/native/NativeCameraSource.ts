@@ -7,7 +7,7 @@ import type { NativeCapabilities, PreviewRect, StudioCameraPlugin } from "./defi
 /**
  * The iPhone's own camera through the studio-camera plugin: the preview is drawn by iOS behind the see-through web
  * view (`behind`), in the box the screen gives with place(); everything else is the same contract as the web's.
- * Untested until the Mac team builds the plugin: written to the contract in definitions.ts.
+ * Written to the contract in definitions.ts.
  */
 export class NativeCameraSource implements CameraSource {
   readonly kind = "native" as const;
@@ -15,6 +15,8 @@ export class NativeCameraSource implements CameraSource {
   private readonly plugin: StudioCameraPlugin;
   private running = false;
   private gen = 0;
+  /** The newest start: an older one that answers late must not stop it. */
+  private newest = 0;
   private dims?: { width: number; height: number };
   private lens = "";
   private rect: PreviewRect = { x: 0, y: 0, width: 0, height: 0 };
@@ -47,11 +49,11 @@ export class NativeCameraSource implements CameraSource {
 
   async start(opts: { lensId?: string } = {}) {
     this.stop();
-    const gen = ++this.gen;
+    const gen = (this.newest = ++this.gen);
     try {
       const r = await this.plugin.start({ lens: opts.lensId, rect: this.rect });
       if (gen !== this.gen) {
-        void this.plugin.stop().catch(() => undefined);
+        if (this.newest === gen) void this.plugin.stop().catch(() => undefined);
         throw new CameraError("stopped");
       }
       this.running = true;
@@ -64,7 +66,11 @@ export class NativeCameraSource implements CameraSource {
     }
     const map = { ended: "ended", interrupted: "mute", resumed: "unmute", size: "size" } as const;
     for (const [from, to] of Object.entries(map) as [keyof typeof map, SourceEvent][]) {
-      void this.plugin.addListener(from, () => { if (gen === this.gen) this.emit(to); }).then((h) => this.removers.push(h.remove), () => undefined);
+      void this.plugin.addListener(from, (d) => {
+        if (gen !== this.gen) return;
+        if (d?.width && d.height) this.dims = { width: d.width, height: d.height };
+        this.emit(to);
+      }).then((h) => this.removers.push(h.remove), () => undefined);
     }
   }
 
@@ -202,7 +208,14 @@ export class NativeCameraSource implements CameraSource {
     if (!this.running) return undefined;
     try {
       const r = await this.plugin.capture({ maxDimensions: opts.maxDimensions, quality: 0.92 });
-      const blob = await (await fetch(r.webPath)).blob();
+      let blob: Blob;
+      try {
+        const file = await fetch(r.webPath);
+        if (!file.ok) return undefined;
+        blob = await file.blob();
+      } finally {
+        void this.plugin.releasePhoto({ webPath: r.webPath }).catch(() => undefined);
+      }
       return {
         blob, width: r.width, height: r.height, exif: r.exif,
         meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin },
