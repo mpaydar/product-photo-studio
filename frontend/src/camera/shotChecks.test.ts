@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { pickTip, TIPS } from "./checks";
-import { look, nextPace, shotChecks } from "./shotChecks";
+import { look, nextPace, sameView, shotChecks } from "./shotChecks";
 
 /** Several full 320 px frames a test (the size the limits hold at): room for a slow CI machine. */
 const HEAVY_MS = 30_000;
@@ -223,6 +223,48 @@ it("thin items lose detail sooner: a mild blur on a cable is blur, a sharp cable
   expect(look(solid).norm).toBeLessThan(0.2);
   expect(shotChecks(() => 0)[0].run(solid).ok).toBe(true);
 }, HEAVY_MS);
+
+/** The hand's part of a shake: the whole view a little to the side and down, a little darker. */
+function nudged(f: ReturnType<typeof frame>, dx: number, dy: number, light = 1) {
+  const { width: w, height: h, data } = f, o = new Uint8ClampedArray(data.length);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const i = (r * w + c) * 4, j = (Math.min(h - 1, r + dy) * w + Math.min(w - 1, c + dx)) * 4;
+    for (let k = 0; k < 3; k++) o[i + k] = data[j + k] * light;
+    o[i + 3] = 255;
+  }
+  return { data: o, width: w, height: h };
+}
+
+it("a real shake moves the view a little and still counts as blur, in changed light too", () => {
+  const shaken = smeared(nudged(real(), 16, 8, 0.85), 5);
+  // Fine on its own: only the comparison with the sharp frame says it
+  expect(shotChecks(() => 0)[0].run(shaken).ok).toBe(true);
+  let t = 0;
+  const blur = shotChecks(() => t)[0];
+  expect(blur.run(real()).ok).toBe(true);
+  t = 500;
+  expect(blur.run(shaken).ok).toBe(false);
+}, HEAVY_MS);
+
+it("a cable seen a moment ago doesn't make a solid item elsewhere answer to the thin-item limits", () => {
+  let t = 0;
+  const blur = shotChecks(() => t)[0], solid = nudged(soft3(real()), 70, 50);
+  expect(sameView(look(cable()).grid, look(solid).grid)).toBe(false);
+  expect(blur.run(cable()).ok).toBe(true);
+  t = 500;
+  expect(blur.run(solid).ok).toBe(true);
+}, HEAVY_MS);
+
+it("the same view: blind to exposure; plain views compare by their brightness", () => {
+  const grid = (f: (i: number) => number) => Float32Array.from({ length: 64 }, (_, i) => f(i));
+  const scene = grid((i) => (i % 8) * 20 + 40);
+  expect(sameView(scene, grid((i) => scene[i] * 0.6 + 10))).toBe(true);
+  expect(sameView(scene, grid((i) => 240 - scene[i]))).toBe(false);
+  const white = grid((i) => 236 + (i % 2));
+  expect(sameView(white, grid((i) => 234 + ((i >> 1) % 2)))).toBe(true);
+  expect(sameView(white, grid(() => 120))).toBe(false);
+  expect(sameView(white, scene)).toBe(false);
+});
 
 it("a clearly sharp frame says so (crisp), so a gyroscope's shake alone can't hold it back", () => {
   expect(shotChecks(() => 0)[0].run(real())).toMatchObject({ ok: true, crisp: true });
