@@ -412,7 +412,13 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let buffer, let pixels = CMSampleBufferGetImageBuffer(buffer) else { return call.reject("No frame yet", "unavailable") }
         let image = CIImage(cvPixelBuffer: pixels)
         let k = maxSide / max(image.extent.width, image.extent.height)
-        let small = image.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        // An averaging downscale (Lanczos), not a plain affine one: the web halves its frames so grain doesn't read
+        // as detail and hide blur, and the checks' limits assume averaged frames
+        let lanczos = CIFilter(name: "CILanczosScaleTransform")
+        lanczos?.setValue(image, forKey: kCIInputImageKey)
+        lanczos?.setValue(k, forKey: kCIInputScaleKey)
+        lanczos?.setValue(1.0, forKey: kCIInputAspectRatioKey)
+        let small = lanczos?.outputImage ?? image.transformed(by: CGAffineTransform(scaleX: k, y: k))
         // TODO(Mac team): turn the frame to the preview's orientation (the buffer is landscape) to match the screen
         let ctx = CIContext()
         guard let cg = ctx.createCGImage(small, from: small.extent), let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) else {
