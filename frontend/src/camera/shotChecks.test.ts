@@ -182,19 +182,19 @@ function soft3(f: { data: Uint8ClampedArray; width: number; height: number }) {
 }
 
 it("thin items lose detail sooner: a mild blur on a cable is blur, a sharp cable isn't (Accuracy)", () => {
-  expect(look(cable()).thin).toBeGreaterThan(0.15);
+  expect(look(cable()).thin).toBeGreaterThan(0.1);
   expect(bad(cable())).not.toContain("blur");
   // Softened into the band only thin items answer to (blurry for a cable, fine for a solid item), on a fresh
   // camera so the 2 s rule can't be what says it
   const soft = soft3(soft3(soft3(cable())));
   const l = look(soft);
-  expect(l.thin).toBeGreaterThan(0.15);
+  expect(l.thin).toBeGreaterThan(0.1);
   expect(l.norm).toBeGreaterThan(0.025);
   expect(l.norm).toBeLessThan(0.2);
   expect(shotChecks(() => 0)[0].run(soft).ok).toBe(false);
   // A solid item at a similar sharpness: not thin, so the general limits, and fine
   const solid = soft3(real());
-  expect(look(solid).thin).toBeLessThan(0.15);
+  expect(look(solid).thin).toBeLessThan(0.1);
   expect(look(solid).norm).toBeGreaterThan(0.025);
   expect(look(solid).norm).toBeLessThan(0.2);
   expect(shotChecks(() => 0)[0].run(solid).ok).toBe(true);

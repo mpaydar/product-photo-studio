@@ -188,7 +188,7 @@ export function look(f: Frame): Look {
  * Accuracy's v3 (camq/v2/PROPOSAL.md, on camera-2 7056276): checked on 835 frames (19 graded public stand-ins
  * under 33 faults, 20 busy home rooms, the tester's 15 stills): false loud tips 25 of 508 (was 120), blur caught
  * 157 of 174, busy rooms with a loud tip 0 of 40, the tester's stills 15 of 15.
- * - Thin items (cables: edge pixels 15%+ of a clear item of 1%+, not in a busy room, where clutter reads thin, read from the sharpest frame of the last 2 s,
+ * - Thin items (cables, earbuds: edge pixels 10%+ of a clear item of 1%+, not in a busy room, where clutter reads thin, read from the sharpest frame of the last 2 s,
  *   since blur thickens it) lose detail sooner: blur at norm under 0.2 or dir under 0.12. Accuracy, on de80c30:
  *   mild blurs on thin items caught 11 of 14 (was 1); a sharp drawn cable stays clear.
  * - Blur, only at luma 50+: norm under 0.025 (v4: the held-out 10 px and 30° smears read 0.022), or dir under 0.05, or under 20% of the sharpest in the last 2 s.
@@ -206,7 +206,7 @@ export function look(f: Frame): Look {
 export const LIMITS = {
   norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
   dark: 40, dim: 58, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
-  thin: 0.15, thinSize: 0.01, thinNorm: 0.2, thinDir: 0.12,
+  thin: 0.1, thinSize: 0.01, thinNorm: 0.2, thinDir: 0.12,
   contrast: 12, faint: 28, faintGone: 8, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
 };
 
