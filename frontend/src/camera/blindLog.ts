@@ -13,6 +13,9 @@ export interface BlindEntry {
   /** Turning at the shutter, degrees a second: the 300 ms mean and the last second's peak (none without a gyroscope). */
   mean?: number;
   peak?: number;
+  /** The tilt at the shutter, degrees (pitch below the horizon, roll of the horizon): any level limit can be judged again from it. */
+  pitch?: number;
+  roll?: number;
 }
 
 const KEY = "studio.camblind";
@@ -37,6 +40,6 @@ export function addBlind(e: BlindEntry, store: Pick<Storage, "getItem" | "setIte
 
 /** One line a photo, tab-separated, with a header: to paste into an email or a sheet. */
 export function blindLines(entries: BlindEntry[]): string[] {
-  const rows = entries.map((e) => [e.at, `r${e.round}`, e.name, e.ready ? "ready" : "not ready", e.tips.join(",") || "-", e.mean ?? "-", e.peak ?? "-"].join("\t"));
-  return [`blind rounds: ${entries.length} photos`, ["time", "round", "photo", "ready", "off at the shutter", "turn mean °/s", "turn peak °/s"].join("\t"), ...rows];
+  const rows = entries.map((e) => [e.at, `r${e.round}`, e.name, e.ready ? "ready" : "not ready", e.tips.join(",") || "-", e.mean ?? "-", e.peak ?? "-", e.pitch ?? "-", e.roll ?? "-"].join("\t"));
+  return [`blind rounds: ${entries.length} photos`, ["time", "round", "photo", "ready", "off at the shutter", "turn mean °/s", "turn peak °/s", "pitch °", "roll °"].join("\t"), ...rows];
 }

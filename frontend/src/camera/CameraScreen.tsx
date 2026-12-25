@@ -450,6 +450,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     // A blind round: what would have shown, kept for the photo's name
     const label = blind ? blindLabel(all, ready) : undefined;
     const off = offInOrder(all);
+    const tilted = level?.tilt;
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
     void source.capture().catch(() => undefined).then(async (got) => {
@@ -464,7 +465,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (blind) addBlind({ at: at.toISOString(), round: blind, name, tips: off, ready, mean: turning?.mean, peak: turning?.peak });
+      if (blind) addBlind({ at: at.toISOString(), round: blind, name, tips: off, ready, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
       if (!multiple) {
