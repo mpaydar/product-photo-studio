@@ -28,6 +28,11 @@ export interface CameraSource {
   stop(): void;
   /** Whether the camera is still running (false once the phone ended it). */
   alive(): boolean;
+  /**
+   * How far the picture has played, to tell a frozen one (a track stopped without an "ended" event, as the spec has
+   * it for stop()): it moves while the picture does. Undefined when not playing, or when the source can't tell.
+   */
+  progress?(): number | undefined;
   /** Shown again after the page was hidden: "ok" (it plays on), "restart" (it ended: start afresh), "play" (wants a tap). */
   wake(): Promise<"ok" | "restart" | "play">;
   /** The picture's size, as the camera gives it; undefined before it starts. */
@@ -193,6 +198,11 @@ export class WebCameraSource implements CameraSource {
   alive() {
     const t = this.track();
     return !!t && t.readyState !== "ended";
+  }
+
+  progress() {
+    const v = this.video();
+    return v && this.stream && !v.paused ? v.currentTime : undefined;
   }
 
   async wake(): Promise<"ok" | "restart" | "play"> {
