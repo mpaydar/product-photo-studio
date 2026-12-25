@@ -128,7 +128,7 @@ const Red = () => <span aria-hidden className={swatch} style={{ background: MARK
 const Text = ({ children }: { children: ReactNode }) => <span className="mr-auto py-1.5 font-semibold">{children}</span>;
 
 /** What a tap did or needs, with its buttons. In the editor's one message place, above the panel. */
-export function TapMessage({ taps, onUseErase, onPaintEdge }: { taps: Taps; onUseErase: () => void; onPaintEdge?: () => void }) {
+export function TapMessage({ taps, onUseErase, onBringBack, onPaintEdge }: { taps: Taps; onUseErase: () => void; onBringBack: () => void; onPaintEdge?: () => void }) {
   const note: TapNote | null = taps.note;
   if (!note) return null;
   const small = "text-sm! shrink-0";
@@ -156,6 +156,14 @@ export function TapMessage({ taps, onUseErase, onPaintEdge }: { taps: Taps; onUs
           <Text>Brought back.</Text>
           <Button kind="quiet" className={small} onClick={taps.undoLast}>Undo</Button>
           {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
+        </Line>
+      );
+    case "nothing-added":
+      return (
+        <Line>
+          <Text>Nothing to add here with a tap. <span className="font-normal text-muted">Use Bring back to paint it in.</span></Text>
+          <Button className={small} onClick={() => { taps.dismissNote(); onBringBack(); }}>Bring back</Button>
+          <Close taps={taps} />
         </Line>
       );
     case "ask-add":
