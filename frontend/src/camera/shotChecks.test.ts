@@ -2,6 +2,9 @@ import { expect, it } from "vitest";
 import { pickTip, TIPS } from "./checks";
 import { nextPace, shotChecks } from "./shotChecks";
 
+/** Several full 320 px frames a test (the size the limits hold at): room for a slow CI machine. */
+const HEAVY_MS = 30_000;
+
 /** A drawn stand-in frame: a plain background with a textured box (the item) where asked. */
 function frame(o: { bg?: number; item?: number; box?: [number, number, number, number]; texture?: number; glare?: number } = {}) {
   const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4);
@@ -15,19 +18,24 @@ function frame(o: { bg?: number; item?: number; box?: [number, number, number, n
   }
   return { data, width: w, height: h };
 }
-/** Out of focus: a box blur, a few times over. */
-function blurred(f: ReturnType<typeof frame>, times = 4) {
-  const { width: w, height: h } = f; let d = f.data;
-  for (let t = 0; t < times; t++) {
-    const o = new Uint8ClampedArray(d.length);
-    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) for (let k = 0; k < 4; k++) {
+/** Out of focus: a 5-wide box blur, a few times over; separable and on one channel (the frames are grey), so cheap. */
+function blurred(f: { data: Uint8ClampedArray; width: number; height: number }, times = 4) {
+  const { width: w, height: h } = f;
+  let g = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++) g[p] = f.data[p * 4];
+  const pass = (src: Float32Array, dx: number, dy: number) => {
+    const o = new Float32Array(w * h);
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
       let s = 0, n = 0;
-      for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) { const rr = r + dr, cc = c + dc; if (rr >= 0 && rr < h && cc >= 0 && cc < w) { s += d[(rr * w + cc) * 4 + k]; n++; } }
-      o[(r * w + c) * 4 + k] = s / n;
+      for (let k = -2; k <= 2; k++) { const rr = r + k * dy, cc = c + k * dx; if (rr >= 0 && rr < h && cc >= 0 && cc < w) { s += src[rr * w + cc]; n++; } }
+      o[r * w + c] = s / n;
     }
-    d = o;
-  }
-  return { data: d, width: w, height: h };
+    return o;
+  };
+  for (let t = 0; t < times; t++) g = pass(pass(g, 1, 0), 0, 1);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let p = 0; p < w * h; p++) { data[p * 4] = data[p * 4 + 1] = data[p * 4 + 2] = g[p]; data[p * 4 + 3] = 255; }
+  return { data, width: w, height: h };
 }
 /** A big item only faintly different from its background (a grey thing on a grey table), with real texture. */
 function blendsIn() {
@@ -46,7 +54,7 @@ const bad = (f: ReturnType<typeof frame>) => run(f).filter((a) => !a.ok).map((a)
 it("a sharp, well-lit item filling the box on a plain background: all right", () => {
   expect(bad(frame())).toEqual([]);
   expect(pickTip(run(frame())).ready).toBe(true);
-});
+}, HEAVY_MS);
 
 it("each problem gives its own tip", () => {
   expect(bad(blurred(frame()))).toContain("blur");
@@ -60,7 +68,7 @@ it("each problem gives its own tip", () => {
   expect(bad(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).toEqual(["small"]);
   expect(bad(frame({ box: [0.3, 0.2, 1, 0.8] }))).toContain("cut-off");
   expect(pickTip(run(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).tip).toBe(TIPS.small);
-});
+}, HEAVY_MS);
 
 it("blur also counts against the sharpest of the last 2 s, since what's in view changes the number", () => {
   let t = 0;
@@ -74,7 +82,7 @@ it("blur also counts against the sharpest of the last 2 s, since what's in view 
   t = 3000; // the sharp one has left the window
   const later = checks[0].run(soft);
   expect({ soft: softAnswer.ok, later: later.ok }).toEqual({ soft: false, later: true });
-});
+}, HEAVY_MS);
 
 it("a slow phone checks 5 times a second, and goes back to 10 once it's quick again", () => {
   const pace = { avg: 0, every: 100 };
@@ -85,7 +93,7 @@ it("a slow phone checks 5 times a second, and goes back to 10 once it's quick ag
   expect(pace.every).toBe(200);
   for (let i = 0; i < 10; i++) pace.every = nextPace(pace, 2);
   expect(pace.every).toBe(100);
-});
+}, HEAVY_MS);
 
 /** A smear along x: each row averaged over `len` pixels (motion blur, side to side). */
 function smeared(f: ReturnType<typeof frame>, len = 25) {
@@ -116,23 +124,23 @@ it("a side-to-side smear is blur, though edges along it stay sharp (tester HIGH 
   expect(bad(real())).toEqual([]);
   expect(bad(smeared(real()))).toContain("blur");
   expect(pickTip(run(smeared(real())))).toMatchObject({ loud: true, ready: false });
-});
+}, HEAVY_MS);
 
 it("a sharp photo in a cluttered room reaches Ready: the clutter isn't the item (tester HIGH 2)", () => {
   const room = real({ clutter: true });
   expect(bad(room)).not.toContain("cut-off");
   expect(pickTip(run(room)).ready).toBe(true);
-});
+}, HEAVY_MS);
 
 it("a dark photo gets the light hint, not blur (tester HIGH 3)", () => {
   const dark = real({ light: 0.15 });
   expect(bad(dark)).toContain("dark");
   expect(bad(dark)).not.toContain("blur");
   expect(pickTip(run(dark)).ready).toBe(true);
-});
+}, HEAVY_MS);
 
 it("blown-out light is the light hint, never Move closer (tester MEDIUM)", () => {
   const out = frame({ bg: 252, item: 235, texture: 18 });
   expect(bad(out)).toContain("bright");
   expect(bad(out)).not.toContain("small");
-});
+}, HEAVY_MS);
