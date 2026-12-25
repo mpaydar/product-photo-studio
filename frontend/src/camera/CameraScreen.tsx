@@ -8,6 +8,8 @@ import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 import { describeControls, readControls, type ControlTrack } from "./capabilities";
+import { canLock, evAfterDrag, gestureOf, GESTURE, pointOf, type Point } from "./controls";
+import { lensToPin, useControls } from "./useControls";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -26,6 +28,10 @@ const START_MS = 8000;
 /** A camera that keeps ending: at most this many restarts in RESTART_MS, then the seller gets the other ways in. */
 const RESTARTS = 3;
 const RESTART_MS = 10000;
+/** How long the "Focus on a part?" link stays after a tap. */
+const LINK_MS = 8000;
+/** One finger on the picture, from down to up. */
+interface Press { x: number; y: number; t: number; mode: "down" | "press" | "drag" | "none"; ev0: number; timer?: ReturnType<typeof setTimeout> }
 /** How long "Couldn't save that photo" stays up. */
 const NOTICE_MS = 4000;
 
@@ -59,6 +65,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   // Each new value starts the camera afresh (it ended, or the seller asked to try again)
   const [attempt, setAttempt] = useState(0);
   const restarts = useRef<number[]>([]);
+  // The main back lens, pinned once it's known (labels come after the camera is allowed); tried once a visit
+  const lens = useRef<{ id?: string; tried: boolean }>({ tried: false });
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [flash, setFlash] = useState(false);
   const [taken, setTaken] = useState(0);
@@ -89,7 +97,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     };
     // Some phones never answer while another app holds the camera: offer the other ways in, still listening
     const slow = setTimeout(() => !over && !stream && setState("slow"), START_MS);
-    media.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
+    const pinned = lens.current.id;
+    const which = pinned ? { deviceId: { exact: pinned } } : { facingMode: { ideal: "environment" } };
+    media.getUserMedia({ video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
       .then(async (s) => {
         if (over) return s.getTracks().forEach((t) => t.stop());
         stream = s;
@@ -110,10 +120,25 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         if (over) return;
         setSize({ width: v.videoWidth, height: v.videoHeight });
         setState("live");
+        // A phone's default back camera may be a lens that switches by itself or the ultra-wide: the main lens
+        // focuses close-ups steadily (2x on it for the closest)
+        if (track && !lens.current.tried) {
+          lens.current.tried = true;
+          void lensToPin(track).then((id) => {
+            if (!id || over) return;
+            lens.current.id = id;
+            setAttempt((n) => n + 1);
+          });
+        }
       })
       .catch(() => {
         if (over) return;
         clearTimeout(slow);
+        // The pinned lens wouldn't open: back to the browser's own choice
+        if (pinned) {
+          lens.current.id = undefined;
+          return setAttempt((n) => n + 1);
+        }
         setState("none");
       });
     // Shown again: a camera that ended while hidden starts afresh; one the browser paused plays on
@@ -136,12 +161,98 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     restarts.current = [];
     setAttempt((n) => n + 1);
   };
+  // The live track, for its controls: the same one through a pause, none while it starts again
+  const [track, setTrack] = useState<MediaStreamTrack>();
+  useEffect(() => {
+    const now = (video.current?.srcObject as MediaStream | null | undefined)?.getVideoTracks()[0];
+    if (state === "live" && now) setTrack((was) => (was === now ? was : now));
+    else if (state !== "paused") setTrack(undefined);
+  }, [state, attempt]);
+  const cam = useControls(track);
+
+  // The seller's finger on the picture: a tap focuses and exposes there, a long press locks both, and a vertical
+  // drag moves the exposure, but only after a tap has set the point (a swipe on its own never changes it)
+  const [point, setPoint] = useState<{ p: Point; at: number }>();
+  const [pointShown, setPointShown] = useState(false);
+  const [linkShown, setLinkShown] = useState(false);
+  const [guide, setGuide] = useState(false);
+  useEffect(() => {
+    if (!point) return;
+    setPointShown(true);
+    const t = setTimeout(() => setPointShown(false), GESTURE.showMs);
+    return () => clearTimeout(t);
+  }, [point]);
+  useEffect(() => {
+    if (!point) return;
+    setLinkShown(true);
+    const t = setTimeout(() => setLinkShown(false), LINK_MS);
+    return () => clearTimeout(t);
+  }, [point?.p]);
+  useEffect(() => { setPoint(undefined); }, [track]);
+  const press = useRef<Press>(undefined);
+  const dragTo = (st: Press, dy: number, height: number) => {
+    const r = cam.controls?.exposure.compensation;
+    if (r) cam.setEv(evAfterDrag(st.ev0, dy, height, r));
+    setPoint((was) => was && { p: was.p, at: performance.now() });
+  };
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (state !== "live" || e.button > 0 || (e.target as HTMLElement).closest("button,a,pre")) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // a pointer the browser doesn't know (a synthetic one): the moves still come to the picture
+    }
+    const p = pointOf(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    const st: Press = { x: e.clientX, y: e.clientY, t: performance.now(), mode: "down", ev0: cam.ev };
+    press.current = st;
+    st.timer = setTimeout(() => {
+      if (press.current !== st || st.mode !== "down" || !cam.controls || !canLock(cam.controls)) return;
+      st.mode = "press";
+      setPoint({ p, at: performance.now() });
+      void cam.lock(p);
+    }, GESTURE.pressMs);
+  };
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = press.current;
+    if (!st || st.mode === "press" || st.mode === "none") return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    const height = e.currentTarget.getBoundingClientRect().height;
+    if (st.mode === "drag") return dragTo(st, dy, height);
+    const active = !!point && performance.now() - point.at < GESTURE.showMs;
+    if (gestureOf(dx, dy, performance.now() - st.t, false, active) === "drag") {
+      st.mode = "drag";
+      clearTimeout(st.timer);
+      dragTo(st, dy, height);
+    } else if (Math.hypot(dx, dy) > GESTURE.slop) {
+      st.mode = "none";
+      clearTimeout(st.timer);
+    }
+  };
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = press.current;
+    press.current = undefined;
+    if (!st) return;
+    clearTimeout(st.timer);
+    if (st.mode !== "down") return;
+    // A press too short to lock, or on a camera that can't: a tap
+    const g = gestureOf(e.clientX - st.x, e.clientY - st.y, performance.now() - st.t, true, false);
+    if (g !== "tap" && g !== "press") return;
+    const p = pointOf(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    setPoint({ p, at: performance.now() });
+    void cam.tap(p);
+  };
+  const onCancel = () => {
+    clearTimeout(press.current?.timer);
+    press.current = undefined;
+  };
+  const coarse = useMatch("(pointer: coarse)");
+  const ios = isIOS();
+
   // ?camcaps=1: what this camera lets the page control, shown for a check on a real phone (and in the console)
   const [caps, setCaps] = useState<string[]>();
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
-    if (!test.caps || state !== "live") return;
-    const track = (video.current?.srcObject as MediaStream | null)?.getVideoTracks()[0];
-    if (!track) return;
+    if (!test.caps || !track) return;
     let over = false;
     void readControls(track as unknown as ControlTrack).then((c) => {
       if (over) return;
@@ -150,7 +261,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
       setCaps(lines);
     });
     return () => { over = true; };
-  }, [test.caps, state, attempt]);
+  }, [test.caps, track]);
 
   // The browser wanted a tap before it plays the picture
   const startTapped = () => {
@@ -355,12 +466,46 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 
       <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black land:col-start-1 land:row-start-2">
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
-        <div data-camera-picture className="relative" style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
+        <div data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
           {state === "live" && <Overlay level={level} ready={ready} />}
+          {state === "live" && point && pointShown && (
+            <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
+              style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
+              {cam.controls?.exposure.compensation && (
+                <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-sm font-semibold tabular-nums text-accent">☀ {evText(cam.ev)}</span>
+              )}
+            </div>
+          )}
+          {state === "live" && cam.locked && <p role="status" className="absolute left-3 top-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
+          {/* No live focus on a point (an iPhone): the phone's own camera can, one tap away */}
+          {state === "live" && point && linkShown && coarse && cam.controls && !cam.controls.focus.tap && !guide && (
+            <button type="button" onClick={() => setGuide(true)}
+              className="absolute bottom-3 left-1/2 min-h-11 max-w-[94%] -translate-x-1/2 truncate whitespace-nowrap rounded-full bg-toast/85 px-4 py-2 text-sm text-ink">
+              Focus on a part? {ios ? "Use iPhone Camera" : "Use the phone's camera"}
+            </button>
+          )}
+          {guide && (
+            <div role="dialog" aria-label="Use the phone's camera" className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-paper/95 p-6 text-center">
+              <p className="font-semibold">In the {ios ? "iPhone" : "phone's"} Camera app</p>
+              <ol className="max-w-80 list-decimal space-y-1 pl-5 text-left text-sm">
+                <li>Tap the item where it should be sharp.</li>
+                <li>Press and hold to lock focus and exposure{ios ? " (AE/AF Lock)" : ""}.</li>
+                <li>Drag {ios ? "the sun next to the box" : "up or down"} to brighten or darken.</li>
+              </ol>
+              <Button kind="primary" icon="camera" className="min-h-13" onClick={() => { onFallback(); onClose(); }}>Open the camera</Button>
+              <Button className="min-h-11" onClick={() => setGuide(false)}>Back to this camera</Button>
+            </div>
+          )}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
           {caps && state === "live" && (
-            <pre data-camera-caps className="absolute inset-x-2 bottom-2 overflow-auto whitespace-pre-wrap rounded-lg bg-toast/85 p-2 text-[11px] leading-snug text-ink">{caps.join("\n")}</pre>
+            // Over the whole picture, opaque: a screenshot of it shows no room; copyable, to paste into an email
+            <div className="absolute inset-0 flex flex-col gap-2 overflow-auto bg-paper p-3">
+              <Button className="min-h-11 self-start" onClick={() => { void navigator.clipboard?.writeText(caps.join("\n")).then(() => setCopied(true), () => setCopied(false)); }}>
+                {copied ? "Copied" : "Copy these lines"}
+              </Button>
+              <pre data-camera-caps className="select-text whitespace-pre-wrap text-[12px] leading-snug text-ink">{caps.join("\n")}</pre>
+            </div>
           )}
           {state === "live" && showTip && !tipInStrip && (
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
@@ -447,6 +592,15 @@ function toJpeg(canvas: HTMLCanvasElement | undefined, then: (blob: Blob | null)
     free(canvas);
     then(null);
   }
+}
+
+/** The exposure as the seller reads it: +0.5, 0, −1.0. */
+const evText = (ev: number) => (ev === 0 ? "0" : `${ev > 0 ? "+" : "−"}${Math.abs(ev).toFixed(1)}`);
+
+/** An iPhone or iPad (iPadOS says it's a Mac, with touch). */
+function isIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
 /** Whether a media query matches, live. */
