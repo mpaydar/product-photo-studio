@@ -1,5 +1,5 @@
 import type { CheckAnswer } from "../checks";
-import { CHECK_PX, shotChecks } from "../shotChecks";
+import { CHECK_PX, look, shotChecks, type Look } from "../shotChecks";
 
 /** Enough for the picture's frame on the largest iPhone; the full photo would cost the phone 100 MB to show. */
 const LONG_SIDE = 1200;
@@ -18,7 +18,8 @@ const inTurn = oneAtATime();
 /** Short of memory, opening a photo may never answer: after this long it counts as not read, and the next has its turn. */
 export const COPY_MS = 8000;
 
-interface SmallCopy { url: string; blur?: CheckAnswer }
+/** `read`: the numbers behind `blur`, for the trial's record. */
+interface SmallCopy { url: string; blur?: CheckAnswer; read?: Look }
 
 /**
  * A small copy of a photo just taken, to show at once, and what the blur check says about it. Nothing leaves the phone.
@@ -53,10 +54,11 @@ async function make(photo: Blob, width: number, height: number, late: () => bool
     // The limits hold at CHECK_PX only; one frame on its own, so only the checks' single-frame limits apply
     const frame = draw(CHECK_PX)?.getImageData(0, 0, canvas.width, canvas.height);
     const blur = frame && shotChecks().find((c) => c.id === "blur")?.run(frame);
+    const read = frame && look(frame);
     if (!draw(LONG_SIDE)) return undefined;
     copy.close();
     const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85));
-    return blob && !late() ? { url: URL.createObjectURL(blob), blur } : undefined;
+    return blob && !late() ? { url: URL.createObjectURL(blob), blur, read } : undefined;
   } catch {
     return undefined; // short of memory: the preview says it in words
   } finally {

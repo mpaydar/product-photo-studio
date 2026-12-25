@@ -76,7 +76,7 @@ js 'const P = Capacitor.Plugins.StudioCamera, must = (ok, what) => { if (!ok) th
   must(r.zoom === 1 && r.exposureBias === 1, "a new lens starts at zoom 1 and keeps the exposure"); await P.setExposureBias({ev: 0}); return "controls work"' | tee "$out/controls"
 grep -q "controls work" "$out/controls" || { echo "  WRONG controls"; bad=1; }
 
-echo "== the distance: none, measured, lost, by hand; its row covers nothing"
+echo "== the distance: none, measured, lost, too close, by hand; its row covers nothing"
 lidar() { xcrun simctl spawn "$id" notifyutil -s studio-camera.distance "$1" -p studio-camera.distance; sleep 1.5; }
 strip() { # WHAT IT SAYS
   js 'const s = document.querySelector("[data-distance]"), q = s.getBoundingClientRect(), apart = (e) => { const r = e.getBoundingClientRect(); return r.right <= q.left + 1 || r.left >= q.right - 1 || r.bottom <= q.top + 1 || r.top >= q.bottom - 1 };
@@ -91,15 +91,20 @@ js 'const P = Capacitor.Plugins.StudioCamera, d = await P.distance(); if (d.minF
 grep -q "closest focus known" "$out/closest" || { echo "  WRONG no closest focus with the distance"; bad=1; }
 lidar 320; strip "32 cm measured at 1x v LiDAR"
 xcrun simctl io "$id" screenshot "$out/distance.png" > /dev/null 2>&1
+lidar 150; js 'if (!document.querySelector("[role=dialog]").innerText.includes("too close to be sharp")) throw new Error("no tip"); return "says too close"' | tee "$out/near"
+grep -q "says too close" "$out/near" || { echo "  WRONG 15 cm measured, and no tip"; bad=1; }
+xcrun simctl io "$id" screenshot "$out/near.png" > /dev/null 2>&1
 lidar 0; strip "distance not measured at 1x v LiDAR"
 lidar 334; press "Stop measuring"; strip "distance not measured"
 press "Measure with"; press "Zoom 2x"; strip "33 cm measured at 2x"
 press "by hand"; strip "15 20 30 40 60 100 None"
 xcrun simctl io "$id" screenshot "$out/distances.png" > /dev/null 2>&1
-press "30 cm"; strip "30 cm by hand at 2x"
+press "30 cm"; strip "33 cm measured at 2x" # LiDAR's own reading counts; the one by hand only without it
+lidar 0; strip "30 cm by hand at 2x"
 xcrun simctl spawn "$id" notifyutil -p studio-camera.turn; sleep 2.5; strip "30 cm by hand at 2x"
 xcrun simctl io "$id" screenshot "$out/distance-sideways.png" > /dev/null 2>&1
 xcrun simctl spawn "$id" notifyutil -p studio-camera.turn; sleep 2.5
+lidar 334; strip "33 cm measured at 2x"
 
 echo "== the shutter, up to the server"
 js 'document.querySelector("[role=dialog] button[aria-label^=\"Take photo\"]").click(); setTimeout(() => Capacitor.Plugins.StudioCamera.setZoom({zoom: 1}), 150); await new Promise((r) => setTimeout(r, 6000)); return "taken"'
@@ -109,12 +114,13 @@ import json, pathlib, sqlite3, sys
 data = pathlib.Path(sys.argv[1])
 kept = [json.loads(f.read_text()) for f in (data / "trial-shots").glob("*.json")]
 photos = [r[0] for r in sqlite3.connect(f"file:{next(data.rglob('library.db'))}?mode=ro", uri=True).execute("SELECT id FROM photos")]
-want = {"source": "manual", "distance_cm": 30, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
+want = {"source": "measured", "distance_cm": 33.4, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
         "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5, "exposure_offset": -0.25}
-ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items())
+ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items()) and type(kept[0]["soft"]) is bool and kept[0]["sharp_norm"] is not None and kept[0]["profile"]
 print("  ok   " if ok else "  WRONG", "the photo's record:", kept, "" if ok else photos)
 sys.exit(not ok)
 PY
+lidar 0; strip "distance not measured" # the one by hand was for that photo only
 [ -z "$(ls "$files")" ] || { echo "  WRONG the page didn't give the photo back"; bad=1; }
 echo "== a photo over the server's 25 MB"
 js 'const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); return String(a[0]).includes("_capacitor_file_") ? new Response(new Blob([await r.blob(), new Uint8Array(26 * 1024 * 1024)], {type: "image/jpeg"})) : r };
@@ -125,7 +131,7 @@ js 'document.querySelector("[aria-label=\"Close camera\"]").click(); await new P
 js 'const said = document.body.innerText.match(/[^\n]*25 MB[^\n]*/); if (!said) throw new Error("nothing says why"); return "the page says: " + said[0]' | tee "$out/said"
 grep -q "the page says" "$out/said" || { echo "  WRONG a too large photo fails silently"; bad=1; }
 
-js 'const l = document.querySelector("[data-shot-label]")?.innerText; if (l !== "30 cm by hand · 2x") throw new Error("the label says: " + l); return "beside the photo: " + l' | tee "$out/label"
+js 'const l = document.querySelector("[data-shot-label]")?.innerText; if (l !== "33 cm measured · 2x") throw new Error("the label says: " + l); return "beside the photo: " + l' | tee "$out/label"
 grep -q "beside the photo" "$out/label" || { echo "  WRONG no label beside the photo"; bad=1; }
 xcrun simctl io "$id" screenshot "$out/label.png" > /dev/null 2>&1
 

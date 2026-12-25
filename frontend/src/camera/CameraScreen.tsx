@@ -24,7 +24,7 @@ import { afterSaving, shotResult, shownShot, takenWith, type TakenWith } from ".
 import { smallCopy } from "./iphone/smallCopy";
 import { usePhotos, type StudioPhoto } from "../studio/photos";
 import { DistanceStrip } from "./native/DistanceStrip";
-import { loadShots, noteShot, shotOf, takeByHand, useShots } from "./native/shots";
+import { loadShots, noteSharp, noteShot, shotOf, takeByHand, useShots } from "./native/shots";
 import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
@@ -588,6 +588,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
           : { text: "Photo taken", tone: "ready", ms: TAKEN_MS, inPicture: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
         // Made after the photo is on its way, so neither the upload nor the next photo waits for it
         void smallCopy(blob, width, height, () => !closed.current).then((copy) => {
+          // Into the record even if the camera has been closed since
+          if (trial && copy?.read && copy.blur) void noteSharp(name, { soft: !copy.blur.ok, norm: copy.read.norm, dir: copy.read.dir, luma: copy.read.luma });
           if (closed.current) return copy && URL.revokeObjectURL(copy.url);
           const now = takenWith(afterSaving(answered, copy?.blur), meta, copy?.blur ? "read" : "unread");
           setShots((s) => s.map((x) => (x.key === key ? { ...x, small: copy?.url, taken: now } : x)));
