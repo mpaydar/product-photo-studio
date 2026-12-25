@@ -5,7 +5,7 @@ import type { View } from "./level";
 /** The angle a guided shot asks for: straight down for the top and the underside, 45° for everything together, none for a close-up. */
 export function viewOf(angle?: Angle, shotId?: string): View | undefined {
   // A monitor's stand shows its shape and height adjustment: 45°, though its list says "under"
-  if (shotId && shotId in BY_SHOT) return BY_SHOT[shotId];
+  if (shotId && Object.hasOwn(BY_SHOT, shotId)) return BY_SHOT[shotId];
   if (!angle || angle === "closeup") return undefined;
   // The underside and its label are shot from straight above, the item turned over
   if (angle === "top" || angle === "under") return "top";

@@ -21,4 +21,6 @@ it("the underside and its label are shot from straight above", () => {
   // A monitor's stand: 45°, to show its shape and height adjustment
   expect(viewOf("under", "desktop_monitor.stand")).toBe("three-quarter");
   expect(viewOf("under", "laptop.underside-label")).toBe("top");
+  // Only its own entries: never an inherited key
+  expect(viewOf("front", "toString")).toBe("front");
 });
