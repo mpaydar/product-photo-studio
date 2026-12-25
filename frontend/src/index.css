@@ -230,3 +230,22 @@ input[type="range"].slider:focus-visible {
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 35%, transparent);
   }
 }
+
+/* The camera: above every toast, sheet and note; a tip fades in; the shutter pulses once ready */
+.cam-layer {
+  position: relative;
+  z-index: 100;
+}
+.cam-tip {
+  animation: fade-in 200ms ease-out both;
+}
+@keyframes cam-ready {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-accent) 60%, transparent); }
+  50% { box-shadow: 0 0 0 12px color-mix(in oklab, var(--color-accent) 0%, transparent); }
+}
+.cam-ready {
+  animation: cam-ready 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cam-tip, .cam-ready { animation: none; }
+}

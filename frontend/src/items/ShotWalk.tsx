@@ -6,6 +6,8 @@ import { AngleDrawing } from "./AngleDrawing";
 import { CategoryPicker, categoryLabel } from "./CategoryPicker";
 import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
 import { HowToSheet } from "./HowToSheet";
+import { CameraScreen } from "../camera/CameraScreen";
+import { canUseCamera, viewOf } from "../camera/views";
 import { request } from "../lib/http";
 import { canSendAgain, whyNot } from "./problems";
 import { isWear, kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
@@ -142,7 +144,10 @@ export function ShotWalk({ item, start, onItem, onClose }: {
     setCard({ kind: "wear" });
   };
 
-  const shoot = () => input.current?.click();
+  // The camera in the page, with the shot's angle; the phone's own camera when there's none
+  const [camera, setCamera] = useState(false);
+  const library = useRef<HTMLInputElement>(null);
+  const shoot = () => (canUseCamera() ? setCamera(true) : input.current?.click());
   const onFile = (file: File, asScreenshot = false) => {
     const wear = card.kind === "wear";
     const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
@@ -437,6 +442,12 @@ export function ShotWalk({ item, start, onItem, onClose }: {
         e.target.value = "";
         if (file) onFile(file);
       }} />
+      {/* A photo from the phone's own pictures, from the camera's Pick a photo: no capture, so the library opens */}
+      <input ref={library} type="file" accept="image/*" hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) onFile(file);
+      }} />
       {/* A screenshot from the phone's own pictures, for screens */}
       <input ref={screenshot} type="file" accept="image/*" hidden onChange={(e) => {
         const file = e.target.files?.[0];
@@ -446,6 +457,10 @@ export function ShotWalk({ item, start, onItem, onClose }: {
       {howTo && card.kind === "shot" && (
         <HowToSheet itemId={item.id} shot={card.shot} onClose={() => setHowTo(false)}
           onPhoto={() => { setHowTo(false); shoot(); }} onScreenshot={() => { setHowTo(false); screenshot.current?.click(); }} />
+      )}
+      {camera && (
+        <CameraScreen title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
+          onPhoto={(file) => onFile(file)} onFallback={() => input.current?.click()} onPick={() => library.current?.click()} onClose={() => setCamera(false)} />
       )}
       {picking && <CategoryPicker onPick={(c) => void changeCategory(c)} onClose={() => setPicking(false)} />}
     </div>
