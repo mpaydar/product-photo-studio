@@ -53,8 +53,8 @@ it("each problem gives its own tip", () => {
   expect(bad(frame({ bg: 250, item: 200, texture: 50 }))).toContain("bright");
   expect(bad(frame({ glare: 0.2 }))).toContain("glare");
   expect(bad(blendsIn())).toEqual(["low-contrast"]);
-  // Nothing found at all (under 1% stands out): no size or contrast tip, it's the estimate that failed
-  expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).not.toContain("low-contrast");
+  // Barely found because it blends in: the contrast hint, never "small" (tester, 1583f0e)
+  expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).toContain("low-contrast");
   expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).not.toContain("small");
   expect(bad(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).toEqual(["small"]);
   expect(bad(frame({ box: [0.3, 0.2, 1, 0.8] }))).toContain("cut-off");
@@ -84,4 +84,54 @@ it("a slow phone checks 5 times a second, and goes back to 10 once it's quick ag
   expect(pace.every).toBe(200);
   for (let i = 0; i < 10; i++) pace.every = nextPace(pace, 2);
   expect(pace.every).toBe(100);
+});
+
+/** A smear along x: each row averaged over `len` pixels (motion blur, side to side). */
+function smeared(f: ReturnType<typeof frame>, len = 25) {
+  const { width: w, height: h, data } = f; const o = new Uint8ClampedArray(data.length);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) for (let k = 0; k < 4; k++) {
+    let s = 0, n = 0;
+    for (let d = -(len >> 1); d <= len >> 1; d++) { const cc = Math.min(w - 1, Math.max(0, c + d)); s += data[(r * w + cc) * 4 + k]; n++; }
+    o[(r * w + c) * 4 + k] = s / n;
+  }
+  return { data: o, width: w, height: h };
+}
+/** A textured item (random, like a real one) on a plain background. */
+function real(o: { bg?: number; light?: number; clutter?: boolean } = {}) {
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4); let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const inside = c >= 0.3 * w && c < 0.7 * w && r >= 0.25 * h && r < 0.75 * h;
+    let v = inside ? 40 + rnd() * 120 : o.bg ?? 205;
+    // A cluttered room: shelves and things all around the edges, not joined to the item
+    if (o.clutter && !inside && (r < 0.15 * h || r > 0.85 * h || c < 0.12 * w || c > 0.88 * w)) v = ((r >> 3) + (c >> 3)) % 2 ? 30 + rnd() * 60 : 150 + rnd() * 90;
+    v *= o.light ?? 1;
+    const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+
+it("a side-to-side smear is blur, though edges along it stay sharp (tester HIGH 1)", () => {
+  expect(bad(real())).toEqual([]);
+  expect(bad(smeared(real()))).toContain("blur");
+  expect(pickTip(run(smeared(real())))).toMatchObject({ loud: true, ready: false });
+});
+
+it("a sharp photo in a cluttered room reaches Ready: the clutter isn't the item (tester HIGH 2)", () => {
+  const room = real({ clutter: true });
+  expect(bad(room)).not.toContain("cut-off");
+  expect(pickTip(run(room)).ready).toBe(true);
+});
+
+it("a dark photo gets the light hint, not blur (tester HIGH 3)", () => {
+  const dark = real({ light: 0.15 });
+  expect(bad(dark)).toContain("dark");
+  expect(bad(dark)).not.toContain("blur");
+  expect(pickTip(run(dark)).ready).toBe(true);
+});
+
+it("blown-out light is the light hint, never Move closer (tester MEDIUM)", () => {
+  const out = frame({ bg: 252, item: 235, texture: 18 });
+  expect(bad(out)).toContain("bright");
+  expect(bad(out)).not.toContain("small");
 });

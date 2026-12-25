@@ -25,7 +25,7 @@ export interface ShotCheck {
  * The order tips are shown in: what hurts the cutout first. Blur is the one fault Accuracy has seen eat the item's
  * edges; light barely changes the cutout, so its tips come last and stay gentle.
  */
-const ORDER: CheckAnswer["id"][] = ["blur", "cut-off", "small", "low-contrast", "angle", "level", "glare", "dark", "bright"];
+const ORDER: CheckAnswer["id"][] = ["blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small"];
 
 export const TIPS: Record<CheckId, string> = {
   blur: "Hold still: the photo is blurry",
