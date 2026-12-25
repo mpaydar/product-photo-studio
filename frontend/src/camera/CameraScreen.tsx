@@ -11,6 +11,8 @@ import { describeControls } from "./capabilities";
 import { canLock, evAfterDrag, gestureOf, GESTURE, pointOf, type Point } from "./controls";
 import { useControls } from "./useControls";
 import { HOLD_MS, SHUTTER_MODE, shutterGate } from "./shutter";
+import { withTakenAt } from "./exifWrite";
+import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
 import { shakeCounts, useShake } from "./shake";
@@ -45,9 +47,11 @@ const NOTICE_MS = 4000;
  */
 type CamState = "starting" | "live" | "paused" | "tap" | "slow" | "none";
 
-export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
+export function CameraScreen({ title, view, item, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
+  /** The item the photos are for: its first photo's exposure and white balance are kept for the rest (itemLook). */
+  item?: string;
   /** The angle the shot asks for; none for a close-up. */
   view?: View;
   /** The live shot checks (Habibi's piece mounts here); our first versions when none are given. */
@@ -242,6 +246,22 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     clearTimeout(press.current?.timer);
     press.current = undefined;
   };
+  // One look per item: set again when the camera opens for it, kept after its first photo; the seller can let go
+  const [lookKept, setLookKept] = useState(false);
+  useEffect(() => {
+    setLookKept(false);
+    const look = item ? lookFor(item) : undefined;
+    if (!look || !cam.controls) return;
+    let over = false;
+    void applyLook(source, cam.controls, look).then((done) => { if (!over && done) setLookKept(true); });
+    return () => { over = true; };
+  }, [item, cam.controls, source]);
+  const releaseItemLook = () => {
+    if (!item) return;
+    releaseLook(item);
+    setLookKept(false);
+    void freeLook(source);
+  };
   const coarse = useMatch("(pointer: coarse)");
   const ios = isIOS();
 
@@ -418,10 +438,18 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     saving.current = true;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
-    // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so
-    void source.capture().catch(() => undefined).then((got) => {
+    const at = new Date();
+    // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
+    // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
+    void source.capture().catch(() => undefined).then(async (got) => {
+      if (got && got.meta.source === "web") got = { ...got, blob: await withTakenAt(got.blob, at) };
       saving.current = false;
       if (!got) return setNotice(SAVE_TIP);
+      // The item's first photo: its look is kept (and set now, for the next shots in this opening)
+      if (item && !lookFor(item)) {
+        const look = keepLook(item, got.meta);
+        if (look && cam.controls) void applyLook(source, cam.controls, look).then((done) => { if (done) setLookKept(true); });
+      }
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       onPhoto(new File([got.blob], `camera-${stamp}.jpg`, { type: got.blob.type || "image/jpeg" }));
@@ -478,6 +506,12 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
                 <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-sm font-semibold tabular-nums text-accent">☀ {evText(cam.ev)}</span>
               )}
             </div>
+          )}
+          {state === "live" && lookKept && (
+            <button type="button" onClick={releaseItemLook}
+              className="absolute right-3 top-3 min-h-11 whitespace-nowrap rounded-full bg-toast/85 px-3 py-1 text-sm text-ink">
+              Same look as this item · <span className="font-semibold text-accent">Unlock</span>
+            </button>
           )}
           {state === "live" && cam.locked && <p role="status" className="absolute left-3 top-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
           {/* No live focus on a point (an iPhone): the phone's own camera can, one tap away */}

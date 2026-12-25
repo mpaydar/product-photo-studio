@@ -205,7 +205,7 @@ export class NativeCameraSource implements CameraSource {
       const blob = await (await fetch(r.webPath)).blob();
       return {
         blob, width: r.width, height: r.height, exif: r.exif,
-        meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined },
+        meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin },
       };
     } catch {
       return undefined;

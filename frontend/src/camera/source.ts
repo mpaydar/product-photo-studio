@@ -84,6 +84,8 @@ export interface CaptureMeta {
   iso?: number;
   exposureTime?: number;
   whiteBalance?: string;
+  /** The white balance's colour temperature, where the camera says. */
+  kelvin?: number;
   locked?: boolean;
   /** A smaller photo than the camera's full size (a phone short of memory). */
   reduced?: boolean;
@@ -353,7 +355,14 @@ export class WebCameraSource implements CameraSource {
     const cap = opts.maxDimensions;
     const k = cap ? Math.min(1, cap.width / v.videoWidth, cap.height / v.videoHeight) : 1;
     const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
-    const meta: CaptureMeta = { source: "web", lens: this.label(), exposureBias: this.ev, locked: this.locks.size > 0 || undefined };
+    // What the camera says it's using now (exposureTime in 100 µs units), for keeping one item's look
+    const set = (this.track()?.getSettings() ?? {}) as unknown as Record<string, unknown>;
+    const num = (k: string) => (typeof set[k] === "number" ? (set[k] as number) : undefined);
+    const time = num("exposureTime");
+    const meta: CaptureMeta = {
+      source: "web", lens: this.label(), exposureBias: this.ev, locked: this.locks.size > 0 || undefined,
+      iso: num("iso"), exposureTime: time === undefined ? undefined : time / 10, kelvin: num("colorTemperature"),
+    };
     // Short of memory, a phone may give no photo at full size: once more at half the size
     return new Promise((done) => {
       toJpeg(grab(v, w, h), (blob) => {
