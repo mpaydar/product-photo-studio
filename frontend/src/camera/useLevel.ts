@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CamTest } from "./camtest";
-import { screenAngle, tiltOf, type Tilt } from "./level";
+import { downOf, screenAngle, tiltFrom, toward, type Down, type Tilt } from "./level";
 
 type Asking = { requestPermission?: () => Promise<"granted" | "denied"> };
 
@@ -25,25 +25,33 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void; denied
   }, [test.tilt, tilt, can, asked]);
   useEffect(() => {
     if (test.tilt || typeof window === "undefined") return;
-    // Smoothed on the roll's sine and cosine, so it never jumps going round ±180°; only while readings come
-    // quickly (a phone sends dozens a second): after a pause the new reading is taken as it is, never left part-way
+    // Each frame goes on toward the newest reading until it's there, so it never stops part-way when readings stop
+    let shown: Down | undefined;
+    let newest: Down | undefined;
+    let frame = 0;
     let last = 0;
-    let sm: { s: number; c: number; p: number } | undefined;
-    const on = (e: DeviceOrientationEvent) => {
-      if (e.beta === null || e.gamma === null) return;
-      const now = performance.now();
-      const quick = now - last < 200;
+    const step = (now: number) => {
+      frame = 0;
+      if (!newest) return;
+      shown = shown ? toward(shown, newest, Math.max(0, now - last)) : newest;
       last = now;
-      const t = tiltOf(e.beta, e.gamma, screenAngle());
-      const r = (t.roll * Math.PI) / 180;
-      const a = 0.35;
-      sm = sm && quick ? { s: sm.s + a * (Math.sin(r) - sm.s), c: sm.c + a * (Math.cos(r) - sm.c), p: sm.p + a * (t.pitch - sm.p) } : { s: Math.sin(r), c: Math.cos(r), p: t.pitch };
-      const next = { pitch: Math.round(sm.p * 10) / 10, roll: Math.round((Math.atan2(sm.s, sm.c) * 1800) / Math.PI) / 10 };
+      const next = tiltFrom(shown, screenAngle());
       // The screen draws again only when the reading moved (a still phone sends the same numbers)
       setTilt((was) => (was && was.pitch === next.pitch && was.roll === next.roll ? was : next));
+      if (shown !== newest) frame = requestAnimationFrame(step);
+    };
+    const on = (e: DeviceOrientationEvent) => {
+      if (e.beta === null || e.gamma === null) return;
+      newest = downOf(e.beta, e.gamma);
+      if (frame) return;
+      last = performance.now();
+      frame = requestAnimationFrame(step);
     };
     window.addEventListener("deviceorientation", on);
-    return () => window.removeEventListener("deviceorientation", on);
+    return () => {
+      window.removeEventListener("deviceorientation", on);
+      cancelAnimationFrame(frame);
+    };
     // Listening doesn't wait for the answer: once allowed, the readings just start coming
   }, [test.tilt]);
   const ask = can && silent && !tilt && !asked && !test.tilt

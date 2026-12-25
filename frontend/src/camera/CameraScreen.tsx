@@ -385,7 +385,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   const desk = useMatch("(min-width: 1024px) and (min-height: 500px)"), land = useMatch("(min-width: 640px) and (max-height: 499.98px)");
   const upright = !desk && !land;
   const lastLevel = useRef<Level>(undefined);
-  const level = tilt ? levelOf(tilt, view, lastLevel.current) : undefined;
+  const level = tilt ? levelOf(tilt, view ?? (multiple ? "free" : undefined), lastLevel.current) : undefined;
   useEffect(() => { lastLevel.current = level; });
 
   // The live checks, on a small copy of the frame
@@ -529,7 +529,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
           {state === "live" && level && !blind && (
             <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
               className={`whitespace-nowrap rounded-full bg-raised px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
-              {turnArrow(level, view) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level, view)}</span>}
+              {turnArrow(level) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level)}</span>}
               {view !== "top" && <>Level {Math.abs(Math.round(level.tilt.roll))}° · </>}Angle {Math.round(level.tilt.pitch)}°
             </p>
           )}
@@ -641,8 +641,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
 }
 
 /** Which way to move: aim (↑ ↓) before the horizon (↺ ↻), as the tip says; none when both are right. */
-export function turnArrow(level: Level, view?: View): string | undefined {
-  if (!level.atAngle && view) return view === "top" ? "↓" : level.tilt.pitch - PITCH[view] > 0 ? "↑" : "↓";
+export function turnArrow(level: Level): string | undefined {
+  if (!level.atAngle && level.target !== undefined) return level.target === PITCH.top ? "↓" : level.tilt.pitch > level.target ? "↑" : "↓";
   if (!level.straight) return level.tilt.roll > 0 ? "↺" : "↻";
   return undefined;
 }

@@ -27,9 +27,9 @@ it("the underside and its label are shot from straight above", () => {
 });
 
 it("the arrow says which way: aim first, then the horizon", () => {
-  expect(turnArrow(levelOf({ pitch: 20, roll: 0 }, "front"), "front")).toBe("↑");
-  expect(turnArrow(levelOf({ pitch: -20, roll: 0 }, "front"), "front")).toBe("↓");
-  expect(turnArrow(levelOf({ pitch: 0, roll: 8 }, "front"), "front")).toBe("↺");
-  expect(turnArrow(levelOf({ pitch: 0, roll: -8 }, "front"), "front")).toBe("↻");
-  expect(turnArrow(levelOf({ pitch: 0, roll: 0 }, "front"), "front")).toBeUndefined();
+  expect(turnArrow(levelOf({ pitch: 20, roll: 0 }, "front"))).toBe("↑");
+  expect(turnArrow(levelOf({ pitch: -20, roll: 0 }, "front"))).toBe("↓");
+  expect(turnArrow(levelOf({ pitch: 0, roll: 8 }, "front"))).toBe("↺");
+  expect(turnArrow(levelOf({ pitch: 0, roll: -8 }, "front"))).toBe("↻");
+  expect(turnArrow(levelOf({ pitch: 0, roll: 0 }, "front"))).toBeUndefined();
 });
