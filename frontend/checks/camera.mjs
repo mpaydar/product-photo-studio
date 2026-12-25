@@ -298,9 +298,12 @@ for (const size of sizes) {
   await sleep(500);
   ok("multi, once taken anyway: tilted, the shutter works at once", await until(() => ev(shutterOn + "?.disabled === false"), 1500) && !(await text()).includes("Take it anyway"), await text());
   ok("…and the tip stays", (await text()).includes("to level it"), await text());
+  // A second photo, then closed: with two or more, Home stays and offers "Take photo" (one alone opens its page)
+  await ev(shutterOn + "?.click()");
+  ok("…a second photo, not held", await until(() => text().then((t) => t.includes("2 photos"))), await text());
   await click("Close camera");
-  // Opened again (after a photo, Home offers the camera another way: a fresh page opens it the same as before)
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10#/" }); await sleep(1500);
+  // Opened again in the same page, through Home's own button: it waits again
+  ok("Home after photos offers Take photo", await until(() => ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Take photo'&&b.offsetParent)")), await ev("document.body.innerText.slice(0,300)"));
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
   ok("opened again: it waits again", await until(() => ev(shutterOn + "?.disabled === true")), await text());
