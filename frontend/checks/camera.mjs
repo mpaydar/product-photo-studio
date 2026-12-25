@@ -162,9 +162,9 @@ for (const size of sizes) {
   ok("shown again: the camera starts again", await until(async () => (await streamId()) !== was && (await live())), await streamId());
   await ev("delete document.hidden; delete document.visibilityState");
   // The gyroscope's shake clears when its readings stop
-  const motion = (rate, ms) => ev(`new Promise((r)=>{const i=setInterval(()=>window.dispatchEvent(new DeviceMotionEvent('devicemotion',{rotationRate:{alpha:${rate},beta:0,gamma:0},interval:16})),16);setTimeout(()=>{clearInterval(i);r(1)},${ms})})`);
-  await motion(40, 500);
-  ok("shaking: Hold still", (await text()).includes("Hold still"), await text());
+  // Readings sent from the page; Hold still looked for while they still come (no round trip in between)
+  const shook = await ev(`new Promise((r)=>{const e=()=>new DeviceMotionEvent('devicemotion',{rotationRate:{alpha:40,beta:0,gamma:0},interval:16});const i=setInterval(()=>window.dispatchEvent(e()),16);const t0=performance.now();const j=setInterval(()=>{const seen=(document.querySelector('[role=dialog]')?.innerText??'').includes('Hold still');if(seen||performance.now()-t0>2000){clearInterval(i);clearInterval(j);r(JSON.stringify({seen,rate:e().rotationRate?.alpha??null}))}},50)})`);
+  ok("shaking: Hold still", JSON.parse(shook).seen, shook);
   ok("readings stop: Hold still goes", await until(() => text().then((t) => !t.includes("Hold still")), 2000), await text());
   await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
