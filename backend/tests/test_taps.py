@@ -96,6 +96,25 @@ def test_a_keep_tap_with_nothing_to_add_saves_nothing(client, photo):
         client.get(url, params={"revision": revision}).content)).getchannel("A")))
 
 
+def test_the_untouched_cutout_is_found_through_every_change(client, photo, library):
+    url, first = f"/api/images/{photo}", cutout_revision(client, photo)
+    owner = library._one("SELECT b.owner FROM photos p JOIN batches b ON b.id = p.batch_id WHERE p.id = ?", photo)["owner"]
+    data = client.get(url, params={"revision": first}).content
+    untouched = lambda number: taps_module.get_taps()._untouched(owner, photo, number, None)  # noqa: E731
+    stored = lambda number: library._revision_file(library._editable(owner, photo, None), number)  # noqa: E731
+    second = library.save_revision(owner, photo, "nobg", data, source="tap", based_on=first)
+    third = library.save_revision(owner, photo, "nobg", data, source="edge_brush", based_on=second)
+    library.drop_cutout(owner, photo, second)
+    assert untouched(first) == untouched(third) == stored(first), "also over a version that is gone"
+
+    # A new cutout by the model, as after a Retake: from then on that one counts, not the photo's first
+    again = library.save_revision(owner, photo, "nobg", data)
+    after = library.save_revision(owner, photo, "nobg", data, source="tap", based_on=again)
+    assert untouched(after) == stored(again)
+    unknown = library.save_revision(owner, photo, "nobg", data, source="tap")
+    assert untouched(unknown) is None
+
+
 def test_remove_suggests_a_safe_area_and_sizes_replace_each_other(client, photo, library):
     url = f"/api/images/{photo}"
     ready(client, url)

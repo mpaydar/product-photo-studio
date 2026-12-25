@@ -1,5 +1,6 @@
 """A tap to keep only adds what is missing: an edge the cutout already has stays exactly as it is."""
 import io
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -25,14 +26,18 @@ def item() -> np.ndarray:
 
 @pytest.fixture
 def keep(tmp_path):
-    """keep(first, area, whole): the new alpha, and whether the tap added anything. whole is the item in the photo."""
-    def run(first: np.ndarray, area: np.ndarray, whole: np.ndarray):
+    """keep(first, area, whole): the new alpha, and whether the tap added anything. whole is the item in the photo,
+    untouched the cutout from before any change (left out: no longer stored)."""
+    def run(first: np.ndarray, area: np.ndarray, whole: np.ndarray, untouched: Optional[np.ndarray] = None):
         grey = (200 - soft(whole) * (120 / 255)).round().astype(np.uint8)
         photo = np.repeat(grey[..., None], 3, axis=2)
         Image.fromarray(photo).save(tmp_path / "photo.png")
         Image.fromarray(np.dstack([photo, first]), "RGBA").save(tmp_path / "cutout.png")
+        if untouched is not None:
+            Image.fromarray(np.dstack([photo, untouched]), "RGBA").save(tmp_path / "untouched.png")
         chosen = taps.Selection("owner", "photo", None, 1, "keep", area[None].astype(np.uint8), 0)
-        data, _, added = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [])
+        data, _, added = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [],
+                                               tmp_path / "untouched.png" if untouched is not None else None)
         if data is None:  # nothing to save: the picture stays the first one
             assert added is False
             return first, added
@@ -116,3 +121,69 @@ def test_a_few_pixels_are_not_added_behind_the_sellers_back(keep):
     alpha, added = keep(first, whole, whole)
     assert added is False
     assert np.array_equal(alpha, first)
+
+
+# A part removed with a tap: a big round piece, and a narrow neck from it to a small pocket further on
+PART, POCKET = (400, 300), (400 + 11 * SLACK, 300)
+
+
+def part_removed() -> np.ndarray:
+    hole = np.zeros(SIZE[::-1], np.uint8)
+    cv2.circle(hole, PART, 5 * SLACK, 1, -1)
+    cv2.circle(hole, POCKET, round(1.5 * SLACK), 1, -1)
+    cv2.line(hole, PART, POCKET, 1, SLACK)
+    return hole > 0
+
+
+def around(at: tuple[int, int], r: float) -> np.ndarray:
+    return cv2.circle(np.zeros(SIZE[::-1], np.uint8), at, round(r), 1, -1) > 0
+
+
+def test_a_surrounded_pocket_is_brought_back_too(keep):
+    full, gone = soft(item()), part_removed()
+    alpha, added = keep(soft(item() & ~gone), item(), item(), full)
+    assert added is True
+    assert alpha[gone].min() > 200, "no hole left where the item was"
+    away = np.ones(SIZE[::-1], bool)
+    away[:, : EDGE - 10 * SLACK] = False
+    assert np.array_equal(alpha[away], full[away]), "the outer edge is the same to the pixel"
+
+
+def test_an_opening_the_item_always_had_stays_open(keep):
+    """A ring or a handle: the untouched cutout was already empty there."""
+    ring = item() & ~around(POCKET, 1.5 * SLACK)
+    alpha, added = keep(soft(ring & ~part_removed()), item(), ring, soft(ring))
+    assert added is True
+    assert alpha[around(POCKET, SLACK)].max() < 30
+
+
+def test_nothing_is_guessed_when_the_untouched_cutout_is_gone(keep):
+    alpha, added = keep(soft(item() & ~part_removed()), item(), item(), None)
+    assert added is True
+    assert alpha[around(POCKET, SLACK)].max() < 30
+
+
+def test_a_pocket_outside_the_tapped_area_stays_empty(keep):
+    area = item() & ~around(POCKET, 4 * SLACK)
+    alpha, added = keep(soft(item() & ~part_removed()), area, item(), soft(item()))
+    assert added is True
+    assert alpha[around(POCKET, SLACK)].max() < 30
+
+
+def test_a_gap_open_to_the_outside_stays_as_it_is(keep):
+    slit = np.zeros(SIZE[::-1], bool)
+    slit[300 - SLACK : 300 + SLACK, 400 + 11 * SLACK :] = True
+    first = soft(item() & ~part_removed() & ~slit)
+    alpha, added = keep(first, item(), item(), soft(item()))
+    assert added is True
+    far = np.s_[:, 400 + 14 * SLACK :]
+    assert np.array_equal(alpha[far], first[far])
+
+
+def test_a_spot_erased_elsewhere_stays_erased(keep):
+    """Rubbed out with the brush on purpose: bringing back another part doesn't undo it."""
+    spot = (700, 120)
+    first = soft(item() & ~part_removed() & ~around(spot, 1.5 * SLACK))
+    alpha, _ = keep(first, item(), item(), soft(item()))
+    near = around(spot, 3 * SLACK)
+    assert np.array_equal(alpha[near], first[near])

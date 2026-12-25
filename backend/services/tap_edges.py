@@ -62,9 +62,9 @@ def steepen(alpha: np.ndarray) -> np.ndarray:
 
 
 def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],
-                slack: int) -> np.ndarray:
+                slack: int, untouched: Optional[np.ndarray] = None) -> np.ndarray:
     """The cutout's alpha with the tapped area's missing parts added (float32 0-255). It is never lowered, and stays
-    exactly as it is away from those parts."""
+    exactly as it is away from those parts. untouched: the alpha from before any change, to close pockets with."""
     result = cutout.astype(np.float32)
     h, w = tap.shape
     ys, xs = np.nonzero(tap)
@@ -83,7 +83,25 @@ def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[in
     near = cv2.GaussianBlur(near, (0, 0), slack / 2)
     own = steepen(combine(tap[box], None, slack, gray_of((left, top, right, bottom))).astype(np.float32))
     result[box] += near * np.maximum(own - result[box], 0)
+    if untouched is not None:
+        _close_pockets(result[box], cutout[box], np.minimum(own, untouched[box]), slack)
     return result
+
+
+def _close_pockets(alpha: np.ndarray, before: np.ndarray, own: np.ndarray, slack: int) -> None:
+    """Fill, in place, what stayed empty between the item and a part just added: too narrow to count as missing, but
+    closed off all around. own: what the tapped area may give there, never more than the untouched cutout had, so a
+    ring's or a handle's opening stays open. An outer edge is never closed off, so it isn't touched."""
+    count, labels = cv2.connectedComponents((alpha <= 127).astype(np.uint8), connectivity=4)
+    added = cv2.dilate(((alpha > 127) & (before <= 127)).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    pocket = np.zeros(count, bool)
+    pocket[labels[added]] = True
+    pocket[np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])] = False  # open to the outside
+    pocket[0] = False  # the item itself
+    inside = pocket[labels]
+    if inside.any():
+        rim = cv2.dilate(inside.astype(np.uint8), _disc(slack)) > 0  # with the soft edge around it
+        alpha[rim] = np.maximum(alpha, own)[rim]
 
 
 def area_alpha(tap: np.ndarray, cutout: Optional[np.ndarray], gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],

@@ -410,6 +410,25 @@ class Taps:
             raise ApiError(422, "not_a_cutout", "Taps change a cutout. Remove the background first.")
         return self.lib._revision_file(photo, revision)
 
+    def _untouched(self, owner: str, photo_id: str, revision: int, batch_id: Optional[str]) -> Optional[Path]:
+        """The model's own cutout that this one was made from, step by step; None when it isn't known or stored any
+        more. Not simply the photo's first cutout: after a Retake that shows the old photo."""
+        seen = set()
+        number: Optional[int] = revision
+        while number is not None and number not in seen:
+            seen.add(number)
+            row = self.lib._one("SELECT source, based_on FROM revision_sources WHERE photo_id = ? AND number = ?",
+                                photo_id, number)
+            if row is None:
+                return None
+            if row["source"] == "model":
+                try:
+                    return self._cutout_file(owner, photo_id, number, batch_id)
+                except ApiError:
+                    return None
+            number = row["based_on"]
+        return None
+
     # --- applying
 
     def apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
@@ -431,7 +450,8 @@ class Taps:
         if not 0 <= area < len(selection.masks):
             raise ApiError(422, "invalid_area", "That area doesn't exist.")
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
-        data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush])
+        untouched = self._untouched(owner, photo_id, selection.revision, batch_id) if selection.action == "keep" else None
+        data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush], untouched)
         if data is None:  # nothing saved, so no Undo that does nothing; and nothing dropped, so Redo still works
             return selection.revision, added
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
@@ -441,7 +461,8 @@ class Taps:
         return number, added
 
     def _draw(self, original_path: Path, base_path: Path, selection: Selection, area: int,
-              strokes: list[Stroke]) -> tuple[Optional[bytes], Optional[bytes], Optional[bool]]:
+              strokes: list[Stroke], untouched_path: Optional[Path] = None,
+              ) -> tuple[Optional[bytes], Optional[bytes], Optional[bool]]:
         """The new cutout, its thumbnail in a batch, and for a tap to keep whether it added anything. No cutout when
         it didn't."""
         from backend.services.render import _brush
@@ -467,7 +488,12 @@ class Taps:
                 return np.asarray(source.crop(box).convert("L"), np.float32) / 255
 
             if selection.action == "keep":
-                soft = tap_edges.add_missing(mask > 0, pixels[..., 3], gray_of, slack)
+                untouched = None
+                if untouched_path is not None:
+                    untouched = np.asarray(load_image(untouched_path).convert("RGBA").getchannel("A"))
+                    if untouched.shape != mask.shape:
+                        untouched = None
+                soft = tap_edges.add_missing(mask > 0, pixels[..., 3], gray_of, slack, untouched)
             else:
                 cut = None if selection.action == "remove" else pixels[..., 3]
                 soft = tap_edges.area_alpha(mask > 0, cut, gray_of, slack).astype(np.float32)
