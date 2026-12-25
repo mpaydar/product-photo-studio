@@ -1,6 +1,7 @@
 // node groupshots.mjs <base url> <WxH...>: photos taken back to back on Home become one item (grouping, SHA A)
 import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-g",{recursive:true,force:true});

@@ -13,6 +13,7 @@ import { useControls } from "./useControls";
 import { HOLD_MS, SHUTTER_MODE, shutterGate } from "./shutter";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
+import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -407,26 +408,28 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, [gate.held]);
   const held = gate.held && !anyway;
 
-  // One photo at a time: a second tap while the first is being saved does nothing
-  const saving = useRef(false);
+  // One photo per press: taps while it's saved, and just after, do nothing (shutterGuard.ts)
+  const guard = useRef(new ShutterGuard());
   const take = () => {
-    if (saving.current) return;
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live" || held) return;
-    saving.current = true;
+    if (!source.size() || state !== "live" || held || !guard.current.press(performance.now())) return;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so
     void source.capture().catch(() => undefined).then((got) => {
-      saving.current = false;
+      guard.current.done(performance.now());
       if (!got) return setNotice(SAVE_TIP);
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       onPhoto(new File([got.blob], `camera-${stamp}.jpg`, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
-      if (!multiple) onClose();
+      if (!multiple) {
+        // The finger may still be tapping: those taps land on nothing, not on what's under the shutter
+        swallowTaps();
+        onClose();
+      }
     });
   };
 
