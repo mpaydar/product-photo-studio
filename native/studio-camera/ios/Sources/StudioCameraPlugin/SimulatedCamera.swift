@@ -205,7 +205,8 @@ final class SimulatedCamera: CameraEngine {
                 guard let jpeg = Self.photo(upright: upright, at: time) else { return done(.failure(.unavailable)) }
                 done(.success(RawPhoto(jpeg: jpeg, lens: lens.label, iso: 64, durationMs: 8, exposureBias: bias, zoom: zoom,
                                        lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM,
-                                       zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres)))
+                                       zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres,
+                                       whiteGains: [2, 1, 1.5])))
             }
         }
     }

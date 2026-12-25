@@ -25,6 +25,16 @@ export interface Shot {
   closest_focus_cm: number | null;
   width: number;
   height: number;
+  /** What the camera chose, and the seller's exposure bias (EV, may be below 0): the server's copy of the photo has no EXIF. */
+  iso: number | null;
+  exposure_ms: number | null;
+  exposure_bias: number | null;
+  /** The phone's light; null where the camera doesn't say. */
+  light_on: boolean | null;
+  /** The white balance's gains. */
+  white_red: number | null;
+  white_green: number | null;
+  white_blue: number | null;
   /** The blur check on a small copy of the saved photo, a moment later: its word, and what it read (shotChecks.ts Look). */
   soft: boolean | null;
   sharp_norm: number | null;
@@ -46,6 +56,8 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     distance_cm: manual ?? measured, manual_cm: manual, measured_cm: measured, lidar_on: !!meta.lidar,
     zoom: round(meta.zoom, 2), zoom_native: meta.zoomNative ?? null, lens: meta.lensKind ?? null, focus_position: round(meta.focusPosition, 3), focusing: !!meta.focusing,
     closest_focus_cm: cm(meta.minFocusM), width, height,
+    iso: round(meta.iso, 0), exposure_ms: round(meta.exposureTime, 3), exposure_bias: round(meta.exposureBias, 2),
+    light_on: meta.torch ?? null, white_red: round(meta.whiteGains?.[0], 3), white_green: round(meta.whiteGains?.[1], 3), white_blue: round(meta.whiteGains?.[2], 3),
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null,
   };
 }

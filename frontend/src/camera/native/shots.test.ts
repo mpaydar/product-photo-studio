@@ -17,9 +17,11 @@ afterEach(() => vi.unstubAllGlobals());
 it("keeps the hand-picked and the measured distance apart, and says which one counts", () => {
   expect(shot(meta, 30)).toEqual({
     taken_at: "2026-12-25T20:15:03.120Z", source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: 33.4, lidar_on: true, zoom: 2, zoom_native: true,
-    lens: "wide", focus_position: 0.315, focusing: false, closest_focus_cm: 20, width: 3024, height: 4032,
+    lens: "wide", focus_position: 0.315, focusing: false, closest_focus_cm: 20, width: 3024, height: 4032, iso: null, exposure_ms: null, exposure_bias: null,
+    light_on: null, white_red: null, white_green: null, white_blue: null,
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null,
   });
+  expect(shot({ ...meta, iso: 64, exposureTime: 8.33333, exposureBias: -0.7, torch: false, whiteGains: [2.01234, 1, 1.5] })).toMatchObject({ iso: 64, exposure_ms: 8.333, exposure_bias: -0.7, light_on: false, white_red: 2.012, white_green: 1, white_blue: 1.5 });
   expect(shot(meta)).toMatchObject({ source: "measured", distance_cm: 33.4, manual_cm: null });
   expect(shot({ ...meta, distanceM: undefined })).toMatchObject({ source: "none", distance_cm: null, manual_cm: null, measured_cm: null, lidar_on: true });
 });

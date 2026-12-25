@@ -79,6 +79,10 @@ export interface NativeCaptureResult {
   /** LiDAR was on, and what it measured at the shutter, to the middle of the picture: absent when it couldn't tell. */
   lidar?: boolean;
   distanceM?: number;
+  /** The phone's light was on at the shutter. */
+  torch?: boolean;
+  /** The white balance's gains at the shutter: red, green, blue. */
+  whiteGains?: number[];
 }
 
 export interface StudioCameraPlugin {

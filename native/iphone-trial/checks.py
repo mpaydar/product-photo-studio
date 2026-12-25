@@ -52,7 +52,8 @@ def for_the_app(app, only=()):
                                    expose_headers=["Retry-After", "Content-Disposition"]), KEY, only)
 
 
-NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height", "sharp_norm", "sharp_dir", "sharp_light")
+NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height", "sharp_norm", "sharp_dir", "sharp_light", "iso", "exposure_ms",
+           "white_red", "white_green", "white_blue")
 
 
 def record(sent):
@@ -60,12 +61,15 @@ def record(sent):
     kept = {k: sent.get(k) for k in NUMBERS}
     if any(v is not None and (type(v) not in (int, float) or not 0 <= v < 100_000) for v in kept.values()):
         raise ValueError
-    named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None)}
+    bias = sent.get("exposure_bias")
+    if bias is not None and (type(bias) not in (int, float) or not -20 <= bias <= 20):
+        raise ValueError
+    named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None), "light_on": (True, False, None)}
     if any(sent.get(k) not in allowed for k, allowed in named.items()):
         raise ValueError
     if not re.fullmatch(r"[\w-]{1,64}", sent["id"], re.A) or not re.fullmatch(r"[\d:.TZ-]{20,24}", sent["taken_at"], re.A):
         raise ValueError
-    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"),
+    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), "exposure_bias": bias, "light_on": sent.get("light_on"),
             "lidar_on": sent.get("lidar_on") is True, "focusing": sent.get("focusing") is True}
 
 

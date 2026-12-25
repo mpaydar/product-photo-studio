@@ -32,6 +32,10 @@ struct RawPhoto {
     /// LiDAR was running; and what it measured at the shutter, to the middle of the picture. Never an estimate.
     var lidar = false
     var distanceM: Double?
+    /// The phone's light was on at the shutter. Photos never ask for a flash.
+    var torch = false
+    /// The white balance's gains at the shutter: red, green, blue.
+    var whiteGains: [Double]?
 }
 
 struct CameraDistance {

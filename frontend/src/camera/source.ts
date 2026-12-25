@@ -107,6 +107,8 @@ export interface CaptureMeta {
   focusing?: boolean;
   lidar?: boolean;
   distanceM?: number;
+  torch?: boolean;
+  whiteGains?: number[];
   exposureBias?: number;
   iso?: number;
   exposureTime?: number;

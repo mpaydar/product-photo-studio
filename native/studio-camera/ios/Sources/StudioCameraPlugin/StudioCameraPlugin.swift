@@ -281,6 +281,8 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             answer["focusing"] = raw.focusing
             answer["lidar"] = raw.lidar
             answer["distanceM"] = raw.distanceM
+            answer["torch"] = raw.torch
+            answer["whiteGains"] = raw.whiteGains
             call.resolve(answer)
         } catch {
             CAPLog.print("studio-camera: photo not handed over:", error)
