@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Angle } from "../items/shots";
-import { bubbleOf, downOf, levelOf, offLevel, screenAngle, smooth, tiltFrom, tiltOf, type Down } from "./level";
+import { bubbleOf, downOf, levelOf, screenAngle, tiltFrom, tiltOf, toward, type Down } from "./level";
 import { viewOf } from "./views";
 
 it("reads pitch and roll from the phone's orientation", () => {
@@ -44,20 +44,26 @@ it("once green, it stays green a little further out (no flicker)", () => {
   expect(levelOf({ pitch: 51, roll: 0 }, "three-quarter", levelOf({ pitch: 45, roll: 0 }, "three-quarter")).atAngle).toBe(true);
 });
 
-it("a phone held sideways with its rotation locked is level too", () => {
-  expect([0, 90, -90, 180, -180, 93, -88, 44].map(offLevel)).toEqual([0, 0, 0, 0, 0, 3, 2, 44]);
-  expect(levelOf({ pitch: 0, roll: 91 }, "front")).toMatchObject({ straight: true, off: 1, tip: undefined });
-  expect(levelOf({ pitch: 0, roll: -96 }, "front").tip).toBe("Turn the phone right to level it");
+it("a phone on its side with its rotation locked isn't level: the photo would be saved on its side", () => {
+  expect(levelOf({ pitch: 0, roll: 90 }, "front").tip).toBe("Turn the phone left to level it");
 });
 
-it("switches between upright and flat without going back and forth", () => {
-  const up = levelOf({ pitch: 55, roll: 0 });
-  expect(up.flat).toBe(false);
-  const down = levelOf({ pitch: 59, roll: 0 }, undefined, up);
-  expect(down.flat).toBe(true);
-  expect(levelOf({ pitch: 55, roll: 0 }, undefined, down).flat).toBe(true);
-  expect(levelOf({ pitch: 50, roll: 0 }, undefined, down).flat).toBe(false);
-  expect(levelOf({ pitch: -80, roll: 0 }).flat).toBe(false); // the camera points at the ceiling
+it("switches between upright and looking down without going back and forth", () => {
+  const up = levelOf({ pitch: 69, roll: 0 });
+  expect(up.bubble).toBeUndefined();
+  const down = levelOf({ pitch: 70, roll: 40 }, undefined, up);
+  expect(down).toMatchObject({ straight: true, tilt: { pitch: 70, roll: 0 } });
+  // A hand wobbling 2 degrees around either border switches once, not back
+  let at = up;
+  let turns = 0;
+  for (const pitch of [68, 70, 72, 70, 68, 71, 69, 67, 70]) {
+    const next = levelOf({ pitch, roll: 0 }, undefined, at);
+    if (!next.bubble !== !at.bubble) turns++;
+    at = next;
+  }
+  expect(turns).toBe(1);
+  expect(levelOf({ pitch: 64, roll: 0 }, undefined, down).bubble).toBeUndefined();
+  expect(levelOf({ pitch: -80, roll: 0 }).bubble).toBeUndefined(); // the camera points at the ceiling
 });
 
 it("green within 2 degrees straight on and straight down, 5 at 45", () => {
@@ -84,12 +90,19 @@ it("the bubble goes to the side that's too high, in every direction", () => {
   expect(bubbleOf(tiltOf(0, 50)).x).toBe(-15); // never out of sight
 });
 
-it("smoothing damps a shake, follows a move, and never jumps", () => {
-  const run = (from: Down, to: Down, n: number) => { let d = from; for (let i = 0; i < n; i++) d = smooth(d, to); return tiltFrom(d); };
-  expect(run(downOf(90, 0), downOf(91, 0), 1).pitch).toBeGreaterThan(-0.4);
-  expect(run(downOf(90, 0), downOf(45, 0), 4).pitch).toBeGreaterThan(43);
+it("smoothing is calm, quick, arrives, and doesn't depend on how often readings come", () => {
+  const go = (from: Down, to: Down, ms: number, every: number) => { let d = from; for (let t = 0; t < ms; t += every) d = toward(d, to, every); return d; };
+  // A tremor of 1 degree, 10 a second, shows as under a quarter of a degree
+  let d = downOf(90, 0);
+  let most = 0;
+  for (let t = 0; t < 2000; t += 16) { d = toward(d, downOf(90 + Math.sin((t / 1000) * 2 * Math.PI * 10), 0), 16); if (t > 500) most = Math.max(most, Math.abs(tiltFrom(d).pitch)); }
+  expect(most).toBeLessThan(0.25);
+  // From upright to 45 degrees: nearly there in 0.3 s, exactly there within a second
+  expect(tiltFrom(go(downOf(90, 0), downOf(45, 0), 300, 16)).pitch).toBeGreaterThan(41);
+  expect(go(downOf(90, 0), downOf(45, 0), 1000, 16)).toEqual(downOf(45, 0));
+  expect(Math.abs(tiltFrom(go(downOf(90, 0), downOf(45, 0), 192, 16)).pitch - tiltFrom(go(downOf(90, 0), downOf(45, 0), 192, 64)).pitch)).toBeLessThan(1.5);
   // Upside down, from one side of 180 to the other: it stays by 180, never by 0
-  expect(Math.abs(run(tiltDown(179), tiltDown(-179), 1).roll)).toBeGreaterThan(178);
+  expect(Math.abs(tiltFrom(toward(tiltDown(179), tiltDown(-179), 50)).roll)).toBeGreaterThan(178);
 });
 const tiltDown = (roll: number): Down => ({ x: Math.sin((roll * Math.PI) / 180), y: -Math.cos((roll * Math.PI) / 180), z: 0 });
 

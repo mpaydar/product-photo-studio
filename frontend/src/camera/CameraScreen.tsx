@@ -319,10 +319,10 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         <div className="flex shrink-0 flex-col items-end gap-0.5">
           {/* The level's numbers, here so they never cover the picture or its box; the arrow says which way to go */}
           {state === "live" && level && (
-            <p aria-label={`Tilt ${Math.round(level.off)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
+            <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
               className={`whitespace-nowrap rounded-full bg-raised px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
-              {turnArrow(level) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level)}</span>}
-              {!level.flat && <>Level {Math.abs(Math.round(level.off))}° · </>}Angle {Math.round(level.tilt.pitch)}°
+              {turnArrow(level, view) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level, view)}</span>}
+              {view !== "top" && <>Level {Math.abs(Math.round(level.tilt.roll))}° · </>}Angle {Math.round(level.tilt.pitch)}°
             </p>
           )}
           {multiple && taken > 0 && <p role="status" className="text-sm text-muted">{taken === 1 ? "1 photo" : `${taken} photos`}</p>}
@@ -383,9 +383,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 }
 
 /** Which way to move: aim (↑ ↓) before the horizon (↺ ↻), as the tip says; none when both are right. */
-export function turnArrow(level: Level): string | undefined {
-  if (!level.atAngle && level.target !== undefined) return level.target === PITCH.top ? "↓" : level.tilt.pitch > level.target ? "↑" : "↓";
-  if (!level.straight) return level.off > 0 ? "↺" : "↻";
+export function turnArrow(level: Level, view?: View): string | undefined {
+  if (!level.atAngle && view) return level.target === PITCH.top ? "↓" : level.tilt.pitch > (level.target ?? PITCH[view]) ? "↑" : "↓";
+  if (!level.straight) return level.tilt.roll > 0 ? "↺" : "↻";
   return undefined;
 }
 

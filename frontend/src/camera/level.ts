@@ -41,23 +41,20 @@ export const tiltOf = (beta: number, gamma: number, screenAngle = 0): Tilt => ti
 /** Into -180 to 180. */
 const turn = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-/** How far from the nearest quarter turn: a phone held sideways with its rotation locked is level too. */
-export const offLevel = (roll: number): number => {
-  const off = roll - Math.round(roll / 90) * 90;
-  return round(off);
-};
+/** How long smoothing takes to go most of the way, in ms: a hand's tremor (about 10 a second) shrinks to a sixth, a real move is there in 0.3 s. */
+const SETTLE_MS = 100;
 
 /**
- * One step of smoothing, on gravity itself, so nothing jumps at ±180° or near flat. A small change is mostly the
- * hand's shake and is damped; a large one is a real move and is followed at once.
+ * Gravity as shown, `ms` later, on its way to the newest reading. By time and not by reading, so a phone that sends
+ * few readings is as calm and as quick as one that sends many; on gravity itself, so nothing jumps at ±180°.
  */
-export function smooth(was: Down | undefined, now: Down): Down {
-  if (!was) return now;
-  const moved = Math.hypot(now.x - was.x, now.y - was.y, now.z - was.z) / DEG; // about degrees
-  const a = Math.min(0.8, 0.12 + moved * 0.08);
+export function toward(was: Down, now: Down, ms: number): Down {
+  const a = 1 - Math.exp(-ms / SETTLE_MS);
   const mix = { x: was.x + a * (now.x - was.x), y: was.y + a * (now.y - was.y), z: was.z + a * (now.z - was.z) };
   const len = Math.hypot(mix.x, mix.y, mix.z);
-  return len < 1e-6 ? now : { x: mix.x / len, y: mix.y / len, z: mix.z / len };
+  // There, to a twentieth of a degree: the reading itself, and no more steps
+  if (len < 1e-6 || Math.hypot(now.x - mix.x, now.y - mix.y, now.z - mix.z) < 0.05 * DEG) return now;
+  return { x: mix.x / len, y: mix.y / len, z: mix.z / len };
 }
 
 /** Where the bubble sits when looking down, in degrees across the screen (x right, y down): toward the raised side. */
@@ -74,8 +71,8 @@ export type View = "front" | "three-quarter" | "top";
 export const PITCH: Record<View, number> = { front: 0, "three-quarter": 45, top: 90 };
 export const VIEW_NAME: Record<View, string> = { front: "Straight on", "three-quarter": "45° from above", top: "From straight above" };
 
-/** Looking down counts as flat from |g.z| 0.85 (58°), and until 0.78 (51°), so it doesn't switch back and forth. */
-const FLAT = { in: 0.85, out: 0.78 };
+/** Looking down from 70° on, and until 65°: around 67.5°, halfway between the 45° shots and the straight-down ones, with room for a hand's wobble. */
+const FLAT = { in: 70, out: 65 };
 
 /**
  * Close enough to count as there; once green it stays green a little further out, so it doesn't flicker: 2° (out at
@@ -86,14 +83,13 @@ const PITCH_IN: Record<View, number> = { front: 2, "three-quarter": 5, top: 2 };
 const PITCH_OUT: Record<View, number> = { front: 3, "three-quarter": 7, top: 3 };
 
 export interface Level {
+  /** As read; the roll is 0 when looking down, where there is no horizon. */
   tilt: Tilt;
-  /** The camera looks down: a bubble instead of a horizon. */
-  flat: boolean;
-  /** How far the horizon leans from level, in degrees; 0 when flat, where there is none. */
-  off: number;
+  /** The camera looks down: where the bubble sits, instead of a horizon. */
+  bubble?: { x: number; y: number };
   /** The angle aimed for, in degrees below the horizon; none without a view. */
   target?: number;
-  /** The horizon is straight (always, when flat). */
+  /** The horizon is straight (always, when looking down). */
   straight: boolean;
   /** At the view's angle; true when there is no view. */
   atAngle: boolean;
@@ -102,10 +98,10 @@ export interface Level {
 }
 
 /** `was`: the last reading, for the band between in and out. */
-export function levelOf(tilt: Tilt, view?: View, was?: Level): Level {
-  const flat = Math.sin(tilt.pitch * DEG) >= (was?.flat ? FLAT.out : FLAT.in);
-  const off = flat ? 0 : offLevel(tilt.roll);
-  const straight = Math.abs(off) <= (was?.straight && !was.flat ? ROLL.out : ROLL.in);
+export function levelOf(read: Tilt, view?: View, was?: Level): Level {
+  const flat = read.pitch >= (was?.bubble ? FLAT.out : FLAT.in);
+  const tilt = flat ? { pitch: read.pitch, roll: 0 } : read;
+  const straight = Math.abs(tilt.roll) <= (was?.straight && !was.bubble ? ROLL.out : ROLL.in);
   // Straight on: ahead at an item that stands, or straight down at one that lies flat. The phone can't know which,
   // so it goes by how it's held
   const target = view === "front" && flat ? PITCH.top : view && PITCH[view];
@@ -114,8 +110,8 @@ export function levelOf(tilt: Tilt, view?: View, was?: Level): Level {
   const atAngle = !view || Math.abs(past) <= (same ? PITCH_OUT[view] : PITCH_IN[view]);
   let tip: string | undefined;
   if (!atAngle) tip = target === PITCH.top ? "Hold the phone flat, camera straight down" : past > 0 ? "Aim a little higher" : "Aim a little lower";
-  else if (!straight) tip = off > 0 ? "Turn the phone left to level it" : "Turn the phone right to level it";
-  return { tilt, flat, off, target, straight, atAngle, tip };
+  else if (!straight) tip = tilt.roll > 0 ? "Turn the phone left to level it" : "Turn the phone right to level it";
+  return { tilt, bubble: flat ? bubbleOf(read) : undefined, target, straight, atAngle, tip };
 }
 
 /**

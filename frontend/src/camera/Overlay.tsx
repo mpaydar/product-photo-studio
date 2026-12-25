@@ -1,4 +1,4 @@
-import { bubbleOf, type Level } from "./level";
+import type { Level } from "./level";
 
 /** The box the item should fill: about 60% of the picture, with room on every side. */
 export const FILL = 0.78;
@@ -17,7 +17,7 @@ export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
   const grid = "M33.333 0V100M66.667 0V100M0 33.333H100M0 66.667H100";
   const tone = ready ? "stroke-accent" : "stroke-ink";
   const straight = level && level.straight && level.atAngle;
-  const bubble = level?.flat ? bubbleOf(level.tilt) : undefined;
+  const bubble = level?.bubble;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full" fill="none">
@@ -26,11 +26,11 @@ export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
         <path d={corners} className="stroke-paper/40" strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         <path d={corners} className={tone} strokeWidth="2.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
       </svg>
-      {level && !level.flat && (
+      {level && !bubble && (
         // The horizon: turns with the phone; level when it lines up with the marks. Open in the middle, for the cross
         <>
           <Sides className="h-px bg-ink/70" />
-          <Sides className={`h-0.5 ${straight ? "bg-accent" : "bg-ink"}`} inner turn={-level.off} />
+          <Sides className={`h-0.5 ${straight ? "bg-accent" : "bg-ink"}`} inner turn={-level.tilt.roll} />
         </>
       )}
       {bubble && (
@@ -46,7 +46,7 @@ export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
 }
 
 /** The soft dark edge that keeps a light line readable on white. */
-const EDGE = "shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-paper)_45%,transparent)]";
+const EDGE = "shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-paper)_70%,transparent)]";
 
 /** A line through the middle in two halves, 16 px free on each side of it. */
 function Sides({ className, inner = false, turn = 0 }: { className: string; inner?: boolean; turn?: number }) {
