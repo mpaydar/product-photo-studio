@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CamTest } from "./camtest";
-import { tiltOf, type Tilt } from "./level";
+import { screenAngle, tiltOf, type Tilt } from "./level";
 
 type Asking = { requestPermission?: () => Promise<"granted" | "denied"> };
 
@@ -9,13 +9,15 @@ type Asking = { requestPermission?: () => Promise<"granted" | "denied"> };
  * nothing comes within a second and the browser can ask (an iPhone, after a tap) is `ask` set. A computer with no
  * sensor gives no tilt, so no level is shown. A test's fixed tilt (camtest) wins.
  */
-export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
+export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void; denied: boolean } {
   const [tilt, setTilt] = useState<Tilt | undefined>(test.tilt);
   // Only a phone or tablet is worth asking: a computer's browser may be able to ask but has nothing to tell
   const can = typeof DeviceOrientationEvent !== "undefined" && typeof (DeviceOrientationEvent as unknown as Asking).requestPermission === "function"
     && !!globalThis.matchMedia?.("(pointer: coarse)").matches;
   const [silent, setSilent] = useState(false);
   const [asked, setAsked] = useState(false);
+  // The seller said no to motion on an iPhone: the level can't show, and iOS won't ask again until Safari reopens
+  const [denied, setDenied] = useState(false);
   useEffect(() => {
     if (test.tilt || tilt || !can || asked) return;
     const t = setTimeout(() => setSilent(true), 1000);
@@ -32,7 +34,7 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
       const now = performance.now();
       const quick = now - last < 200;
       last = now;
-      const t = tiltOf(e.beta, e.gamma, screen.orientation?.angle ?? 0);
+      const t = tiltOf(e.beta, e.gamma, screenAngle());
       const r = (t.roll * Math.PI) / 180;
       const a = 0.35;
       sm = sm && quick ? { s: sm.s + a * (Math.sin(r) - sm.s), c: sm.c + a * (Math.cos(r) - sm.c), p: sm.p + a * (t.pitch - sm.p) } : { s: Math.sin(r), c: Math.cos(r), p: t.pitch };
@@ -48,9 +50,9 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
     ? () => {
       setAsked(true);
       // The same tap allows motion too (the shake check); both asked inside the tap, as iOS needs
-      void (DeviceOrientationEvent as unknown as Asking).requestPermission!().catch(() => undefined);
+      void (DeviceOrientationEvent as unknown as Asking).requestPermission!().then((r) => r === "denied" && setDenied(true), () => undefined);
       if (typeof DeviceMotionEvent !== "undefined") void (DeviceMotionEvent as unknown as Asking).requestPermission?.().catch(() => undefined);
     }
     : undefined;
-  return { tilt: test.tilt ?? tilt, ask };
+  return { tilt: test.tilt ?? tilt, ask, denied: denied && !tilt && !test.tilt };
 }

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { pickTip, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
+import { MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
+import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -20,6 +21,20 @@ const READY_MS = 300;
  */
 /** How long a quiet hint stays up unchanged before it fades. */
 const QUIET_MS = 3000;
+/** How long the camera may take to start before the seller is offered another way (it still goes live if it comes). */
+const START_MS = 8000;
+/** A camera that keeps ending: at most this many restarts in RESTART_MS, then the seller gets the other ways in. */
+const RESTARTS = 3;
+const RESTART_MS = 10000;
+/** How long "Couldn't save that photo" stays up. */
+const NOTICE_MS = 4000;
+
+/**
+ * starting: asked for the camera. live: the picture is showing. paused: the phone took the camera away for a while
+ * (a call, Siri). tap: the browser wouldn't play the picture until a tap. slow: no answer yet after START_MS.
+ * none: no camera, or it wasn't allowed.
+ */
+type CamState = "starting" | "live" | "paused" | "tap" | "slow" | "none";
 
 export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
@@ -40,36 +55,119 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const test = useMemo(() => readCamTest(), []);
   const checks = useMemo(() => given ?? shotChecks(), [given]);
   const video = useRef<HTMLVideoElement>(null);
-  const [state, setState] = useState<"starting" | "live" | "none">("starting");
+  const [state, setState] = useState<CamState>("starting");
+  // Each new value starts the camera afresh (it ended, or the seller asked to try again)
+  const [attempt, setAttempt] = useState(0);
+  const restarts = useRef<number[]>([]);
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [flash, setFlash] = useState(false);
   const [taken, setTaken] = useState(0);
 
+  // The camera. A phone can end it under us: iOS stops it when the tab goes to the background, the screen locks or
+  // another app takes the camera; then it starts again (at once if the page shows, else when it shows again), so the
+  // seller never gets a frozen picture that still says Ready
   useEffect(() => {
     let stream: MediaStream | undefined;
-    let gone = false;
+    let over = false;
     const media = navigator.mediaDevices;
     if (!media?.getUserMedia) {
       setState("none");
       return;
     }
+    setState("starting");
+    const again = () => {
+      if (over) return;
+      over = true;
+      const now = Date.now();
+      restarts.current = restarts.current.filter((t) => now - t < RESTART_MS);
+      if (restarts.current.length >= RESTARTS) {
+        stream?.getTracks().forEach((t) => t.stop());
+        return setState("none");
+      }
+      restarts.current.push(now);
+      setAttempt((n) => n + 1);
+    };
+    // Some phones never answer while another app holds the camera: offer the other ways in, still listening
+    const slow = setTimeout(() => !over && !stream && setState("slow"), START_MS);
     media.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
       .then(async (s) => {
-        if (gone) return s.getTracks().forEach((t) => t.stop());
+        if (over) return s.getTracks().forEach((t) => t.stop());
         stream = s;
+        clearTimeout(slow);
         const v = video.current;
         if (!v) return;
         v.srcObject = s;
-        await v.play().catch(() => undefined);
+        const track = s.getVideoTracks()[0];
+        track?.addEventListener("ended", () => { if (!document.hidden) again(); });
+        track?.addEventListener("mute", () => { if (!over) setState((st) => (st === "live" ? "paused" : st)); });
+        track?.addEventListener("unmute", () => { if (!over) setState((st) => (st === "paused" ? "live" : st)); });
+        try {
+          await v.play();
+        } catch {
+          if (!over) setState("tap");
+          return;
+        }
+        if (over) return;
         setSize({ width: v.videoWidth, height: v.videoHeight });
         setState("live");
       })
-      .catch(() => setState("none"));
+      .catch(() => {
+        if (over) return;
+        clearTimeout(slow);
+        setState("none");
+      });
+    // Shown again: a camera that ended while hidden starts afresh; one the browser paused plays on
+    const shown = () => {
+      if (document.hidden || over || !stream) return;
+      const track = stream.getVideoTracks()[0];
+      if (!track || track.readyState === "ended") return again();
+      const v = video.current;
+      if (v?.paused) v.play().catch(() => { if (!over) setState("tap"); });
+    };
+    document.addEventListener("visibilitychange", shown);
     return () => {
-      gone = true;
+      over = true;
+      clearTimeout(slow);
+      document.removeEventListener("visibilitychange", shown);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [attempt]);
+  const tryAgain = () => {
+    restarts.current = [];
+    setAttempt((n) => n + 1);
+  };
+  // The browser wanted a tap before it plays the picture
+  const startTapped = () => {
+    const v = video.current;
+    v?.play().then(() => {
+      setSize({ width: v.videoWidth, height: v.videoHeight });
+      setState("live");
+    }, () => setState("none"));
+  };
+
+  // The screen stays on while the camera is open (the seller is arranging the item; a locked screen ends the camera).
+  // The browser lets go of it when the page hides, so it's asked for again when it shows; nothing where it isn't offered
+  useEffect(() => {
+    if (state !== "live") return;
+    let lock: WakeLockSentinel | undefined;
+    let over = false;
+    const hold = () => {
+      if (document.hidden || !navigator.wakeLock) return;
+      navigator.wakeLock.request("screen").then((l) => {
+        if (over) return void l.release().catch(() => undefined);
+        void lock?.release().catch(() => undefined);
+        lock = l;
+      }, () => undefined);
+    };
+    hold();
+    document.addEventListener("visibilitychange", hold);
+    return () => {
+      over = true;
+      document.removeEventListener("visibilitychange", hold);
+      void lock?.release().catch(() => undefined);
+    };
+  }, [state]);
+
   // The phone turned: the picture's shape changed
   useEffect(() => {
     const v = video.current;
@@ -104,7 +202,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     return () => window.removeEventListener("keydown", on);
   }, []);
 
-  const { tilt, ask } = useLevel(test);
+  const { tilt, ask, denied } = useLevel(test);
   const { shaking, atShutter } = useShake(test);
   // A phone held upright: the quiet hint goes in a strip of its own under the top bar, never over the item
   // (as the desk: and land: variants in index.css; a media query can't say "not this and not that")
@@ -145,7 +243,18 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const all: CheckAnswer[] = [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
   if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
-  const { tip, loud, ready: right } = pickTip(all);
+  if (denied) all.push({ id: "motion", ok: false, tip: MOTION_TIP });
+  const picked = pickTip(all);
+  // A photo that couldn't be saved says so, loud, over any tip
+  const [notice, setNotice] = useState<string>();
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(undefined), NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [notice]);
+  const tip = notice ?? picked.tip;
+  const loud = !!notice || picked.loud;
+  const right = state === "live" && picked.ready;
   // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
   const [faded, setFaded] = useState<string>();
   useEffect(() => {
@@ -166,25 +275,32 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     return () => clearTimeout(t);
   }, [right]);
 
+  // One photo per press: taps while it's saved, and just after, do nothing (shutterGuard.ts)
+  const guard = useRef(new ShutterGuard());
   const take = () => {
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
     const v = video.current;
-    if (!v || !v.videoWidth) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = v.videoWidth;
-    canvas.height = v.videoHeight;
-    canvas.getContext("2d")?.drawImage(v, 0, 0);
+    if (!v || !v.videoWidth || state !== "live" || !guard.current.press(performance.now())) return;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
-    canvas.toBlob((blob) => {
-      if (!blob) return;
+    const { videoWidth: w, videoHeight: h } = v;
+    const done = (blob: Blob | null) => {
+      guard.current.done(performance.now());
+      if (!blob) return setNotice(SAVE_TIP);
+      setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       onPhoto(new File([blob], `camera-${stamp}.jpg`, { type: "image/jpeg" }));
       setTaken((n) => n + 1);
-      if (!multiple) onClose();
-    }, "image/jpeg", 0.92);
+      if (!multiple) {
+        // The finger may still be tapping: those taps land on nothing, not on what's under the shutter
+        swallowTaps();
+        onClose();
+      }
+    };
+    // Short of memory, a phone may give no photo at full size: once more at half the size, then say so
+    toJpeg(grab(v, w, h), (blob) => (blob ? done(blob) : toJpeg(grab(v, Math.round(w / 2), Math.round(h / 2)), done)));
   };
 
   useEffect(() => { keys.current = { take, onClose }; });
@@ -195,7 +311,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     {/* A phone: the whole screen. A computer: a large window over the page */}
     <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]">
+      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom safe-x desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]">
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
       <div className="flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5">
         <IconButton icon="close" label="Close camera" onClick={onClose} />
@@ -234,11 +350,18 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
           {state === "starting" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Starting the camera…</p>}
-          {state === "none" && (
+          {state === "paused" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Camera paused</p>}
+          {state === "tap" && (
+            <div className="absolute inset-0 flex items-center justify-center p-6">
+              <Button kind="primary" icon="camera" className="min-h-13" onClick={startTapped}>Start the camera</Button>
+            </div>
+          )}
+          {(state === "none" || state === "slow") && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center">
-              <p>The camera isn't available here, or it wasn't allowed.</p>
+              <p>{state === "slow" ? "The camera hasn't started." : "The camera isn't available here, or it wasn't allowed."}</p>
               <Button kind="primary" icon="camera" className="min-h-13" onClick={() => { onFallback(); onClose(); }}>Use your phone's camera or a photo</Button>
               <Button className="min-h-11" onClick={() => { onPick(); onClose(); }}>Pick a photo</Button>
+              {typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && <Button className="min-h-11" onClick={tryAgain}>Try again</Button>}
             </div>
           )}
         </div>
@@ -274,6 +397,39 @@ export function fitBox(picture?: { width: number; height: number }, room?: { wid
   if (!picture?.width || !picture.height || !room?.width || !room.height) return undefined;
   const k = Math.min(room.width / picture.width, room.height / picture.height);
   return { width: Math.floor(picture.width * k), height: Math.floor(picture.height * k) };
+}
+
+/** A canvas of the picture as it is now, `width` by `height`; undefined when the phone can't make one that big. */
+function grab(source: HTMLVideoElement, width: number, height: number): HTMLCanvasElement | undefined {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  try {
+    if (!ctx) throw new Error("no canvas");
+    ctx.drawImage(source, 0, 0, width, height);
+    return canvas;
+  } catch {
+    free(canvas);
+    return undefined;
+  }
+}
+
+/** Hands a canvas's memory back now: iOS keeps it until the canvas is collected, and a full-size one is 30 MB or more. */
+function free(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+/** The canvas as a JPEG, then frees it; null when the browser couldn't make one. */
+function toJpeg(canvas: HTMLCanvasElement | undefined, then: (blob: Blob | null) => void) {
+  if (!canvas) return then(null);
+  try {
+    canvas.toBlob((blob) => { free(canvas); then(blob); }, "image/jpeg", 0.92);
+  } catch {
+    free(canvas);
+    then(null);
+  }
 }
 
 /** Whether a media query matches, live. */

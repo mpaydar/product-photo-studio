@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { levelOf, tiltOf } from "./level";
+import { levelOf, screenAngle, tiltOf } from "./level";
 
 it("reads pitch and roll from the phone's orientation", () => {
   expect(tiltOf(90, 0)).toEqual({ pitch: 0, roll: 0 }); // upright, straight ahead
@@ -14,8 +14,21 @@ it("reads pitch and roll from the phone's orientation", () => {
   const t = tiltOf(70, 15);
   expect(t.pitch).toBeCloseTo(19.3, 0);
   expect(t.roll).toBeGreaterThan(4);
-  // In landscape the screen's turn comes off
-  expect(tiltOf(90, 0, 90).roll).toBe(-90);
+  // The screen's turn counts: held level in each of the four turns reads level (gravity along the phone's -y, -x,
+  // +y, +x), and a lean past each turn reads the same size and the same way
+  expect(tiltOf(90, 0, 0).roll).toBe(0);
+  expect(tiltOf(0, -90, 90).roll).toBe(0); // turned left, counter-clockwise
+  expect(tiltOf(-90, 0, 180).roll).toBe(0); // upside down
+  expect(tiltOf(0, 90, 270).roll).toBe(0); // turned right
+  expect(tiltOf(0, 90, -90).roll).toBe(0); // the older window.orientation's -90
+  const lean = (angle: number) => {
+    // turned `angle` and then 10° clockwise: gravity in the phone's frame at -(angle + 10)° from its -y
+    const a = ((angle + 10) * Math.PI) / 180, x = -Math.sin(a), y = -Math.cos(a);
+    const beta = Math.asin(-y), gamma = Math.asin(Math.max(-1, Math.min(1, x / Math.cos(beta))));
+    return tiltOf(beta * (180 / Math.PI), gamma * (180 / Math.PI) * (Math.cos(beta) < 0.01 ? 0 : 1), angle).roll;
+  };
+  for (const angle of [0, 90, 180, 270]) expect(Math.abs(lean(angle)), `turned ${angle}`).toBeCloseTo(10, 0);
+  expect(new Set([0, 90, 180, 270].map((a) => Math.sign(lean(a)))).size).toBe(1);
 });
 
 it("says one tip: the angle first, then the horizon", () => {
@@ -38,4 +51,14 @@ it("once green, it stays green a little further out (no flicker)", () => {
   expect(levelOf({ pitch: 0, roll: 2.6 }, "front").straight).toBe(false);
   expect(levelOf({ pitch: 0, roll: 3.5 }, "front", green).straight).toBe(false);
   expect(levelOf({ pitch: 51, roll: 0 }, "three-quarter", levelOf({ pitch: 45, roll: 0 }, "three-quarter")).atAngle).toBe(true);
+});
+
+it("the screen's turn: screen.orientation, else the older window.orientation (iOS before 16.4)", () => {
+  expect(screenAngle({ orientation: { angle: 90 } }, { orientation: 0 })).toBe(90);
+  expect(screenAngle({}, { orientation: 90 })).toBe(90);
+  expect(screenAngle({}, { orientation: -90 })).toBe(-90);
+  expect(screenAngle(undefined, undefined)).toBe(0);
+  expect(screenAngle({}, {})).toBe(0);
+  // -90 and 270 are the same turn: held sideways the other way, the roll comes out the same
+  expect(tiltOf(90, 0, -90).roll).toBe(tiltOf(90, 0, 270).roll);
 });

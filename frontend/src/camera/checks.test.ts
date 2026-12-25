@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { pickTip, TIPS } from "./checks";
+import { MOTION_TIP, pickTip, TIPS } from "./checks";
 
 it("shows one tip, the worst for the cutout first; Ready only when all are right", () => {
   expect(pickTip([])).toEqual({ tip: undefined, loud: false, ready: false });
@@ -26,4 +26,10 @@ it("blur and a cut-off item are loud and hold back Ready; size, light and contra
   }
   // The level as built (no tilt data yet): a hint when off, and Ready waits for it
   expect(pickTip([{ id: "blur", ok: true }, { id: "level", ok: false, tip: "L" }])).toEqual({ tip: "L", loud: true, ready: false });
+});
+
+it("motion not allowed is a quiet hint, last: it never holds back Ready", () => {
+  const motion = { id: "motion" as const, ok: false, tip: MOTION_TIP };
+  expect(pickTip([{ id: "blur", ok: true }, motion])).toEqual({ tip: MOTION_TIP, loud: false, ready: true });
+  expect(pickTip([{ id: "small", ok: false, tip: TIPS.small }, motion]).tip).toBe(TIPS.small);
 });

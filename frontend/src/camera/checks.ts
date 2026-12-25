@@ -6,7 +6,7 @@ export const CHECK_IDS = ["blur", "dark", "bright", "glare", "low-contrast", "sm
 export type CheckId = (typeof CHECK_IDS)[number];
 
 export interface CheckAnswer {
-  id: CheckId | "level" | "angle" | "shake";
+  id: CheckId | "level" | "angle" | "shake" | "motion";
   ok: boolean;
   /** Short, what to do: "Hold still", "Add light". Only when not ok. */
   tip?: string;
@@ -27,10 +27,16 @@ export interface ShotCheck {
  * The order tips are shown in: what hurts the cutout first. Blur is the one fault Accuracy has seen eat the item's
  * edges; light barely changes the cutout, so its tips come last and stay gentle.
  */
-const ORDER: CheckAnswer["id"][] = ["shake", "blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small"];
+const ORDER: CheckAnswer["id"][] = ["shake", "blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small", "motion"];
 
 /** The gyroscope's tip: the phone is moving too fast for a sharp photo. */
 export const SHAKE_TIP = "Hold still";
+
+/** An iPhone where motion wasn't allowed: no level or shake check, said once, quietly (iOS asks again only after Safari reopens). */
+export const MOTION_TIP = "No level: motion access wasn't allowed";
+
+/** The shutter's photo couldn't be saved (the phone ran short of memory): loud, so the seller knows to take it again. */
+export const SAVE_TIP = "Couldn't save that photo. Try again";
 
 export const TIPS: Record<CheckId, string> = {
   blur: "Hold still: the photo is blurry",
@@ -46,7 +52,7 @@ export const TIPS: Record<CheckId, string> = {
  * Quiet hints: about how the listing looks, never holding back Ready (Accuracy: small, light and contrast barely
  * change the cutout). Blur and a cut-off item are loud; the level and angle stay as built (no tilt data yet).
  */
-export const QUIET: ReadonlySet<CheckAnswer["id"]> = new Set(["small", "low-contrast", "glare", "dark", "bright"]);
+export const QUIET: ReadonlySet<CheckAnswer["id"]> = new Set(["small", "low-contrast", "glare", "dark", "bright", "motion"]);
 
 /** The one tip to show, whether it's loud, and whether everything that matters is right (Ready). */
 export function pickTip(answers: CheckAnswer[]): { tip?: string; loud: boolean; ready: boolean } {
