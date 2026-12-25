@@ -179,6 +179,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
    const top=()=>ev("(document.querySelector("+JSON.stringify(first)+")?.getBoundingClientRect().top)??-1");
    await c("Page.navigate",{url:"about:blank"});await c("Page.navigate",{url:U+to});for(let t=0;t<8000&&(await top())<0;t+=100)await sleep(100);
    await sleep(300);const plain=await top();await area(59,34);await sleep(200);const clear=await top();ok(what+": below the iPhone's clock ("+plain+" to "+clear+")",plain>=0&&clear>=59&&clear>plain);
+   if(what==="split page"){const low=await ev("innerHeight-Math.max(...[...document.querySelectorAll('.sticky button')].map(b=>b.getBoundingClientRect().bottom))");ok("split page: its buttons are above the home bar ("+low+")",low>=34)}
    await area(0,0);await sleep(200);ok(what+": in a browser the top stays where it was",Math.abs(await top()-plain)<1)}
   await ev("localStorage.removeItem('flag:split')")}
  // Screens that show it works: the way to open them is on the first screen, and the privacy line fits the shot

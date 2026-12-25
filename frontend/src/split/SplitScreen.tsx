@@ -291,7 +291,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
         </svg>
       </div>
 
-      <div className="bg-panel border-t lg:border-t-0 lg:border-l border-line p-3 lg:w-80 space-y-3 sticky bottom-0 lg:static lg:overflow-y-auto">
+      <div className="bg-panel border-t lg:border-t-0 lg:border-l border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:w-80 space-y-3 sticky bottom-0 lg:static lg:overflow-y-auto">
         <p className="text-lg font-semibold" aria-live="polite">{n === 1 ? "1 item found" : `${n} items found`}</p>
         {n === 0 && <p className="text-sm text-muted">No boxes yet. Tap Add box, then drag around an item.</p>}
         <div role="group" aria-label="Pick boxes" className="flex flex-wrap gap-2">
