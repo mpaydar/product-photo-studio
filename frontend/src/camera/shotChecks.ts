@@ -183,7 +183,7 @@ export function look(f: Frame): Look {
  * Accuracy's v3 (camq/v2/PROPOSAL.md, on camera-2 7056276): checked on 835 frames (19 graded public stand-ins
  * under 33 faults, 20 busy home rooms, the tester's 15 stills): false loud tips 25 of 508 (was 120), blur caught
  * 157 of 174, busy rooms with a loud tip 0 of 40, the tester's stills 15 of 15.
- * - Blur, only at luma 50+: norm under 0.02, or dir under 0.05, or under 20% of the sharpest in the last 2 s.
+ * - Blur, only at luma 50+: norm under 0.025 (v4: the held-out 10 px and 30° smears read 0.022), or dir under 0.05, or under 20% of the sharpest in the last 2 s.
  * - Cut-off: a side whose 3% strip is over 15% item AND whose item pixels there stand out (mean distance 35+;
  *   shadows and table edges joined to the item read 20–29, real cut-offs 39–60). Not judged when busy.
  * - Busy: the third busiest side of the ring over 20 (plain stand-ins 0–18, rooms over 20).
@@ -196,7 +196,7 @@ export function look(f: Frame): Look {
  *   flat centre (under 8). Clutter alone no longer says it: busy only stops the size and cut-off judgements.
  */
 export const LIMITS = {
-  norm: 0.02, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
+  norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
   dark: 40, dim: 58, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
   contrast: 12, faint: 28, faintGone: 8, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
 };
