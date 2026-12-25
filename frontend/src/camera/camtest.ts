@@ -3,11 +3,13 @@ import type { Tilt } from "./level";
 
 /**
  * For headless tester passes only: ?camtest=<state> forces one shot-check state (ok, or one of CHECK_IDS), and
- * &camtilt=<pitch>,<roll> a fixed tilt. Read only here; with neither in the address, nothing changes.
+ * &camtilt=<pitch>,<roll> a fixed tilt, &camshake=1|0 the gyroscope's shake. Read only here; with none in the address, nothing changes.
  */
 export interface CamTest {
   state?: "ok" | CheckId;
   tilt?: Tilt;
+  /** &camshake=1 (or 0): the gyroscope says shaking (or steady). */
+  shake?: boolean;
 }
 
 export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
@@ -25,6 +27,8 @@ export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
   if (state === "ok" || (CHECK_IDS as readonly string[]).includes(state ?? "")) out.state = state as CamTest["state"];
   const tilt = params.get("camtilt")?.split(",").map(Number);
   if (tilt?.length === 2 && tilt.every(Number.isFinite)) out.tilt = { pitch: tilt[0], roll: tilt[1] };
+  const shake = params.get("camshake");
+  if (shake === "1" || shake === "0") out.shake = shake === "1";
   return out;
 }
 

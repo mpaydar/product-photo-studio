@@ -95,7 +95,21 @@ for (const size of sizes) {
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
   ok("camtest=glare: its tip", await until(() => text().then((t) => t.includes("Glare on the item"))), await text());
   ok("glare is a quiet hint: still Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
+  // Where the quiet hint sits: a phone held upright, a strip of its own above the picture; never over the item
+  const tipBox = () => ev("(()=>{const t=document.querySelector('[role=dialog] .cam-tip'),p=document.querySelector('[data-camera-picture]');if(!t||!p)return null;const a=t.getBoundingClientRect(),b=p.getBoundingClientRect();return {inside:a.bottom>b.top+1&&a.top<b.bottom-1,lines:Math.round(a.height/parseFloat(getComputedStyle(t).lineHeight))}})()");
+  const tb = await tipBox();
+  if (W < 640 || (W < 1024 && H >= 500)) ok("upright phone: the quiet hint above the picture, not on it", tb && !tb.inside, JSON.stringify(tb));
+  ok("quiet hint: one line", tb && tb.lines <= 1, JSON.stringify(tb));
   await shot("3-glare");
+  // Unchanged for 3 s, it fades; Ready stays
+  ok("quiet hint fades after 3 s unchanged", await until(() => ev("!document.querySelector('[role=dialog] .cam-tip')"), 5000));
+  ok("…and still Ready", await ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"));
+  await click("Close camera");
+  // The gyroscope says shaking: the loud Hold still, Ready held back, the shutter still works
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camshake=1#/" }); await sleep(1500);
+  await openCam();
+  ok("camshake: Hold still", await until(() => text().then((t) => t.includes("Hold still"))), await text());
+  ok("shaking: not Ready, the shutter still works", await until(() => ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return b&&!b.disabled&&b.ariaLabel==='Take photo'})()"), 3000));
   await click("Close camera");
   // Blur is loud and holds back Ready
   await c("Page.navigate", { url: U + "/?camtest=blur&camtilt=0,0#/" }); await sleep(1500);

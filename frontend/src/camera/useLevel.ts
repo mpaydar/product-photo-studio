@@ -45,7 +45,12 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
     // Listening doesn't wait for the answer: once allowed, the readings just start coming
   }, [test.tilt]);
   const ask = can && silent && !tilt && !asked && !test.tilt
-    ? () => { setAsked(true); void (DeviceOrientationEvent as unknown as Asking).requestPermission!().catch(() => undefined); }
+    ? () => {
+      setAsked(true);
+      // The same tap allows motion too (the shake check); both asked inside the tap, as iOS needs
+      void (DeviceOrientationEvent as unknown as Asking).requestPermission!().catch(() => undefined);
+      if (typeof DeviceMotionEvent !== "undefined") void (DeviceMotionEvent as unknown as Asking).requestPermission?.().catch(() => undefined);
+    }
     : undefined;
   return { tilt: test.tilt ?? tilt, ask };
 }
