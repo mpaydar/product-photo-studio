@@ -11,7 +11,8 @@ const end = (code) => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} proce
 process.on("exit", () => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} });
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => end(1));
 process.on("uncaughtException", (e) => { console.log("ERROR", e?.stack); end(1); }); process.on("unhandledRejection", (e) => { console.log("ERROR", e?.stack); end(1); });
-setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 480000));
+// 8 minutes a size (a throttled machine is slow: three sizes didn't fit in 8 minutes)
+setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 480000 * Math.max(1, sizes.length)));
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 const open = async () => {
   const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r)); let k = 0; const Q = {}, bad = [];
@@ -41,6 +42,9 @@ for (const size of sizes) {
     await c("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
   const burst = async (p, n, gap) => { for (let i = 0; i < n; i++) { if (i && gap) await sleep(gap); await tap(p); } };
+  // When the page itself saw each finger come down: the real gaps, which a slow machine can stretch past the ones asked
+  await c("Page.addScriptToEvaluateOnNewDocument", { source: "window.__downs=[];addEventListener('pointerdown',()=>window.__downs.push(Math.round(performance.now())),true)" });
+  const gaps = () => ev("(()=>{const d=window.__downs||[];window.__downs=[];return JSON.stringify(d.slice(1).map((t,i)=>t-d[i]))})()");
   const live = () => until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
   const SHUTTER = "[role=dialog] button[aria-label^='Take photo']";
 
@@ -58,17 +62,21 @@ for (const size of sizes) {
     for (const x of await images()) if (x.item_id === itemId && x.shot_id === "laptop.underside-label" && !before.has(x.image_id)) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
     await sleep(300);
     const was = await ofShot();
+    // A page of its own each time: the same address again is only a hash change, and the walk wouldn't load afresh (Arshia)
+    await c("Page.navigate", { url: "about:blank" });
     await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/item/" + itemId + "/walk?shot=laptop.underside-label" });
     const opener = await until(() => centre("button[aria-label='Take photo: Underside and label']"));
     if (!opener) { ok(`walk ${n}x${gap}: the Underside card`, false); continue; }
     await tap(await centre("button[aria-label='Take photo: Underside and label']"));
     if (!(await live())) { ok(`walk ${n}x${gap}: the camera opens`, false); continue; }
     await sleep(600);
+    await ev("window.__downs=[]");
     await burst(await centre(SHUTTER), n, gap);
     await sleep(2500);
+    const seen = await gaps();
     const after = await ofShot(), added = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v - (was[k] ?? 0)]).filter(([, v]) => v));
     const open = await ev("!!document.querySelector('[role=dialog] video')");
-    ok(`walk ${n}x${gap}: one photo, on Underside; the camera stays closed`, JSON.stringify(added) === '{"laptop.underside-label":1}' && !open, JSON.stringify({ added, open }));
+    ok(`walk ${n}x${gap}: one photo, on Underside; the camera stays closed`, JSON.stringify(added) === '{"laptop.underside-label":1}' && !open, JSON.stringify({ added, open, gapsMs: JSON.parse(seen) }));
   }
 
   // Multi mode (Home's camera): one photo per burst, the count going 1 to 6
@@ -79,9 +87,13 @@ for (const size of sizes) {
     await sleep(600);
     const counts = [];
     for (const [n, gap] of BURSTS) {
+      await ev("window.__downs=[]");
       await burst(await centre(SHUTTER), n, gap);
       await sleep(1200);
+      const seen = await gaps();
       counts.push(Number((await ev("document.querySelector('[role=dialog] [role=status]')?.textContent ?? '0'")).match(/\d+/)?.[0] ?? 0));
+      const k = counts.length, more = counts[k - 1] - (counts[k - 2] ?? 0);
+      console.log(W + "x" + H, `     multi ${n}x${gap}: +${more}, the page saw the taps ${seen} ms apart${more > 1 ? " (more than one photo)" : ""}`);
     }
     ok("multi: one photo a burst (1 to 6)", JSON.stringify(counts) === "[1,2,3,4,5,6]", JSON.stringify(counts));
   } else ok("multi: the camera opens", false);
