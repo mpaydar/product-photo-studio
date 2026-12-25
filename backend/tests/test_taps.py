@@ -72,6 +72,26 @@ def test_prepare_once_then_tap_to_bring_back(client, photo):
     assert colour[:3] == (20, 40, 220), "colours come from the photo"
 
 
+def test_only_the_part_that_was_tapped_comes_back(client, photo):
+    """The largest area covers both spots rubbed out before; the seller tapped one of them."""
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    body = client.post(f"{url}/select", json={"revision": cutout_revision(client, photo), "points": [[0.375, 0.375]],
+                                              "action": "keep"}).json()
+    rubbed = [{"mode": "erase", "size": 0.12, "points": [at, at, at, at]} for at in (0.375, 0.625)]
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": len(body["areas"]) - 1,
+                                                   "brush": rubbed})
+    assert res.json()["added"] is True
+    after = alpha(client, photo)
+    assert after[75, 75] == 255 and after[125, 125] == 0
+    # Less and More go by the same tapped place
+    for area in (0, len(body["areas"]) - 1):
+        res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": area, "brush": rubbed,
+                                                       "instead_of": res.json()["revision"]})
+        after = alpha(client, photo)
+        assert res.json()["added"] is True and after[75, 75] == 255 and after[125, 125] == 0
+
+
 def test_a_keep_tap_with_nothing_to_add_saves_nothing(client, photo):
     url = f"/api/images/{photo}"
     ready(client, url)

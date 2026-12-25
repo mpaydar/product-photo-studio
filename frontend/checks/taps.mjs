@@ -91,7 +91,10 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await sleep(5200); // past the time in which a tap goes on removing without asking
  await ev("(()=>{const real=window.fetch;window.fetch=async(u,i)=>{const r=await real(u,i);if(window.addsNothing===undefined||!String(u).includes('/select/apply')||!r.ok)return r;return new Response(JSON.stringify({...await r.json(),added:!window.addsNothing}),{status:r.status,headers:{'Content-Type':'application/json'}})}})()");
  const rev3=await rev();await ev("window.addsNothing=true");await tap(...mid(.5,.5));
- ok("a tap where it's cut away asks to add",await has("Add this?",8000));await click("Add");
+ ok("a tap where it's cut away asks to add",await has("Add this?",8000));
+ const blue=JSON.parse(await ev("(()=>{const l=[...document.querySelectorAll('[role=status]')].find(e=>e.textContent.includes('Add this?')),s=l.lastElementChild,r=l.getBoundingClientRect(),g=document.createRange();g.selectNodeContents(s);const t=g.getBoundingClientRect();return JSON.stringify({says:s.textContent,lines:Math.round(t.height/parseFloat(getComputedStyle(s).lineHeight)),in:t.left>=r.left&&t.right<=r.right&&r.right<=innerWidth&&r.bottom<=innerHeight})})()"));
+ // Beside the photo, on a phone held sideways, the column is narrower: three lines there
+ ok("adding: says what the blue is, whole, on two lines at most (three sideways) "+JSON.stringify(blue),blue.says==="Blue is what the tap found. Only the missing part you tapped is added. Tap another to add it too."&&blue.lines<=(W>H&&H<500?3:2)&&blue.in);await shot("4-ask-add");await click("Add");
  ok("nothing added: it says so",await has("Nothing to add here with a tap. Use Bring back to paint it in.",8000));await shot("4-nothing-added");
  ok("nothing added: never Brought back",!(await text()).includes("Brought back."));
  const line4=JSON.parse(await ev("(()=>{const l=[...document.querySelectorAll('[role=status]')].find(e=>e.textContent.startsWith('Nothing to add')),r=l.getBoundingClientRect();return JSON.stringify({in:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,b:[...l.querySelectorAll('button')].map(b=>b.textContent.trim()||b.ariaLabel)})})()"));
