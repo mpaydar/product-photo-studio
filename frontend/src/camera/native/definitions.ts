@@ -1,5 +1,5 @@
 /**
- * studio-camera: our own Capacitor plugin (MIT) for the iPhone's camera, AVFoundation under a see-through web view
+ * studio-camera: our own Capacitor plugin for the iPhone's camera, AVFoundation under a see-through web view
  * ("toBack"), so the React camera screen stays on top: its guides, checks and tips. The Swift side is in
  * native/studio-camera/ios (a draft until the Mac team builds it); this file is the contract both sides keep.
  *
