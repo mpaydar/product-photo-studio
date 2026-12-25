@@ -229,7 +229,24 @@ def serve(data):
     from starlette.routing import Route
 
     from backend.app import app
+    from backend.services import bg_removal
 
+    predict, switch = bg_removal.predict, Path(data) / "cut-off"
+
+    def cut_off(*a, **k):
+        """`touch DATA_FOLDER/cut-off`: the next item runs out of the picture, for the warning. Its mask is moved; what
+        the server measures on it is real."""
+        img, rgb, mask = predict(*a, **k)
+        if switch.exists() and mask.getbbox():
+            switch.unlink()
+            left, _, right, _ = mask.getbbox()
+            moved = mask.copy()
+            moved.paste(0, (0, 0, *mask.size))
+            moved.paste(mask, (mask.width - (left + right) // 2, 0))
+            mask = moved
+        return img, rgb, mask
+
+    bg_removal.predict = cut_off
     jobs, answers = asyncio.Queue(), asyncio.Queue()
 
     async def started(_):

@@ -28,6 +28,8 @@ final class SimulatedCamera: CameraEngine {
     /// LiDAR's distance in millimetres: nil is a phone without it, 0 a distance it can't tell.
     private var lidar: Int?
     private var measuring = false
+    /// A phone that measures at 1x only: LiDAR goes off at any other zoom, as DeviceCamera does it.
+    private var lidarAt1xOnly = false
 
     init() {
         previewLayer.addSublayer(picture)
@@ -43,6 +45,13 @@ final class SimulatedCamera: CameraEngine {
             notify_get_state(token, &mm)
             self?.lidar = mm == 1 ? nil : Int(mm)
             if mm == 1 { self?.measuring = false }
+        }
+        // A phone that can't measure at 2x: notifyutil -s studio-camera.lidar-1x 1 -p studio-camera.lidar-1x (0 again: it can)
+        var only1x: Int32 = 0
+        notify_register_dispatch("studio-camera.lidar-1x", &only1x, .main) { [weak self] token in
+            var on: UInt64 = 0
+            notify_get_state(token, &on)
+            self?.lidarAt1xOnly = on == 1
         }
         // To turn the phone from the Mac: xcrun simctl spawn DEVICE notifyutil -p studio-camera.turn
         var token: Int32 = 0
@@ -83,7 +92,7 @@ final class SimulatedCamera: CameraEngine {
 
     func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
         guard running else { return done(.failure(.stopped)) }
-        guard !on || (lidar != nil && lens.kind == "wide") else { return done(.failure(.unsupported)) }
+        guard !on || (lidar != nil && lens.kind == "wide" && (zoom == 1 || !lidarAt1xOnly)) else { return done(.failure(.unsupported)) }
         measuring = on
         done(.success(CameraStart(size: size, lens: lens.label)))
     }
@@ -119,7 +128,9 @@ final class SimulatedCamera: CameraEngine {
         switch setting {
         case let .point(p): point = p
         case let .bias(ev): bias = min(2, max(-2, ev))
-        case let .zoom(factor): zoom = min(10, max(1, factor))
+        case let .zoom(factor):
+            zoom = min(10, max(1, factor))
+            if lidarAt1xOnly, zoom != 1 { measuring = false }
         case .focusLocked, .exposureLocked, .torch: break
         }
         done(nil)

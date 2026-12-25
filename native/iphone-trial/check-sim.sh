@@ -96,6 +96,10 @@ grep -q "says too close" "$out/near" || { echo "  WRONG 15 cm measured, and no t
 xcrun simctl io "$id" screenshot "$out/near.png" > /dev/null 2>&1
 lidar 0; strip "distance not measured at 1x v LiDAR"
 lidar 334; press "Stop measuring"; strip "distance not measured"
+press "Measure with"
+only1x() { xcrun simctl spawn "$id" notifyutil -s studio-camera.lidar-1x "$1" -p studio-camera.lidar-1x; sleep .5; }
+only1x 1; press "Zoom 2x"; strip "distance not measured at 2x"; press "Zoom 1x"; strip "33 cm measured at 1x" # it comes back
+press "Stop measuring"; press "Zoom 2x"; press "Zoom 1x"; strip "distance not measured at 1x"; only1x 0 # the seller's own stays off
 press "Measure with"; press "Zoom 2x"; strip "33 cm measured at 2x"
 press "by hand"; strip "15 20 30 40 60 100 None"
 xcrun simctl io "$id" screenshot "$out/distances.png" > /dev/null 2>&1
@@ -116,11 +120,25 @@ kept = [json.loads(f.read_text()) for f in (data / "trial-shots").glob("*.json")
 photos = [r[0] for r in sqlite3.connect(f"file:{next(data.rglob('library.db'))}?mode=ro", uri=True).execute("SELECT id FROM photos")]
 want = {"source": "measured", "distance_cm": 33.4, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
         "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5, "exposure_offset": -0.25}
-ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items()) and type(kept[0]["soft"]) is bool and kept[0]["sharp_norm"] is not None and kept[0]["profile"]
+ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items()) and type(kept[0]["soft"]) is bool and kept[0]["sharp_norm"] is not None and kept[0]["profile"] and kept[0]["edge_contact"] == 0
 print("  ok   " if ok else "  WRONG", "the photo's record:", kept, "" if ok else photos)
 sys.exit(not ok)
 PY
 lidar 0; strip "distance not measured" # the one by hand was for that photo only
+
+echo "== an item that runs out of the picture: the server's own figure, the warning, the record"
+lidar 334; press "Zoom 2x"; touch "$out/data/cut-off"
+js 'const d = document.querySelector("[role=dialog]"); if (d.innerText.includes("Cut off?")) throw new Error("said for the photo that fits");
+  d.querySelector("button[aria-label^=\"Take photo\"]").click(); for (let i = 0; i < 48; i++) { await new Promise((r) => setTimeout(r, 250)); if (d.innerText.includes("Cut off?")) return "says cut off" } throw new Error("no warning: " + d.innerText)' | tee "$out/cut-off"
+grep -q "says cut off" "$out/cut-off" || { echo "  WRONG no cut-off warning"; bad=1; }
+xcrun simctl io "$id" screenshot "$out/cut-off.png" > /dev/null 2>&1; sleep 1
+"$python" - "$out/data" <<'PY' || bad=1
+import json, pathlib, sys
+got = sorted(json.loads(f.read_text())["edge_contact"] for f in (pathlib.Path(sys.argv[1]) / "trial-shots").glob("*.json"))
+ok = len(got) == 2 and got[0] == 0 and got[1] >= .15
+print("  ok   " if ok else "  WRONG", "how much of a side the items touch:", got)
+sys.exit(not ok)
+PY
 [ -z "$(ls "$files")" ] || { echo "  WRONG the page didn't give the photo back"; bad=1; }
 echo "== a photo over the server's 25 MB"
 js 'const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); return String(a[0]).includes("_capacitor_file_") ? new Response(new Blob([await r.blob(), new Uint8Array(26 * 1024 * 1024)], {type: "image/jpeg"})) : r };
