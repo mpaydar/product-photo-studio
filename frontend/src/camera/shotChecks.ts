@@ -23,12 +23,14 @@ export function nextPace(pace: { avg: number; every: number }, took: number): nu
 export interface Look {
   /** Variance of the Laplacian over the centre box (20–80%). */
   sharp: number;
+  /** Sharpness for the contrast there: sharp / (the centre box's brightness variance + 25), blind to light. */
+  norm: number;
   /**
-   * The same along each axis: the variance of the second difference across x and across y. A smear (motion blur)
-   * keeps edges along it, so the isotropic number misses it; the weaker axis doesn't.
+   * How even the sharpness is across directions: the second difference Y[p−o] + Y[p+o] − 2Y[p] at 8 offsets in
+   * two rings, (0,1) (1,0) (1,1) (1,−1) and (1,2) (2,1) (1,−2) (2,−1); within each ring weakest over strongest, and
+   * the lower ring's. A smear in any direction (diagonal too) keeps edges along it and loses them across.
    */
-  sharpX: number;
-  sharpY: number;
+  dir: number;
   /** Mean brightness, 0–255. */
   luma: number;
   /** Share of pixels at 250 or more. */
@@ -43,6 +45,8 @@ export interface Look {
   size: number;
   /** The blob's share of each edge strip: left, top, right, bottom. */
   edges: [number, number, number, number];
+  /** The blob's mean distance from the background in each edge strip: shadows and table edges read low. */
+  edgeE: [number, number, number, number];
   /** The blob's mean colour distance from the background: how clearly it stands out. */
   distinct: number;
   /** How solid the blob is: its share of its own bounding box (scattered specks are low). */
@@ -89,15 +93,25 @@ export function look(f: Frame): Look {
   }
   const at = (r: number, c: number) => Y[Math.min(h - 1, Math.max(0, r)) * w + Math.min(w - 1, Math.max(0, c))];
   // Sharpness over the centre box
-  let s = 0, sq = 0, k = 0, sx = 0, sxq = 0, sy = 0, syq = 0;
+  const OFFS = [[0, 1], [1, 0], [1, 1], [1, -1], [1, 2], [2, 1], [1, -2], [2, -1]];
+  const ds = new Float64Array(8), dq = new Float64Array(8);
+  let s = 0, sq = 0, k = 0, ys = 0, yq = 0;
   for (let r = Math.floor(h * 0.2); r < Math.ceil(h * 0.8); r++) {
     for (let c = Math.floor(w * 0.2); c < Math.ceil(w * 0.8); c++) {
       const y = Y[r * w + c];
-      const dx = at(r, c - 1) + at(r, c + 1) - 2 * y, dy = at(r - 1, c) + at(r + 1, c) - 2 * y;
-      const v = dx + dy;
-      s += v; sq += v * v; sx += dx; sxq += dx * dx; sy += dy; syq += dy * dy; k++;
+      const v = at(r - 1, c) + at(r + 1, c) + at(r, c - 1) + at(r, c + 1) - 4 * y;
+      s += v; sq += v * v; ys += y; yq += y * y; k++;
+      for (let o = 0; o < 8; o++) {
+        const [dr, dc] = OFFS[o];
+        const d2 = at(r - dr, c - dc) + at(r + dr, c + dc) - 2 * y;
+        ds[o] += d2; dq[o] += d2 * d2;
+      }
     }
   }
+  const vars = Array.from(ds, (x, o) => (k ? dq[o] / k - (x / k) ** 2 : 0));
+  const even = (a: number[]) => { const hi = Math.max(...a); return hi > 0 ? Math.min(...a) / hi : 1; };
+  const sharp = k ? sq / k - (s / k) ** 2 : 0;
+  const yVar = k ? yq / k - (ys / k) ** 2 : 0;
   // The background: the ring's median Lab
   const ring = Math.max(2, Math.round(0.06 * Math.min(h, w)));
   const inRing = (r: number, c: number) => r < ring || r >= h - ring || c < ring || c >= w - ring;
@@ -142,55 +156,56 @@ export function look(f: Frame): Look {
   };
   const sides = [side(0, h, 0, ring), side(0, ring, 0, w), side(0, h, w - ring, w), side(h - ring, h, 0, w)].sort((x, y) => y - x);
   const e = Math.max(1, Math.round(0.03 * Math.min(h, w)));
-  const strip = (r0: number, r1: number, c0: number, c1: number) => {
-    let hit = 0, all = 0;
-    for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) { all++; if (blob[r * w + c]) hit++; }
-    return all ? hit / all : 0;
+  const strip = (r0: number, r1: number, c0: number, c1: number): [number, number] => {
+    let hit = 0, all = 0, sum = 0;
+    for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) { all++; const p = r * w + c; if (blob[p]) { hit++; sum += dE[p]; } }
+    return [all ? hit / all : 0, hit ? sum / hit : 0];
   };
+  const strips = [strip(0, h, 0, e), strip(0, e, 0, w), strip(0, h, w - e, w), strip(h - e, h, 0, w)];
   return {
-    sharp: k ? sq / k - (s / k) ** 2 : 0,
-    sharpX: k ? sxq / k - (sx / k) ** 2 : 0,
-    sharpY: k ? syq / k - (sy / k) ** 2 : 0,
+    sharp,
+    norm: sharp / (yVar + 25),
+    dir: Math.min(even(vars.slice(0, 4)), even(vars.slice(4))),
     luma: lsum / n,
     clip: clip / n,
     glare: blobN ? blobClip / blobN : fg ? fgClip / fg : 0,
     contrast: median(core, 0, 256),
     busy: sides[2],
     size: blobN / n,
-    edges: [strip(0, h, 0, e), strip(0, e, 0, w), strip(0, h, w - e, w), strip(h - e, h, 0, w)],
+    edges: strips.map((x) => x[0]) as Look["edges"],
+    edgeE: strips.map((x) => x[1]) as Look["edgeE"],
     distinct: blobN ? blobE / blobN : 0,
     solid: blobN ? blobN / ((x1 - x0 + 1) * (y1 - y0 + 1)) : 0,
   };
 }
 
 /**
- * Provisional, from Accuracy's first photos and the tester's 10 stills; Accuracy checks them on its stand-ins.
- * - Blur, judged only in usable light (luma 50+; below, the Laplacian dies and it's the light hint instead):
- *   the sharpness, scaled up for light under mid-grey (by (128/luma)², never down for a bright frame), under
- *   100; or under 20% of the sharpest in the last 2 s; or one axis under 0.05 of the other (a smear along one
- *   direction: the tester's 25 px motion still reads 0.016, sharp stills 0.16 to 0.5).
- * - The background is busy when the third busiest side of the ring has a 90th-percentile distance over 20
- *   (the tester's rooms read 23 to 38, plain tables 0): then the item's size and edges can't be judged, and
- *   there's only the quiet "a plain background helps".
- * - Blends in: the core under 12 from the background, or the item found but only faintly different (its mean
- *   distance under 30; sharp stills read 44 to 46, the dark-grey table 26).
+ * Accuracy's v3 (camq/v2/PROPOSAL.md, on camera-2 7056276): checked on 835 frames (19 graded public stand-ins
+ * under 33 faults, 20 busy home rooms, the tester's 15 stills): false loud tips 25 of 508 (was 120), blur caught
+ * 157 of 174, busy rooms with a loud tip 0 of 40, the tester's stills 15 of 15.
+ * - Blur, only at luma 50+: norm under 0.02, or dir under 0.05, or under 20% of the sharpest in the last 2 s.
+ * - Cut-off: a side whose 3% strip is over 15% item AND whose item pixels there stand out (mean distance 35+;
+ *   shadows and table edges joined to the item read 20–29, real cut-offs 39–60). Not judged when busy.
+ * - Busy: the third busiest side of the ring over 20 (plain stand-ins 0–18, rooms over 20).
+ * - Bright: luma over 230, or a blown-out frame (clip 25%+) with the item blown out too (5%+): a white backdrop
+ *   behind a well-lit item is what a seller wants.
+ * - Small: 0.3% to 12% of the frame, distinct 30+, solid 0.3+ (cables and handles are 0.2–0.5 solid).
+ * - Blends in: busy; or, at luma 40+, not small, not blown out, and the core under 12 or the item faint (under 30).
  */
 export const LIMITS = {
-  sharp: 100, sharpShare: 0.2, sharpWindowMs: 2000, sharpRatio: 0.05, sharpLight: 50,
-  dark: 40, bright: 220, clip: 0.25, glare: 0.04,
-  contrast: 12, faint: 30, size: 0.12, edge: 0.15, busy: 20, distinct: 25, solid: 0.5,
+  norm: 0.02, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
+  dark: 40, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
+  contrast: 12, faint: 30, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
 };
 
 const busy = (l: Look) => l.busy > LIMITS.busy;
-const blownOut = (l: Look) => l.luma > LIMITS.bright || l.clip > LIMITS.clip;
-/**
- * Small: a clearly distinct, solid item (its own mean distance 25+, half its box or more) found joined to the centre (1%+ of the frame) but
- * under LIMITS.size of it, in usable light. A quiet framing tip (Accuracy: a 2% item still cut out well). When
- * it's barely found because it blends in or the light is blown out, that's the hint instead, never "small".
- */
-const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= 0.01 && l.size < LIMITS.size && l.distinct >= LIMITS.distinct && l.solid >= LIMITS.solid;
-/** Blends in: the core close to the background, or the item only faintly different (not a small, clear item), or a busy ring. */
-const blends = (l: Look) => busy(l) || (!small(l) && !blownOut(l) && (l.contrast < LIMITS.contrast || (l.size >= 0.01 && l.distinct < LIMITS.faint)));
+const blownOut = (l: Look) => l.luma > LIMITS.bright || (l.clip > LIMITS.clip && l.glare > LIMITS.glareBright);
+/** Small: a clearly distinct, solid item joined to the centre, but under LIMITS.size of the frame. A quiet framing tip. */
+const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found && l.size < LIMITS.size && l.distinct >= LIMITS.distinct && l.solid >= LIMITS.solid;
+/** Blends in: a busy ring, or (in enough light) the core close to the background or the item only faintly different. */
+const blends = (l: Look) => busy(l) || (l.luma >= LIMITS.dark && !small(l) && !blownOut(l) && (l.contrast < LIMITS.contrast || (l.size >= LIMITS.found && l.distinct < LIMITS.faint)));
+/** Cut off: the item itself (standing out, not a shadow or a table edge) running into an edge. */
+const cutOff = (l: Look) => !busy(l) && l.edges.some((share, i) => share > LIMITS.edge && l.edgeE[i] >= LIMITS.edgeE);
 const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): CheckAnswer => (bad ? { id, ok: false, tip } : { id, ok: true });
 export const BUSY_TIP = "A plain background helps";
 
@@ -203,22 +218,19 @@ export function shotChecks(now: () => number = () => performance.now()): ShotChe
     // Too dark to tell: the light hint says what to do
     if (l.luma < LIMITS.sharpLight) return false;
     const t = now();
-    // Less light, smaller differences: scaled up under mid-grey, never down
-    const sharp = l.sharp * Math.max(1, (128 / l.luma) ** 2);
     best = best.filter((b) => t - b.at <= LIMITS.sharpWindowMs);
-    best.push({ sharp, at: t });
+    best.push({ sharp: l.sharp, at: t });
     const top = Math.max(...best.map((b) => b.sharp));
-    const weak = Math.min(l.sharpX, l.sharpY), strong = Math.max(l.sharpX, l.sharpY);
-    return sharp < LIMITS.sharp || sharp < top * LIMITS.sharpShare || (strong > 0 && weak / strong < LIMITS.sharpRatio);
+    return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top * LIMITS.sharpShare;
   };
   return [
     { id: "blur", run: (f) => answer("blur", blurry(at(f))) },
     // The item reaching an edge, not any pixel unlike the ring; a busy room can't be judged
-    { id: "cut-off", run: (f) => { const l = at(f); return answer("cut-off", !busy(l) && Math.max(...l.edges) > LIMITS.edge); } },
+    { id: "cut-off", run: (f) => answer("cut-off", cutOff(at(f))) },
     { id: "small", run: (f) => answer("small", small(at(f))) },
     { id: "low-contrast", run: (f) => { const l = at(f); return answer("low-contrast", blends(l), busy(l) ? BUSY_TIP : TIPS["low-contrast"]); } },
     { id: "glare", run: (f) => { const l = at(f); return answer("glare", l.luma <= LIMITS.bright && l.glare > LIMITS.glare); } },
     { id: "dark", run: (f) => answer("dark", at(f).luma < LIMITS.dark) },
-    { id: "bright", run: (f) => { const l = at(f); return answer("bright", l.luma > LIMITS.bright || l.clip > LIMITS.clip); } },
+    { id: "bright", run: (f) => answer("bright", blownOut(at(f))) },
   ];
 }

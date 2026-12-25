@@ -29,15 +29,16 @@ function blurred(f: ReturnType<typeof frame>, times = 4) {
   }
   return { data: d, width: w, height: h };
 }
-/** A big item whose middle is mostly close to the background: 2 of 3 pixels near it, 1 in 3 clearly not. */
+/** A big item only faintly different from its background (a grey thing on a grey table), with real texture. */
 function blendsIn() {
-  const f = frame({ bg: 120 }); const { width: w, height: h, data } = f;
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4); let seed = 3;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
-    if (c < 0.1 * w || c >= 0.9 * w || r < 0.1 * h || r >= 0.9 * h) continue;
-    const i = (r * w + c) * 4; const v = (r + c) % 3 === 0 ? 40 : 126 + ((r + c) % 3) * 4;
-    data[i] = data[i + 1] = data[i + 2] = v;
+    const inside = c >= 0.15 * w && c < 0.85 * w && r >= 0.15 * h && r < 0.85 * h;
+    const v = inside ? 132 + rnd() * 26 : 120 + rnd() * 6;
+    const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
   }
-  return f;
+  return { data, width: w, height: h };
 }
 const run = (f: ReturnType<typeof frame>) => { const checks = shotChecks(); return checks.map((c) => c.run(f)); };
 const bad = (f: ReturnType<typeof frame>) => run(f).filter((a) => !a.ok).map((a) => a.id);
@@ -64,10 +65,10 @@ it("each problem gives its own tip", () => {
 it("blur also counts against the sharpest of the last 2 s, since what's in view changes the number", () => {
   let t = 0;
   const checks = shotChecks(() => t);
-  const sharp = frame({ texture: 120 });
+  const sharp = real();
   expect(checks[0].run(sharp).ok).toBe(true);
-  // Softer, but well over 100: still blurry next to what this camera just showed
-  const soft = blurred(frame({ texture: 120 }), 1);
+  // Softer, but not blurry on its own: still blurry next to what this camera just showed
+  const soft = blurred(real(), 1);
   t = 500;
   const softAnswer = checks[0].run(soft);
   t = 3000; // the sharp one has left the window
