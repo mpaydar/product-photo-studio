@@ -126,7 +126,6 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
             "rim_dropped_share": round(rims / counted, 3)}
 
 
-
 CONTACT_STRIP = 3  # px at WORK size: how near the photo's border counts as touching it
 
 

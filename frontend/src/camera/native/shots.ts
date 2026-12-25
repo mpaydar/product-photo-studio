@@ -154,11 +154,18 @@ export function noteContact(id: string, contact: number | null | undefined) {
 /** For a photo that isn't from this camera (the editor's Retake opens the iPhone's own), or whose record is gone: nothing known, rather than another photo's values. */
 const unknown = (size: { width: number; height: number }) => shotOf({ meta: { source: "native" }, ...size }, undefined, new Date());
 
+/** What was still to come for the photo there until now (its sharpness, its record) is not the next one's. */
+const forget = (id: string) => {
+  for (const [name, of] of arrived) if (of === id) arrived.delete(name);
+  keep(Object.fromEntries(Object.entries(waiting()).filter(([, w]) => w.id !== id)));
+};
+
 /** A new photo took this one's place, under the same id. */
 export function shotReplaced(name: string, id: string, size: { width: number; height: number }): Promise<void> {
   const { shots, trial } = useShots.getState();
   if (shots[id]) before.set(id, shots[id]);
   else before.delete(id);
+  forget(id);
   if (waiting()[name]) return shotArrived(name, id);
   return trial && shots[id] ? put(`replaced ${id}`, id, unknown(size)) : Promise.resolve();
 }
@@ -167,6 +174,7 @@ export function shotReplaced(name: string, id: string, size: { width: number; he
 export function shotBack(id: string, size: { width: number; height: number }): Promise<void> {
   const { shots, trial } = useShots.getState(), old = before.get(id);
   before.delete(id);
+  forget(id);
   return trial && shots[id] ? put(`back ${id}`, id, old ?? unknown(size)) : Promise.resolve();
 }
 
@@ -198,7 +206,9 @@ export async function loadShots() {
   try {
     const r = await fetch("/trial/shots");
     if (!r.ok) return;
-    know(((await r.json()) as { shots: Record<string, Shot> }).shots);
+    const { shots } = (await r.json()) as { shots: Record<string, Shot> };
+    // What the server hasn't taken yet is newer than what it knows
+    know({ ...shots, ...Object.fromEntries(Object.values(waiting()).flatMap(({ id, shot }) => (id ? [[id, shot]] : []))) });
     useShots.setState({ trial: true });
   } catch {
     // the photos show without their labels

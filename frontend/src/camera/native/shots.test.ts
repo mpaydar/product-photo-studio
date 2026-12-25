@@ -209,3 +209,38 @@ it("keeps everything when the cutout's contact and the sharpness come in any ord
   await Promise.resolve();
   expect(count).toHaveBeenCalledTimes(n);
 });
+
+it("a record the server hasn't taken yet isn't lost to its older one when the app loads them", async () => {
+  vi.stubGlobal("Capacitor", { isNativePlatform: () => true });
+  const old = shot(meta), sent: Record<string, unknown>[] = [];
+  let up = false;
+  vi.stubGlobal("fetch", async (_: string, init?: RequestInit) => {
+    if (!init) return new Response(JSON.stringify({ shots: { w: old } }));
+    if (!up) return new Response("", { status: 500 });
+    sent.push(JSON.parse(String(init.body)));
+    return new Response("{}");
+  });
+  noteShot("w.jpg", old);
+  await shotArrived("w.jpg", "w");
+  await noteSharp("w.jpg", { soft: true, norm: 0.01, dir: 0.1, luma: 90 });
+  await loadShots();
+  expect(useShots.getState().shots.w).toMatchObject({ soft: true });
+  up = true;
+  await loadShots();
+  expect(sent.at(-1)).toMatchObject({ id: "w", soft: true });
+});
+
+it("a photo's sharpness that comes after its retake or after Undo doesn't go to the other photo", async () => {
+  vi.stubGlobal("fetch", async () => new Response("{}"));
+  useShots.setState({ trial: true });
+  const size = { width: 4330, height: 5773 }, late = { soft: true, norm: 0.01, dir: 0.1, luma: 90 };
+  noteShot("l1.jpg", shot(meta));
+  await shotArrived("l1.jpg", "l");
+  noteShot("l2.jpg", shot({ ...meta, distanceM: 0.25 }));
+  await shotReplaced("l2.jpg", "l", size);
+  await noteSharp("l1.jpg", late);
+  expect(useShots.getState().shots.l).toMatchObject({ measured_cm: 25, soft: null });
+  await shotBack("l", size);
+  await noteSharp("l2.jpg", late);
+  expect(useShots.getState().shots.l).toMatchObject({ measured_cm: 33.4, soft: null });
+});
