@@ -10,6 +10,8 @@ export interface CheckAnswer {
   ok: boolean;
   /** Short, what to do: "Hold still", "Add light". Only when not ok. */
   tip?: string;
+  /** Blur only: the frame is clearly sharp, well clear of the blur limits (so a gyroscope's shake can't matter). */
+  crisp?: boolean;
 }
 
 /** A frame's pixels (RGBA), as ImageData has them; a plain object in tests. */

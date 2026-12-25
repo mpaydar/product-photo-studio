@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { pickTip } from "./checks";
 import { readCamTest } from "./camtest";
-import { rateOf, SHAKE, shakingOf } from "./shake";
+import { rateOf, SHAKE, shakeCounts, shakingOf, shutterOf } from "./shake";
 
 const at = (rates: number[], every = 20) => rates.map((rate, i) => ({ at: i * every, rate }));
 
@@ -32,4 +32,20 @@ it("camshake forces it for tester passes", () => {
   expect(readCamTest("http://x/?camshake=1#/").shake).toBe(true);
   expect(readCamTest("http://x/#/?camshake=0").shake).toBe(false);
   expect(readCamTest("http://x/?camshake=yes").shake).toBeUndefined();
+});
+
+it("the gyroscope's shake counts only when the frame isn't clearly sharp (supervisor: untested limits)", () => {
+  expect(shakeCounts(true, { id: "blur", ok: true, crisp: true })).toBe(false);
+  expect(shakeCounts(true, { id: "blur", ok: true, crisp: false })).toBe(true);
+  expect(shakeCounts(true, { id: "blur", ok: false, tip: "x" })).toBe(true);
+  // A forced test state says nothing about the frame
+  expect(shakeCounts(true, { id: "blur", ok: true })).toBe(true);
+  expect(shakeCounts(false, undefined)).toBe(false);
+  expect(shakeCounts(undefined, undefined)).toBe(false);
+});
+
+it("at the shutter: the 300 ms mean and the last second's peak, for tuning on real phones", () => {
+  const turns = [{ at: 0, rate: 80 }, { at: 800, rate: 10 }, { at: 900, rate: 20 }];
+  expect(shutterOf(turns, 1000)).toEqual({ mean: 15, peak: 80 });
+  expect(shutterOf(turns, 2500)).toBeUndefined();
 });

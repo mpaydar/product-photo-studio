@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CamTest } from "./camtest";
+import type { CheckAnswer } from "./checks";
 
 /**
  * Shake, from the phone's own gyroscope: how fast it turns (DeviceMotionEvent.rotationRate, degrees a second),
@@ -30,23 +31,46 @@ export function rateOf(r: { alpha: number | null; beta: number | null; gamma: nu
  * at once; on an iPhone the readings start after the level's tap allows motion (useLevel asks for both). A test's
  * camshake wins.
  */
-export function useShake(test: CamTest): boolean | undefined {
+export function useShake(test: CamTest): { shaking?: boolean; atShutter: () => Shutter | undefined } {
   const [shaking, setShaking] = useState<boolean | undefined>(test.shake);
+  const kept = useRef<Turn[]>([]);
   useEffect(() => {
     if (test.shake !== undefined || typeof window === "undefined") return;
-    let turns: Turn[] = [];
     let was = false;
     const on = (e: DeviceMotionEvent) => {
       const rate = rateOf(e.rotationRate);
       if (rate === undefined) return;
       const now = performance.now();
-      turns = turns.filter((t) => now - t.at <= SHAKE.windowMs);
-      turns.push({ at: now, rate });
+      // A second kept, for the shutter's log; the window for the check
+      kept.current = kept.current.filter((t) => now - t.at <= KEEP_MS);
+      kept.current.push({ at: now, rate });
+      const turns = kept.current.filter((t) => now - t.at <= SHAKE.windowMs);
       was = shakingOf(turns, now, was);
       setShaking((s) => (s === was ? s : was));
     };
     window.addEventListener("devicemotion", on);
     return () => window.removeEventListener("devicemotion", on);
   }, [test.shake]);
-  return test.shake ?? shaking;
+  const atShutter = () => shutterOf(kept.current, performance.now());
+  return { shaking: test.shake ?? shaking, atShutter };
 }
+
+const KEEP_MS = 1000;
+
+/** At the shutter: the 300 ms mean and the last second's peak, degrees a second. For tuning on real phones. */
+export interface Shutter { mean: number; peak: number }
+
+export function shutterOf(turns: readonly Turn[], now: number): Shutter | undefined {
+  const second = turns.filter((t) => now - t.at <= KEEP_MS);
+  if (second.length === 0) return undefined;
+  const recent = second.filter((t) => now - t.at <= SHAKE.windowMs);
+  const mean = recent.length ? recent.reduce((s, t) => s + t.rate, 0) / recent.length : 0;
+  return { mean: Math.round(mean * 10) / 10, peak: Math.round(Math.max(...second.map((t) => t.rate)) * 10) / 10 };
+}
+
+/**
+ * The gyroscope's shake counts only when the frame isn't clearly sharp: the limits are from the blur maths, not
+ * yet a real phone, and a loud "Hold still" on a crisp frame would be worse than a miss (supervisor). A forced
+ * test state says nothing about the frame, so it counts there.
+ */
+export const shakeCounts = (shaking: boolean | undefined, blur: CheckAnswer | undefined) => !!shaking && !blur?.crisp;

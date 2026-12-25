@@ -7,7 +7,7 @@ import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
-import { useShake } from "./shake";
+import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
 /** Ready only once everything has been right this long, so it doesn't blink. */
@@ -105,7 +105,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, []);
 
   const { tilt, ask } = useLevel(test);
-  const shaking = useShake(test);
+  const { shaking, atShutter } = useShake(test);
   // A phone held upright: the quiet hint goes in a strip of its own under the top bar, never over the item
   // (as the desk: and land: variants in index.css; a media query can't say "not this and not that")
   const desk = useMatch("(min-width: 1024px) and (min-height: 500px)"), land = useMatch("(min-width: 640px) and (max-height: 499.98px)");
@@ -143,7 +143,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, [state, checks, test.state]);
 
   const all: CheckAnswer[] = [...answers];
-  if (shaking !== undefined) all.push(shaking ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
+  if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
   if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
   const { tip, loud, ready: right } = pickTip(all);
   // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
@@ -167,6 +167,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, [right]);
 
   const take = () => {
+    // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
+    const turning = atShutter();
+    if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
     const v = video.current;
     if (!v || !v.videoWidth) return;
     const canvas = document.createElement("canvas");

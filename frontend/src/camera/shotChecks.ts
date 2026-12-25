@@ -220,6 +220,8 @@ const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found &&
 const blends = (l: Look) => !blownOut(l) && (l.size >= LIMITS.found ? l.distinct < LIMITS.faint : l.contrast < LIMITS.faintGone);
 /** Cut off: the item itself (standing out, not a shadow or a table edge) running into an edge. */
 const cutOff = (l: Look) => !busy(l) && l.edges.some((share, i) => share > LIMITS.edge && l.edgeE[i] >= LIMITS.edgeE);
+/** Clearly sharp: twice the blur limits or more, in enough light to tell (the gyroscope's shake is ignored then). */
+const crisp = (l: Look) => l.luma >= LIMITS.sharpLight && l.norm >= 2 * LIMITS.norm && l.dir >= 2 * LIMITS.dir;
 const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): CheckAnswer => (bad ? { id, ok: false, tip } : { id, ok: true });
 
 /** The checks, sharing one look a frame (the screen runs them on the same frame, one after another). */
@@ -239,7 +241,7 @@ export function shotChecks(now: () => number = () => performance.now()): ShotChe
     return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top.sharp * LIMITS.sharpShare;
   };
   return [
-    { id: "blur", run: (f) => answer("blur", blurry(at(f))) },
+    { id: "blur", run: (f) => { const l = at(f), bad = blurry(l); return bad ? answer("blur", true) : { id: "blur", ok: true, crisp: crisp(l) }; } },
     // The item reaching an edge, not any pixel unlike the ring; a busy room can't be judged
     { id: "cut-off", run: (f) => answer("cut-off", cutOff(at(f))) },
     { id: "small", run: (f) => answer("small", small(at(f))) },

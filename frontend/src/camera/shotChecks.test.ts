@@ -199,3 +199,16 @@ it("thin items lose detail sooner: a mild blur on a cable is blur, a sharp cable
   expect(look(solid).norm).toBeLessThan(0.2);
   expect(shotChecks(() => 0)[0].run(solid).ok).toBe(true);
 }, HEAVY_MS);
+
+it("a clearly sharp frame says so (crisp), so a gyroscope's shake alone can't hold it back", () => {
+  expect(shotChecks(() => 0)[0].run(real())).toMatchObject({ ok: true, crisp: true });
+  // Softer but not blurry (between one and two mild passes): not crisp, so a shake would count
+  const one = soft3(real()), two = soft3(one);
+  const soft = { ...one, data: one.data.map((v, i) => (v + two.data[i]) / 2) };
+  const l = look(soft);
+  expect(l.norm).toBeGreaterThan(0.025);
+  expect(l.norm).toBeLessThan(0.05);
+  const a = shotChecks(() => 0)[0].run(soft);
+  expect(a.ok).toBe(true);
+  expect(a.crisp).toBe(false);
+}, HEAVY_MS);
