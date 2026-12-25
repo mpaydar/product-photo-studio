@@ -8,7 +8,7 @@ import type { Captured } from "../source";
  */
 export interface Shot {
   taken_at: string;
-  /** Where distance_cm comes from. Picked by hand wins; both values are kept apart below. */
+  /** Where distance_cm comes from. Measured wins over picked by hand; both values are kept apart below. */
   source: "manual" | "measured" | "none";
   distance_cm: number | null;
   manual_cm: number | null;
@@ -30,12 +30,16 @@ export interface Shot {
 const round = (n: number | undefined, digits: number) => (n === undefined || !Number.isFinite(n) ? null : Number(n.toFixed(digits)));
 const cm = (m: number | undefined) => round(m === undefined ? undefined : m * 100, 1);
 
+/** The distance that counts, and where it's from: LiDAR's where it has one, else the one picked by hand. */
+export const distanceOf = (measured: number | null, manual: number | null): Pick<Shot, "source" | "distance_cm"> => ({
+  source: measured !== null ? "measured" : manual !== null ? "manual" : "none", distance_cm: measured ?? manual,
+});
+
 /** `byHand`: what the seller had picked at the shutter, in cm. */
 export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" | "height">, byHand: number | undefined, at: Date): Shot {
   const measured = cm(meta.distanceM), manual = byHand ?? null;
   return {
-    taken_at: at.toISOString(), source: manual !== null ? "manual" : measured !== null ? "measured" : "none",
-    distance_cm: manual ?? measured, manual_cm: manual, measured_cm: measured, lidar_on: !!meta.lidar,
+    taken_at: at.toISOString(), ...distanceOf(measured, manual), manual_cm: manual, measured_cm: measured, lidar_on: !!meta.lidar,
     zoom: round(meta.zoom, 2), zoom_native: meta.zoomNative ?? null, lens: meta.lensKind ?? null, focus_position: round(meta.focusPosition, 3), focusing: !!meta.focusing,
     closest_focus_cm: cm(meta.minFocusM), width, height,
   };
@@ -47,11 +51,15 @@ export function shotText(s: Pick<Shot, "source" | "distance_cm" | "zoom">): stri
   return s.zoom === null ? distance : `${distance} · ${Number(s.zoom.toFixed(1))}x`;
 }
 
-/** The hand-picked distances, in cm. The one picked stays while the app is open: several photos are taken from one place. */
+/** The hand-picked distances, in cm. One counts for the next photo only: it stayed set once, and four photos carried it wrongly. */
 export const BY_HAND = [15, 20, 30, 40, 60, 100];
-let picked: number | undefined;
-export const pickedByHand = () => picked;
-export const pickByHand = (cm: number | undefined) => { picked = cm; };
+export const useByHand = create<{ cm?: number }>(() => ({}));
+export const pickByHand = (cm: number | undefined) => useByHand.setState({ cm });
+/** At the shutter: the distance picked for this photo. `used` clears it once the photo is there, unless another was picked since; a photo that failed keeps it. */
+export function takeByHand() {
+  const { cm } = useByHand.getState();
+  return { cm, used: () => { if (useByHand.getState().cm === cm) pickByHand(undefined); } };
+}
 
 /** Until the server has a photo's id and its record: on this phone, by the photo's file name (its time, unique). */
 const WAITING = "studio.trialShots";

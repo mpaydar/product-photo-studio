@@ -110,8 +110,11 @@ export interface StudioCameraPlugin {
    * exposure are free again, and photos may be smaller. A zoom that iOS doesn't allow with it switches it off.
    */
   measureDistance(opts: { on: boolean }): Promise<{ width: number; height: number }>;
-  /** `metres` only while LiDAR says so now. `failed`: the app ended last time as LiDAR was being switched on. */
-  distance(): Promise<{ available: boolean; on: boolean; failed: boolean; metres?: number; zoom?: number }>;
+  /**
+   * `metres` only while LiDAR says so now. `failed`: the app ended last time as LiDAR was being switched on.
+   * `minFocusM`: the closest the running camera focuses (with LiDAR on, the LiDAR camera's own); absent when iOS doesn't say.
+   */
+  distance(): Promise<{ available: boolean; on: boolean; failed: boolean; metres?: number; zoom?: number; minFocusM?: number }>;
   capture(opts: { maxDimensions?: { width: number; height: number }; quality?: number }): Promise<NativeCaptureResult>;
   /** The page has read the photo: the plugin deletes its file. */
   releasePhoto(opts: { webPath: string }): Promise<void>;

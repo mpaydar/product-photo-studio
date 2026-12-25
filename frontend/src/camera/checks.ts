@@ -6,7 +6,7 @@ export const CHECK_IDS = ["blur", "dark", "bright", "glare", "low-contrast", "sm
 export type CheckId = (typeof CHECK_IDS)[number];
 
 export interface CheckAnswer {
-  id: CheckId | "level" | "angle" | "shake" | "motion";
+  id: CheckId | "level" | "angle" | "shake" | "motion" | "near";
   ok: boolean;
   /** Short, what to do: "Hold still", "Add light". Only when not ok. */
   tip?: string;
@@ -25,12 +25,39 @@ export interface ShotCheck {
 
 /**
  * The order tips are shown in: what hurts the cutout first. Blur is the one fault Accuracy has seen eat the item's
- * edges; light barely changes the cutout, so its tips come last and stay gentle.
+ * edges; light barely changes the cutout, so its tips come last and stay gentle. Too close comes before all: it causes
+ * the blur, and moving back would read as shaking.
  */
-const ORDER: CheckAnswer["id"][] = ["shake", "blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small", "motion"];
+const ORDER: CheckAnswer["id"][] = ["near", "shake", "blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small", "motion"];
 
 /** The gyroscope's tip: the phone is moving too fast for a sharp photo. */
 export const SHAKE_TIP = "Hold still";
+
+/** Closer than the lens can focus. Zooming in wouldn't help: 2x is cut from the same lens. */
+export const NEAR_TIP = "Move back a little: too close to be sharp";
+/** Once too close, it's off again only this far past the limit, so the tip doesn't flicker there. */
+const NEAR_SPARE_M = 0.01;
+
+/**
+ * Whether the item is far enough for the lens, only where the phone gave both: the distance it measured (never one
+ * picked by hand) and the running camera's closest focus, never the main lens's from the lens list: with LiDAR on they
+ * can differ. Else no answer at all, so nothing is claimed.
+ */
+export function nearCheck(measuredM: number | undefined, minFocusM: number | undefined, wasNear = false): CheckAnswer | undefined {
+  if (!measuredM || !minFocusM) return undefined;
+  return measuredM < minFocusM + (wasNear ? NEAR_SPARE_M : 0) ? { id: "near", ok: false, tip: NEAR_TIP } : { id: "near", ok: true };
+}
+
+/** Very close up LiDAR may lose its reading: "too close" then stays this long, so it doesn't turn into Ready. */
+export const NEAR_HOLD_MS = 1500;
+export interface NearState { near: boolean; at: number }
+/** The state after one more look at the distance, `t` in ms. A new reading decides at once; LiDAR or the camera off clears it. */
+export function nearAfter(was: NearState | undefined, d: { on: boolean; metres?: number; minFocusM?: number } | undefined, t: number): NearState | undefined {
+  if (!d?.on) return undefined;
+  if (d.metres === undefined) return was?.near && t - was.at < NEAR_HOLD_MS ? was : undefined;
+  const answer = nearCheck(d.metres, d.minFocusM, was?.near);
+  return answer && { near: !answer.ok, at: t };
+}
 
 /** An iPhone where motion wasn't allowed: no level or shake check, said once, quietly (iOS asks again only after Safari reopens). */
 export const MOTION_TIP = "No level: motion access wasn't allowed";

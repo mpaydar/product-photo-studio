@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 import type { StudioPhoto } from "../../studio/photos";
-import type { CheckAnswer } from "../checks";
+import { NEAR_HOLD_MS, NEAR_TIP, nearAfter, nearCheck, pickTip, TIPS, type CheckAnswer } from "../checks";
 import { shotChecks } from "../shotChecks";
-import { bigLine } from "./appTip";
+import { bigLine, labelsOf } from "./appTip";
 import { oneAtATime } from "./smallCopy";
+import type { Distance } from "../source";
 import { afterSaving, shotResult, shownShot, takenWith } from "./shotResult";
 
 const photo = (more: Partial<StudioPhoto>): StudioPhoto => ({ key: "k", name: "a.jpg", status: "ready", ...more });
@@ -121,4 +122,46 @@ it("photos are opened one at a time, in order, and one that fails doesn't stop t
   }));
   expect((await Promise.allSettled(jobs)).map((j) => j.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
   expect([most, order]).toEqual([1, [1, 2, 3]]);
+});
+
+it("closer than the lens can focus, as measured: said before the photo, with no Ready and no Move closer", () => {
+  const right: CheckAnswer[] = [{ id: "small", ok: true }, { id: "cut-off", ok: true }], small = [off("small", TIPS.small), right[1]];
+  const of = (answers: CheckAnswer[], measured?: number, minFocus?: number) => {
+    const near = nearCheck(measured, minFocus), all = near ? [near, ...answers] : answers, { tip, ready } = pickTip(all);
+    return [labelsOf(all).find((l) => l.name === "Distance")!.mark, tip, ready];
+  };
+  expect(of(right, 0.12, 0.2)).toEqual(["fix", NEAR_TIP, false]);
+  expect(of(small, 0.12, 0.2)).toEqual(["fix", NEAR_TIP, false]);
+  expect(of([...right, off("shake"), off("blur")], 0.12, 0.2)[1]).toBe(NEAR_TIP);
+  expect(of(right, 0.32, 0.2)).toEqual(["right", undefined, true]);
+  expect(of(right, undefined, 0.2)).toEqual(["right", undefined, true]); // picked by hand, or not measured
+  expect(of(right, 0.12)).toEqual(["right", undefined, true]); // the phone doesn't say how close it focuses
+  expect(of(small, 0.12)).toEqual(["hint", TIPS.small, true]);
+});
+
+it("too close doesn't flicker at the limit, and the photo's own numbers have the last word", () => {
+  expect([0.199, 0.2, 0.205, 0.211].map((m) => nearCheck(m, 0.2)?.ok)).toEqual([false, true, true, true]);
+  expect([0.199, 0.2, 0.205, 0.211].map((m) => nearCheck(m, 0.2, true)?.ok)).toEqual([false, false, false, true]);
+  const live = [off("near", NEAR_TIP), off("small", TIPS.small)], said = "Photo was too close to be sharp: move back and retake?";
+  expect(takenWith(live, { distanceM: 0.12, minFocusM: 0.2 })).toMatchObject({ fault: { text: said }, notes: [said] });
+  expect(takenWith(live)).toMatchObject({ fault: { text: said }, notes: [said] });
+  expect(takenWith(live, { distanceM: 0.3, minFocusM: 0.2 })).toMatchObject({ fault: undefined, notes: [TIPS.small] });
+});
+
+it("too close goes by the running camera's closest focus, not the main lens's in the list", () => {
+  const list = [{ kind: "wide", minFocusM: 0.2 }], running: Distance = { available: true, on: true, failed: false, metres: 0.22, minFocusM: 0.25 };
+  expect(nearCheck(running.metres, running.minFocusM)?.ok).toBe(false);
+  expect(nearCheck(running.metres, list[0].minFocusM)?.ok).toBe(true); // what the list's would have said
+});
+
+it("too close, then no reading: it stays a moment, and a new reading or LiDAR off decides at once", () => {
+  const d = (metres?: number, on = true) => ({ on, metres, minFocusM: 0.2 }), near = nearAfter(undefined, d(0.12), 1000);
+  expect(near).toEqual({ near: true, at: 1000 });
+  const held = nearAfter(near, d(), 1250);
+  expect(held?.near).toBe(true);
+  expect(nearAfter(held, d(), 1000 + NEAR_HOLD_MS)).toBeUndefined(); // counted from the last reading
+  expect(nearAfter(held, d(0.32), 1500)?.near).toBe(false);
+  expect(nearAfter(held, d(undefined, false), 1500)).toBeUndefined();
+  expect(nearAfter(held, undefined, 1500)).toBeUndefined();
+  expect(nearAfter(nearAfter(undefined, d(0.32), 1000), d(), 1250)).toBeUndefined(); // far enough isn't held
 });

@@ -1,5 +1,5 @@
 import type { StudioPhoto } from "../../studio/photos";
-import { offInOrder, QUIET, type CheckAnswer } from "../checks";
+import { nearCheck, offInOrder, QUIET, type CheckAnswer } from "../checks";
 
 /** What the seller is told about a photo just taken. Only from checks that ran; never a score, never "perfect". */
 
@@ -29,8 +29,9 @@ const TOO_CLOSE = { short: "Too close", text: "Photo was too close to be sharp: 
 
 /** `near`: the distance LiDAR measured (never one picked by hand) and the closest the lens can focus, in metres, where the phone gave both. */
 export function takenWith(answers: CheckAnswer[], near: { distanceM?: number; minFocusM?: number } = {}, saved: TakenWith["saved"] = "reading"): TakenWith {
-  const off = offInOrder(answers);
-  const close = !!near.distanceM && !!near.minFocusM && near.distanceM < near.minFocusM;
+  // The photo's own numbers have the last word on too close; without them, the live check's. Never "Move closer" with it
+  const close = (nearCheck(near.distanceM, near.minFocusM) ?? answers.find((a) => a.id === "near"))?.ok === false;
+  const off = offInOrder(answers).filter((id) => id !== "near" && !(close && id === "small"));
   const worst = off.find((id) => !QUIET.has(id));
   const tips = off.filter((id) => id !== "motion").map((id) => FAULTS[id]?.text ?? answers.find((a) => a.id === id && !a.ok)?.tip);
   const notes = [...new Set([close ? TOO_CLOSE.text : undefined, ...tips].filter((t): t is string => !!t))];

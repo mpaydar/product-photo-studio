@@ -81,6 +81,8 @@ export interface Distance {
   failed: boolean;
   metres?: number;
   zoom?: number;
+  /** The closest the running camera focuses, in metres; absent when the phone doesn't say. */
+  minFocusM?: number;
 }
 
 export interface Captured {

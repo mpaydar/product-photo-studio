@@ -17,7 +17,7 @@ for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await
 
 const APP = `(() => {
   const side = () => innerWidth > innerHeight, size = () => side() ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 };
-  const seen = window.appcam = { rect: null, on: false, released: 0, lidar: false, metres: 0.32, zoom: 1 };
+  const seen = window.appcam = { rect: null, on: false, released: 0, lidar: false, metres: 0.32, closest: 0.2, zoom: 1 };
   const picture = () => {
     const { width: w, height: h } = size(), c = document.createElement("canvas"); c.width = w / 4; c.height = h / 4;
     const x = c.getContext("2d"); x.scale(c.width / 300, c.width / 300); const H = 300 * h / w, m = H * .55;
@@ -43,9 +43,11 @@ const APP = `(() => {
     start: async ({ rect }) => { seen.on = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
     stop: async () => { seen.on = false; show(null); },
     setPreviewRect: async (r) => show(r),
-    capture: async () => ({ ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: .2, zoom: seen.zoom, lens: "Drawn Camera" }),
+    capture: async () => ({ ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
     releasePhoto: async () => { seen.released++; },
-    distance: async () => ({ available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom }),
+    // The main lens says 20 cm whatever the running camera (closest) says: with LiDAR on, iOS runs another camera
+    listLenses: async () => ({ lenses: [{ id: "drawn", label: "Drawn Camera", kind: "wide", zoom: 1, minFocusM: .2 }], main: "drawn", current: "drawn", zoom: seen.zoom, nativeZooms: [1, 2] }),
+    distance: async () => ({ available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom, minFocusM: seen.closest }),
     measureDistance: async ({ on }) => { seen.lidar = on; return size(); },
     setZoom: async ({ zoom }) => { seen.zoom = zoom; },
     previewFrame: async () => { throw Object.assign(new Error("No frame yet"), { code: "unavailable" }); },
@@ -260,7 +262,29 @@ for (const size of sizes) {
   ok("soft in the saved photo: said at once", await line("Photo may be soft: retake?"));
   ok("soft in the saved photo: a dot, not a tick, though the live view was fine", (await sign("look", 15000)) && (await line("Photo may be soft: retake?"))); await shotPng("soft-done");
 
-  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.metres = .12"); await shoot();
+  // Closer than the lens focuses, as measured: said before the photo too, with no Ready and no "Move closer"
+  const near = "Move back a little: too close to be sharp", closer = "Ready. Move closer: fill the box";
+  const distance = async (mark, green) => (await until(`document.querySelector('[data-check=Distance]')?.dataset.mark === '${mark}' && !!document.querySelector('[aria-label="Take photo, ready"]') === ${green}`, 4000)) && (await ev("!document.querySelector('[aria-label^=\"Take photo\"]').disabled"));
+  await open("camtest=small&camtilt=0,0"); ok("a small item, far enough: Move closer", (await line(closer)) && (await distance("hint", true)));
+  await ev("window.appcam.metres = .12");
+  ok("too close and small: only too close, not Ready, and the shutter still works", (await line(near)) && (await distance("fix", false))); await shotPng("near");
+  ok("too close: it fits", await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()"));
+  await ev("window.appcam.metres = undefined"); await sleep(700); ok("too close, then no reading: still said for a moment", (await ev("document.querySelector('[data-camera-tip]').textContent.trim()")) === near);
+  ok("too close, then no reading for longer: as before", (await line(closer)) && (await distance("hint", true)));
+  await ev("window.appcam.metres = .12"); await line(near);
+  await ev("window.appcam.metres = .205"); await sleep(800); ok("too close: still said just past the limit", await line(near));
+  await ev("window.appcam.closest = undefined, window.appcam.metres = .12"); ok("no closest focus from the phone: as before", (await line(closer)) && (await distance("hint", true)));
+  await ev("window.appcam.closest = .25, window.appcam.metres = .22"); ok("too close goes by the running camera, not the main lens's 20 cm", (await line(near)) && (await distance("fix", false)));
+  await ev("window.appcam.lidar = false");
+  await ev("document.querySelector('[data-distance] button').click()"); await sleep(200); await ev("document.querySelector('[data-distance] button').click()"); await sleep(600);
+  ok("a distance picked by hand: as before", (await line(closer)) && (await distance("hint", true)) && /by hand/.test(await ev("document.querySelector('[data-distance]').innerText")), await ev("document.querySelector('[data-distance]').innerText"));
+  const says = (what) => until(`document.querySelector('[data-distance]')?.innerText.includes(${JSON.stringify(what)})`, 3000);
+  await ev("window.appcam.metres = .5, window.appcam.lidar = true"); ok("LiDAR has a reading: that is shown, not the one picked", await says("50 cm measured"));
+  await ev("window.appcam.lidar = false, window.appcam.metres = undefined, window.appcam.says = 'clean'"); await says("15 cm by hand"); await shoot();
+  ok("the photo is taken: the one picked is cleared", await says("distance not measured"));
+  await sign("good", 15000); await ev("document.querySelector('[data-shot-preview] button').click()");
+  ok("the photo keeps its own, as by hand", await until("/^15 cm by hand/.test(document.querySelector('[data-shot-view] [data-shot-label]')?.textContent)", 4000), await ev("document.querySelector('[data-shot-view] [data-shot-label]')?.textContent"));
+  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.metres = .12"); await line(near); await shoot();
   ok("too close: the longest line is said, and fits", (await line("Photo was too close to be sharp: move back and retake?")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("too-close");
 
   // Lowered after the photo: "Take it anyway" comes up beside the preview, with the phone's real sensor events

@@ -24,7 +24,7 @@ import { afterSaving, shotResult, shownShot, takenWith, type TakenWith } from ".
 import { smallCopy } from "./iphone/smallCopy";
 import { usePhotos, type StudioPhoto } from "../studio/photos";
 import { DistanceStrip } from "./native/DistanceStrip";
-import { loadShots, noteShot, pickedByHand, shotOf, useShots } from "./native/shots";
+import { loadShots, noteShot, shotOf, takeByHand, useShots } from "./native/shots";
 import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
@@ -463,7 +463,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     };
   }, [state, checks, test.state, source]);
 
-  const all: CheckAnswer[] = [...answers];
+  const [near, setNear] = useState<CheckAnswer>(); // LiDAR's, from DistanceStrip
+  const all: CheckAnswer[] = near ? [near, ...answers] : [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
   const gate = shutterGate(shutterModeFor(test.shutter ?? SHUTTER_MODE, { free, blind: !!test.blind, waived }), level);
   if (level && gate.levelTips) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
@@ -552,7 +553,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     const answered = all;
     setTimeout(() => setFlash(false), 150);
     const at = new Date();
-    const byHand = pickedByHand();
+    const byHand = takeByHand();
     // A blind round: what would have shown, kept for the photo's name
     const label = blind ? blindLabel(all, ready) : undefined;
     // Motion not allowed is a note in the log, not a fault (it never stops Ready)
@@ -573,7 +574,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf(got, byHand, at));
+      if (trial) noteShot(name, shotOf(got, byHand.cm, at));
+      byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       const key = onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
@@ -734,7 +736,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         </div>
       )}
       {trial && !blind && (
-        <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }}
+        <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }} onNear={setNear}
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>
