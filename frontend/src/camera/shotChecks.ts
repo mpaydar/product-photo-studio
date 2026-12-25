@@ -188,7 +188,7 @@ export function look(f: Frame): Look {
  * Accuracy's v3 (camq/v2/PROPOSAL.md, on camera-2 7056276): checked on 835 frames (19 graded public stand-ins
  * under 33 faults, 20 busy home rooms, the tester's 15 stills): false loud tips 25 of 508 (was 120), blur caught
  * 157 of 174, busy rooms with a loud tip 0 of 40, the tester's stills 15 of 15.
- * - Thin items (cables: edge pixels 15%+ of a clear item of 1%+, read from the sharpest frame of the last 2 s,
+ * - Thin items (cables: edge pixels 15%+ of a clear item of 1%+, not in a busy room, where clutter reads thin, read from the sharpest frame of the last 2 s,
  *   since blur thickens it) lose detail sooner: blur at norm under 0.2 or dir under 0.12. Accuracy, on de80c30:
  *   mild blurs on thin items caught 11 of 14 (was 1); a sharp drawn cable stays clear.
  * - Blur, only at luma 50+: norm under 0.025 (v4: the held-out 10 px and 30° smears read 0.022), or dir under 0.05, or under 20% of the sharpest in the last 2 s.
@@ -233,7 +233,7 @@ export function shotChecks(now: () => number = () => performance.now()): ShotChe
     const t = now();
     best = best.filter((b) => t - b.at <= LIMITS.sharpWindowMs);
     // A clear, thin item counts; blur thickens it, so how thin it is comes from the sharpest frame in the window
-    best.push({ sharp: l.sharp, thin: l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, at: t });
+    best.push({ sharp: l.sharp, thin: !busy(l) && l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, at: t });
     const top = best.reduce((a, b) => (b.sharp > a.sharp ? b : a));
     if (top.thin >= LIMITS.thin && (l.norm < LIMITS.thinNorm || l.dir < LIMITS.thinDir)) return true;
     return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top.sharp * LIMITS.sharpShare;
