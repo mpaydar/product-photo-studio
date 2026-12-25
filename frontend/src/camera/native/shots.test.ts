@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { uploadShot } from "../../items/api";
 import type { CaptureMeta } from "../source";
-import { loadShots, noteSharp, noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
+import { loadShots, noteSharp, noteShot, shotArrived, shotBack, shotOf, shotReplaced, shotText, useShots } from "./shots";
 
 const meta: CaptureMeta = { source: "native", lensKind: "wide", zoom: 2, zoomNative: true, focusPosition: 0.3149, minFocusM: 0.2, focusing: false, lidar: true, distanceM: 0.3342 };
 const at = new Date("2026-12-25T20:15:03.120Z");
@@ -119,4 +119,36 @@ it("adds how sharp the photo is, whenever that is known", async () => {
   // Nothing left to send, and a photo from elsewhere changes nothing
   await noteSharp("other.jpg", soft);
   expect(sent).toHaveLength(5);
+});
+
+it("a retaken photo gets the new photo's record, and Undo brings the old one back", async () => {
+  const sent: { id: string; measured_cm: number | null; source: string }[] = [];
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    const { id, measured_cm, source } = JSON.parse(String(init.body));
+    sent.push({ id, measured_cm, source });
+    return new Response("{}");
+  });
+  useShots.setState({ trial: true });
+  const size = { width: 4330, height: 5773 };
+  noteShot("r1.jpg", shot(meta));
+  await shotArrived("r1.jpg", "r");
+  noteShot("r2.jpg", shot({ ...meta, distanceM: 0.25 }));
+  await shotReplaced("r2.jpg", "r", size);
+  expect(sent.at(-1)).toEqual({ id: "r", measured_cm: 25, source: "measured" });
+  await noteSharp("r2.jpg", { soft: true, norm: 0.01, dir: 0.1, luma: 90 });
+  expect(useShots.getState().shots.r).toMatchObject({ measured_cm: 25, soft: true });
+  await shotBack("r", size);
+  expect(sent.at(-1)).toEqual({ id: "r", measured_cm: 33.4, source: "measured" });
+  // A picture from the library says nothing about a distance; nor does an Undo after the app was closed
+  await shotReplaced("library.jpg", "r", size);
+  expect(sent.at(-1)).toEqual({ id: "r", measured_cm: null, source: "none" });
+  await shotBack("r", size);
+  expect(sent.at(-1)?.measured_cm).toBe(33.4);
+  await shotBack("r", size);
+  expect(sent.at(-1)).toEqual({ id: "r", measured_cm: null, source: "none" });
+  // A photo that never had a record gets none
+  const n = sent.length;
+  await shotReplaced("library.jpg", "plain", size);
+  await shotBack("plain", size);
+  expect(sent).toHaveLength(n);
 });

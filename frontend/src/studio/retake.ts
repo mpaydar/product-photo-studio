@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { shotBack, shotReplaced } from "../camera/native/shots";
 import { useCollages } from "../collage/collages";
 import { keepLook, readEditState, type EditState } from "../editor/editState";
 import { ApiError } from "../lib/http";
@@ -62,6 +63,7 @@ export async function retakePhoto(key: string, file: File, saver: EditSaver | nu
       shown = Date.now();
       say(key, { kind: "sending", sent, size });
     });
+    void shotReplaced(file.name, imageId, answer);
     // No edit saved on the server yet: the look is kept here, the same way, and saved from here
     const kept = answer.edit.state ? { state: readEditState(answer.edit.state), coversDropped: answer.covers_dropped } : keepLook(current);
     saver?.retire();
@@ -94,6 +96,7 @@ export async function undoRetake(key: string, saver: EditSaver | null) {
   try {
     const base = saver ? await saver.flush() : 0;
     const answer = await undoReplace(imageId, base);
+    void shotBack(imageId, answer);
     const state = answer.edit.state ? readEditState(answer.edit.state) : undefined;
     saver?.retire();
     if (state) setSavedEdit(key, state, answer.edit.revision);

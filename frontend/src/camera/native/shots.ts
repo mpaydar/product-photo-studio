@@ -122,6 +122,32 @@ export function shotArrived(name: string, id: string): Promise<void> {
   return sendShots();
 }
 
+/** The records of photos that were retaken, while the app is open: Undo brings the photo back, and this with it. */
+const before = new Map<string, Shot>();
+const put = (name: string, id: string, shot: Shot) => {
+  keep({ ...waiting(), [name]: { shot, id } });
+  know({ [id]: shot });
+  return sendShots();
+};
+/** For a photo that isn't from this camera, or whose record is gone: nothing known, rather than another photo's values. */
+const unknown = (size: { width: number; height: number }) => shotOf({ meta: { source: "native" }, ...size }, undefined, new Date());
+
+/** A new photo took this one's place, under the same id. */
+export function shotReplaced(name: string, id: string, size: { width: number; height: number }): Promise<void> {
+  const { shots, trial } = useShots.getState();
+  if (shots[id]) before.set(id, shots[id]);
+  else before.delete(id);
+  if (waiting()[name]) return shotArrived(name, id);
+  return trial && shots[id] ? put(`replaced ${id}`, id, unknown(size)) : Promise.resolve();
+}
+
+/** The earlier photo is back. */
+export function shotBack(id: string, size: { width: number; height: number }): Promise<void> {
+  const { shots, trial } = useShots.getState(), old = before.get(id);
+  before.delete(id);
+  return trial && shots[id] ? put(`back ${id}`, id, old ?? unknown(size)) : Promise.resolve();
+}
+
 /** One round after another: a record never overtakes a newer one of the same photo. */
 let sending = Promise.resolve();
 const sendShots = () => (sending = sending.then(sendAll));
