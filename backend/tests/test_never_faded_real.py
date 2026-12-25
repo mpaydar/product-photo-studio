@@ -12,14 +12,14 @@ from PIL import Image
 
 from .test_never_faded import check
 
-DATA = Path(__file__).parent / "data"
+PHOTOS = Path(__file__).parent / "fixtures"
 
 
 @pytest.mark.model
 @pytest.mark.smoke
 @pytest.mark.parametrize("name, share", [("camera.jpg", 0.46), ("boots.jpg", 0.36)])  # dark and hard, light and soft
 def test_a_real_cutout_is_not_faded(client, upload, fetch, name, share):
-    image_id = upload((DATA / name).read_bytes(), name)
+    image_id = upload((PHOTOS / name).read_bytes(), name)
     res = client.post("/api/remove-bg", json={"image_id": image_id})
     assert res.status_code == 200, res.text
     cutout = fetch(image_id, "nobg")
@@ -29,4 +29,4 @@ def test_a_real_cutout_is_not_faded(client, upload, fetch, name, share):
     item = np.zeros_like(kept)
     cv2.drawContours(item, [c for c in outlines if cv2.contourArea(c) > 500], -1, 1, cv2.FILLED)
     assert item.mean() == pytest.approx(share, abs=0.05), "the model found the item"
-    check(cutout, item > 0, np.asarray(Image.open(DATA / name).convert("RGB")).astype(int))
+    check(cutout, item > 0, np.asarray(Image.open(PHOTOS / name).convert("RGB")).astype(int))
