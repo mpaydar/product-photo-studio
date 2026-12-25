@@ -1,3 +1,4 @@
+import { CANT_SAVE, inApp, NO_SAVE_IMAGE } from "../lib/inApp";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../lib/http";
@@ -168,7 +169,7 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
       });
       keepJob({ serverId, of, file: (await res.json()) as ServerFile });
     } catch (err) {
-      setProblem(`${(err as Error).message} You can save a smaller version now.`);
+      setProblem(`${(err as Error).message} ${inApp() ? "Please try again." : "You can save a smaller version now."}`);
     }
   };
   useEffect(() => {
@@ -214,11 +215,19 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
   const shareableThere = typeof navigator.canShare === "function" && !!fetched && navigator.canShare({ files: [fetched.file] });
   const share = async (what = made) => {
     if (!what) return;
+    setProblem(undefined);
     try {
       await navigator.share({ files: [what.file] });
       setSaved(what.safe ? safeCopyNote(picture) : "Shared.");
+      onSaved();
+      // The app has no Download to finish this: a changed format makes a new file
+      if (inApp() && what === fetched) {
+        keepJob(undefined);
+        setFetched(undefined);
+      }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem("Sharing didn't work. Please download the file instead.");
+      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem(inApp() ? "Sharing didn't work. Please try again." : "Sharing didn't work. Please download the file instead.");
+      else if (inApp()) setProblem(NO_SAVE_IMAGE);
     }
   };
   const saveSafe = async () => {
@@ -263,7 +272,7 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
 
             {broken.length > 0 && <RuleNotes broken={broken} />}
 
-            {problem && <p role="alert" className="text-warn">{problem}</p>}
+            {problem && <p role={problem === NO_SAVE_IMAGE ? "status" : "alert"} className={problem === NO_SAVE_IMAGE ? "text-sm text-muted" : "text-warn"}>{problem}</p>}
 
             {!holding && serials.unchecked > 0 && <p className="text-warn">{uncheckedLine(serials.unchecked)}</p>}
             {!holding && serials.covered > 0 && <p role="status">{coveredPart(serials.covered)}</p>}
@@ -304,7 +313,7 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
                     You can leave this page.
                   </p>
                 )}
-                {working && job.file.status === "waiting" && (
+                {working && job.file.status === "waiting" && !inApp() && (
                   <Button className="w-full" onClick={() => void makeHere(job.file.safe).then((m) => m && download(m.url, m.file.name, m.safe))}>Save a smaller version now</Button>
                 )}
                 {job?.file.status === "failed" && <p role="alert" className="text-warn">The collage couldn't be made. Please try again.</p>}
@@ -312,31 +321,32 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
                   <>
                     <p role="status">Your collage is ready.</p>
                     <div className="flex gap-2 *:flex-1">
-                      <Button kind="primary" icon="download" className="min-h-13" disabled={!fetched} onClick={() => {
+                      {!inApp() && <Button kind="primary" icon="download" className="min-h-13" disabled={!fetched} onClick={() => {
                         if (!fetched) return;
                         download(fetched.url, fetched.file.name, fetched.safe);
                         keepJob(undefined);
                         setFetched(undefined);
-                      }}>Download</Button>
+                      }}>Download</Button>}
+                      {inApp() && fetched && !shareableThere && <p role="alert">{CANT_SAVE}</p>}
                       {shareableThere && <Button icon="share" className="min-h-13" onClick={() => void share(fetched)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
                     </div>
                   </>
                 ) : !working && (
                   <Button kind="primary" icon="download" className="min-h-13 w-full" onClick={() => void makeThere(false)}>
-                    {official.length > 0 ? "Save as it is" : "Download"}
+                    {inApp() ? "Make the collage" : official.length > 0 ? "Save as it is" : "Download"}
                   </Button>
                 )}
               </div>
             ) : (
               <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
                 {shareable && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void share(made)}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
-                <Button kind={shareFirst ? "plain" : "primary"} icon="download" className="min-h-13" disabled={!made}
+                {inApp() ? made && !shareable && <p role="alert" className="text-center">{CANT_SAVE}</p> : <Button kind={shareFirst ? "plain" : "primary"} icon="download" className="min-h-13" disabled={!made}
                   onClick={() => made && download(made.url, made.file.name, false)}>
                   {official.length > 0 ? "Save as it is" : "Download"}
-                </Button>
+                </Button>}
               </div>
             )}
-            {!holding && official.length > 0 && market === "ebay" && !working && (
+            {!holding && official.length > 0 && market === "ebay" && !working && !inApp() && (
               <Button className="w-full min-h-13" onClick={() => void saveSafe()}>Make an eBay-safe copy</Button>
             )}
             {saved && <p role="status" className="text-sm text-center">{saved}</p>}

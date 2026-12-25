@@ -1,5 +1,5 @@
 // Simulator builds only, where there is no camera: a moving test picture, and full-size photos with a made-up place
-// written into every metadata block, so the way from the camera to the server can be tried and read back. MIT.
+// written into every metadata block, so the way from the camera to the server can be tried and read back.
 
 #if targetEnvironment(simulator)
 import Capacitor
@@ -15,12 +15,34 @@ final class SimulatedCamera: CameraEngine {
     private var running = false // main
     private var observer: NSObjectProtocol?
     private var shownUpright = true
+    private static let lenses = [
+        CameraLens(id: "sim-ultra", label: "Simulated Ultra Wide Camera", kind: "ultraWide", zoom: 0.5, minFocusM: 0.02),
+        CameraLens(id: "sim-wide", label: "Simulated Camera", kind: "wide", zoom: 1, minFocusM: 0.2),
+        CameraLens(id: "sim-tele", label: "Simulated Telephoto Camera", kind: "telephoto", zoom: 3, minFocusM: 0.6),
+    ]
+    // main
+    private var lens = lenses[1]
+    private var zoom = 1.0
+    private var bias = 0.0
+    private var point: CGPoint?
+    /// LiDAR's distance in millimetres: nil is a phone without it, 0 a distance it can't tell.
+    private var lidar: Int?
+    private var measuring = false
 
     init() {
         previewLayer.addSublayer(picture)
         picture.contentsGravity = .resizeAspect
         observer = NotificationCenter.default.addObserver(forName: .capacitorViewWillTransition, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.turned() }
+        }
+        // LiDAR, from the Mac: 320 is 32 cm, 0 can't tell, 1 is a phone without it (as at the start):
+        // xcrun simctl spawn DEVICE notifyutil -s studio-camera.distance 320 -p studio-camera.distance
+        var distance: Int32 = 0
+        notify_register_dispatch("studio-camera.distance", &distance, .main) { [weak self] token in
+            var mm: UInt64 = 0
+            notify_get_state(token, &mm)
+            self?.lidar = mm == 1 ? nil : Int(mm)
+            if mm == 1 { self?.measuring = false }
         }
         // To turn the phone from the Mac: xcrun simctl spawn DEVICE notifyutil -p studio-camera.turn
         var token: Int32 = 0
@@ -41,11 +63,65 @@ final class SimulatedCamera: CameraEngine {
 
     func start(lens: String?, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
         DispatchQueue.main.async {
+            guard let chosen = Self.lenses.first(where: { $0.id == lens ?? "sim-wide" }) else { return done(.failure(.lens)) }
+            (self.lens, self.zoom, self.bias, self.point) = (chosen, 1, 0, nil)
             self.running = true
+            self.measuring = false
             self.shownUpright = self.upright
             self.tick()
-            done(.success(CameraStart(size: self.size, lens: "Simulated Camera")))
+            done(.success(CameraStart(size: self.size, lens: chosen.label)))
         }
+    }
+
+    func select(lens: String, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
+        guard running else { return done(.failure(.stopped)) }
+        guard let chosen = Self.lenses.first(where: { $0.id == lens }) else { return done(.failure(.lens)) }
+        (self.lens, zoom, point) = (chosen, 1, nil)
+        if chosen.kind != "wide" { measuring = false }
+        done(.success(CameraStart(size: size, lens: chosen.label)))
+    }
+
+    func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
+        guard running else { return done(.failure(.stopped)) }
+        guard !on || (lidar != nil && lens.kind == "wide") else { return done(.failure(.unsupported)) }
+        measuring = on
+        done(.success(CameraStart(size: size, lens: lens.label)))
+    }
+
+    private var metres: Double? { measuring ? lidar.flatMap { $0 > 0 ? Double($0) / 1000 : nil } : nil }
+
+    func distance(done: @escaping (CameraDistance) -> Void) {
+        DispatchQueue.main.async {
+            guard self.running else { return done(CameraDistance()) }
+            done(CameraDistance(available: self.lidar != nil && self.lens.kind == "wide", on: self.measuring, metres: self.metres, zoom: self.zoom))
+        }
+    }
+
+    func lenses(done: @escaping (CameraLenses) -> Void) {
+        DispatchQueue.main.async {
+            done(CameraLenses(all: Self.lenses, current: self.running ? self.lens.id : nil, zoom: self.running ? self.zoom : nil,
+                              nativeZooms: self.lens.kind == "wide" ? [2] : [], main: "sim-wide"))
+        }
+    }
+
+    func abilities(done: @escaping (CameraAbilities?) -> Void) {
+        DispatchQueue.main.async {
+            let modes = ["manual", "single-shot", "continuous"]
+            done(self.running ? CameraAbilities(focusModes: modes, exposureModes: modes, point: true, bias: -2...2, zoom: 1...10, torch: true,
+                                                maxPhoto: CGSize(width: 8064, height: 6048)) : nil)
+        }
+    }
+
+    /// Zoom and bias show in the next photo's data, the point as a green dot in the picture; locks and light do nothing.
+    func set(_ setting: CameraSetting, done: @escaping (CameraProblem?) -> Void) {
+        guard running else { return done(.stopped) }
+        switch setting {
+        case let .point(p): point = p
+        case let .bias(ev): bias = min(2, max(-2, ev))
+        case let .zoom(factor): zoom = min(10, max(1, factor))
+        case .focusLocked, .exposureLocked, .torch: break
+        }
+        done(nil)
     }
 
     func stop(done: @escaping () -> Void) {
@@ -67,7 +143,7 @@ final class SimulatedCamera: CameraEngine {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         picture.frame = previewLayer.bounds
-        picture.contents = Self.draw(CGSize(width: size.width / 8, height: size.height / 8), at: CACurrentMediaTime())
+        picture.contents = Self.draw(CGSize(width: size.width / 8, height: size.height / 8), at: CACurrentMediaTime(), dot: point)
         CATransaction.commit()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.tick() }
     }
@@ -76,13 +152,13 @@ final class SimulatedCamera: CameraEngine {
         DispatchQueue.main.async {
             guard self.running else { return done(nil) }
             let k = maxSide / 4032
-            let image = Self.draw(CGSize(width: (self.size.width * k).rounded(), height: (self.size.height * k).rounded()), at: CACurrentMediaTime())
+            let image = Self.draw(CGSize(width: (self.size.width * k).rounded(), height: (self.size.height * k).rounded()), at: CACurrentMediaTime(), dot: self.point)
             done(UIImage(cgImage: image).jpegData(compressionQuality: 0.8).map { CameraFrame(width: image.width, height: image.height, jpeg: $0) })
         }
     }
 
     /// Its top edge is red and its left edge blue, so a wrong turn shows. A box with sharp stripes moves across.
-    private static func draw(_ size: CGSize, at time: Double, grain: Bool = false) -> CGImage {
+    private static func draw(_ size: CGSize, at time: Double, grain: Bool = false, dot: CGPoint? = nil) -> CGImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -110,6 +186,10 @@ final class SimulatedCamera: CameraEngine {
                 UIColor(white: i % 2 == 0 ? 0.1 : 0.95, alpha: 1).setFill()
                 c.fill(CGRect(x: box.minX + box.width * CGFloat(i) / 16, y: box.minY, width: box.width / 16, height: box.height))
             }
+            if let dot {
+                UIColor.systemGreen.setFill()
+                c.cgContext.fillEllipse(in: CGRect(x: w * dot.x - edge / 2, y: h * dot.y - edge / 2, width: edge, height: edge))
+            }
         }.cgImage!
     }
 
@@ -118,10 +198,13 @@ final class SimulatedCamera: CameraEngine {
     func capture(within limit: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
         DispatchQueue.main.async {
             guard self.running else { return done(.failure(.stopped)) }
-            let upright = self.shownUpright, time = CACurrentMediaTime()
+            let upright = self.shownUpright, time = CACurrentMediaTime(), lens = self.lens, bias = self.bias, zoom = self.zoom
+            let lidar = self.measuring, metres = self.metres
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let jpeg = Self.photo(upright: upright, at: time) else { return done(.failure(.unavailable)) }
-                done(.success(RawPhoto(jpeg: jpeg, lens: "Simulated Camera", iso: 64, durationMs: 8, exposureBias: 0, zoom: 1)))
+                done(.success(RawPhoto(jpeg: jpeg, lens: lens.label, iso: 64, durationMs: 8, exposureBias: bias, zoom: zoom,
+                                       lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM,
+                                       zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres)))
             }
         }
     }

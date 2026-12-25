@@ -164,9 +164,9 @@ export class NativeCameraSource implements CameraSource {
   async listLenses() {
     try {
       const r = await this.plugin.listLenses();
-      const all: Lens[] = r.lenses.map((l) => ({ deviceId: l.id, label: l.label, facing: "environment" }));
+      const all: Lens[] = r.lenses.map((l) => ({ deviceId: l.id, label: l.label, facing: "environment", kind: l.kind, zoom: l.zoom, minFocusM: l.minFocusM }));
       const main = all.find((l) => l.deviceId === r.main) ?? mainBack(all);
-      return { all, main, current: r.current };
+      return { all, main, current: r.current, zoom: r.zoom, nativeZooms: r.nativeZooms };
     } catch {
       return { all: [] };
     }
@@ -179,6 +179,23 @@ export class NativeCameraSource implements CameraSource {
       this.dims = { width: r.width, height: r.height };
       this.lens = id;
       this.known = undefined;
+      this.emit("size");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async distance() {
+    if (!this.running) return undefined;
+    return this.plugin.distance().catch(() => undefined);
+  }
+
+  async measureDistance(on: boolean) {
+    if (!this.running) return false;
+    try {
+      const r = await this.plugin.measureDistance({ on });
+      this.dims = { width: r.width, height: r.height };
       this.emit("size");
       return true;
     } catch {
@@ -218,7 +235,7 @@ export class NativeCameraSource implements CameraSource {
       }
       return {
         blob, width: r.width, height: r.height, exif: r.exif,
-        meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin },
+        meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin, lensKind: r.lensKind, focusPosition: r.focusPosition, minFocusM: r.minFocusM, zoomNative: r.zoomNative, focusing: r.focusing, lidar: r.lidar, distanceM: r.distanceM },
       };
     } catch {
       return undefined;

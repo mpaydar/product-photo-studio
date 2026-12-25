@@ -56,10 +56,13 @@ export interface CameraSource {
   setWhiteBalance(wb: { kelvin: number; tint?: number } | "auto"): Promise<boolean>;
   setZoom(zoom: number): Promise<boolean>;
   setTorch(on: boolean): Promise<boolean>;
-  /** The back lenses, the main one (for close-ups) and the one in use. */
-  listLenses(): Promise<{ all: Lens[]; main?: Lens; current?: string }>;
+  /** The back lenses, the main one (for close-ups), the one in use and its zoom, and the zooms where it has real detail. */
+  listLenses(): Promise<{ all: Lens[]; main?: Lens; current?: string; zoom?: number; nativeZooms?: number[] }>;
   /** Moves to another lens; the web restarts the camera on it, the plugin switches live. */
   selectLens(id: string): Promise<boolean>;
+  /** The phone's own camera only; undefined while none runs. */
+  distance?(): Promise<Distance | undefined>;
+  measureDistance?(on: boolean): Promise<boolean>;
 
   /** A small copy of the picture for the live checks, `maxSide` on its long side; undefined when there's none yet. */
   previewFrame(maxSide: number): Promise<Frame | undefined>;
@@ -70,6 +73,15 @@ export interface CameraSource {
 export type LockKind = "focus" | "exposure" | "whiteBalance";
 
 export type SourceEvent = "ended" | "mute" | "unmute" | "size";
+
+/** How far the middle of the picture is, where the phone can measure it (native/definitions.ts distance). */
+export interface Distance {
+  available: boolean;
+  on: boolean;
+  failed: boolean;
+  metres?: number;
+  zoom?: number;
+}
 
 export interface Captured {
   blob: Blob;
@@ -85,6 +97,14 @@ export interface CaptureMeta {
   source: "web" | "native";
   lens?: string;
   zoom?: number;
+  /** From the phone's own camera only (native/definitions.ts NativeCaptureResult). */
+  lensKind?: string;
+  focusPosition?: number;
+  minFocusM?: number;
+  zoomNative?: boolean;
+  focusing?: boolean;
+  lidar?: boolean;
+  distanceM?: number;
   exposureBias?: number;
   iso?: number;
   exposureTime?: number;

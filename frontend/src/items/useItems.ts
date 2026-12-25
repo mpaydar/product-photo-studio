@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { onBack } from "../lib/connection";
 import type { Item } from "./shots";
 
 type Get = (url: string) => Promise<Pick<Response, "ok" | "json">>;
@@ -24,8 +25,17 @@ export const reloadItems = () => window.dispatchEvent(new Event(RELOAD));
 // Asked once a page: the flag is the server's, and only changes with a restart
 let onOnce: Promise<boolean> | undefined;
 
-/** Whether Items is on, asked once a page. */
-export const itemsOnOnce = () => (onOnce ??= itemsOn(fetch));
+/** Whether Items is on, asked once a page; again after a time the server couldn't be asked. */
+export const itemsOnOnce = () => (onOnce ??= itemsOn(async (url) => {
+  try {
+    const answer = await fetch(url);
+    if (!answer.ok) onOnce = undefined;
+    return answer;
+  } catch (err) {
+    onOnce = undefined;
+    throw err;
+  }
+}));
 
 /** The seller's items, or undefined when the server has no Items (STUDIO_ITEMS off, or an older server). */
 export function useItems(): Item[] | undefined {
@@ -37,10 +47,12 @@ export function useItems(): Item[] | undefined {
     const again = () => document.visibilityState === "visible" && void load();
     document.addEventListener("visibilitychange", again);
     window.addEventListener(RELOAD, load);
+    const offBack = onBack(() => void load());
     return () => {
       current = false;
       document.removeEventListener("visibilitychange", again);
       window.removeEventListener(RELOAD, load);
+      offBack();
     };
   }, []);
   return items;

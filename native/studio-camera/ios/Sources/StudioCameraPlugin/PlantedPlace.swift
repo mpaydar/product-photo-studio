@@ -1,4 +1,4 @@
-// A test photo with a made-up place in every metadata block we know of. For the Simulator and the Mac check only. MIT.
+// A test photo with a made-up place in every metadata block we know of. For the Simulator and the Mac check only.
 
 #if targetEnvironment(simulator) || os(macOS)
 import Foundation

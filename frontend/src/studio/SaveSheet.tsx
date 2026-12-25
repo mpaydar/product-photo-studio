@@ -1,3 +1,4 @@
+import { CANT_SAVE, inApp, NO_SAVE_IMAGE } from "../lib/inApp";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
@@ -170,12 +171,14 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   const shareable = finished && navigator.canShare?.({ files: [finished.file] });
   const share = async () => {
     setWarned(undefined);
+    setProblem(undefined);
     try {
       await navigator.share({ files: [finished!.file] });
       markSaved(key);
       setUnaskedSaved(unasked.current);
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem("Sharing didn't work. Please download the photo instead.");
+      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem(inApp() ? "Sharing didn't work. Please try again." : "Sharing didn't work. Please download the photo instead.");
+      else if (inApp()) setProblem(NO_SAVE_IMAGE);
     }
   };
 
@@ -200,7 +203,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             <div className={`grid place-items-center ${broken.length > 0 ? "h-[15dvh] sm:h-[26dvh]" : "h-[30dvh] sm:h-[38dvh]"} rounded-control bg-paper overflow-hidden`}>
               {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh] sm:max-h-[26dvh]" : "max-h-[30dvh] sm:max-h-[38dvh]"} checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
-            {problem && <p role="alert" className="text-warn">{problem}</p>}
+            {problem && <p role={problem === NO_SAVE_IMAGE ? "status" : "alert"} className={problem === NO_SAVE_IMAGE ? "text-sm text-muted" : "text-warn"}>{problem}</p>}
             {warned && (
               <div role="alert" className="text-sm text-warn">
                 <p>Not saved yet. This photo was changed in another window or on another device, and something hidden there may show here.</p>
@@ -227,12 +230,13 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && !holding && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void unlessHidden(() => void share())}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
-              {holding && !held ? (
+              {holding && !held && !inApp() ? (
                 <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
                   {waiting ? "Saving when the check is done…" : "Download when checked"}
                 </Button>
               ) : null}
-              {finished ? (
+              {holding && checking && inApp() && <Button kind="primary" icon="share" className="min-h-13" disabled>Checking…</Button>}
+              {finished && inApp() ? (!shareable && !holding && <p role="alert" className="text-center">{CANT_SAVE}</p>) : finished ? (
                 <a ref={downloadLink} hidden={holding} style={holding ? { display: "none" } : undefined} href={finished.url} download={finished.file.name} onClick={(e) => {
                   if (!knows.current) {
                     e.preventDefault();
@@ -248,7 +252,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                   {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
               ) : holding ? null : (
-                <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
+                <Button kind="primary" icon="download" className="min-h-13" disabled>{inApp() ? "Preparing…" : "Download"}</Button>
               )}
             </div>
             {holding && tooMany && !checking && (
@@ -263,7 +267,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
-            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void unlessHidden(() => void saveSafe())}>Make an eBay-safe copy</Button>}
+            {broken.length > 0 && !inApp() && <Button className="min-h-13 w-full" onClick={() => void unlessHidden(() => void saveSafe())}>Make an eBay-safe copy</Button>}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
@@ -271,7 +275,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {isSaved && next && (
               <a href={`#/photo/${next.key}`} className={`${buttonClass("quiet")} w-full text-accent`}>Next photo</a>
             )}
-            {finished && !shareable && (
+            {finished && !shareable && !inApp() && (
               <p className="text-sm text-muted text-center hidden pointer-coarse:block">To add it to your Photos app, touch and hold the picture above, then choose to save it.</p>
             )}
           </div>

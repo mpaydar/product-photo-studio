@@ -1,4 +1,4 @@
-// Takes everything that could say where a photo was made out of the file itself, before it leaves the plugin. MIT.
+// Takes everything that could say where a photo was made out of the file itself, before it leaves the plugin.
 //
 // A list of what stays, not of what goes: Apple's "exclude GPS" option says it can't reach location inside a
 // MakerNote or custom XMP. So every metadata block is cut out, the few harmless fields below are written back, and

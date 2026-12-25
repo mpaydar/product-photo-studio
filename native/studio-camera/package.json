@@ -2,7 +2,7 @@
   "name": "studio-camera",
   "private": true,
   "version": "0.0.1",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "description": "The iPhone's own camera under the app's see-through web view.",
   "files": ["Package.swift", "ios/Sources"],
   "capacitor": { "ios": { "src": "ios" } }

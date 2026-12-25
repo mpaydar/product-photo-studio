@@ -17,7 +17,7 @@ for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await
 
 const APP = `(() => {
   const side = () => innerWidth > innerHeight, size = () => side() ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 };
-  const seen = window.appcam = { rect: null, on: false, released: 0 };
+  const seen = window.appcam = { rect: null, on: false, released: 0, lidar: false, metres: 0.32, zoom: 1 };
   const picture = () => {
     const { width: w, height: h } = size(), c = document.createElement("canvas"); c.width = w / 4; c.height = h / 4;
     const x = c.getContext("2d"); x.scale(c.width / 300, c.width / 300); const H = 300 * h / w, m = H * .55;
@@ -39,8 +39,15 @@ const APP = `(() => {
     setPreviewRect: async (r) => show(r),
     capture: async () => ({ ...size(), webPath: picture().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, lens: "Drawn Camera" }),
     releasePhoto: async () => { seen.released++; },
+    distance: async () => ({ available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom }),
+    measureDistance: async ({ on }) => { seen.lidar = on; return size(); },
+    setZoom: async ({ zoom }) => { seen.zoom = zoom; },
     previewFrame: async () => { throw Object.assign(new Error("No frame yet"), { code: "unavailable" }); },
   };
+  // The trial's server keeps how each photo was taken; run.sh's doesn't, so it's answered here (never with &sold)
+  const { fetch } = window;
+  window.fetch = (u, init) => String(u) !== "/trial/shots" ? fetch.call(window, u, init)
+    : Promise.resolve(new Response(init?.method === "POST" ? "{}" : '{"shots":{}}', { status: location.search.includes("sold") ? 404 : 200 }));
   // As the app's bridge does it: @capacitor/core sees iOS, finds the plugin's header, and calls through nativePromise
   const promise = Object.keys(calls);
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } };
@@ -78,6 +85,8 @@ for (const size of sizes) {
     { name: "no-motion", q: "camtest=ok", tip: "Ready", ready: true, marks: "none right right right" },
     { name: "no-frames", q: "camtilt=0,0", tip: undefined, ready: false, marks: "right none none none" },
     { name: "flat", q: "camtest=ok&camtilt=90,0", tip: undefined },
+    // Any other server than the trial's: no distance row, and LiDAR stays off
+    { name: "no-trial", q: "camtest=ok&camtilt=0,0&sold", tip: "Ready", ready: true },
     // Held by the level for 3 s: the shutter works again, with a button that says so
     { name: "anyway", q: "camtest=ok&camtilt=0,8", tip: "Turn the phone left to level it", ready: false, has: "Take it anyway" },
     // A shot of an item, with a long name
@@ -126,6 +135,31 @@ for (const size of sizes) {
     ok(`${s.name}: no words run into a button`, on.length === 0, JSON.stringify(on));
     if (s.ready !== undefined) ok(`${s.name}: ${s.ready ? "" : "not "}Ready`, look.ready === s.ready);
     fs.writeFileSync(`${D}/app-${size}-${s.name}.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
+    // The distance has a row of its own: said as measured, by hand or not measured, never over the picture
+    const row = async (what, text) => {
+      const said = await until(`document.querySelector('[data-distance]')?.innerText.includes(${JSON.stringify(text)})`, 3000);
+      const at = JSON.parse(await ev(`JSON.stringify((() => { const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
+        const d = document.querySelector("[data-distance]"), p = box(document.querySelector("[data-camera-picture]")), all = [...document.querySelectorAll("[role=dialog] button")].filter((b) => b.offsetParent);
+        const mine = all.filter((b) => d.contains(b)).map(box), others = all.filter((b) => !d.contains(b)).map(box), hit = (a, b) => a.x < b.r - 1 && a.r > b.x + 1 && a.y < b.b - 1 && a.b > b.y + 1;
+        return { onPicture: hit(box(d), p), onOthers: mine.some((a) => others.some((b) => hit(a, b))), onEachOther: mine.some((a, i) => mine.some((b, j) => i < j && hit(a, b))), mine, wide: d.scrollWidth > d.clientWidth + 1 }; })())`));
+      const outside = at.mine.some((b) => b.x < inset.left - .5 || b.r > W - inset.right + .5 || b.b > H - inset.bottom + .5);
+      ok(`${s.name}: ${what}: "${text}", clear of the picture, the edges and the other buttons`, said && !at.onPicture && !at.onOthers && !at.onEachOther && !at.wide && !outside, JSON.stringify([said, at]));
+    };
+    if (s.name === "ready") await row("measured", "32 cm measured · 1x");
+    if (s.name === "no-trial") ok("no-trial: no distance row, LiDAR never on", await ev("!document.querySelector('[data-distance]') && !window.appcam.lidar"));
+    if (s.name === "hint") {
+      await ev("window.appcam.metres = undefined, window.appcam.zoom = 2");
+      await row("no reading", "distance not measured · 2x");
+      await ev("document.querySelector('[data-distance] button').click()");
+      await row("picking by hand", "None");
+      fs.writeFileSync(`${D}/app-${size}-by-hand.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
+      await ev("[...document.querySelectorAll('[data-distance] button')].find((b) => b.textContent === '30').click()");
+      await row("by hand", "30 cm by hand · 2x");
+    }
+    if (s.has) { // both sides of the shutter in use: how much room is left
+      const b = look.free.filter((x) => x.name === s.has || x.name === "Pick a photo");
+      console.log(size, "    ", b.map((x) => `${x.name}: ${x.x.toFixed(1)} to ${x.r.toFixed(1)} of ${W}`).join(", "));
+    }
     if (s.name === "ready") {
       const had = await imagesNow(U);
       await ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').click()");
