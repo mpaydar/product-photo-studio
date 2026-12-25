@@ -82,14 +82,15 @@ function coarse(Y: Float32Array, w: number, h: number): Float32Array {
 }
 /**
  * Whether two frames show the same view: how well their grids correlate (mean taken off, divided by the spread, so a
- * change of exposure doesn't matter). A plain view has no pattern to compare: there the mean must hardly move.
+ * change of exposure doesn't matter). Two plain views (bare walls, backdrops) have no pattern to
+ * tell them apart, so they never count as the same: only the single-frame limits apply (Accuracy: a grainy wall, then
+ * a smoother backdrop read as blur; real white-on-white product photos aren't this plain).
  * Moving the item by hand resets the comparison, so a soft frame right after is judged by the absolute limits only (intended).
  */
 export function sameView(a: Float32Array, b: Float32Array): boolean {
   const stats = (g: Float32Array) => { const m = g.reduce((x, y) => x + y, 0) / g.length; return { m, sd: Math.sqrt(g.reduce((x, y) => x + (y - m) ** 2, 0) / g.length) }; };
   const p = stats(a), q = stats(b);
-  const plainA = p.sd < LIMITS.plainSpread, plainB = q.sd < LIMITS.plainSpread;
-  if (plainA && plainB) return Math.abs(p.m - q.m) < LIMITS.plainMean;
+  if (p.sd < LIMITS.plainSpread && q.sd < LIMITS.plainSpread) return false;
   if (p.sd === 0 || q.sd === 0) return false;
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += (a[i] - p.m) * (b[i] - q.m);
@@ -249,7 +250,7 @@ export function look(f: Frame): Look {
  *   flat centre (under 8). Clutter alone no longer says it: busy only stops the size and cut-off judgements.
  */
 export const LIMITS = {
-  norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sameView: 0.5, plainSpread: 4, plainMean: 10, sharpLight: 50,
+  norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sameView: 0.5, plainSpread: 4, sharpLight: 50,
   dark: 40, dim: 58, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
   thin: 0.1, thinSize: 0.01, thinNorm: 0.2, thinDir: 0.12,
   contrast: 12, faint: 28, faintGone: 8, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
@@ -280,9 +281,10 @@ export function shotChecks(now: () => number = () => performance.now()): ShotChe
     const t = now();
     best = best.filter((b) => t - b.at <= LIMITS.sharpWindowMs);
     // A clear, thin item counts; blur thickens it, so how thin it is comes from the sharpest frame in the window
-    best.push({ sharp: l.sharp, thin: !busy(l) && l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, grid: l.grid, at: t });
-    // Only against frames of the same view: a plain item after a busy room isn't blur
-    const top = best.filter((b) => sameView(b.grid, l.grid)).reduce((a, b) => (b.sharp > a.sharp ? b : a));
+    const current = { sharp: l.sharp, thin: !busy(l) && l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, grid: l.grid, at: t };
+    best.push(current);
+    // Only against frames of the same view: a plain item after a busy room isn't blur. This frame always counts
+    const top = best.filter((b) => sameView(b.grid, l.grid)).reduce((a, b) => (b.sharp > a.sharp ? b : a), current);
     if (top.thin >= LIMITS.thin && (l.norm < LIMITS.thinNorm || l.dir < LIMITS.thinDir)) return true;
     return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top.sharp * LIMITS.sharpShare;
   };

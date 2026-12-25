@@ -255,16 +255,38 @@ it("a cable seen a moment ago doesn't make a solid item elsewhere answer to the 
   expect(blur.run(solid).ok).toBe(true);
 }, HEAVY_MS);
 
-it("the same view: blind to exposure; plain views compare by their brightness", () => {
+it("the same view: blind to exposure; two plain views never count as the same", () => {
   const grid = (f: (i: number) => number) => Float32Array.from({ length: 64 }, (_, i) => f(i));
   const scene = grid((i) => (i % 8) * 20 + 40);
   expect(sameView(scene, grid((i) => scene[i] * 0.6 + 10))).toBe(true);
   expect(sameView(scene, grid((i) => 240 - scene[i]))).toBe(false);
   const white = grid((i) => 236 + (i % 2));
-  expect(sameView(white, grid((i) => 234 + ((i >> 1) % 2)))).toBe(true);
+  expect(sameView(white, white)).toBe(false);
+  expect(sameView(white, grid((i) => 234 + ((i >> 1) % 2)))).toBe(false);
   expect(sameView(white, grid(() => 120))).toBe(false);
   expect(sameView(white, scene)).toBe(false);
 });
+
+it("a grainy wall, then a smoother backdrop: not blur, only the single-frame limits count", () => {
+  const wall = (grain: number) => {
+    const f = frame({ item: 200, texture: 0 }); let seed = 7;
+    for (let p = 0; p < f.width * f.height; p++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      f.data.fill(200 + (seed / 0x7fffffff - 0.5) * grain, p * 4, p * 4 + 3);
+    }
+    return f;
+  };
+  const grainy = wall(60), smooth = wall(16);
+  expect(look(smooth).sharp).toBeLessThan(look(grainy).sharp * 0.2);
+  let t = 0;
+  const blur = shotChecks(() => t)[0];
+  expect(blur.run(grainy).ok).toBe(true);
+  t = 500;
+  expect(blur.run(smooth).ok).toBe(true);
+  // The single-frame limits still hold: a smeared wall is blur by itself. A bare wall softly out of focus isn't caught
+  t = 1000;
+  expect(blur.run(smeared(grainy)).ok).toBe(false);
+}, HEAVY_MS);
 
 it("a clearly sharp frame says so (crisp), so a gyroscope's shake alone can't hold it back", () => {
   expect(shotChecks(() => 0)[0].run(real())).toMatchObject({ ok: true, crisp: true });
