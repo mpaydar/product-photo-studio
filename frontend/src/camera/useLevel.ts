@@ -23,19 +23,22 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
   }, [test.tilt, tilt, can, asked]);
   useEffect(() => {
     if (test.tilt || typeof window === "undefined") return;
+    // Smoothed on the roll's sine and cosine, so it never jumps going round ±180°; only while readings come
+    // quickly (a phone sends dozens a second): after a pause the new reading is taken as it is, never left part-way
     let last = 0;
-    // Smoothed on the roll's sine and cosine, so it never jumps going round ±180°
     let sm: { s: number; c: number; p: number } | undefined;
     const on = (e: DeviceOrientationEvent) => {
       if (e.beta === null || e.gamma === null) return;
       const now = performance.now();
-      if (now - last < 66) return; // about 15 a second is plenty for a level
+      const quick = now - last < 200;
       last = now;
       const t = tiltOf(e.beta, e.gamma, screen.orientation?.angle ?? 0);
       const r = (t.roll * Math.PI) / 180;
       const a = 0.35;
-      sm = sm ? { s: sm.s + a * (Math.sin(r) - sm.s), c: sm.c + a * (Math.cos(r) - sm.c), p: sm.p + a * (t.pitch - sm.p) } : { s: Math.sin(r), c: Math.cos(r), p: t.pitch };
-      setTilt({ pitch: Math.round(sm.p * 10) / 10, roll: Math.round((Math.atan2(sm.s, sm.c) * 1800) / Math.PI) / 10 });
+      sm = sm && quick ? { s: sm.s + a * (Math.sin(r) - sm.s), c: sm.c + a * (Math.cos(r) - sm.c), p: sm.p + a * (t.pitch - sm.p) } : { s: Math.sin(r), c: Math.cos(r), p: t.pitch };
+      const next = { pitch: Math.round(sm.p * 10) / 10, roll: Math.round((Math.atan2(sm.s, sm.c) * 1800) / Math.PI) / 10 };
+      // The screen draws again only when the reading moved (a still phone sends the same numbers)
+      setTilt((was) => (was && was.pitch === next.pitch && was.roll === next.roll ? was : next));
     };
     window.addEventListener("deviceorientation", on);
     return () => window.removeEventListener("deviceorientation", on);
