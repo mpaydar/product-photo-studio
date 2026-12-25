@@ -83,6 +83,7 @@ function coarse(Y: Float32Array, w: number, h: number): Float32Array {
 /**
  * Whether two frames show the same view: how well their grids correlate (mean taken off, divided by the spread, so a
  * change of exposure doesn't matter). A plain view has no pattern to compare: there the mean must hardly move.
+ * Moving the item by hand resets the comparison, so a soft frame right after is judged by the absolute limits only (intended).
  */
 export function sameView(a: Float32Array, b: Float32Array): boolean {
   const stats = (g: Float32Array) => { const m = g.reduce((x, y) => x + y, 0) / g.length; return { m, sd: Math.sqrt(g.reduce((x, y) => x + (y - m) ** 2, 0) / g.length) }; };
