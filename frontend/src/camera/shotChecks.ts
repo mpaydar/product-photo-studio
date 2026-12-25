@@ -53,6 +53,8 @@ export interface Look {
   solid: number;
   /** How thin: the blob's edge pixels (a 4-neighbour outside it) over all its pixels. Solid items 0.02–0.09, cables 0.2–0.5. */
   thin: number;
+  /** What's in view, coarsely: mean brightness on an 8 x 8 grid. Blur hardly changes it; pointing elsewhere does. */
+  grid: Float32Array;
 }
 
 // sRGB to CIELAB (D65), on 32768 quantised colours (5 bits a channel: the fg cut and the contrast limit are only a
@@ -69,6 +71,30 @@ const LAB = (() => {
   }
   return t;
 })();
+/** Mean brightness on an 8 x 8 grid. */
+function coarse(Y: Float32Array, w: number, h: number): Float32Array {
+  const sum = new Float32Array(64), count = new Float32Array(64);
+  for (let r = 0; r < h; r++) {
+    const row = Math.floor((r * 8) / h) * 8;
+    for (let c = 0; c < w; c++) { const g = row + Math.floor((c * 8) / w); sum[g] += Y[r * w + c]; count[g]++; }
+  }
+  return sum.map((v, i) => (count[i] ? v / count[i] : 0));
+}
+/**
+ * Whether two frames show the same view: how well their grids correlate (mean taken off, divided by the spread, so a
+ * change of exposure doesn't matter). A plain view (a bare wall, a backdrop) never counts as the same as anything: what
+ * pattern it has is mostly darker corners, which also fit a lit product scene or another wall, and moving onto it would
+ * read as blur. Only the single-frame limits apply there; real white-on-white product photos aren't this plain.
+ * Moving the item by hand resets the comparison, so a soft frame right after is judged by the absolute limits only (intended).
+ */
+export function sameView(a: Float32Array, b: Float32Array): boolean {
+  const stats = (g: Float32Array) => { const m = g.reduce((x, y) => x + y, 0) / g.length; return { m, sd: Math.sqrt(g.reduce((x, y) => x + (y - m) ** 2, 0) / g.length) }; };
+  const p = stats(a), q = stats(b);
+  if (p.sd < LIMITS.plainSpread || q.sd < LIMITS.plainSpread) return false;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += (a[i] - p.m) * (b[i] - q.m);
+  return sum / a.length / (p.sd * q.sd) >= LIMITS.sameView;
+}
 const quant = (d: Uint8ClampedArray, i: number) => ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
 /** A percentile in quarter steps from lo to hi, by counting (no sort: this runs 10 times a second). */
 function pct(a: ArrayLike<number>, p: number, lo = -128, hi = 128): number {
@@ -98,15 +124,31 @@ export function look(f: Frame): Look {
   const OFFS = [[0, 1], [1, 0], [1, 1], [1, -1], [1, 2], [2, 1], [1, -2], [2, -1]];
   const ds = new Float64Array(8), dq = new Float64Array(8);
   let s = 0, sq = 0, k = 0, ys = 0, yq = 0;
-  for (let r = Math.floor(h * 0.2); r < Math.ceil(h * 0.8); r++) {
-    for (let c = Math.floor(w * 0.2); c < Math.ceil(w * 0.8); c++) {
-      const y = Y[r * w + c];
-      const v = at(r - 1, c) + at(r + 1, c) + at(r, c - 1) + at(r, c + 1) - 4 * y;
-      s += v; sq += v * v; ys += y; yq += y * y; k++;
-      for (let o = 0; o < 8; o++) {
-        const [dr, dc] = OFFS[o];
-        const d2 = at(r - dr, c - dc) + at(r + dr, c + dc) - 2 * y;
-        ds[o] += d2; dq[o] += d2 * d2;
+  const r0 = Math.floor(h * 0.2), r1 = Math.ceil(h * 0.8), c0 = Math.floor(w * 0.2), c1 = Math.ceil(w * 0.8);
+  if (r0 >= 2 && c0 >= 2 && h - r1 >= 2 && w - c1 >= 2) {
+    // The box never comes within 2 px of the frame's edge at the checks' size: no clamping
+    const off = OFFS.map(([dr, dc]) => dr * w + dc);
+    for (let r = r0; r < r1; r++) {
+      for (let p = r * w + c0; p < r * w + c1; p++) {
+        const y = Y[p], v = Y[p - w] + Y[p + w] + Y[p - 1] + Y[p + 1] - 4 * y;
+        s += v; sq += v * v; ys += y; yq += y * y; k++;
+        for (let o = 0; o < 8; o++) {
+          const d2 = Y[p - off[o]] + Y[p + off[o]] - 2 * y;
+          ds[o] += d2; dq[o] += d2 * d2;
+        }
+      }
+    }
+  } else {
+    for (let r = Math.floor(h * 0.2); r < Math.ceil(h * 0.8); r++) {
+      for (let c = Math.floor(w * 0.2); c < Math.ceil(w * 0.8); c++) {
+        const y = Y[r * w + c];
+        const v = at(r - 1, c) + at(r + 1, c) + at(r, c - 1) + at(r, c + 1) - 4 * y;
+        s += v; sq += v * v; ys += y; yq += y * y; k++;
+        for (let o = 0; o < 8; o++) {
+          const [dr, dc] = OFFS[o];
+          const d2 = at(r - dr, c - dc) + at(r + dr, c + dc) - 2 * y;
+          ds[o] += d2; dq[o] += d2 * d2;
+        }
       }
     }
   }
@@ -181,6 +223,7 @@ export function look(f: Frame): Look {
     distinct: blobN ? blobE / blobN : 0,
     solid: blobN ? blobN / ((x1 - x0 + 1) * (y1 - y0 + 1)) : 0,
     thin: blobN ? blobEdge / blobN : 0,
+    grid: coarse(Y, w, h),
   };
 }
 
@@ -191,7 +234,9 @@ export function look(f: Frame): Look {
  * - Thin items (cables, earbuds: edge pixels 10%+ of a clear item of 1%+, not in a busy room, where clutter reads thin, read from the sharpest frame of the last 2 s,
  *   since blur thickens it) lose detail sooner: blur at norm under 0.2 or dir under 0.12. Accuracy, on de80c30:
  *   mild blurs on thin items caught 11 of 14 (was 1); a sharp drawn cable stays clear.
- * - Blur, only at luma 50+: norm under 0.025 (v4: the held-out 10 px and 30° smears read 0.022), or dir under 0.05, or under 20% of the sharpest in the last 2 s.
+ * - Blur, only at luma 50+: norm under 0.025 (v4: the held-out 10 px and 30° smears read 0.022), or dir under 0.05, or under 20% of the sharpest in the last 2 s
+ *   of the same view (sameView; Habibi: from one sharp scene to another, 269 of 2,256 moves read as blur, now 8;
+ *   Accuracy, on fresh frames: 139 of 1,482, now 7; at 0.6 it lost nine real shakes that also moved the view 8%).
  * - Cut-off: a side whose 3% strip is over 15% item AND whose item pixels there stand out (mean distance 35+;
  *   shadows and table edges joined to the item read 20–29, real cut-offs 39–60). Not judged when busy.
  * - Busy: the third busiest side of the ring over 20 (plain stand-ins 0–18, rooms over 20).
@@ -204,7 +249,7 @@ export function look(f: Frame): Look {
  *   flat centre (under 8). Clutter alone no longer says it: busy only stops the size and cut-off judgements.
  */
 export const LIMITS = {
-  norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
+  norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sameView: 0.5, plainSpread: 4, sharpLight: 50,
   dark: 40, dim: 58, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
   thin: 0.1, thinSize: 0.01, thinNorm: 0.2, thinDir: 0.12,
   contrast: 12, faint: 28, faintGone: 8, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
@@ -228,15 +273,17 @@ const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): Ch
 export function shotChecks(now: () => number = () => performance.now()): ShotCheck[] {
   let last: { frame: Frame; look: Look } | undefined;
   const at = (f: Frame) => (last?.frame === f ? last.look : (last = { frame: f, look: look(f) }).look);
-  let best: { sharp: number; thin: number; at: number }[] = [];
+  let best: { sharp: number; thin: number; grid: Float32Array; at: number }[] = [];
   const blurry = (l: Look) => {
     // Too dark to tell: the light hint says what to do
     if (l.luma < LIMITS.sharpLight) return false;
     const t = now();
     best = best.filter((b) => t - b.at <= LIMITS.sharpWindowMs);
     // A clear, thin item counts; blur thickens it, so how thin it is comes from the sharpest frame in the window
-    best.push({ sharp: l.sharp, thin: !busy(l) && l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, at: t });
-    const top = best.reduce((a, b) => (b.sharp > a.sharp ? b : a));
+    const current = { sharp: l.sharp, thin: !busy(l) && l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, grid: l.grid, at: t };
+    best.push(current);
+    // Only against frames of the same view: a plain item after a busy room isn't blur. This frame always counts
+    const top = best.filter((b) => sameView(b.grid, l.grid)).reduce((a, b) => (b.sharp > a.sharp ? b : a), current);
     if (top.thin >= LIMITS.thin && (l.norm < LIMITS.thinNorm || l.dir < LIMITS.thinDir)) return true;
     return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top.sharp * LIMITS.sharpShare;
   };
