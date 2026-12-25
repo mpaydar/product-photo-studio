@@ -39,7 +39,10 @@ for (const size of sizes) {
   const images = async () => ((await (await fetch(U + "/api/images")).json()).images ?? []).length;
   // A clean start; stand-in uploads are only the fake camera's pattern
   for (const x of (await (await fetch(U + "/api/images")).json()).images ?? []) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
-  await c("Page.navigate", { url: U + "/" }); await sleep(400); await ev("localStorage.clear()"); await c("Page.reload"); await sleep(1500);
+  await c("Page.navigate", { url: U + "/" }); await sleep(400); await ev("localStorage.clear()");
+  // The live checks look at the picture; the fake camera's test pattern isn't a product shot, so they're forced ok
+  // here and the level is what moves Ready (camtilt not set: the tilt comes from the orientation override)
+  await c("Page.navigate", { url: U + "/?camtest=ok#/" }); await sleep(1500);
   ok("Take photos is offered (a camera is there)", await until(() => ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Take photos'&&b.offsetParent)")));
   await openCam();
   ok("the camera starts", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()")));
@@ -49,7 +52,7 @@ for (const size of sizes) {
   ok("the level and angle show", await until(() => text().then((t) => /Level 0° · Angle 0°/.test(t))), await text());
   ok("level: Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("1-level");
-  await tilt(80, 90); // turned 10° clockwise
+  await tilt(80, 89.9); // turned 10° clockwise (Chrome takes gamma below 90 only)
   ok("turned: one tip, to level it", await until(() => text().then((t) => t.includes("Turn the phone left to level it"))), await text());
   ok("and not Ready", await until(() => ev("!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("2-turned");
@@ -70,9 +73,17 @@ for (const size of sizes) {
   ok("camtest=glare: its tip", await until(() => text().then((t) => t.includes("Glare on the item"))), await text());
   await shot("3-glare");
   await click("Close camera");
+  // The live checks on the real frames: they run, say at most one tip, and never stop a photo
+  await c("Page.navigate", { url: U + "/#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
+  await sleep(1500);
+  const tips = await ev("[...document.querySelectorAll('[role=dialog] .cam-tip')].length");
+  ok("live checks: at most one tip", tips <= 1, String(tips));
+  await click("Close camera");
   // Own photos can always come in: the camera refused, and a computer with no camera at all
   const uploads = () => ev("[...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>b.textContent.trim()).join('|')");
-  const fresh = async (script) => { const id = (await c("Page.addScriptToEvaluateOnNewDocument", { source: script })).identifier; await c("Page.navigate", { url: U + "/#/" }); await sleep(1500); return id; };
+  const fresh = async (script) => { const id = (await c("Page.addScriptToEvaluateOnNewDocument", { source: script })).identifier; await c("Page.navigate", { url: U + "/#/" }); await c("Page.reload"); await sleep(1500); return id; }; // a new page, so the script runs
   let id = await fresh("navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('denied','NotAllowedError'))");
   ok("denied: Choose photos still there", /Choose photos|Add your photos/.test(await uploads()), await uploads());
   await openCam();
