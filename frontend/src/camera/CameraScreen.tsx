@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { pickTip, type CheckAnswer, type ShotCheck } from "./checks";
@@ -16,7 +17,7 @@ const READY_MS = 300;
  * the shot asks for, and one tip at a time. Capture always works (warn, never block). Without a camera, or when
  * it isn't allowed, the seller picks a photo or uses the phone's own camera instead.
  */
-export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onClose }: {
+export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
   /** The angle the shot asks for; none for a close-up. */
@@ -28,6 +29,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   onPhoto: (file: File) => void;
   /** Opens the file picker or the phone's own camera; called from a tap, so the browser allows it. */
   onFallback: () => void;
+  /** Opens the photo library (no camera): the camera's own Pick a photo. */
+  onPick: () => void;
   onClose: () => void;
 }) {
   const test = useMemo(() => readCamTest(), []);
@@ -70,6 +73,31 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     const on = () => v.videoWidth && setSize({ width: v.videoWidth, height: v.videoHeight });
     v.addEventListener("resize", on);
     return () => v.removeEventListener("resize", on);
+  }, []);
+
+  // The picture as it shows: the largest box of the picture's shape that fits the stage, so the guides sit on the
+  // picture and never on the bars around it (object-fit: contain)
+  const stage = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<{ width: number; height: number }>();
+  useEffect(() => {
+    const el = stage.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setRoom({ width: e.contentRect.width, height: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const shown = fitBox(size, room);
+
+  // The keyboard on a computer: Space or Enter takes the photo, Escape closes
+  const keys = useRef({ take: () => {}, onClose });
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); keys.current.onClose(); return; }
+      const t = e.target as HTMLElement | null;
+      if ((e.key === " " || e.key === "Enter") && !(t && t.closest("button,a,input,select,textarea"))) { e.preventDefault(); keys.current.take(); }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
   }, []);
 
   const { tilt, ask } = useLevel(test);
@@ -137,12 +165,15 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     }, "image/jpeg", 0.92);
   };
 
-  return (
-    <>
+  useEffect(() => { keys.current = { take, onClose }; });
+
+  // Above everything else on the page (toasts, sheets, notes), at the end of the page so nothing later covers it
+  return createPortal(
+    <div className="cam-layer">
     {/* A phone: the whole screen. A computer: a large window over the page */}
-    <div aria-hidden="true" className="fixed inset-0 z-50 hidden lg:block bg-paper/80" onClick={onClose} />
+    <div aria-hidden="true" className="fixed inset-0 hidden lg:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className="fixed inset-0 z-50 flex flex-col bg-paper text-ink safe-top safe-bottom lg:inset-x-[max(2rem,calc((100vw-64rem)/2))] lg:inset-y-8 lg:rounded-2xl lg:border lg:border-line lg:bg-panel lg:shadow-2xl">
+      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom lg:inset-x-[max(2rem,calc((100vw-64rem)/2))] lg:inset-y-8 lg:rounded-2xl lg:border lg:border-line lg:bg-panel lg:shadow-2xl">
       <div className="flex items-center gap-3 px-3 py-2">
         <IconButton icon="close" label="Close camera" onClick={onClose} />
         <div className="min-w-0 flex-1">
@@ -152,10 +183,10 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         {multiple && taken > 0 && <p role="status" className="text-sm text-muted">{taken === 1 ? "1 photo" : `${taken} photos`}</p>}
       </div>
 
-      <div className="relative flex-1 min-h-0 flex items-center justify-center">
-        {/* The frame keeps the picture's own shape, so the guides match the photo that's saved */}
-        <div className="relative max-h-full max-w-full" style={size ? { aspectRatio: `${size.width} / ${size.height}`, height: "100%" } : { height: "100%", aspectRatio: "3 / 4" }}>
-          <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain bg-black" />
+      <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black">
+        {/* The frame is the picture as shown, so the guides match the photo that's saved */}
+        <div data-camera-picture className="relative" style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
+          <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
           {state === "live" && <Overlay level={level} ready={ready} />}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
           {state === "live" && tip && (
@@ -177,13 +208,27 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         </div>
       </div>
 
-      <div className="flex items-center justify-center gap-6 px-4 py-4">
-        {ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
-        <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live"} onClick={take}
-          className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
-        {state === "live" && <Button className="min-h-11" onClick={() => { onFallback(); if (!multiple) onClose(); }}>Pick a photo</Button>}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 py-4">
+        <div className="justify-self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
+        <div className="flex items-center gap-3">
+          <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live"} onClick={take}
+            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
+          {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
+          <p aria-hidden="true" className={`w-24 text-sm ${ready ? "font-semibold text-accent" : "text-muted"} ${ready ? "" : "pointer-coarse:invisible"}`}>
+            {ready ? "Ready" : <>Take photo<span className="block text-xs">Space</span></>}
+          </p>
+        </div>
+        <div className="justify-self-start">{state === "live" && <Button className="min-h-11" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
       </div>
     </div>
-    </>
+    </div>,
+    document.body,
   );
+}
+
+/** The largest box of the picture's shape inside the room (object-fit: contain). */
+export function fitBox(picture?: { width: number; height: number }, room?: { width: number; height: number }) {
+  if (!picture?.width || !picture.height || !room?.width || !room.height) return undefined;
+  const k = Math.min(room.width / picture.width, room.height / picture.height);
+  return { width: Math.floor(picture.width * k), height: Math.floor(picture.height * k) };
 }

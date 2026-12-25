@@ -45,10 +45,18 @@ for (const size of sizes) {
   await c("Page.navigate", { url: U + "/?camtest=ok#/" }); await sleep(1500);
   ok("Take photos is offered (a camera is there)", await until(() => ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Take photos'&&b.offsetParent)")));
   await openCam();
+  // A toast as the app shows them (fixed at the bottom, z-50), put up after the camera and last in the page
+  await ev(`(()=>{const t=document.createElement('div');t.id='toast-stand-in';t.className='fixed z-50 inset-x-3 bottom-3 mx-auto max-w-3xl rounded-sheet bg-panel p-5';t.innerHTML='<button style="width:100%;height:96px">New item</button>';document.body.append(t)})()`);
   ok("the camera starts", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()")));
   const box = await ev("JSON.stringify((()=>{const d=document.querySelector('[role=dialog]').getBoundingClientRect(),v=document.querySelector('[role=dialog] video').getBoundingClientRect();return{d:[d.width,d.height],v:[Math.round(v.width),Math.round(v.height)]}})())").then(JSON.parse);
   ok(touch ? "full screen on a phone" : "a window on a computer", touch ? box.d[0] === W && box.d[1] === H : box.d[0] < W && box.d[0] >= 900, JSON.stringify(box));
   ok("the guides show", await ev("!!document.querySelector('[role=dialog] svg path')"));
+  // The guides sit on the picture as shown (the fake camera is 640x480, landscape: bars on a portrait phone)
+  const fit = await ev(`JSON.stringify((()=>{const v=document.querySelector('[role=dialog] video'),p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),g=document.querySelector('[data-camera-picture] svg').getBoundingClientRect();return{ratio:v.videoWidth/v.videoHeight,box:p.width/p.height,p:[p.x,p.y,p.width,p.height].map(Math.round),g:[g.x,g.y,g.width,g.height].map(Math.round)}})())`).then(JSON.parse);
+  ok("the guides cover the picture, not the bars", Math.abs(fit.ratio - fit.box) < 0.02 && fit.p.join() === fit.g.join(), JSON.stringify(fit));
+  // Nothing on the page covers the camera: a toast showing as it opens (as the item's "Added to this item" does)
+  const free = () => ev(`(()=>{const b=document.querySelector('[role=dialog] button[aria-label^="Take photo"]').getBoundingClientRect(),e=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return !!e?.closest('button[aria-label^="Take photo"]')})()`);
+  ok("the shutter can be tapped", await free());
   ok("the level and angle show", await until(() => text().then((t) => /Level 0° · Angle 0°/.test(t))), await text());
   ok("level: Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("1-level");
@@ -56,15 +64,23 @@ for (const size of sizes) {
   ok("turned: one tip, to level it", await until(() => text().then((t) => t.includes("Turn the phone left to level it"))), await text());
   ok("and not Ready", await until(() => ev("!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("2-turned");
+  // The camera's Pick a photo opens the library: no capture on the input it opens
+  const picked = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?JSON.stringify({capture:got.getAttribute('capture'),type:got.type}):''})()`);
+  ok("Pick a photo opens the library (no capture)", picked && JSON.parse(picked).capture === null, picked);
   // Capture never waits for Ready
   await click("Take photo");
   ok("1 photo taken", await until(() => text().then((t) => t.includes("1 photo"))), await text());
   await tilt(90, 0); await sleep(600);
-  await click("Take photo, ready");
+  if (touch) await click("Take photo, ready");
+  else { // a computer: the Space key takes it
+    ok("Ready shows by the shutter", await until(() => text().then((t) => t.includes("Ready")), 3000));
+    await c("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 }); await c("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 }); await sleep(400);
+  }
   ok("2 photos taken", await until(() => text().then((t) => t.includes("2 photos"))));
   ok("both uploaded", await until(async () => (await images()) === 2, 30000), String(await images()));
   const names = await ev("JSON.stringify(JSON.parse(localStorage['studio.photos']||'[]').map(p=>p.name??p.fileName))").catch(() => "");
   await click("Close camera");
+  await ev("document.getElementById('toast-stand-in')?.remove()");
   ok("closed, back on the start screen", await until(() => ev("!document.querySelector('[role=dialog]') && location.hash.replace('#','').replace('/','')===''")), await ev("location.hash"));
   // The test flag: one forced tip, and the tilt it gives
   await c("Page.navigate", { url: U + "/?camtest=glare&camtilt=0,0#/" }); await sleep(1500);

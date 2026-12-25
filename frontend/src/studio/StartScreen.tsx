@@ -344,6 +344,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           {inCamera && (
             <CameraScreen multiple onPhoto={(file) => { shot.current.push(...add([file], { group: "camera" })); setWaited(false); }}
               onFallback={() => camera.current?.click()}
+              onPick={() => library.current?.click()}
               onClose={() => { setInCamera(false); if (shot.current.length === 1) window.location.hash = `/photo/${shot.current[0]}`; }} />
           )}
           {input(library, { multiple: true })}
