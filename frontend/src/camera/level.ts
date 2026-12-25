@@ -3,7 +3,9 @@
  * of the phone's back (-z). Gravity in the phone's own frame, from W3C DeviceOrientation's Z-X'-Y'' angles:
  * down = (sin γ·cos β, −sin β, −cos γ·cos β). Not from devicemotion: iPhones and Androids give that one opposite signs.
  * - pitch: how far the camera points below the horizon, 0 = straight ahead (a front shot), 90 = straight down.
- * - roll: how far the picture's horizon leans, 0 = level; + = turned clockwise. Read in the screen's own turn.
+ * - roll: how far the picture's horizon leans, 0 = level; + = turned clockwise. Read in the screen's own turn:
+ *   with the screen turned a° (screen.orientation.angle, counter-clockwise from upright) the phone's +x is up and its
+ *   −y is right, so the picture's lean is the phone's own plus a (Meysam: it was minus, 180° off sideways).
  */
 export interface Tilt {
   pitch: number;

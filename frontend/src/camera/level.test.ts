@@ -20,6 +20,21 @@ it("reads pitch and roll from the phone's orientation", () => {
   expect(tiltFrom({ x: -1, y: 0, z: 0 }, 90)).toEqual({ pitch: 0, roll: 0 });
   expect(tiltFrom({ x: 1, y: 0, z: 0 }, 270)).toEqual({ pitch: 0, roll: 0 });
   expect(tiltFrom({ x: 1, y: 0, z: 0 }, -90)).toEqual({ pitch: 0, roll: 0 });
+  // The screen's turn counts: held level in each of the four turns reads level (gravity along the phone's -y, -x,
+  // +y, +x), and a lean past each turn reads the same size and the same way
+  expect(tiltOf(90, 0, 0).roll).toBe(0);
+  expect(tiltOf(0, -90, 90).roll).toBe(0); // turned left, counter-clockwise
+  expect(tiltOf(-90, 0, 180).roll).toBe(0); // upside down
+  expect(tiltOf(0, 90, 270).roll).toBe(0); // turned right
+  expect(tiltOf(0, 90, -90).roll).toBe(0); // the older window.orientation's -90
+  const lean = (angle: number) => {
+    // turned `angle` and then 10° clockwise: gravity in the phone's frame at -(angle + 10)° from its -y
+    const a = ((angle + 10) * Math.PI) / 180, x = -Math.sin(a), y = -Math.cos(a);
+    const beta = Math.asin(-y), gamma = Math.asin(Math.max(-1, Math.min(1, x / Math.cos(beta))));
+    return tiltOf(beta * (180 / Math.PI), gamma * (180 / Math.PI) * (Math.cos(beta) < 0.01 ? 0 : 1), angle).roll;
+  };
+  for (const angle of [0, 90, 180, 270]) expect(Math.abs(lean(angle)), `turned ${angle}`).toBeCloseTo(10, 0);
+  expect(new Set([0, 90, 180, 270].map((a) => Math.sign(lean(a)))).size).toBe(1);
 });
 
 it("says one tip: the angle first, then the horizon", () => {

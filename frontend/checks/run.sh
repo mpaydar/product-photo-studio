@@ -129,6 +129,8 @@ if [ -f "$note" ] && [ -O "$note" ] && [ ! -L "$note" ]; then
   rm -f "$note"
 fi
 
+# This run's token: the checks delete images only on a server that answers with it (guard.mjs)
+export CHECK_TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export OUT=${OUT:-${TMPDIR:-/tmp}/checks} CHECK_DATA=${CHECK_DATA:-${TMPDIR:-/tmp}/check-data} PORT=${PORT:-8029}
 if [ $build = 1 ] || [ ! -f frontend/dist/index.html ]; then (cd frontend && npx vite build 2>&1 | grep -E "built|rror") || exit 1; fi
 if [ -z "${STANDINS:-}" ] && [ ! -d "$HOME/photo-studio/standins" ]; then
@@ -151,7 +153,7 @@ if [ "$(uname)" = Darwin ]; then
   printf '#!/bin/bash\nexec %q --disable-blink-features=WebShare "$@"\n' "$CHROME" > "$OUT/chrome"
   chmod +x "$OUT/chrome"; CHROME=$OUT/chrome
 fi
-case $check in cards) export FAKE_GUESS=${FAKE_GUESS:-laptop};; items|groupshots) export STUDIO_ITEMS=1;; esac
+case $check in cards) export FAKE_GUESS=${FAKE_GUESS:-laptop};; items|groupshots|burst) export STUDIO_ITEMS=1;; esac
 "$python" frontend/checks/serve.py > "$OUT/server.log" 2>&1 9>&- & server=$!
 printf '%s\n' "$server" "$OUT" > "$note"
 for i in $(seq 120); do curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null && break; sleep .5; done
