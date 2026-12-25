@@ -37,13 +37,14 @@ def as_from_the_model(img, **_) -> Image.Image:
     return Image.fromarray(np.clip((inside - 2) / 6 * 254, 3, 254).round().astype(np.uint8))
 
 
-def check(cutout: Image.Image, item: np.ndarray = ITEM) -> None:
+def check(cutout: Image.Image, item: np.ndarray = ITEM, photo: np.ndarray = PHOTO) -> None:
+    """item: where the item is known to be. Its solid pixels are the photo's, and nothing deep inside is see-through."""
     out = np.asarray(cutout.convert("RGBA")).astype(int)
     alpha = out[..., 3]
     deep = cv2.distanceTransform(item.astype(np.uint8), cv2.DIST_L2, 5) > DEEP
     solid = item & (alpha >= SOLID)
     assert deep.sum() > 50_000 and solid.sum() > 50_000, "there is an item to look at"
-    off = np.abs(out[..., :3] - PHOTO).max(axis=2)[solid]
+    off = np.abs(out[..., :3] - photo).max(axis=2)[solid]
     assert off.max() <= 1, f"{(off > 1).sum()} solid pixels differ from the photo, by up to {off.max()} levels"
     see_through = (alpha[deep] < SOLID).mean()
     assert see_through < 0.001, f"{see_through:.2%} of the item's inside is see-through"
