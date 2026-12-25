@@ -10,7 +10,7 @@ const end = (code) => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} proce
 process.on("exit", () => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} });
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => end(1));
 process.on("uncaughtException", (e) => { console.log("ERROR", e?.stack); end(1); }); process.on("unhandledRejection", (e) => { console.log("ERROR", e?.stack); end(1); });
-setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 240000));
+setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 480000));
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 const open = async () => {
   const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r)); let k = 0; const Q = {}, bad = [];
@@ -45,15 +45,30 @@ for (const size of sizes) {
   await c("Page.navigate", { url: U + "/?camtest=ok#/" }); await sleep(1500);
   ok("Take photos is offered (a camera is there)", await until(() => ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Take photos'&&b.offsetParent)")));
   await openCam();
+  // A toast as the app shows them (fixed at the bottom, z-50), put up after the camera and last in the page
+  await ev(`(()=>{const t=document.createElement('div');t.id='toast-stand-in';t.className='fixed z-50 inset-x-3 bottom-3 mx-auto max-w-3xl rounded-sheet bg-panel p-5';t.innerHTML='<button style="width:100%;height:96px">New item</button>';document.body.append(t)})()`);
   ok("the camera starts", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()")));
   const box = await ev("JSON.stringify((()=>{const d=document.querySelector('[role=dialog]').getBoundingClientRect(),v=document.querySelector('[role=dialog] video').getBoundingClientRect();return{d:[d.width,d.height],v:[Math.round(v.width),Math.round(v.height)]}})())").then(JSON.parse);
   ok(touch ? "full screen on a phone" : "a window on a computer", touch ? box.d[0] === W && box.d[1] === H : box.d[0] < W && box.d[0] >= 900, JSON.stringify(box));
+  // Held sideways, the picture still gets most of the height (the shutter moves to the side)
+  if (H < 500) ok("sideways: the picture keeps the height", box.v[1] >= H * 0.75, JSON.stringify(box));
   ok("the guides show", await ev("!!document.querySelector('[role=dialog] svg path')"));
+  // The guides sit on the picture as shown (the fake camera is 640x480, landscape: bars on a portrait phone)
+  const fit = await ev(`JSON.stringify((()=>{const v=document.querySelector('[role=dialog] video'),p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),g=document.querySelector('[data-camera-picture] svg').getBoundingClientRect();return{ratio:v.videoWidth/v.videoHeight,box:p.width/p.height,p:[p.x,p.y,p.width,p.height].map(Math.round),g:[g.x,g.y,g.width,g.height].map(Math.round)}})())`).then(JSON.parse);
+  ok("the guides cover the picture, not the bars", Math.abs(fit.ratio - fit.box) < 0.02 && fit.p.join() === fit.g.join(), JSON.stringify(fit));
+  // Nothing on the page covers the camera: a toast showing as it opens (as the item's "Added to this item" does)
+  const free = () => ev(`(()=>{const b=document.querySelector('[role=dialog] button[aria-label^="Take photo"]').getBoundingClientRect(),e=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return !!e?.closest('button[aria-label^="Take photo"]')})()`);
+  ok("the shutter can be tapped", await free());
+  const bar = await ev(`JSON.stringify([...document.querySelectorAll('[role=dialog] button')].filter(b=>b.offsetParent&&b.textContent.trim()).map(b=>{const r=b.getBoundingClientRect(),lh=parseFloat(getComputedStyle(b).lineHeight)||20;return[b.textContent.trim(),Math.round(r.height/lh)]}))`).then(JSON.parse);
+  ok("no button wraps", bar.every(([, lines]) => lines <= 2), JSON.stringify(bar));
+  const clear = await ev(`(()=>{const p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),l=[...document.querySelectorAll('[role=dialog] p')].find(x=>/Angle/.test(x.textContent));if(!l)return 'no readout';const r=l.getBoundingClientRect();return r.bottom<=p.top||r.top>=p.bottom||r.right<=p.left||r.left>=p.right?'clear':'over the picture'})()`);
+  ok("the level's numbers sit clear of the picture", clear === "clear", clear);
   ok("the level and angle show", await until(() => text().then((t) => /Level 0° · Angle 0°/.test(t))), await text());
   ok("level: Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("1-level");
   await tilt(80, 89.9); // turned 10° clockwise (Chrome takes gamma below 90 only)
   ok("turned: one tip, to level it", await until(() => text().then((t) => t.includes("Turn the phone left to level it"))), await text());
+  ok("turned: the arrow says which way", (await text()).includes("↺"));
   ok("and not Ready", await until(() => ev("!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("2-turned");
   // Looking down: the bubble goes to the raised side, on both axes. Any angle of the phone in the table's plane is fine
@@ -72,22 +87,51 @@ for (const size of sizes) {
     await turned(0);
   }
   await tilt(80, 89.9); await sleep(300);
+  // The camera's Pick a photo opens the library: no capture on the input it opens
+  const picked = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?JSON.stringify({capture:got.getAttribute('capture'),type:got.type}):''})()`);
+  ok("Pick a photo opens the library (no capture)", picked && JSON.parse(picked).capture === null, picked);
   // Capture never waits for Ready
   await click("Take photo");
   ok("1 photo taken", await until(() => text().then((t) => t.includes("1 photo"))), await text());
   await tilt(90, 0); await sleep(600);
-  await click("Take photo, ready");
+  if (touch) await click("Take photo, ready");
+  else { // a computer: the Space key takes it
+    ok("Ready shows by the shutter", await until(() => text().then((t) => t.includes("Ready")), 3000));
+    await c("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 }); await c("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 }); await sleep(400);
+  }
   ok("2 photos taken", await until(() => text().then((t) => t.includes("2 photos"))));
   ok("both uploaded", await until(async () => (await images()) === 2, 30000), String(await images()));
   const names = await ev("JSON.stringify(JSON.parse(localStorage['studio.photos']||'[]').map(p=>p.name??p.fileName))").catch(() => "");
   await click("Close camera");
+  await ev("document.getElementById('toast-stand-in')?.remove()");
   ok("closed, back on the start screen", await until(() => ev("!document.querySelector('[role=dialog]') && location.hash.replace('#','').replace('/','')===''")), await ev("location.hash"));
   // The test flag: one forced tip, and the tilt it gives
   await c("Page.navigate", { url: U + "/?camtest=glare&camtilt=0,0#/" }); await sleep(1500);
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
   ok("camtest=glare: its tip", await until(() => text().then((t) => t.includes("Glare on the item"))), await text());
+  ok("glare is a quiet hint: still Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
+  // Where the quiet hint sits: a phone held upright, a strip of its own above the picture; never over the item
+  const tipBox = () => ev("(()=>{const t=document.querySelector('[role=dialog] .cam-tip'),p=document.querySelector('[data-camera-picture]');if(!t||!p)return null;const a=t.getBoundingClientRect(),b=p.getBoundingClientRect();return {inside:a.bottom>b.top+1&&a.top<b.bottom-1,lines:Math.round(a.height/parseFloat(getComputedStyle(t).lineHeight))}})()");
+  const tb = await tipBox();
+  if (W < 640 || (W < 1024 && H >= 500)) ok("upright phone: the quiet hint above the picture, not on it", tb && !tb.inside, JSON.stringify(tb));
+  ok("quiet hint: one line", tb && tb.lines <= 1, JSON.stringify(tb));
   await shot("3-glare");
+  // Unchanged for 3 s, it fades; Ready stays
+  ok("quiet hint fades after 3 s unchanged", await until(() => ev("!document.querySelector('[role=dialog] .cam-tip')"), 5000));
+  ok("…and still Ready", await ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"));
+  await click("Close camera");
+  // The gyroscope says shaking: the loud Hold still, Ready held back, the shutter still works
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camshake=1#/" }); await sleep(1500);
+  await openCam();
+  ok("camshake: Hold still", await until(() => text().then((t) => t.includes("Hold still"))), await text());
+  ok("shaking: not Ready, the shutter still works", await until(() => ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return b&&!b.disabled&&b.ariaLabel==='Take photo'})()"), 3000));
+  await click("Close camera");
+  // Blur is loud and holds back Ready
+  await c("Page.navigate", { url: U + "/?camtest=blur&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  ok("camtest=blur: the loud tip", await until(() => text().then((t) => t.includes("Hold still"))), await text());
+  ok("blur: not Ready, the shutter still works", await until(() => ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return b&&!b.disabled&&b.ariaLabel==='Take photo'})()"), 3000));
   await click("Close camera");
   // The live checks on the real frames: they run, say at most one tip, and never stop a photo
   await c("Page.navigate", { url: U + "/#/" }); await sleep(1500);
@@ -97,13 +141,93 @@ for (const size of sizes) {
   const tips = await ev("[...document.querySelectorAll('[role=dialog] .cam-tip')].length");
   ok("live checks: at most one tip", tips <= 1, String(tips));
   await click("Close camera");
+  const fresh = async (script) => { const id = (await c("Page.addScriptToEvaluateOnNewDocument", { source: script })).identifier; await c("Page.navigate", { url: U + "/#/" }); await c("Page.reload"); await sleep(1500); return id; }; // a new page, so the script runs
+  // Real phones (camera-5). A double tap saves one photo; a photo the browser can't save says so
+  const live = () => until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video'),b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return !!v&&v.videoWidth>0&&!v.paused&&!!b&&!b.disabled})()"));
+  const streamId = () => ev("document.querySelector('[role=dialog] video')?.srcObject?.id ?? ''");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  ok("phone: the camera starts", await live());
+  await ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');b.click();b.click()})()");
+  ok("double tap: one photo", await until(() => text().then((t) => t.includes("1 photo"))), await text());
+  await sleep(800);
+  ok("…and only one", !(await text()).includes("2 photos"), await text());
+  await ev("window.__toBlob=HTMLCanvasElement.prototype.toBlob;HTMLCanvasElement.prototype.toBlob=function(cb){setTimeout(()=>cb(null))}");
+  await click("Take photo, ready");
+  ok("photo not saved: the loud tip", await until(() => text().then((t) => t.includes("Couldn't save that photo"))), await text());
+  ok("…and no photo counted", (await text()).includes("1 photo") && !(await text()).includes("2 photos"), await text());
+  await ev("HTMLCanvasElement.prototype.toBlob=window.__toBlob");
+  ok("the shutter works again after", await live());
+  // The phone takes the camera away for a while (a call): paused, no shutter; then back
+  await ev("document.querySelector('[role=dialog] video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('mute'))");
+  ok("muted: Camera paused, the shutter off", await until(() => ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').disabled").then(async (d) => d && (await text()).includes("Camera paused"))), await text());
+  await ev("document.querySelector('[role=dialog] video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('unmute'))");
+  ok("unmuted: live again", await live());
+  // The camera ends under us (iOS: another app took it): it starts afresh
+  let was = await streamId();
+  await ev("(()=>{const t=document.querySelector('[role=dialog] video').srcObject.getVideoTracks()[0];t.stop();t.dispatchEvent(new Event('ended'))})()");
+  ok("ended: the camera starts again", await until(async () => (await streamId()) !== was && (await live())), await streamId());
+  // Ended while the page is hidden (the screen locked): it waits, then starts when the page shows again
+  const hide = (h) => ev(`(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>${h}});Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'${h ? "hidden" : "visible"}'});document.dispatchEvent(new Event('visibilitychange'))})()`);
+  was = await streamId();
+  await hide(true);
+  await ev("(()=>{const t=document.querySelector('[role=dialog] video').srcObject.getVideoTracks()[0];t.stop();t.dispatchEvent(new Event('ended'))})()");
+  await sleep(800);
+  ok("hidden: no restart while hidden", (await streamId()) === was);
+  await hide(false);
+  ok("shown again: the camera starts again", await until(async () => (await streamId()) !== was && (await live())), await streamId());
+  await ev("delete document.hidden; delete document.visibilityState");
+  // The gyroscope's shake clears when its readings stop
+  // The save tip goes after a few seconds (until then it wins over every other tip)
+  ok("the save tip goes by itself", await until(() => text().then((t) => !t.includes("Couldn't save")), 6000), await text());
+  // Readings sent from the page; Hold still looked for while they still come (no round trip in between)
+  const shook = await ev(`new Promise((r)=>{const e=()=>new DeviceMotionEvent('devicemotion',{rotationRate:{alpha:40,beta:0,gamma:0},interval:16});const i=setInterval(()=>window.dispatchEvent(e()),16);const t0=performance.now();const j=setInterval(()=>{const seen=(document.querySelector('[role=dialog]')?.innerText??'').includes('Hold still');if(seen||performance.now()-t0>2000){clearInterval(i);clearInterval(j);r(JSON.stringify({seen,rate:e().rotationRate?.alpha??null}))}},50)})`);
+  ok("shaking: Hold still", JSON.parse(shook).seen, shook);
+  ok("readings stop: Hold still goes", await until(() => text().then((t) => !t.includes("Hold still")), 2000), await text());
+  await click("Close camera");
+  // A camera that never answers, and a picture the browser won't play until a tap
+  const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";
+  let jd = await fresh(wl + "navigator.mediaDevices.getUserMedia=()=>new Promise(()=>{})");
+  await openCam();
+  ok("no answer: still starting at first", (await text()).includes("Starting the camera"), await text());
+  ok("no answer: after 8 s, the other ways in and Try again", await until(() => text().then((t) => t.includes("hasn't started") && t.includes("Use your phone's camera or a photo") && t.includes("Try again")), 12000), await text());
+  await click("Close camera");
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: jd });
+  jd = await fresh(wl + "(()=>{const p=HTMLMediaElement.prototype.play;let n=0;HTMLMediaElement.prototype.play=function(){return n++?p.call(this):Promise.reject(new DOMException('no','NotAllowedError'))}})()");
+  await openCam();
+  ok("play refused: Start the camera", await until(() => text().then((t) => t.includes("Start the camera"))), await text());
+  await click("Start the camera");
+  ok("tapped: live", await live());
+  // The screen kept on while the camera is open, let go when it closes (only where the browser has a wake lock)
+  if (await ev("!!navigator.wakeLock")) {
+    ok("live: the screen is kept on", await until(() => ev("window.__wl.length>0&&window.__wl.some(s=>!s.released)"), 3000), await ev("JSON.stringify(window.__wl)"));
+    await click("Close camera");
+    ok("closed: the screen is let go", await until(() => ev("window.__wl.every(s=>s.released)"), 3000), await ev("JSON.stringify(window.__wl)"));
+  } else await click("Close camera");
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: jd });
+  // An iPhone where motion isn't allowed: one quiet line, the shutter still Ready
+  if (touch) {
+    await c("DeviceOrientation.clearDeviceOrientationOverride");
+    jd = await fresh("DeviceOrientationEvent.requestPermission=()=>Promise.resolve('denied');DeviceMotionEvent.requestPermission=()=>Promise.resolve('denied')");
+    await c("Page.navigate", { url: U + "/?camtest=ok#/" }); await sleep(1500);
+    await openCam();
+    ok("iPhone: Show the level offered", await until(() => text().then((t) => t.includes("Show the level")), 4000), await text());
+    await click("Show the level");
+    ok("motion denied: the quiet line", await until(() => text().then((t) => t.includes("No level: motion access wasn't allowed"))), await text());
+    ok("…and still Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
+    await click("Close camera");
+    await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: jd });
+    await tilt(90, 0);
+  }
   // Own photos can always come in: the camera refused, and a computer with no camera at all
   const uploads = () => ev("[...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>b.textContent.trim()).join('|')");
-  const fresh = async (script) => { const id = (await c("Page.addScriptToEvaluateOnNewDocument", { source: script })).identifier; await c("Page.navigate", { url: U + "/#/" }); await c("Page.reload"); await sleep(1500); return id; }; // a new page, so the script runs
   let id = await fresh("navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('denied','NotAllowedError'))");
   ok("denied: Choose photos still there", /Choose photos|Add your photos/.test(await uploads()), await uploads());
   await openCam();
   ok("denied: the camera says so, with a way on", await until(() => text().then((t) => t.includes("isn't available here") && t.includes("Use your phone's camera or a photo"))), await text());
+  const lib = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?String(got.getAttribute('capture')):'none'})()`);
+  ok("denied: Pick a photo opens the library too", lib === "null", lib);
+  await openCam(); await until(() => text().then((t) => t.includes("isn't available here")));
   await shot("4-denied");
   await click("Use your phone's camera or a photo");
   ok("denied: closed, the picker was opened", !(await ev("!!document.querySelector('[role=dialog]')")));

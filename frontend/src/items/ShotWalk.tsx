@@ -146,6 +146,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
 
   // The camera in the page, with the shot's angle; the phone's own camera when there's none
   const [camera, setCamera] = useState(false);
+  const library = useRef<HTMLInputElement>(null);
   const shoot = () => (canUseCamera() ? setCamera(true) : input.current?.click());
   const onFile = (file: File, asScreenshot = false) => {
     const wear = card.kind === "wear";
@@ -441,6 +442,12 @@ export function ShotWalk({ item, start, onItem, onClose }: {
         e.target.value = "";
         if (file) onFile(file);
       }} />
+      {/* A photo from the phone's own pictures, from the camera's Pick a photo: no capture, so the library opens */}
+      <input ref={library} type="file" accept="image/*" hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (file) onFile(file);
+      }} />
       {/* A screenshot from the phone's own pictures, for screens */}
       <input ref={screenshot} type="file" accept="image/*" hidden onChange={(e) => {
         const file = e.target.files?.[0];
@@ -452,8 +459,8 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           onPhoto={() => { setHowTo(false); shoot(); }} onScreenshot={() => { setHowTo(false); screenshot.current?.click(); }} />
       )}
       {camera && (
-        <CameraScreen title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle) : undefined}
-          onPhoto={(file) => onFile(file)} onFallback={() => input.current?.click()} onClose={() => setCamera(false)} />
+        <CameraScreen title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
+          onPhoto={(file) => onFile(file)} onFallback={() => input.current?.click()} onPick={() => library.current?.click()} onClose={() => setCamera(false)} />
       )}
       {picking && <CategoryPicker onPick={(c) => void changeCategory(c)} onClose={() => setPicking(false)} />}
     </div>

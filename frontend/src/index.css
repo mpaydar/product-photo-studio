@@ -151,6 +151,12 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
+/* A phone held sideways: the notch and the home bar are at the sides */
+@utility safe-x {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
 /* Sliders: a thin track, but a 44 px tall touch area and a 28 px handle */
 input[type="range"].slider {
   appearance: none;
@@ -231,7 +237,11 @@ input[type="range"].slider:focus-visible {
   }
 }
 
-/* The camera: a tip fades in; the shutter pulses once ready */
+/* The camera: above every toast, sheet and note; a tip fades in; the shutter pulses once ready */
+.cam-layer {
+  position: relative;
+  z-index: 100;
+}
 .cam-tip {
   animation: fade-in 200ms ease-out both;
 }

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Angle } from "../items/shots";
-import { bubbleOf, downOf, levelOf, offLevel, smooth, tiltFrom, tiltOf, type Down } from "./level";
+import { bubbleOf, downOf, levelOf, offLevel, screenAngle, smooth, tiltFrom, tiltOf, type Down } from "./level";
 import { viewOf } from "./views";
 
 it("reads pitch and roll from the phone's orientation", () => {
@@ -95,5 +95,15 @@ const tiltDown = (roll: number): Down => ({ x: Math.sin((roll * Math.PI) / 180),
 
 it("each guided angle has its view; a close-up and a lit screen go where they must", () => {
   const all: Angle[] = ["front", "back", "side", "under", "top", "together", "closeup", "screen"];
-  expect(all.map((a) => viewOf(a))).toEqual(["front", "front", "front", "front", "top", "three-quarter", undefined, undefined]);
+  expect(all.map((a) => viewOf(a))).toEqual(["front", "front", "front", "top", "top", "three-quarter", undefined, undefined]);
+});
+
+it("the screen's turn: screen.orientation, else the older window.orientation (iOS before 16.4)", () => {
+  expect(screenAngle({ orientation: { angle: 90 } }, { orientation: 0 })).toBe(90);
+  expect(screenAngle({}, { orientation: 90 })).toBe(90);
+  expect(screenAngle({}, { orientation: -90 })).toBe(-90);
+  expect(screenAngle(undefined, undefined)).toBe(0);
+  expect(screenAngle({}, {})).toBe(0);
+  // -90 and 270 are the same turn: held sideways the other way, the roll comes out the same
+  expect(tiltOf(90, 0, -90).roll).toBe(tiltOf(90, 0, 270).roll);
 });

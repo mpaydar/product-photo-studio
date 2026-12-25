@@ -117,3 +117,14 @@ export function levelOf(tilt: Tilt, view?: View, was?: Level): Level {
   else if (!straight) tip = off > 0 ? "Turn the phone left to level it" : "Turn the phone right to level it";
   return { tilt, flat, off, target, straight, atAngle, tip };
 }
+
+/**
+ * How far the screen is turned from upright, in degrees: screen.orientation where there is one, else the older
+ * window.orientation (iPhones before iOS 16.4, where 90 or -90 is sideways); 0 when neither says.
+ */
+export function screenAngle(scr: { orientation?: { angle?: number } } | undefined = globalThis.screen, win: { orientation?: unknown } | undefined = globalThis.window): number {
+  const a = scr?.orientation?.angle;
+  if (typeof a === "number" && Number.isFinite(a)) return a;
+  const old = win?.orientation;
+  return typeof old === "number" && Number.isFinite(old) ? old : 0;
+}
