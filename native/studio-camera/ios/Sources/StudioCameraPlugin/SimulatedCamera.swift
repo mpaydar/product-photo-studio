@@ -199,14 +199,15 @@ final class SimulatedCamera: CameraEngine {
     func capture(within limit: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
         DispatchQueue.main.async {
             guard self.running else { return done(.failure(.stopped)) }
-            let upright = self.shownUpright, time = CACurrentMediaTime(), lens = self.lens, bias = self.bias, zoom = self.zoom
+            let upright = self.shownUpright, time = CACurrentMediaTime(), lens = self.lens, bias = self.bias, zoom = self.zoom, point = self.point
             let lidar = self.measuring, metres = self.metres
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let jpeg = Self.photo(upright: upright, at: time) else { return done(.failure(.unavailable)) }
                 done(.success(RawPhoto(jpeg: jpeg, lens: lens.label, iso: 64, durationMs: 8, exposureBias: bias, zoom: zoom,
                                        lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM,
                                        zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres,
-                                       whiteGains: [2, 1, 1.5])))
+                                       whiteGains: [2, 1, 1.5], exposureOffset: -0.25,
+                                       meterPoint: point ?? CGPoint(x: 0.5, y: 0.5))))
             }
         }
     }

@@ -83,6 +83,10 @@ export interface NativeCaptureResult {
   torch?: boolean;
   /** The white balance's gains at the shutter: red, green, blue. */
   whiteGains?: number[];
+  /** How far the metered light was from the exposure aimed for, in EV, at the shutter. */
+  exposureOffset?: number;
+  /** Where exposure was metered, 0 to 1 of the sensor: sideways, whichever way the phone is held. */
+  meterPoint?: { x: number; y: number };
 }
 
 export interface StudioCameraPlugin {

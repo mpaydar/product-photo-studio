@@ -18,7 +18,9 @@ connections are dropped. STUDIO_ONLY=address,address drops all others from the s
 Only while the user is testing, after their yes.
 """
 import asyncio
+import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -53,7 +55,7 @@ def for_the_app(app, only=()):
 
 
 NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height", "sharp_norm", "sharp_dir", "sharp_light", "iso", "exposure_ms",
-           "white_red", "white_green", "white_blue", "edge_contact")
+           "white_red", "white_green", "white_blue", "edge_contact", "meter_x", "meter_y")
 
 
 def record(sent):
@@ -61,30 +63,72 @@ def record(sent):
     kept = {k: sent.get(k) for k in NUMBERS}
     if any(v is not None and (type(v) not in (int, float) or not 0 <= v < 100_000) for v in kept.values()):
         raise ValueError
-    bias = sent.get("exposure_bias")
-    if bias is not None and (type(bias) not in (int, float) or not -20 <= bias <= 20):
+    ev = {k: sent.get(k) for k in ("exposure_bias", "exposure_offset")}
+    if any(v is not None and (type(v) not in (int, float) or not -20 <= v <= 20) for v in ev.values()):
         raise ValueError
     named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None), "light_on": (True, False, None)}
     if any(sent.get(k) not in allowed for k, allowed in named.items()):
         raise ValueError
     if not re.fullmatch(r"[\w-]{1,64}", sent["id"], re.A) or not re.fullmatch(r"[\d:.TZ-]{20,24}", sent["taken_at"], re.A):
         raise ValueError
-    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), "exposure_bias": bias, "light_on": sent.get("light_on"),
+    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), **ev, "light_on": sent.get("light_on"),
             "lidar_on": sent.get("lidar_on") is True, "focusing": sent.get("focusing") is True}
+
+
+def profile_name(data):
+    """The colour profile a photo arrives with ("Display P3"), or "none". The backend converts to sRGB and drops it."""
+    from PIL import Image, ImageCms
+
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            icc = im.info.get("icc_profile")
+        name = ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(icc))) if icc else "none"
+    except Exception:  # only a note for the test: never stops an upload
+        return "unreadable"
+    return re.sub(r"[^\w .-]", "", name, flags=re.A).strip()[:40] or "unreadable"
+
+
+def note_profiles():
+    """Every upload's profile, under the hash of the photo as it is stored: that finds its id later."""
+    from backend.routers import batches, images, replace
+    from backend.services.batch_work import prepare_upload
+
+    seen = {}
+
+    def noted(data):
+        prepared = prepare_upload(data)
+        seen[hashlib.sha256(prepared.data).hexdigest()] = profile_name(data)
+        return prepared
+
+    for router in (batches, images, replace):
+        router.prepare_upload = noted
+    return seen
 
 
 def with_shots(app, data):
     """One small file per photo in the data folder, trial-shots/ID.json: beside the photos, never in them."""
+    from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
-    folder = Path(data).resolve() / "trial-shots"
+    folder, profiles = Path(data).resolve() / "trial-shots", note_profiles()
+
+    def profile(shot):
+        """Of the photo there now; after a restart, what its record already said."""
+        for photo in Path(data).resolve().glob(f"library/*/{shot['id']}.*"):
+            name = profiles.get(hashlib.sha256(photo.read_bytes()).hexdigest())
+            if name:
+                return name
+        before = folder / f"{shot['id']}.json"
+        old = json.loads(before.read_text()) if before.is_file() else {}
+        return old.get("profile") if old.get("taken_at") == shot["taken_at"] else None
 
     async def keep(request):
         try:
             shot = record(json.loads((await request.body())[:4000]))
         except (ValueError, KeyError, TypeError, AttributeError):
             return JSONResponse({"error": "not a record"}, 400)
+        shot["profile"] = await run_in_threadpool(profile, shot)
         folder.mkdir(exist_ok=True)
         (folder / f"{shot['id']}.json").write_text(json.dumps(shot))
         return JSONResponse({})

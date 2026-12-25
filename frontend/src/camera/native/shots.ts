@@ -29,6 +29,10 @@ export interface Shot {
   iso: number | null;
   exposure_ms: number | null;
   exposure_bias: number | null;
+  /** How far the metered light was from the exposure aimed for (EV), and where it was metered: 0 to 1 of the sensor. */
+  exposure_offset: number | null;
+  meter_x: number | null;
+  meter_y: number | null;
   /** The phone's light; null where the camera doesn't say. */
   light_on: boolean | null;
   /** The white balance's gains. */
@@ -59,6 +63,7 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     zoom: round(meta.zoom, 2), zoom_native: meta.zoomNative ?? null, lens: meta.lensKind ?? null, focus_position: round(meta.focusPosition, 3), focusing: !!meta.focusing,
     closest_focus_cm: cm(meta.minFocusM), width, height,
     iso: round(meta.iso, 0), exposure_ms: round(meta.exposureTime, 3), exposure_bias: round(meta.exposureBias, 2),
+    exposure_offset: round(meta.exposureOffset, 2), meter_x: round(meta.meterPoint?.x, 3), meter_y: round(meta.meterPoint?.y, 3),
     light_on: meta.torch ?? null, white_red: round(meta.whiteGains?.[0], 3), white_green: round(meta.whiteGains?.[1], 3), white_blue: round(meta.whiteGains?.[2], 3),
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
   };

@@ -283,6 +283,8 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             answer["distanceM"] = raw.distanceM
             answer["torch"] = raw.torch
             answer["whiteGains"] = raw.whiteGains
+            answer["exposureOffset"] = raw.exposureOffset
+            answer["meterPoint"] = raw.meterPoint.map { ["x": Double($0.x), "y": Double($0.y)] }
             call.resolve(answer)
         } catch {
             CAPLog.print("studio-camera: photo not handed over:", error)

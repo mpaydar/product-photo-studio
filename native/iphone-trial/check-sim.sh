@@ -110,7 +110,7 @@ data = pathlib.Path(sys.argv[1])
 kept = [json.loads(f.read_text()) for f in (data / "trial-shots").glob("*.json")]
 photos = [r[0] for r in sqlite3.connect(f"file:{next(data.rglob('library.db'))}?mode=ro", uri=True).execute("SELECT id FROM photos")]
 want = {"source": "manual", "distance_cm": 30, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
-        "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5}
+        "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5, "exposure_offset": -0.25}
 ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items())
 print("  ok   " if ok else "  WRONG", "the photo's record:", kept, "" if ok else photos)
 sys.exit(not ok)

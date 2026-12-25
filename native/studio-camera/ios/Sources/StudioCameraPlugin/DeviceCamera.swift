@@ -482,6 +482,8 @@ final class DeviceCamera: NSObject, CameraEngine {
             let zoomNative = zoom == 1 || device.activeFormat.secondaryNativeResolutionZoomFactors.contains { abs(Double($0) - zoom) < 0.01 }
             let focusing = device.isAdjustingFocus, lidar = self.measuring, metres = self.measured()
             let torch = device.isTorchActive, white = device.deviceWhiteBalanceGains
+            let offset = Double(device.exposureTargetOffset)
+            let metered = device.isExposurePointOfInterestSupported ? device.exposurePointOfInterest : nil
             let take = Take { result in
                 self.queue.async { self.takes[id] = nil }
                 guard case let .success(photo) = result, let jpeg = photo.fileDataRepresentation() else { return done(.failure(.unavailable)) }
@@ -493,7 +495,8 @@ final class DeviceCamera: NSObject, CameraEngine {
                     exposureBias: (exif[kCGImagePropertyExifExposureBiasValue as String] as? NSNumber)?.doubleValue,
                     zoom: zoom, lensKind: Self.kind(device), focusPosition: focus, minFocusM: Self.minFocusM(device),
                     zoomNative: zoomNative, focusing: focusing, lidar: lidar, distanceM: metres,
-                    torch: torch, whiteGains: [white.redGain, white.greenGain, white.blueGain].map(Double.init))))
+                    torch: torch, whiteGains: [white.redGain, white.greenGain, white.blueGain].map(Double.init),
+                    exposureOffset: offset.isFinite ? offset : nil, meterPoint: metered)))
             }
             self.takes[id] = take
             self.photoOutput.capturePhoto(with: settings, delegate: take)

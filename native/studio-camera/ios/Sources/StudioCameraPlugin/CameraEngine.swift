@@ -36,6 +36,10 @@ struct RawPhoto {
     var torch = false
     /// The white balance's gains at the shutter: red, green, blue.
     var whiteGains: [Double]?
+    /// How far the metered light was from the exposure aimed for, in EV, at the shutter.
+    var exposureOffset: Double?
+    /// Where exposure was metered, 0...1 of the sensor (sideways, whichever way the phone is held).
+    var meterPoint: CGPoint?
 }
 
 struct CameraDistance {

@@ -109,6 +109,8 @@ export interface CaptureMeta {
   distanceM?: number;
   torch?: boolean;
   whiteGains?: number[];
+  exposureOffset?: number;
+  meterPoint?: { x: number; y: number };
   exposureBias?: number;
   iso?: number;
   exposureTime?: number;
