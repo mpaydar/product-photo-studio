@@ -6,10 +6,12 @@ export const CHECK_IDS = ["blur", "dark", "bright", "glare", "low-contrast", "sm
 export type CheckId = (typeof CHECK_IDS)[number];
 
 export interface CheckAnswer {
-  id: CheckId | "level" | "angle";
+  id: CheckId | "level" | "angle" | "shake";
   ok: boolean;
   /** Short, what to do: "Hold still", "Add light". Only when not ok. */
   tip?: string;
+  /** Blur only: the frame is clearly sharp, well clear of the blur limits (so a gyroscope's shake can't matter). */
+  crisp?: boolean;
 }
 
 /** A frame's pixels (RGBA), as ImageData has them; a plain object in tests. */
@@ -25,7 +27,10 @@ export interface ShotCheck {
  * The order tips are shown in: what hurts the cutout first. Blur is the one fault Accuracy has seen eat the item's
  * edges; light barely changes the cutout, so its tips come last and stay gentle.
  */
-const ORDER: CheckAnswer["id"][] = ["blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small"];
+const ORDER: CheckAnswer["id"][] = ["shake", "blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small"];
+
+/** The gyroscope's tip: the phone is moving too fast for a sharp photo. */
+export const SHAKE_TIP = "Hold still";
 
 export const TIPS: Record<CheckId, string> = {
   blur: "Hold still: the photo is blurry",

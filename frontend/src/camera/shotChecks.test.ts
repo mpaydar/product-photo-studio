@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { pickTip, TIPS } from "./checks";
-import { nextPace, shotChecks } from "./shotChecks";
+import { look, nextPace, shotChecks } from "./shotChecks";
 
 /** Several full 320 px frames a test (the size the limits hold at): room for a slow CI machine. */
 const HEAVY_MS = 30_000;
@@ -153,4 +153,62 @@ it("quiet hints only when they help (supervisor, after the held-out run)", () =>
   const white = frame({ bg: 255, item: 90, texture: 60, box: [0.42, 0.42, 0.58, 0.58] });
   expect(bad(white)).not.toContain("bright");
   expect(pickTip(run(white)).tip).toBe(TIPS.small);
+}, HEAVY_MS);
+
+/** A thin dark cable looping over a plain table: a grid of 2 px strands joined into one item. */
+function cable() {
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const inBox = c >= 0.25 * w && c < 0.75 * w && r >= 0.25 * h && r < 0.75 * h;
+    const strand = inBox && ((r % 16) < 2 || (c % 20) < 2);
+    const v = strand ? 25 : 200;
+    const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+
+/** A mild softening: one 3x3 box (about sigma 0.8 at 320 px). */
+function soft3(f: { data: Uint8ClampedArray; width: number; height: number }) {
+  const { width: w, height: h } = f, data = new Uint8ClampedArray(w * h * 4);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    let s = 0, n = 0;
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      const rr = r + dr, cc = c + dc;
+      if (rr >= 0 && rr < h && cc >= 0 && cc < w) { s += f.data[(rr * w + cc) * 4]; n++; }
+    }
+    const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = s / n; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+
+it("thin items lose detail sooner: a mild blur on a cable is blur, a sharp cable isn't (Accuracy)", () => {
+  expect(look(cable()).thin).toBeGreaterThan(0.15);
+  expect(bad(cable())).not.toContain("blur");
+  // Softened into the band only thin items answer to (blurry for a cable, fine for a solid item), on a fresh
+  // camera so the 2 s rule can't be what says it
+  const soft = soft3(soft3(soft3(cable())));
+  const l = look(soft);
+  expect(l.thin).toBeGreaterThan(0.15);
+  expect(l.norm).toBeGreaterThan(0.025);
+  expect(l.norm).toBeLessThan(0.2);
+  expect(shotChecks(() => 0)[0].run(soft).ok).toBe(false);
+  // A solid item at a similar sharpness: not thin, so the general limits, and fine
+  const solid = soft3(real());
+  expect(look(solid).thin).toBeLessThan(0.15);
+  expect(look(solid).norm).toBeGreaterThan(0.025);
+  expect(look(solid).norm).toBeLessThan(0.2);
+  expect(shotChecks(() => 0)[0].run(solid).ok).toBe(true);
+}, HEAVY_MS);
+
+it("a clearly sharp frame says so (crisp), so a gyroscope's shake alone can't hold it back", () => {
+  expect(shotChecks(() => 0)[0].run(real())).toMatchObject({ ok: true, crisp: true });
+  // Softer but not blurry (between one and two mild passes): not crisp, so a shake would count
+  const one = soft3(real()), two = soft3(one);
+  const soft = { ...one, data: one.data.map((v, i) => (v + two.data[i]) / 2) };
+  const l = look(soft);
+  expect(l.norm).toBeGreaterThan(0.025);
+  expect(l.norm).toBeLessThan(0.05);
+  const a = shotChecks(() => 0)[0].run(soft);
+  expect(a.ok).toBe(true);
+  expect(a.crisp).toBe(false);
 }, HEAVY_MS);

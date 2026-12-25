@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { pickTip, type CheckAnswer, type ShotCheck } from "./checks";
+import { pickTip, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
+import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
 /** Ready only once everything has been right this long, so it doesn't blink. */
@@ -104,6 +105,11 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, []);
 
   const { tilt, ask } = useLevel(test);
+  const { shaking, atShutter } = useShake(test);
+  // A phone held upright: the quiet hint goes in a strip of its own under the top bar, never over the item
+  // (as the desk: and land: variants in index.css; a media query can't say "not this and not that")
+  const desk = useMatch("(min-width: 1024px) and (min-height: 500px)"), land = useMatch("(min-width: 640px) and (max-height: 499.98px)");
+  const upright = !desk && !land;
   const lastLevel = useRef<Level>(undefined);
   const level = tilt ? levelOf(tilt, view, lastLevel.current) : undefined;
   useEffect(() => { lastLevel.current = level; });
@@ -137,6 +143,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, [state, checks, test.state]);
 
   const all: CheckAnswer[] = [...answers];
+  if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
   if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
   const { tip, loud, ready: right } = pickTip(all);
   // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
@@ -147,6 +154,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     return () => clearTimeout(t);
   }, [tip, loud]);
   const showTip = tip && (loud || faded !== tip);
+  const tipInStrip = upright && !loud;
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -159,6 +167,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, [right]);
 
   const take = () => {
+    // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
+    const turning = atShutter();
+    if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
     const v = video.current;
     if (!v || !v.videoWidth) return;
     const canvas = document.createElement("canvas");
@@ -205,13 +216,20 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         </div>
       </div>
 
+      {/* Its height kept while a hint comes and goes, so the picture doesn't jump */}
+      {upright && state === "live" && (
+        <div className="flex h-8 shrink-0 items-center justify-center px-3">
+          {showTip && tipInStrip && <p role="status" aria-live="polite" key={tip} className="cam-tip truncate whitespace-nowrap text-sm text-muted">{tip}</p>}
+        </div>
+      )}
+
       <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black land:col-start-1 land:row-start-2">
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div data-camera-picture className="relative" style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
           {state === "live" && <Overlay level={level} ready={ready} />}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
-          {state === "live" && showTip && (
+          {state === "live" && showTip && !tipInStrip && (
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
@@ -256,4 +274,19 @@ export function fitBox(picture?: { width: number; height: number }, room?: { wid
   if (!picture?.width || !picture.height || !room?.width || !room.height) return undefined;
   const k = Math.min(room.width / picture.width, room.height / picture.height);
   return { width: Math.floor(picture.width * k), height: Math.floor(picture.height * k) };
+}
+
+/** Whether a media query matches, live. */
+function useMatch(query: string): boolean {
+  const get = () => typeof window !== "undefined" && !!window.matchMedia?.(query).matches;
+  const [on, setOn] = useState(get);
+  useEffect(() => {
+    const m = window.matchMedia?.(query);
+    if (!m) return;
+    const change = () => setOn(m.matches);
+    change();
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, [query]);
+  return on;
 }

@@ -51,6 +51,8 @@ export interface Look {
   distinct: number;
   /** How solid the blob is: its share of its own bounding box (scattered specks are low). */
   solid: number;
+  /** How thin: the blob's edge pixels (a 4-neighbour outside it) over all its pixels. Solid items 0.02–0.09, cables 0.2–0.5. */
+  thin: number;
 }
 
 // sRGB to CIELAB (D65), on 32768 quantised colours (5 bits a channel: the fg cut and the contrast limit are only a
@@ -130,7 +132,7 @@ export function look(f: Frame): Look {
   // The item: the fg pixels joined (4-neighbours) to those in the core box. Clutter at the edges of a room
   // differs from the ring's median too, but isn't joined to the item, so it isn't the item
   const blob = new Uint8Array(n), queue = new Int32Array(n);
-  let head = 0, tail = 0, blobN = 0, blobClip = 0, blobE = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
+  let head = 0, tail = 0, blobN = 0, blobClip = 0, blobE = 0, blobEdge = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
   for (let r = Math.floor(h * 0.35); r < Math.ceil(h * 0.65); r++) {
     for (let c = Math.floor(w * 0.35); c < Math.ceil(w * 0.65); c++) {
       const p = r * w + c;
@@ -146,6 +148,8 @@ export function look(f: Frame): Look {
     if (c < w - 1 && !blob[p + 1] && dE[p + 1] > 15) { blob[p + 1] = 1; queue[tail++] = p + 1; }
     if (r > 0 && !blob[p - w] && dE[p - w] > 15) { blob[p - w] = 1; queue[tail++] = p - w; }
     if (r < h - 1 && !blob[p + w] && dE[p + w] > 15) { blob[p + w] = 1; queue[tail++] = p + w; }
+    // Every neighbour that could join has just joined, so one still outside stays outside: an edge pixel
+    if ((c > 0 && !blob[p - 1]) || (c < w - 1 && !blob[p + 1]) || (r > 0 && !blob[p - w]) || (r < h - 1 && !blob[p + w])) blobEdge++;
   }
   // Busy: clutter all round. Each side of the ring's spread (90th percentile of the distance from the ring's
   // median); busy is the third busiest side, so an item running off one or two edges isn't clutter
@@ -176,6 +180,7 @@ export function look(f: Frame): Look {
     edgeE: strips.map((x) => x[1]) as Look["edgeE"],
     distinct: blobN ? blobE / blobN : 0,
     solid: blobN ? blobN / ((x1 - x0 + 1) * (y1 - y0 + 1)) : 0,
+    thin: blobN ? blobEdge / blobN : 0,
   };
 }
 
@@ -183,6 +188,9 @@ export function look(f: Frame): Look {
  * Accuracy's v3 (camq/v2/PROPOSAL.md, on camera-2 7056276): checked on 835 frames (19 graded public stand-ins
  * under 33 faults, 20 busy home rooms, the tester's 15 stills): false loud tips 25 of 508 (was 120), blur caught
  * 157 of 174, busy rooms with a loud tip 0 of 40, the tester's stills 15 of 15.
+ * - Thin items (cables: edge pixels 15%+ of a clear item of 1%+, not in a busy room, where clutter reads thin, read from the sharpest frame of the last 2 s,
+ *   since blur thickens it) lose detail sooner: blur at norm under 0.2 or dir under 0.12. Accuracy, on de80c30:
+ *   mild blurs on thin items caught 11 of 14 (was 1); a sharp drawn cable stays clear.
  * - Blur, only at luma 50+: norm under 0.025 (v4: the held-out 10 px and 30° smears read 0.022), or dir under 0.05, or under 20% of the sharpest in the last 2 s.
  * - Cut-off: a side whose 3% strip is over 15% item AND whose item pixels there stand out (mean distance 35+;
  *   shadows and table edges joined to the item read 20–29, real cut-offs 39–60). Not judged when busy.
@@ -198,6 +206,7 @@ export function look(f: Frame): Look {
 export const LIMITS = {
   norm: 0.025, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
   dark: 40, dim: 58, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
+  thin: 0.15, thinSize: 0.01, thinNorm: 0.2, thinDir: 0.12,
   contrast: 12, faint: 28, faintGone: 8, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
 };
 
@@ -211,24 +220,28 @@ const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found &&
 const blends = (l: Look) => !blownOut(l) && (l.size >= LIMITS.found ? l.distinct < LIMITS.faint : l.contrast < LIMITS.faintGone);
 /** Cut off: the item itself (standing out, not a shadow or a table edge) running into an edge. */
 const cutOff = (l: Look) => !busy(l) && l.edges.some((share, i) => share > LIMITS.edge && l.edgeE[i] >= LIMITS.edgeE);
+/** Clearly sharp: twice the blur limits or more, in enough light to tell (the gyroscope's shake is ignored then). */
+const crisp = (l: Look) => l.luma >= LIMITS.sharpLight && l.norm >= 2 * LIMITS.norm && l.dir >= 2 * LIMITS.dir;
 const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): CheckAnswer => (bad ? { id, ok: false, tip } : { id, ok: true });
 
 /** The checks, sharing one look a frame (the screen runs them on the same frame, one after another). */
 export function shotChecks(now: () => number = () => performance.now()): ShotCheck[] {
   let last: { frame: Frame; look: Look } | undefined;
   const at = (f: Frame) => (last?.frame === f ? last.look : (last = { frame: f, look: look(f) }).look);
-  let best: { sharp: number; at: number }[] = [];
+  let best: { sharp: number; thin: number; at: number }[] = [];
   const blurry = (l: Look) => {
     // Too dark to tell: the light hint says what to do
     if (l.luma < LIMITS.sharpLight) return false;
     const t = now();
     best = best.filter((b) => t - b.at <= LIMITS.sharpWindowMs);
-    best.push({ sharp: l.sharp, at: t });
-    const top = Math.max(...best.map((b) => b.sharp));
-    return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top * LIMITS.sharpShare;
+    // A clear, thin item counts; blur thickens it, so how thin it is comes from the sharpest frame in the window
+    best.push({ sharp: l.sharp, thin: !busy(l) && l.size >= LIMITS.thinSize && l.distinct >= LIMITS.distinct ? l.thin : 0, at: t });
+    const top = best.reduce((a, b) => (b.sharp > a.sharp ? b : a));
+    if (top.thin >= LIMITS.thin && (l.norm < LIMITS.thinNorm || l.dir < LIMITS.thinDir)) return true;
+    return l.norm < LIMITS.norm || l.dir < LIMITS.dir || l.sharp < top.sharp * LIMITS.sharpShare;
   };
   return [
-    { id: "blur", run: (f) => answer("blur", blurry(at(f))) },
+    { id: "blur", run: (f) => { const l = at(f), bad = blurry(l); return bad ? answer("blur", true) : { id: "blur", ok: true, crisp: crisp(l) }; } },
     // The item reaching an edge, not any pixel unlike the ring; a busy room can't be judged
     { id: "cut-off", run: (f) => answer("cut-off", cutOff(at(f))) },
     { id: "small", run: (f) => answer("small", small(at(f))) },
