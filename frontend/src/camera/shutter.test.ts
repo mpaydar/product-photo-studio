@@ -41,9 +41,22 @@ it("never held: no motion data, the angles the phone can't judge, a blind round,
   expect(shutterModeFor("off", { blind: true })).toBe("off");
 });
 
-it("a held shutter says why, in a few words", () => {
-  expect(heldReason(tilted, "front")).toBe("Level the phone");
-  expect(heldReason(aimedLow, "front")).toBe("Aim straight on");
-  expect(heldReason(levelOf({ pitch: 40, roll: 0 }, "top"), "top")).toBe("Hold it flat");
-  expect(heldReason(levelOf({ pitch: 10, roll: 0 }, "three-quarter"), "three-quarter")).toBe("Aim at 45°");
+it("a held shutter says why, from the angle the level aims for, as the tip does", () => {
+  expect(heldReason(tilted)).toBe("Level the phone");
+  expect(heldReason(aimedLow)).toBe("Aim straight on");
+  expect(heldReason(levelOf({ pitch: 40, roll: 0 }, "top"))).toBe("Hold it flat");
+  expect(heldReason(levelOf({ pitch: 10, roll: 0 }, "three-quarter"))).toBe("Aim at 45°");
+  // Arshia: a front shot held near flat aims straight down; the shutter says so, as the tip does
+  const flatFront = levelOf({ pitch: 80, roll: 0 }, "front");
+  expect(flatFront.tip).toBe("Hold the phone flat, camera straight down");
+  expect(heldReason(flatFront)).toBe("Hold it flat");
+});
+
+it("the held shutter and the tip never disagree near straight down (Arshia)", () => {
+  for (const view of ["free", "front"] as const) {
+    const level = levelOf({ pitch: 80, roll: 0 }, view);
+    expect(level.tip).toBe("Hold the phone flat, camera straight down");
+    expect(heldReason(level)).toBe("Hold it flat");
+  }
+  expect(heldReason(levelOf({ pitch: 15, roll: 0 }, "free"))).toBe("Aim straight on");
 });

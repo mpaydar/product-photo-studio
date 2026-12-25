@@ -625,11 +625,11 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
           {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
-          <button type="button" aria-label={seen ? "Take photo, ready" : held && level ? `Take photo, waiting: ${heldReason(level, view)}` : "Take photo"} disabled={state !== "live" || held} onClick={take}
+          <button type="button" aria-label={seen ? "Take photo, ready" : held && level ? `Take photo, waiting: ${heldReason(level)}` : "Take photo"} disabled={state !== "live" || held} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
           <p aria-hidden="true" data-camera-word className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : held && level && state === "live" ? "font-semibold text-ink" : "text-muted pointer-coarse:invisible"}`}>
-            {seen ? "Ready" : held && level && state === "live" ? heldReason(level, view) : <>Take photo<span className="block text-xs">Space</span></>}
+            {seen ? "Ready" : held && level && state === "live" ? heldReason(level) : <>Take photo<span className="block text-xs">Space</span></>}
           </p>
         </div>
         <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
