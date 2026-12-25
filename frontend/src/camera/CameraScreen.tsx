@@ -7,6 +7,7 @@ import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
+import { describeControls, readControls, type ControlTrack } from "./capabilities";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -135,6 +136,22 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     restarts.current = [];
     setAttempt((n) => n + 1);
   };
+  // ?camcaps=1: what this camera lets the page control, shown for a check on a real phone (and in the console)
+  const [caps, setCaps] = useState<string[]>();
+  useEffect(() => {
+    if (!test.caps || state !== "live") return;
+    const track = (video.current?.srcObject as MediaStream | null)?.getVideoTracks()[0];
+    if (!track) return;
+    let over = false;
+    void readControls(track as unknown as ControlTrack).then((c) => {
+      if (over) return;
+      const lines = [`${track.label || "camera"}`, ...describeControls(c)];
+      console.info("[camera] controls:", c);
+      setCaps(lines);
+    });
+    return () => { over = true; };
+  }, [test.caps, state, attempt]);
+
   // The browser wanted a tap before it plays the picture
   const startTapped = () => {
     const v = video.current;
@@ -342,6 +359,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
           <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
           {state === "live" && <Overlay level={level} ready={ready} />}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
+          {caps && state === "live" && (
+            <pre data-camera-caps className="absolute inset-x-2 bottom-2 overflow-auto whitespace-pre-wrap rounded-lg bg-toast/85 p-2 text-[11px] leading-snug text-ink">{caps.join("\n")}</pre>
+          )}
           {state === "live" && showTip && !tipInStrip && (
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>

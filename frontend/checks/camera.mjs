@@ -129,9 +129,12 @@ for (const size of sizes) {
   // Real phones (camera-5). A double tap saves one photo; a photo the browser can't save says so
   const live = () => until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video'),b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return !!v&&v.videoWidth>0&&!v.paused&&!!b&&!b.disabled})()"));
   const streamId = () => ev("document.querySelector('[role=dialog] video')?.srcObject?.id ?? ''");
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camcaps=1#/" }); await sleep(1500);
   await openCam();
   ok("phone: the camera starts", await live());
+  // camcaps: what the camera lets the page control (Chrome's fake camera: little or nothing)
+  ok("camcaps: the readout", await until(() => ev("document.querySelector('[data-camera-caps]')?.textContent.includes('camera controls:')")), await ev("document.querySelector('[data-camera-caps]')?.textContent ?? ''"));
+  console.log(W, "caps", JSON.stringify(await ev("document.querySelector('[data-camera-caps]')?.textContent ?? ''")));
   await ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');b.click();b.click()})()");
   ok("double tap: one photo", await until(() => text().then((t) => t.includes("1 photo"))), await text());
   await sleep(800);

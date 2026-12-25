@@ -10,6 +10,8 @@ export interface CamTest {
   tilt?: Tilt;
   /** &camshake=1 (or 0): the gyroscope says shaking (or steady). */
   shake?: boolean;
+  /** &camcaps=1: show what this camera lets the page control (a real-phone check; nothing about the person). */
+  caps?: boolean;
 }
 
 export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
@@ -29,6 +31,7 @@ export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
   if (tilt?.length === 2 && tilt.every(Number.isFinite)) out.tilt = { pitch: tilt[0], roll: tilt[1] };
   const shake = params.get("camshake");
   if (shake === "1" || shake === "0") out.shake = shake === "1";
+  if (params.get("camcaps") === "1") out.caps = true;
   return out;
 }
 
