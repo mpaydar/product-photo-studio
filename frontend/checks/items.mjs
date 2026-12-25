@@ -173,10 +173,14 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  await c("Fetch.disable");
  await c("Page.navigate",{url:U+"/#/item/none"});ok("a deleted item says so",await has("It may have been deleted",8000));ok("a deleted item: a way Home",await ev("!!document.querySelector('a[href=\"#/\"]')"));
  // An iPhone's clock and home bar, as the app has them: nothing of the item page is under them. Without them, as in a browser, nothing moves
- if(touch&&W<H){const top=()=>ev("(document.querySelector('a[href=\"#/\"]')?.getBoundingClientRect().top)??-1"),area=(t,b)=>c("Emulation.setSafeAreaInsetsOverride",{insets:{top:t,bottom:b,left:0,right:0}});
-  await c("Page.navigate",{url:"about:blank"});await c("Page.navigate",{url:U+"/#/item/"+itemId});for(let t=0;t<8000&&(await top())<0;t+=100)await sleep(100);
-  const plain=await top();await area(59,34);await sleep(200);const clear=await top();ok("item page: Home is below the iPhone's clock ("+plain+" to "+clear+")",plain>=0&&Math.abs(clear-plain-59)<1);
-  await area(0,0);await sleep(200);ok("item page: in a browser the top stays where it was",Math.abs(await top()-plain)<1)}
+ if(touch&&W<H){const area=(t,b)=>c("Emulation.setSafeAreaInsetsOverride",{insets:{top:t,bottom:b,left:0,right:0}});
+  await ev("localStorage.setItem('flag:split','1')"); // the split page is behind a flag
+  for(const[what,to,first]of[["item page","/#/item/"+itemId,'a[href="#/"]'],["a deleted item","/#/item/none",'[role="alert"]'],["split page","/#/split/demo",'svg[aria-label^="Your photo with"]']]){
+   const top=()=>ev("(document.querySelector("+JSON.stringify(first)+")?.getBoundingClientRect().top)??-1");
+   await c("Page.navigate",{url:"about:blank"});await c("Page.navigate",{url:U+to});for(let t=0;t<8000&&(await top())<0;t+=100)await sleep(100);
+   await sleep(300);const plain=await top();await area(59,34);await sleep(200);const clear=await top();ok(what+": below the iPhone's clock ("+plain+" to "+clear+")",plain>=0&&clear>=59&&clear>plain);
+   await area(0,0);await sleep(200);ok(what+": in a browser the top stays where it was",Math.abs(await top()-plain)<1)}
+  await ev("localStorage.removeItem('flag:split')")}
  // Screens that show it works: the way to open them is on the first screen, and the privacy line fits the shot
  await c("Page.navigate",{url:U+"/#/item/"+itemId+"/walk?shot=laptop.system-info"});await has("Take photo: Specs screen",8000);
  const how=await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='How do I open this screen?')?.getBoundingClientRect().bottom");ok(`How do I open this screen, on the first screen (${how})`,how<=H);

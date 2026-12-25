@@ -25,7 +25,7 @@ export function onDemand<P extends object>(load: () => Promise<ComponentType<P>>
     return (
       <div role="alert" className={floating
         ? "fixed z-50 inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] mx-auto max-w-3xl rounded-sheet bg-panel shadow-float border p-5 space-y-3"
-        : "p-6 space-y-3"}>
+        : "page-words space-y-3"}>
         <p>This part of the app couldn't be loaded. Check your connection, then reload the page.</p>
         <Button onClick={() => window.location.reload()}>Reload</Button>
       </div>

@@ -2,7 +2,7 @@ import { splitReviewOn } from "../lib/flags";
 import { onDemand } from "../lib/onDemand";
 
 /** Everything Home doesn't show first, fetched when it's needed or once Home is idle. */
-const opening = (what: string) => <p className="p-6 text-muted">Opening your {what}…</p>;
+const opening = (what: string) => <p className="page-words text-muted">Opening your {what}…</p>;
 
 export const EditorScreen = onDemand(() => import("./EditorScreen").then((m) => m.EditorScreen), opening("photo"));
 export const CollageRoute = onDemand(() => import("../collage/CollageScreen").then((m) => m.CollageRoute), opening("collage"));

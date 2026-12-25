@@ -65,7 +65,7 @@ export function CollageRoute({ collageKey }: { collageKey: string }) {
       setUnread({ why: first ?? "unread", photos: made.filter((p) => p.left === first).map((p) => ready.find((r) => r.key === p.key)!) });
     }, () => setUnread({ why: "unread", photos: ready }));
   });
-  if (!saved) return <p className="p-6">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
+  if (!saved) return <p className="page-words">This collage is no longer available. <a href="#/" className="underline">All photos</a></p>;
   if (!saved.picture) {
     const failed = chosen.length < (pending?.length ?? 0) || chosen.some((p) => p.status === "failed" && !p.imageId);
     return (

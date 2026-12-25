@@ -113,7 +113,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   }, [served, load, missed]);
 
   if (problem === "gone" || (problem && !served)) return (
-    <div className="p-6 pt-[calc(1.5rem+env(safe-area-inset-top))] space-y-3">
+    <div className="page-words space-y-3">
       <p role="alert" className="text-muted">{problem === "gone" ? "This item can't be opened. It may have been deleted." : "This item can't be opened right now. Check your connection."}</p>
       <div className="flex gap-2">
         {problem === "offline" && <Button kind="primary" className="min-h-11" onClick={() => void load()}>Try again</Button>}
@@ -121,7 +121,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
       </div>
     </div>
   );
-  if (!served) return <p className="p-6 pt-[calc(1.5rem+env(safe-area-inset-top))] text-muted">Opening your item…</p>;
+  if (!served) return <p className="page-words text-muted">Opening your item…</p>;
   const item: Item = served;
   const shots = listFor(item.category);
   const works = shots.filter((s) => s.shows_it_works && !isWear(s));
