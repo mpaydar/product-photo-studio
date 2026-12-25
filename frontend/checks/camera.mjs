@@ -288,6 +288,18 @@ for (const size of sizes) {
     await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: jd });
     await tilt(90, 0);
   }
+  // The check frame's downscale (Habibi): one drawImage step vs halving, from a 4K source with fine grain over a
+  // soft picture. Cost per frame, and how much the grain survives (Laplacian variance at 320: lower = less fooled)
+  const down = await ev(`(()=>{const W=3840,H=2160,src=document.createElement('canvas');src.width=W;src.height=H;const g=src.getContext('2d');
+    const grad=g.createLinearGradient(0,0,W,H);grad.addColorStop(0,'#555');grad.addColorStop(1,'#999');g.fillStyle=grad;g.fillRect(0,0,W,H);
+    const d=g.getImageData(0,0,W,H),p=d.data;let s=7;for(let i=0;i<p.length;i+=4){s=(s*1103515245+12345)&0x7fffffff;const n=(s%41)-20;p[i]+=n;p[i+1]+=n;p[i+2]+=n;}g.putImageData(d,0,0);
+    const out=document.createElement('canvas');out.width=320;out.height=180;const o=out.getContext('2d',{willReadFrequently:true});
+    const keep=[];const halve=()=>{let f=src,fw=W,fh=H,i=0;while(fw>640&&fh>360){const c=keep[i]??=document.createElement('canvas');const nw=Math.ceil(fw/2),nh=Math.ceil(fh/2);if(c.width!==nw){c.width=nw;c.height=nh;}const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(f,0,0,nw,nh);f=c;fw=nw;fh=nh;i++;}return f;};
+    const lap=(im)=>{const q=im.data,w=320,h=180;let m=0,m2=0,n=0;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const c=(y*w+x)*4,v=4*q[c]-q[c-4]-q[c+4]-q[c-w*4]-q[c+w*4];m+=v;m2+=v*v;n++;}return m2/n-(m/n)**2;};
+    const run=(two)=>{o.imageSmoothingQuality=two?'high':'low';const t0=performance.now();let im;for(let k=0;k<30;k++){o.drawImage(two?halve():src,0,0,320,180);im=o.getImageData(0,0,320,180);}return {ms:+((performance.now()-t0)/30).toFixed(2),lap:Math.round(lap(im))};};
+    run(false);run(true);return JSON.stringify({one:run(false),halving:run(true)});})()`).then(JSON.parse).catch((e) => ({ err: String(e) }));
+  console.log(W, "downscale", JSON.stringify(down));
+  ok("halving downscale: under 15 ms a frame here", down.halving && down.halving.ms < 15, JSON.stringify(down));
   // Own photos can always come in: the camera refused, and a computer with no camera at all
   const uploads = () => ev("[...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>b.textContent.trim()).join('|')");
   let id = await fresh("navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('denied','NotAllowedError'))");

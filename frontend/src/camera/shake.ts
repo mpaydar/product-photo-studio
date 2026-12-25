@@ -5,8 +5,9 @@ import type { CheckAnswer } from "./checks";
 /**
  * Shake, from the phone's own gyroscope: how fast it turns (DeviceMotionEvent.rotationRate, degrees a second),
  * averaged over the last WINDOW_MS. It sees what one frame can't: a diagonal or mild shake, before it blurs.
- * At 1/60 s and a phone camera's ~70° view, 25°/s smears about 10 px at 1280 px, where Accuracy saw cutouts
- * start to suffer; on and off limits apart, so a hand near the line doesn't flicker the tip.
+ * At 1/60 s and a phone camera's ~70° view, 25°/s smears about 7.6 px at 1280 px (25/60° × 1280/70 px per °),
+ * a little under the ~10 px where Accuracy saw cutouts start to suffer; on and off limits apart, so a hand near
+ * the line doesn't flicker the tip.
  */
 export const SHAKE = { windowMs: 300, on: 25, off: 12, silentMs: 500 };
 

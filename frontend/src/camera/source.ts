@@ -342,11 +342,18 @@ export class WebCameraSource implements CameraSource {
     const ctx = this.scratchCtx;
     if (!ctx) return undefined;
     const k = maxSide / Math.max(v.videoWidth, v.videoHeight);
-    this.scratch.width = Math.round(v.videoWidth * k);
-    this.scratch.height = Math.round(v.videoHeight * k);
-    ctx.drawImage(v, 0, 0, this.scratch.width, this.scratch.height);
-    return ctx.getImageData(0, 0, this.scratch.width, this.scratch.height);
+    const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+    const from = downTo(v, v.videoWidth, v.videoHeight, w, h, this.steps);
+    this.scratch.width = w;
+    this.scratch.height = h;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h);
   }
+
+  /** The halving steps' canvases, kept between frames. */
+  private readonly steps: HTMLCanvasElement[] = [];
 
   capture(opts: { maxDimensions?: { width: number; height: number } } = {}): Promise<Captured | undefined> {
     const v = this.video();
@@ -372,6 +379,33 @@ export class WebCameraSource implements CameraSource {
       });
     });
   }
+}
+
+/**
+ * The picture halved step by step until it's within twice the check frame's size (Habibi: one big drawImage step
+ * samples only some pixels, so dim-light grain reads as detail and hides blur; halving averages them, as the
+ * stills the limits were tuned on were). 4K to 320: four GPU draws, then the one readback as before.
+ */
+export function downTo(source: CanvasImageSource, sw: number, sh: number, w: number, h: number, keep: HTMLCanvasElement[]): CanvasImageSource {
+  let from = source, fw = sw, fh = sh, i = 0;
+  while (fw > w * 2 && fh > h * 2 && typeof document !== "undefined") {
+    const c = (keep[i] ??= document.createElement("canvas"));
+    const nw = Math.ceil(fw / 2), nh = Math.ceil(fh / 2);
+    if (c.width !== nw || c.height !== nh) {
+      c.width = nw;
+      c.height = nh;
+    }
+    const ctx = c.getContext("2d");
+    if (!ctx) break;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, nw, nh);
+    from = c;
+    fw = nw;
+    fh = nh;
+    i++;
+  }
+  return from;
 }
 
 /** A canvas of the picture as it is now, `width` by `height`; undefined when the phone can't make one that big. */
