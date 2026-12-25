@@ -1,8 +1,14 @@
 import { useEffect, useState } from "react";
 import type { CamTest } from "./camtest";
-import { tiltOf, type Tilt } from "./level";
+import { downOf, smooth, tiltFrom, type Down, type Tilt } from "./level";
 
 type Asking = { requestPermission?: () => Promise<"granted" | "denied"> };
+
+/** Refused once: the browser won't ask again on this page, so neither do we. */
+let refused = false;
+
+/** The screen's turn; older iPhones have only window.orientation (-90 there is 270 here). */
+const screenTurn = (): number => screen.orientation?.angle ?? (window as { orientation?: number }).orientation ?? 0;
 
 /**
  * The phone's tilt, live. It listens at once: most browsers just send it (Android, Chrome on a computer). Only if
@@ -15,7 +21,8 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
   const can = typeof DeviceOrientationEvent !== "undefined" && typeof (DeviceOrientationEvent as unknown as Asking).requestPermission === "function"
     && !!globalThis.matchMedia?.("(pointer: coarse)").matches;
   const [silent, setSilent] = useState(false);
-  const [asked, setAsked] = useState(false);
+  const [asked, setAsked] = useState(refused);
+  const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     if (test.tilt || tilt || !can || asked) return;
     const t = setTimeout(() => setSilent(true), 1000);
@@ -23,29 +30,31 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
   }, [test.tilt, tilt, can, asked]);
   useEffect(() => {
     if (test.tilt || typeof window === "undefined") return;
-    // Smoothed on the roll's sine and cosine, so it never jumps going round ±180°; only while readings come
-    // quickly (a phone sends dozens a second): after a pause the new reading is taken as it is, never left part-way
+    // Smoothed only while readings come quickly (a phone sends dozens a second): after a pause the new reading is
+    // taken as it is, never left part-way
     let last = 0;
-    let sm: { s: number; c: number; p: number } | undefined;
+    let down: Down | undefined;
     const on = (e: DeviceOrientationEvent) => {
       if (e.beta === null || e.gamma === null) return;
       const now = performance.now();
-      const quick = now - last < 200;
+      down = smooth(now - last < 200 ? down : undefined, downOf(e.beta, e.gamma));
       last = now;
-      const t = tiltOf(e.beta, e.gamma, screen.orientation?.angle ?? 0);
-      const r = (t.roll * Math.PI) / 180;
-      const a = 0.35;
-      sm = sm && quick ? { s: sm.s + a * (Math.sin(r) - sm.s), c: sm.c + a * (Math.cos(r) - sm.c), p: sm.p + a * (t.pitch - sm.p) } : { s: Math.sin(r), c: Math.cos(r), p: t.pitch };
-      const next = { pitch: Math.round(sm.p * 10) / 10, roll: Math.round((Math.atan2(sm.s, sm.c) * 1800) / Math.PI) / 10 };
+      const next = tiltFrom(down, screenTurn());
       // The screen draws again only when the reading moved (a still phone sends the same numbers)
       setTilt((was) => (was && was.pitch === next.pitch && was.roll === next.roll ? was : next));
     };
     window.addEventListener("deviceorientation", on);
     return () => window.removeEventListener("deviceorientation", on);
-    // Listening doesn't wait for the answer: once allowed, the readings just start coming
-  }, [test.tilt]);
+    // It listens before the answer too, and again once allowed, for a browser that only then lets a listener in
+  }, [test.tilt, allowed]);
   const ask = can && silent && !tilt && !asked && !test.tilt
-    ? () => { setAsked(true); void (DeviceOrientationEvent as unknown as Asking).requestPermission!().catch(() => undefined); }
+    ? () => {
+        setAsked(true);
+        // Straight from the tap, or an iPhone won't ask
+        void (DeviceOrientationEvent as unknown as Asking).requestPermission!()
+          .then((answer) => { if (answer === "granted") setAllowed(true); else refused = true; })
+          .catch(() => undefined);
+      }
     : undefined;
   return { tilt: test.tilt ?? tilt, ask };
 }

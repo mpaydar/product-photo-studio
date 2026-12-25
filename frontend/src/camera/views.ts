@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import type { Angle } from "../items/shots";
 import type { View } from "./level";
 
-/** The angle a guided shot asks for: straight down for the top, 45° for everything together, none for a close-up. */
+/**
+ * The angle a guided shot asks for: straight down for the top, 45° for everything together. None for a close-up, or
+ * for a lit screen: it leans as its owner left it, and the camera should face it, whatever angle that is.
+ */
 export function viewOf(angle?: Angle): View | undefined {
-  if (!angle || angle === "closeup") return undefined;
+  if (!angle || angle === "closeup" || angle === "screen") return undefined;
   if (angle === "top") return "top";
   if (angle === "together") return "three-quarter";
   return "front";

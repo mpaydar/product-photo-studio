@@ -154,9 +154,9 @@ export function CameraScreen({ title, view, checks = [], multiple = false, onPho
             <p role="status" aria-live="polite" key={tip} className="cam-tip absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] rounded-full bg-toast/85 px-4 py-2 text-center text-[15px] font-semibold">{tip}</p>
           )}
           {state === "live" && level && (
-            <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
+            <p aria-label={`Tilt ${Math.round(level.off)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
               className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-toast/85 px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
-              {view !== "top" && <>Level {Math.abs(Math.round(level.tilt.roll))}° · </>}Angle {Math.round(level.tilt.pitch)}°
+              {!level.flat && <>Level {Math.abs(Math.round(level.off))}° · </>}Angle {Math.round(level.tilt.pitch)}°
             </p>
           )}
           {state === "starting" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Starting the camera…</p>}

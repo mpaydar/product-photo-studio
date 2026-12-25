@@ -56,6 +56,22 @@ for (const size of sizes) {
   ok("turned: one tip, to level it", await until(() => text().then((t) => t.includes("Turn the phone left to level it"))), await text());
   ok("and not Ready", await until(() => ev("!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("2-turned");
+  // Looking down: the bubble goes to the raised side, on both axes. Any angle of the phone in the table's plane is fine
+  const bubble = () => ev("(()=>{const m=[...document.querySelectorAll('[role=dialog] [data-bubble]')][0];if(!m)return null;const t=new DOMMatrix(getComputedStyle(m).transform);return JSON.stringify([Math.round(t.e),Math.round(t.f)])})()");
+  for (const [name, b, g, want] of [["flat", 0, 0, "[0,0]"], ["top raised", 10, 0, "[0,-40]"], ["top lowered", -10, 0, "[0,40]"], ["left raised", 0, 10, "[-40,0]"], ["right raised", 0, -10, "[40,0]"]]) {
+    await tilt(b, g);
+    ok("bubble: " + name, await until(async () => (await bubble()) === want, 3000), String(await bubble()));
+    if (name === "top raised") await shot("2b-bubble");
+  }
+  // On its side with the screen turned along: level, not 180
+  if (touch) {
+    const turned = (angle) => c("Emulation.setDeviceMetricsOverride", { width: angle ? H : W, height: angle ? W : H, deviceScaleFactor: 2, mobile: true, screenOrientation: angle ? { type: "landscapePrimary", angle } : { type: "portraitPrimary", angle: 0 } });
+    await turned(90); await tilt(0, -89.9);
+    ok("on its side: level", await until(() => text().then((t) => /Level 0° · Angle 0°/.test(t)), 3000), await text());
+    await shot("2c-side");
+    await turned(0);
+  }
+  await tilt(80, 89.9); await sleep(300);
   // Capture never waits for Ready
   await click("Take photo");
   ok("1 photo taken", await until(() => text().then((t) => t.includes("1 photo"))), await text());
