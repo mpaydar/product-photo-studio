@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { uploadShot } from "../../items/api";
 import type { CaptureMeta } from "../source";
-import { loadShots, noteSharp, noteShot, shotArrived, shotBack, shotOf, shotReplaced, shotText, useShots } from "./shots";
+import { loadShots, noteContact, noteSharp, noteShot, shotArrived, shotBack, shotOf, shotReplaced, shotText, useShots } from "./shots";
 
 const meta: CaptureMeta = { source: "native", lensKind: "wide", zoom: 2, zoomNative: true, focusPosition: 0.3149, minFocusM: 0.2, focusing: false, lidar: true, distanceM: 0.3342 };
 const at = new Date("2026-12-25T20:15:03.120Z");
@@ -19,7 +19,7 @@ it("keeps the hand-picked and the measured distance apart, and says which one co
     taken_at: "2026-12-25T20:15:03.120Z", source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: 33.4, lidar_on: true, zoom: 2, zoom_native: true,
     lens: "wide", focus_position: 0.315, focusing: false, closest_focus_cm: 20, width: 3024, height: 4032, iso: null, exposure_ms: null, exposure_bias: null,
     light_on: null, white_red: null, white_green: null, white_blue: null,
-    soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null,
+    soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
   });
   expect(shot({ ...meta, iso: 64, exposureTime: 8.33333, exposureBias: -0.7, torch: false, whiteGains: [2.01234, 1, 1.5] })).toMatchObject({ iso: 64, exposure_ms: 8.333, exposure_bias: -0.7, light_on: false, white_red: 2.012, white_green: 1, white_blue: 1.5 });
   expect(shot(meta)).toMatchObject({ source: "measured", distance_cm: 33.4, manual_cm: null });
@@ -139,7 +139,7 @@ it("a retaken photo gets the new photo's record, and Undo brings the old one bac
   expect(useShots.getState().shots.r).toMatchObject({ measured_cm: 25, soft: true });
   await shotBack("r", size);
   expect(sent.at(-1)).toEqual({ id: "r", measured_cm: 33.4, source: "measured" });
-  // A picture from the library says nothing about a distance; nor does an Undo after the app was closed
+  // One from the iPhone's own camera (the editor's Retake) or the library says nothing about a distance; nor does an Undo after the app was closed
   await shotReplaced("library.jpg", "r", size);
   expect(sent.at(-1)).toEqual({ id: "r", measured_cm: null, source: "none" });
   await shotBack("r", size);
@@ -151,4 +151,39 @@ it("a retaken photo gets the new photo's record, and Undo brings the old one bac
   await shotReplaced("library.jpg", "plain", size);
   await shotBack("plain", size);
   expect(sent).toHaveLength(n);
+});
+
+it("keeps everything when the cutout's contact and the sharpness come in any order", async () => {
+  let last: Record<string, unknown> = {};
+  let up = true;
+  const count = vi.fn(async (_: string, init: RequestInit) => {
+    if (!up) throw new TypeError("offline");
+    last = JSON.parse(String(init.body));
+    return new Response("{}");
+  });
+  vi.stubGlobal("fetch", count);
+  const sharp = { soft: false, norm: 0.1, dir: 0.4, luma: 120 };
+  noteShot("k.jpg", shot(meta));
+  await shotArrived("k.jpg", "k");
+  noteContact("k", 0.327);
+  await noteSharp("k.jpg", sharp);
+  expect(last).toMatchObject({ id: "k", edge_contact: 0.327, soft: false, measured_cm: 33.4 });
+  // Both while there's no connection, then all at once
+  up = false;
+  noteShot("m.jpg", shot(meta));
+  await shotArrived("m.jpg", "m");
+  noteContact("m", 0.05);
+  await noteSharp("m.jpg", sharp);
+  up = true;
+  await noteSharp("m.jpg", sharp);
+  expect(last).toMatchObject({ id: "m", edge_contact: 0.05, soft: false });
+  expect(JSON.parse(store.get("studio.trialShots")!)).toEqual({});
+  // The same again, none measured, an older server, or no record: nothing is sent
+  const n = count.mock.calls.length;
+  noteContact("m", 0.05);
+  noteContact("m", null);
+  noteContact("m", undefined);
+  noteContact("not from this camera", 0.5);
+  await Promise.resolve();
+  expect(count).toHaveBeenCalledTimes(n);
 });

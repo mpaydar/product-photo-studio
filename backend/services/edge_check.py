@@ -126,6 +126,23 @@ def edge_check(rgb: np.ndarray, alpha: np.ndarray) -> dict:
             "rim_dropped_share": round(rims / counted, 3)}
 
 
+
+CONTACT_STRIP = 3  # px at WORK size: how near the photo's border counts as touching it
+
+
+def edge_contact(alpha: np.ndarray) -> float:
+    """How much of one side of the photo the item touches (0-1): the side with the most, all its contact added up.
+    High when the item runs out of the picture. alpha: HxW uint8 cutout mask."""
+    from PIL import Image
+
+    H, W = alpha.shape
+    f = min(1.0, WORK / max(H, W))
+    small = Image.fromarray(alpha).resize((max(1, round(W * f)), max(1, round(H * f))), Image.Resampling.BOX)
+    item, n = np.asarray(small) > 127, CONTACT_STRIP
+    sides = (item[:, :n].any(1), item[:, -n:].any(1), item[:n].any(0), item[-n:].any(0))
+    return round(max(float(side.mean()) for side in sides), 3)
+
+
 def _bright_inside(luma: np.ndarray, deep: np.ndarray, p: np.ndarray) -> bool:
     """A dark stretch with something much brighter just inside it: a dark rim round a lit screen (the bezel case).
     UX picks "Turn the screen off for this shot, or fix the rim" over the paper retake for these."""

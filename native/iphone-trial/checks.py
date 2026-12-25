@@ -53,7 +53,7 @@ def for_the_app(app, only=()):
 
 
 NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height", "sharp_norm", "sharp_dir", "sharp_light", "iso", "exposure_ms",
-           "white_red", "white_green", "white_blue")
+           "white_red", "white_green", "white_blue", "edge_contact")
 
 
 def record(sent):

@@ -40,6 +40,8 @@ export interface Shot {
   sharp_norm: number | null;
   sharp_dir: number | null;
   sharp_light: number | null;
+  /** The server's, from the first cutout: how much of one side of the photo the item touches, 0 to 1. */
+  edge_contact: number | null;
 }
 
 /** What the blur check read on the saved photo; `soft` is its own answer. */
@@ -58,7 +60,7 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     closest_focus_cm: cm(meta.minFocusM), width, height,
     iso: round(meta.iso, 0), exposure_ms: round(meta.exposureTime, 3), exposure_bias: round(meta.exposureBias, 2),
     light_on: meta.torch ?? null, white_red: round(meta.whiteGains?.[0], 3), white_green: round(meta.whiteGains?.[1], 3), white_blue: round(meta.whiteGains?.[2], 3),
-    soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null,
+    soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
   };
 }
 
@@ -103,7 +105,7 @@ const arrived = new Map<string, string>();
 
 /** How sharp the saved photo is, into its record: before the photo has arrived or after. */
 export function noteSharp(name: string, s: Sharpness): Promise<void> {
-  const w = waiting(), id = w[name]?.id ?? arrived.get(name), shot = w[name]?.shot ?? (id ? useShots.getState().shots[id] : undefined);
+  const w = waiting(), id = w[name]?.id ?? arrived.get(name), shot = (id ? useShots.getState().shots[id] : undefined) ?? w[name]?.shot;
   if (!shot) return Promise.resolve();
   const more: Shot = { ...shot, soft: s.soft, sharp_norm: round(s.norm, 4), sharp_dir: round(s.dir, 4), sharp_light: round(s.luma, 1) };
   keep({ ...w, [name]: { shot: more, id } });
@@ -125,11 +127,18 @@ export function shotArrived(name: string, id: string): Promise<void> {
 /** The records of photos that were retaken, while the app is open: Undo brings the photo back, and this with it. */
 const before = new Map<string, Shot>();
 const put = (name: string, id: string, shot: Shot) => {
-  keep({ ...waiting(), [name]: { shot, id } });
+  // The newest last and alone: sent again after a restart, an older one must not come after it
+  keep({ ...Object.fromEntries(Object.entries(waiting()).filter(([, w]) => w.id !== id)), [name]: { shot, id } });
   know({ [id]: shot });
   return sendShots();
 };
-/** For a photo that isn't from this camera, or whose record is gone: nothing known, rather than another photo's values. */
+/** Comes with the photo's cutout, each time the server's list is read. */
+export function noteContact(id: string, contact: number | null | undefined) {
+  const shot = useShots.getState().shots[id];
+  if (shot && typeof contact === "number" && shot.edge_contact !== contact) void put(`contact ${id}`, id, { ...shot, edge_contact: contact });
+}
+
+/** For a photo that isn't from this camera (the editor's Retake opens the iPhone's own), or whose record is gone: nothing known, rather than another photo's values. */
 const unknown = (size: { width: number; height: number }) => shotOf({ meta: { source: "native" }, ...size }, undefined, new Date());
 
 /** A new photo took this one's place, under the same id. */
@@ -155,15 +164,17 @@ const sendShots = () => (sending = sending.then(sendAll));
 async function sendAll() {
   for (const [name, { id, shot }] of Object.entries(waiting())) {
     if (!id) continue;
+    // Sharpness and contact come at their own times: what's sent is always all that is known by now
+    const now = () => useShots.getState().shots[id] ?? shot, all = now();
     try {
-      const r = await fetch("/trial/shots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...shot }) });
+      const r = await fetch("/trial/shots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...all }) });
       if (!r.ok && r.status !== 400) continue; // refused for good: not sent again
     } catch {
       return; // no connection: with the next photo, or when the app opens
     }
-    const { [name]: now, ...rest } = waiting();
-    // Its sharpness came while this was on its way: the next round sends it again
-    if (JSON.stringify(now?.shot) === JSON.stringify(shot)) keep(rest);
+    const { [name]: _sent, ...rest } = waiting();
+    // More came while this was on its way: the next round sends it again
+    if (now() === all) keep(rest);
   }
 }
 

@@ -32,7 +32,11 @@ being listed is not. A photo that is queued or running is never deleted.
   "error": null,                   // or {"code", "message", "retryable"} from the last removal
   "edit_revision": 0,              // 0 until an edit is saved
   "needs_review": null, "doubt": null, // as in batch-api.md
-  "edge_check": null               // see "Check the edges"
+  "edge_check": null,              // see "Check the edges"
+  "edge_contact": null             // 0-1: how much of one side of the photo the item touches (the side with the
+                                   // most), so high when it runs out of the picture. Always the first cutout's:
+                                   // taps and brush keep it, a retake is measured anew. Always sent: null without
+                                   // a cutout of the photo as it is now, or for one from before this field
 }
 ```
 

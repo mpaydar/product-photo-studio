@@ -922,7 +922,8 @@ class Library:
     def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
         file = _new_file_name(job.photo_id)
         files = {file: cutout, _thumb_name(file): thumb}
-        edges = _edges(job.source, cutout)
+        row = self._one("SELECT upload_bytes FROM photos WHERE id = ?", job.photo_id)  # no retake while it's worked on
+        edges = _edges(job.source, cutout, row["upload_bytes"] if row else None)
         saved = False
         try:
             for name, data in files.items():
@@ -1185,7 +1186,11 @@ class Library:
         photo = self._editable(owner, image_id, batch)
         batch_id, file = photo["batch_id"], _new_file_name(image_id)
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
-        edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data) if name == "nobg" else None
+        edges = None
+        if name == "nobg":
+            first = None if source == "model" else self._contact_of(photo)
+            edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data, photo["upload_bytes"],
+                           NOT_MEASURED if source != "model" and first is None else first)
         size = sum(len(content) for content in files.values())
         try:
             self._check_disk(size)
@@ -1487,17 +1492,28 @@ class Library:
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
-                **_review_json(image), "edge_check": self._edges_of(image),
+                **_review_json(image), **self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
                 "cutout_sources": self.cutout_sources(image_id)}
 
-    def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
+    def _edges_of(self, photo: sqlite3.Row) -> dict:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
         current = photo["cutout"] if photo["kind"] != "single" else -1
         row = self._one("SELECT number, edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
                         " ORDER BY number = ? DESC, number DESC LIMIT 1", photo["id"], current)
-        return _edges_json(row["edge_check"], row["number"]) if row else None
+        return {**_edges_json(row["edge_check"] if row else None, row["number"] if row else None),
+                "edge_contact": self._contact_of(photo)}
+
+    def _contact_of(self, photo: sqlite3.Row) -> Optional[float]:
+        """edge_contact of the photo as it is now: a retake and its Undo leave the other photo's cutouts here too.
+        Corrections carry on the first cutout's."""
+        for row in self._all("SELECT edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
+                             " AND edge_check IS NOT NULL ORDER BY number DESC", photo["id"]):
+            check = json.loads(row["edge_check"])
+            if "contact_of" in check and check["contact_of"] == photo["upload_bytes"]:
+                return _contact_json(check)
+        return None
 
     def count_choice(self, name: str) -> dict:
         """"Check the edges" or "Keep as is" was chosen: one more, and nothing else is kept."""
@@ -2473,13 +2489,18 @@ def _error_json(code: Optional[str]) -> Optional[dict]:
     return {"code": code, "message": MESSAGES[code], "retryable": code in RETRYABLE} if code else None
 
 
-def _edges(original: Path, cutout: bytes) -> Optional[str]:
-    """The edge check ("Check the edges") of a new cutout against its photo. A hint only: never stops a save."""
+NOT_MEASURED = -1.0  # a correction of a cutout made before edge_contact
+
+
+def _edges(original: Path, cutout: bytes, upload_bytes: Optional[int], contact: Optional[float] = None) -> Optional[str]:
+    """The edge check ("Check the edges") of a new cutout against its photo. A hint only: never stops a save.
+    contact: the first cutout's edge_contact, for a correction of it; without, this cutout's is measured.
+    upload_bytes tells which photo it was measured on, the one before a retake or after."""
     try:
         import numpy as np
         from PIL import Image
 
-        from backend.services.edge_check import edge_check
+        from backend.services.edge_check import edge_check, edge_contact
         from backend.services.image_io import load_image
 
         with load_image(original) as photo, load_image(io.BytesIO(cutout)) as cut:
@@ -2487,15 +2508,26 @@ def _edges(original: Path, cutout: bytes) -> Optional[str]:
             alpha = cut.getchannel("A") if "A" in cut.getbands() else Image.new("L", cut.size, 255)
             if alpha.size != photo.size:
                 alpha = alpha.resize(photo.size, Image.Resampling.BILINEAR)
-            return json.dumps(edge_check(rgb, np.asarray(alpha)), separators=(",", ":"))
+            mask = np.asarray(alpha)
+            return json.dumps({**edge_check(rgb, mask), "edge_contact": edge_contact(mask) if contact is None else contact,
+                               "contact_of": upload_bytes}, separators=(",", ":"))
     except Exception:
         logger.exception("Edge check of %s failed", original.name)
         return None
 
 
-def _edges_json(text: Optional[str], revision: Optional[int]) -> Optional[dict]:
-    """With the cutout revision it belongs to, the same number as version_revisions["nobg"]."""
-    return {**json.loads(text), "revision": revision} if text else None
+def _edges_json(text: Optional[str], revision: Optional[int]) -> dict:
+    """edge_check, with the cutout revision it belongs to (the same number as version_revisions["nobg"]), and
+    edge_contact, the first cutout's; both null without a cutout, the second also for one from before it."""
+    check = json.loads(text) if text else None
+    contact = _contact_json(check or {})
+    shown = {k: v for k, v in (check or {}).items() if k not in ("edge_contact", "contact_of")}
+    return {"edge_check": {**shown, "revision": revision} if check else None, "edge_contact": contact}
+
+
+def _contact_json(check: dict) -> Optional[float]:
+    contact = check.get("edge_contact", NOT_MEASURED)
+    return None if contact == NOT_MEASURED else contact
 
 
 def _review_json(photo: sqlite3.Row) -> dict:
@@ -2558,7 +2590,7 @@ def _photo_json(p: sqlite3.Row, ahead: Optional[int] = None, active: bool = Fals
         "version_revisions": {"nobg": cutout} if cutout else {},
         "edit_revision": p["edit_revision"],
         **_review_json(p),
-        "edge_check": _edges_json(p["edge_check"], cutout) if "edge_check" in p.keys() else None,
+        **_edges_json(p["edge_check"] if "edge_check" in p.keys() else None, cutout),
         "progress": _progress_json(p, active and p["state"] == "waiting", ahead or 0, cutout is not None),
         **_guess_json(p),
     }
