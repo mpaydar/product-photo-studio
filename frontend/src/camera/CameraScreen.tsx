@@ -107,7 +107,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const { tilt, ask } = useLevel(test);
   const shaking = useShake(test);
   // A phone held upright: the quiet hint goes in a strip of its own under the top bar, never over the item
-  const upright = useMatch("not ((min-width: 1024px) and (min-height: 500px)) and not ((min-width: 640px) and (max-height: 499.98px))");
+  // (as the desk: and land: variants in index.css; a media query can't say "not this and not that")
+  const desk = useMatch("(min-width: 1024px) and (min-height: 500px)"), land = useMatch("(min-width: 640px) and (max-height: 499.98px)");
+  const upright = !desk && !land;
   const lastLevel = useRef<Level>(undefined);
   const level = tilt ? levelOf(tilt, view, lastLevel.current) : undefined;
   useEffect(() => { lastLevel.current = level; });
