@@ -5,7 +5,7 @@ import { shotChecks } from "../shotChecks";
 import { bigLine, labelsOf } from "./appTip";
 import { oneAtATime } from "./smallCopy";
 import type { Distance } from "../source";
-import { afterSaving, shotResult, shownShot, takenWith } from "./shotResult";
+import { afterSaving, notesOf, shotResult, shownShot, takenWith } from "./shotResult";
 
 const photo = (more: Partial<StudioPhoto>): StudioPhoto => ({ key: "k", name: "a.jpg", status: "ready", ...more });
 const edges = (revision: number, check = true) => ({ revision, check, share: 0.2, stretches: [] });
@@ -164,4 +164,32 @@ it("too close, then no reading: it stays a moment, and a new reading or LiDAR of
   expect(nearAfter(held, d(undefined, false), 1500)).toBeUndefined();
   expect(nearAfter(held, undefined, 1500)).toBeUndefined();
   expect(nearAfter(nearAfter(undefined, d(0.32), 1000), d(), 1250)).toBeUndefined(); // far enough isn't held
+});
+
+const CUT_OFF = "Part of the item may be cut off: step back and take it again";
+
+it("an item that runs out of the picture: said from the server's figure, and only from it", () => {
+  const cut = (edgeContact?: number, more: Partial<StudioPhoto> = {}) => shotResult(photo({ cutoutRevision: 1, edgeContact, ...more }));
+  expect(cut(0.33)).toMatchObject({ sign: "look", short: "Cut off?", text: CUT_OFF });
+  expect(cut(0.15).text).toBe(CUT_OFF);
+  expect(cut(0.05).sign).toBe("good");
+  expect(cut(undefined).sign).toBe("good");
+  // It says what helps, so it comes before the edges; still so once the seller has corrected the cutout
+  expect(cut(0.33, { edgeCheck: edges(1) }).text).toBe(CUT_OFF);
+  expect(cut(0.33, { cutoutRevision: 3 }).text).toBe(CUT_OFF);
+  // No cutout, or the background kept: nothing to say about it
+  expect(cut(0.33, { status: "removing" }).sign).toBe("working");
+  expect(cut(0.33, { stopped: true }).sign).toBe("plain");
+});
+
+it("never \"Move closer\" for an item that doesn't fit; the live check's finding uses the same words", () => {
+  const taken = takenWith([off("small", TIPS.small), off("dark", TIPS.dark)], {}, "read");
+  expect(notesOf(photo({ cutoutRevision: 1, edgeContact: 0.33 }), taken, CUT_OFF)).toEqual([TIPS.dark]);
+  expect(notesOf(photo({ cutoutRevision: 1, edgeContact: 0.05 }), taken, "")).toContain(TIPS.small);
+  expect(notesOf(photo({ cutoutRevision: 1 }), taken, "")).toContain(TIPS.small);
+  expect(notesOf(photo({ cutoutRevision: 1 }), taken, CUT_OFF)).toEqual([TIPS.dark]);
+  expect(takenWith([off("cut-off")]).fault?.text).toBe(CUT_OFF);
+  // The edges are still said, under it, but only about this cutout
+  expect(notesOf(photo({ cutoutRevision: 1, edgeContact: 0.33, edgeCheck: edges(1) }), taken, CUT_OFF)).toEqual(["Edges may be wrong: take a look", TIPS.dark]);
+  expect(notesOf(photo({ cutoutRevision: 2, edgeContact: 0.33, edgeCheck: edges(1) }), taken, CUT_OFF)).toEqual([TIPS.dark]);
 });
