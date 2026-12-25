@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import type { StudioPhoto } from "../../studio/photos";
 import type { CheckAnswer } from "../checks";
 import { shotChecks } from "../shotChecks";
+import { bigLine } from "./appTip";
+import { oneAtATime } from "./smallCopy";
 import { afterSaving, shotResult, shownShot, takenWith } from "./shotResult";
 
 const photo = (more: Partial<StudioPhoto>): StudioPhoto => ({ key: "k", name: "a.jpg", status: "ready", ...more });
@@ -84,7 +86,7 @@ const blurOf = (smear: number) => shotChecks().find((c) => c.id === "blur")!.run
 it("a blurred saved photo never gets a tick, however sharp the live view looked", () => {
   const live: CheckAnswer[] = [{ id: "blur", ok: true, crisp: true }, { id: "level", ok: true }];
   const done = photo({ cutoutRevision: 1, edgeCheck: edges(1, false) });
-  expect(shotResult(done, takenWith(afterSaving(live, blurOf(6)), {}, "read"))).toMatchObject({ sign: "look", text: "May be a bit soft: retake?" });
+  expect(shotResult(done, takenWith(afterSaving(live, blurOf(6)), {}, "read"))).toMatchObject({ sign: "look", text: "Photo may be soft: retake?" });
   expect(shotResult(done, takenWith(afterSaving(live, blurOf(0)), {}, "read")).sign).toBe("good");
 });
 
@@ -92,4 +94,31 @@ it("no tick before the saved photo was read, and none if it couldn't be", () => 
   const done = photo({ cutoutRevision: 1 });
   expect(shotResult(done, takenWith([])).sign).toBe("working");
   expect(shotResult(done, takenWith([], {}, "unread"))).toMatchObject({ sign: "plain", text: "Background removed" });
+});
+
+it("a late cutout result never hides what holds the next photo back; the photo just taken does, for a moment", () => {
+  const taken = { text: "Photo taken", tone: "ready" as const }, late = { text: "Background removed", tone: "ready" as const, late: true };
+  const working = { text: "Removing background…", tone: "hint" as const };
+  const of = (more: Partial<Parameters<typeof bigLine>[0]>) => bigLine({ loud: false, ready: true, ...more })?.text;
+  const blurry = { tip: "Hold still", loud: true, ready: false };
+  expect(of({ said: taken, ...blurry })).toBe("Photo taken");
+  expect(of({ said: late, ...blurry })).toBe("Hold still");
+  expect(of({ said: late, tip: "More light" })).toBe("Background removed");
+  expect(of({ working, ...blurry })).toBe("Hold still");
+  expect(of({ working })).toBe("Removing background…");
+  expect(of({})).toBe("Ready");
+});
+
+it("photos are opened one at a time, in order, and one that fails doesn't stop the next", async () => {
+  const inTurn = oneAtATime(), order: number[] = [];
+  let open = 0, most = 0;
+  const jobs = [1, 2, 3].map((n) => inTurn(async () => {
+    most = Math.max(most, ++open);
+    await new Promise((r) => setTimeout(r, 4 - n));
+    open--; order.push(n);
+    if (n === 1) throw new Error("no memory");
+    return n;
+  }));
+  expect((await Promise.allSettled(jobs)).map((j) => j.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+  expect([most, order]).toEqual([1, [1, 2, 3]]);
 });

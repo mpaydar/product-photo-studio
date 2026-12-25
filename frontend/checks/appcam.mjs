@@ -54,8 +54,8 @@ const APP = `(() => {
   const { fetch } = window;
   window.fetch = (u, init) => String(u) !== "/trial/shots" ? fetch.call(window, u, init)
     : Promise.resolve(new Response(init?.method === "POST" ? "{}" : '{"shots":{}}', { status: location.search.includes("sold") ? 404 : 200 }));
-  // What the server would say of the newest photo, to hold each step still: "removing", "edges" (a finding), "clean" (none: the stand-in cutout is an oval, which the real check flags) or "failed"
-  const real = window.fetch;
+  // What the server would say of the photos, to hold each step still: "removing", "edges" (a finding), "clean" (none: the stand-in cutout is an oval, which the real check flags) or "failed" (that photo stays failed until it is tried again)
+  const real = window.fetch, stuck = new Set();
   window.fetch = async (u, init) => {
     const path = String(u).replace(location.origin, ""), r = await real(u, init);
     if (!seen.says || !(path === "/api/images" || (path.startsWith("/api/images/") && path.endsWith("/cutout"))) || !r.ok) return r;
@@ -64,7 +64,8 @@ const APP = `(() => {
       if (seen.says === "removing") Object.assign(i, { processing: true, waiting_reason: null, version_revisions: {}, progress: { stage: "finding" } });
       if (seen.says === "edges" && i.version_revisions?.nobg) i.edge_check = { revision: i.version_revisions.nobg, share: .2, check: true, stretches: [] };
       if (seen.says === "clean" && i.edge_check) i.edge_check.check = false;
-      if (seen.says === "failed") Object.assign(i, { processing: false, version_revisions: {}, progress: null, error: { code: "failed", message: "Stand-in failure", retryable: true } });
+      if (seen.says === "failed") stuck.add(i.image_id); else if (path.endsWith("/cutout")) stuck.delete(i.image_id);
+      if (stuck.has(i.image_id)) Object.assign(i, { processing: false, version_revisions: {}, progress: null, error: { code: "failed", message: "Stand-in failure", retryable: true } });
     }
     return new Response(JSON.stringify(body), { status: r.status, headers: { "Content-Type": "application/json" } });
   };
@@ -240,16 +241,27 @@ for (const size of sizes) {
   await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'failed'"); await shoot();
   ok("failed: a cross, in words too", (await sign("failed", 15000)) && (await line("Couldn't remove the background"))); await clear("failed"); await shotPng("failed");
   await ev("document.querySelector('[data-shot-preview] button').click()"); await sleep(400); await shotPng("failed-large");
-  await ev("window.appcam.says = 'clean', [...document.querySelectorAll('[data-shot-view] button')].find((b) => b.textContent.trim() === 'Try again').click()");
+  ok("large: nothing behind it can be reached", await ev("!!document.querySelector('[data-camera-picture]').closest('[inert]') && !document.querySelector('[data-shot-view]').closest('[inert]')"));
+  await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))"); await until("!document.querySelector('[data-shot-view]')");
+  await ev("window.appcam.says = 'clean'"); await shoot();
+  ok("failed, then a good one: the line is the new photo's", (await until("/2 photos/.test(document.querySelector('[role=dialog]').innerText)")) && (await until("document.querySelector('[data-camera-tip]')?.firstChild?.textContent.trim() === 'Background removed'", 15000)));
+  ok("failed, then a good one: the cross stays, as an earlier photo's", await ev("(()=>{const p=document.querySelector('[data-shot-preview=failed]');return p?.querySelector('[data-shot-caption]').textContent==='1 failed'&&p.querySelector('button').ariaLabel.startsWith('An earlier photo: ')})()"), await ev("document.querySelector('[data-shot-preview]').outerHTML.slice(0,300)")); await clear("failed, then a good one"); await shotPng("failed-then-good");
+  await ev("document.querySelector('[data-shot-preview] button').click()"); await until("!!document.querySelector('[data-shot-view]')");
+  await ev("[...document.querySelectorAll('[data-shot-view] button')].find((b) => b.textContent.trim() === 'Try again').click()");
   ok("failed: trying again brings the cutout", await until("!!document.querySelector('[data-shot-view] [data-shot-sign=good]')", 15000));
 
-  await open("camtest=blur&camtilt=0,0"); await ev("window.appcam.says = 'clean'"); await shoot();
-  ok("soft at the shutter: said at once, as a maybe", await until("/^May be a bit soft/.test(document.querySelector('[data-camera-tip]').textContent)", 3000)); await shotPng("soft");
+  await open("camtest=blur&camtilt=0,0"); await ev("window.appcam.says = 'removing'"); await shoot();
+  ok("soft at the shutter: said at once, as a maybe", await until("/^Photo may be soft/.test(document.querySelector('[data-camera-tip]').textContent)", 3000)); await shotPng("soft");
 
-  ok("soft in the live view only: the saved photo's own sharpness takes it back", await sign("good", 15000));
+  await line("Hold still: the photo is blurry"); await ev("window.appcam.says = 'clean'");
+  ok("soft in the live view only: the saved photo's own sharpness takes it back", await sign("good", 15000)); await sleep(300);
+  ok("a late result doesn't hide the tip for the next photo", await ev("document.querySelector('[data-camera-tip]').textContent.trim() === 'Hold still: the photo is blurry'"), await ev("document.querySelector('[data-camera-tip]').textContent"));
   await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.soft = true"); await shoot();
-  ok("soft in the saved photo: said at once", await line("May be a bit soft: retake?"));
-  ok("soft in the saved photo: a dot, not a tick, though the live view was fine", (await sign("look", 15000)) && (await line("May be a bit soft: retake?"))); await shotPng("soft-done");
+  ok("soft in the saved photo: said at once", await line("Photo may be soft: retake?"));
+  ok("soft in the saved photo: a dot, not a tick, though the live view was fine", (await sign("look", 15000)) && (await line("Photo may be soft: retake?"))); await shotPng("soft-done");
+
+  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.metres = .12"); await shoot();
+  ok("too close: the longest line is said, and fits", (await line("Photo was too close to be sharp: move back and retake?")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("too-close");
 
   // Lowered after the photo: "Take it anyway" comes up beside the preview, with the phone's real sensor events
   const hold = (beta, gamma) => c("DeviceOrientation.setDeviceOrientationOverride", { alpha: 0, beta, gamma });

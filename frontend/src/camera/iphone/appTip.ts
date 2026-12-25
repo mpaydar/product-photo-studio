@@ -18,6 +18,19 @@ export function appTip({ tip, loud, ready }: { tip?: string; loud: boolean; read
   return ready ? { text: "Ready", tone: "ready" } : undefined;
 }
 
+/** What the line says about a photo, for a moment. `late`: how its cutout came out, not the shutter just pressed. */
+export type SaidOfPhoto = AppTip & { late?: boolean };
+
+/**
+ * The big line: the photo just taken comes first, for a moment. Then what holds the next photo back; how a cutout came
+ * out can be 20 s late, so it never hides that. Work going on is said while there's nothing to fix.
+ */
+export function bigLine({ said, working, tip, loud, ready }: { said?: SaidOfPhoto; working?: AppTip; tip?: string; loud: boolean; ready: boolean }): AppTip | undefined {
+  const live = appTip({ tip, loud, ready });
+  if (said && !(said.late && loud)) return said;
+  return (loud ? undefined : working) ?? live;
+}
+
 /** right: a check said so. fix, hint: as the tip's. none: no reading (no motion, no frame yet), never shown as right. */
 export type Mark = "right" | "fix" | "hint" | "none";
 export interface Label {

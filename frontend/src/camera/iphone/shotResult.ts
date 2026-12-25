@@ -16,15 +16,16 @@ export interface TakenWith {
   saved: "reading" | "read" | "unread";
 }
 
-const SOFT = { short: "Maybe soft", text: "May be a bit soft: retake?" };
+// Each names the photo: the labels above the line are about the live picture, which may be fine again
+const SOFT = { short: "Maybe soft", text: "Photo may be soft: retake?" };
 const FAULTS: Partial<Record<CheckAnswer["id"], { short: string; text: string }>> = {
   shake: SOFT,
   blur: SOFT,
-  "cut-off": { short: "Cut off", text: "Part of the item is cut off: retake?" },
-  angle: { short: "Tilted", text: "Tilted: retake?" },
-  level: { short: "Tilted", text: "Tilted: retake?" },
+  "cut-off": { short: "Cut off", text: "Item is cut off in the photo: retake?" },
+  angle: { short: "Tilted", text: "Photo is tilted: retake?" },
+  level: { short: "Tilted", text: "Photo is tilted: retake?" },
 };
-const TOO_CLOSE = { short: "Too close", text: "Too close to be sharp: move back and retake?" };
+const TOO_CLOSE = { short: "Too close", text: "Photo was too close to be sharp: move back and retake?" };
 
 /** `near`: the distance LiDAR measured (never one picked by hand) and the closest the lens can focus, in metres, where the phone gave both. */
 export function takenWith(answers: CheckAnswer[], near: { distanceM?: number; minFocusM?: number } = {}, saved: TakenWith["saved"] = "reading"): TakenWith {

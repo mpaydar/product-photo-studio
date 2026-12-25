@@ -49,8 +49,10 @@ function ShotPicture({ shot, large = false }: { shot: ShotShown; large?: boolean
  * Beside the shutter in the iPhone app: the photo just taken, a ring that turns while its background is removed, then
  * the cutout with a tick, a dot (look at it) or a cross (failed). Its place is kept from the start, so nothing moves.
  */
-export function ShotPreview({ shot, count, saving, boxRef, onOpen }: {
+export function ShotPreview({ shot, earlierFailed = 0, count, saving, boxRef, onOpen }: {
   shot?: ShotShown;
+  /** Set when `shot` isn't the newest photo but an earlier one that failed: how many did. */
+  earlierFailed?: number;
   /** Photos in this opening. */
   count: number;
   /** The phone is still handing over the photo. */
@@ -60,11 +62,11 @@ export function ShotPreview({ shot, count, saving, boxRef, onOpen }: {
 }) {
   const sign = shot?.result.sign;
   const busy = saving || sign === "working";
-  const caption = saving ? "Hold still" : shot?.result.short;
+  const caption = saving ? "Hold still" : earlierFailed ? `${earlierFailed} failed` : shot?.result.short;
   return (
     <div ref={boxRef} data-shot-preview={saving ? "saving" : sign ?? "none"} className="relative size-14 shrink-0">
       {(shot || saving) && (
-        <button type="button" disabled={!shot} onClick={onOpen} aria-label={shot ? `Last photo: ${shot.result.text}. Open it large` : "Taking the photo"}
+        <button type="button" disabled={!shot} onClick={onOpen} aria-label={shot ? `${earlierFailed ? "An earlier photo" : "Last photo"}: ${shot.result.text}. Open it large` : "Taking the photo"}
           className="absolute inset-0 rounded-2xl outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper active:opacity-80">
           <span className="block size-full overflow-hidden rounded-2xl">{shot && !saving ? <ShotPicture key={shot.key} shot={shot} /> : <span className="block size-full bg-raised" />}</span>
           <svg aria-hidden="true" viewBox="0 0 56 56" fill="none" strokeWidth="3" className={`absolute inset-0 size-full overflow-visible ${(sign === "look" || sign === "failed") && !saving ? "stroke-warn" : "stroke-control"}`}>

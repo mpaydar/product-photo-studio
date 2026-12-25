@@ -18,7 +18,7 @@ import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
 import { BigTip, CheckLabels } from "./iphone/AppGuide";
 import { AppTop } from "./iphone/AppTop";
-import { appTip, labelsOf, type AppTip } from "./iphone/appTip";
+import { bigLine, labelsOf, type SaidOfPhoto } from "./iphone/appTip";
 import { ShotLanding, ShotPreview, ShotView, type ShotShown } from "./iphone/ShotPreview";
 import { afterSaving, shotResult, shownShot, takenWith, type TakenWith } from "./iphone/shotResult";
 import { smallCopy } from "./iphone/smallCopy";
@@ -121,7 +121,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   const [saving, setSaving] = useState(false);
   const [landing, setLanding] = useState<{ src: string; from: DOMRect; to: DOMRect }>();
   const [viewing, setViewing] = useState<string>();
-  const [said, setSaid] = useState<AppTip & { ms: number; inPicture?: boolean }>();
+  const [said, setSaid] = useState<SaidOfPhoto & { ms: number; inPicture?: boolean }>();
   const previewBox = useRef<HTMLDivElement>(null);
   const smalls = useRef<string[]>([]);
   const closed = useRef(false);
@@ -141,6 +141,9 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     return photo ? [{ ...s, taken: known, photo, result: shotResult(photo, known) }] : [];
   });
   const preview = shownShot(followed);
+  // The big line speaks for the newest photo only; an earlier one that failed keeps its cross on the preview
+  const newest = followed.at(-1);
+  const earlierFailed = preview === newest ? 0 : followed.filter((s) => s.result.sign === "failed").length;
 
   // The camera. A phone can end it under us: iOS stops it when the tab goes to the background, the screen locks or
   // another app takes the camera; then it starts again (at once if the page shows, else when it shows again), so the
@@ -501,10 +504,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   // What the seller sees: nothing of it in a blind round
   const seen = ready && !blind;
   // The iPhone app: four labels and one big tip, both from the checks alone
-  // After a photo the line is the photo's for a moment, then a tip that matters comes first again; work that goes on
-  // is said while there's nothing to fix
-  const working = preview?.result.sign === "working" ? { text: preview.result.text, tone: "hint" as const } : undefined;
-  const big = behind && state === "live" ? (notice ? undefined : said ?? (loud ? undefined : working)) ?? appTip({ tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
+  const working = newest?.result.sign === "working" ? { text: newest.result.text, tone: "hint" as const } : undefined;
+  const big = behind && state === "live" ? bigLine({ said: notice ? undefined : said, working: notice ? undefined : working, tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
   const beside = behind ? "px-3! text-[14px]!" : ""; // one each side of the shutter, on the narrowest iPhone too
   const labels = behind && !blind ? labelsOf(state === "live" ? all : []) : undefined;
 
@@ -514,14 +515,14 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     return () => clearTimeout(t);
   }, [said]);
   // The newest photo's result, once: the cutout is there, or it failed. Without words in a blind round
-  const outcome = preview && ["good", "look", "failed"].includes(preview.result.sign) ? preview : undefined;
+  const outcome = newest && ["good", "look", "failed"].includes(newest.result.sign) ? newest : undefined;
   const told = useRef<string>(undefined);
   useEffect(() => {
     if (!outcome) return void (told.current = undefined);
     const now = `${outcome.key} ${outcome.result.sign} ${outcome.result.text}`;
     if (told.current === now || blind) return;
     told.current = now;
-    setSaid({ text: outcome.result.text, more: outcome.result.more, tone: outcome.result.sign === "good" ? "ready" : "fix", ms: RESULT_MS });
+    setSaid({ text: outcome.result.text, more: outcome.result.more, tone: outcome.result.sign === "good" ? "ready" : "fix", ms: RESULT_MS, late: true });
   }, [outcome?.key, outcome?.result.sign, outcome?.result.text, blind]);
 
   // "hold": the shutter waits for the level; after a while the seller may take it anyway
@@ -584,7 +585,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
           // The picture itself says it; the line only where nothing moves over the picture. VoiceOver hears it either way
           : { text: "Photo taken", tone: "ready", ms: TAKEN_MS, inPicture: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
         // Made after the photo is on its way, so neither the upload nor the next photo waits for it
-        void smallCopy(blob, width, height).then((copy) => {
+        void smallCopy(blob, width, height, () => !closed.current).then((copy) => {
           if (closed.current) return copy && URL.revokeObjectURL(copy.url);
           const now = takenWith(afterSaving(answered, copy?.blur), meta, copy?.blur ? "read" : "unread");
           setShots((s) => s.map((x) => (x.key === key ? { ...x, small: copy?.url, taken: now } : x)));
@@ -614,6 +615,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
       className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent land:grid-cols-[auto_minmax(0,1fr)_auto] land:grid-rows-[minmax(0,1fr)_auto]" : "bg-paper safe-top safe-bottom safe-x land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]"} text-ink desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid`}>
+      {/* While a photo is open large, nothing behind it can be reached or read out */}
+      <div className="contents" inert={!!viewing}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
       {behind ? <AppTop title={title} level={state === "live" && !blind ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}>
         {labels && !upright && <CheckLabels labels={labels} column />}
@@ -749,10 +752,11 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
           // Its size is kept from the start: the preview's place, then Pick a photo as an icon. The caption has its own line.
           // Sideways the column is as wide as "Take it anyway" from the start, so the picture stays put when that comes
           <div className="flex items-center gap-2 justify-self-start pb-5 land:min-w-33 land:justify-center land:justify-self-center land:self-start land:pt-6">
-            {multiple && <ShotPreview shot={preview} count={followed.length} saving={saving} boxRef={previewBox} onOpen={() => { if (preview) { setLanding(undefined); setViewing(preview.key); } }} />}
+            {multiple && <ShotPreview shot={preview} earlierFailed={earlierFailed} count={followed.length} saving={saving} boxRef={previewBox} onOpen={() => { if (preview) { setLanding(undefined); setViewing(preview.key); } }} />}
             {state === "live" && <IconButton icon="photos" label="Pick a photo" className="bg-raised" onClick={() => { onPick(); if (!multiple) onClose(); }} />}
           </div>
         ) : <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>}
+      </div>
       </div>
       {landing && <ShotLanding {...landing} onDone={() => setLanding(undefined)} />}
       {viewing && <ShotView shots={followed} at={viewing} onAt={setViewing} onRetry={(key) => usePhotos.getState().retry(key)} onEdit={onOpen} onClose={() => setViewing(undefined)} />}
