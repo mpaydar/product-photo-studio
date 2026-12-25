@@ -371,7 +371,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
               <button type="button" className="min-h-11 rounded-control text-[15px] text-accent font-medium underline underline-offset-2 outline-none focus-visible:ring-2 ring-accent" onClick={() => setHowTo(true)}>How do I open this screen?</button>
             )}
             {card.shot.label === "S" && card.shot.why && <p className="text-sm text-muted">{card.shot.why}.</p>}
-            {card.shot.sensitive && <p className="text-sm">We'll cover the serial number for you.</p>}
+            {card.shot.sensitive && <p className="text-sm">We try to cover the serial number. Check before you post.</p>}
             {card.shot.screen_on && <p className="text-sm text-warn">{card.shot.shows_it_works ? PRIVACY_WORKS : PRIVACY}</p>}
             {first.current && <p className="text-sm text-muted">{LIGHT}</p>}
             {tip && <RetakeLine tip={tip} onRetake={() => { setTip(undefined); setCard({ kind: "shot", shot: tip.shot }); }} />}
