@@ -274,9 +274,14 @@ for (const size of sizes) {
   ok("…then Take it anyway, after about 3 s", appeared && after >= 2500 && after <= 5500, String(after) + " ms");
   await click("Take it anyway");
   ok("…which takes it", await until(() => text().then((t) => t.includes("1 photo"))), await text());
-  // Many photos with no angle asked for: after the first, the shutter doesn't wait
+  // Many photos: once taken anyway, the shutter doesn't wait again until the camera closes; the tip stays
   await sleep(500);
-  ok("multi, after the first: tilted, the shutter works at once", await until(() => ev(shutterOn + "?.disabled === false"), 1500) && !(await text()).includes("Take it anyway"), await text());
+  ok("multi, once taken anyway: tilted, the shutter works at once", await until(() => ev(shutterOn + "?.disabled === false"), 1500) && !(await text()).includes("Take it anyway"), await text());
+  ok("…and the tip stays", (await text()).includes("to level it"), await text());
+  await click("Close camera");
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
+  ok("opened again: it waits again", await until(() => ev(shutterOn + "?.disabled === true")), await text());
   await click("Close camera");
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
   await openCam();

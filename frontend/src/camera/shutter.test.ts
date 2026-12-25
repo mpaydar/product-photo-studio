@@ -24,22 +24,20 @@ it("off: no level tips, nothing held", () => {
   expect(shutterGate("off", tilted)).toEqual({ levelTips: false, held: false });
 });
 
-it("never held: no motion data, the angles the phone can't judge, a blind round, quick shooting after the first", () => {
+it("never held: no motion data, the angles the phone can't judge, a blind round, many photos once taken anyway", () => {
   // No motion data: no level, nothing held
-  expect(shutterGate(shutterModeFor("hold", { view: "front" }), undefined).held).toBe(false);
+  expect(shutterGate(shutterModeFor("hold", {}), undefined).held).toBe(false);
   // Under, close-up, together
-  expect(shutterModeFor("hold", { free: true, view: "top" })).toBe("tip");
+  expect(shutterModeFor("hold", { free: true })).toBe("tip");
   // A blind round
-  expect(shutterModeFor("hold", { blind: true, view: "front" })).toBe("tip");
-  // Many photos, no angle asked: the first waits for the level, the rest don't
-  expect(shutterModeFor("hold", { multiple: true, taken: 0 })).toBe("hold");
-  expect(shutterModeFor("hold", { multiple: true, taken: 1 })).toBe("tip");
-  // ...but with an angle asked for, every one waits; and a guided shot always does
-  expect(shutterModeFor("hold", { multiple: true, view: "front", taken: 3 })).toBe("hold");
-  expect(shutterModeFor("hold", { view: "front" })).toBe("hold");
-  expect(shutterGate(shutterModeFor("hold", { view: "front" }), tilted).held).toBe(true);
+  expect(shutterModeFor("hold", { blind: true })).toBe("tip");
+  // Many photos: waits until the seller takes one anyway, then not again until the camera closes
+  expect(shutterModeFor("hold", {})).toBe("hold");
+  expect(shutterModeFor("hold", { waived: true })).toBe("tip");
+  expect(shutterModeFor("hold", {})).toBe("hold");
+  expect(shutterGate(shutterModeFor("hold", {}), tilted).held).toBe(true);
   // Tip and off stay as they are
-  expect(shutterModeFor("tip", { view: "front" })).toBe("tip");
+  expect(shutterModeFor("tip", {})).toBe("tip");
   expect(shutterModeFor("off", { blind: true })).toBe("off");
 });
 

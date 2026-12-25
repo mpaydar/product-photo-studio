@@ -15,13 +15,12 @@ export const SHUTTER_MODE: ShutterMode = "hold";
  * The mode for this camera: "hold" turns to "tip" where holding would only get in the way.
  * - shots whose angle the phone can't judge: under (the item turned over), close-ups, items together;
  * - a blind round, which mustn't give itself away;
- * - many photos with no angle asked for, after the first: quick shooting stays quick.
+ * - many photos, once the seller has taken one anyway: until the camera closes, quick shooting stays quick.
  * No motion data (a computer, motion not allowed, no sensor) never holds either: shutterGate has no level then.
  */
-export function shutterModeFor(mode: ShutterMode, o: { free?: boolean; blind?: boolean; multiple?: boolean; view?: View; taken?: number }): ShutterMode {
+export function shutterModeFor(mode: ShutterMode, o: { free?: boolean; blind?: boolean; waived?: boolean }): ShutterMode {
   if (mode !== "hold") return mode;
-  if (o.free || o.blind || (o.multiple && !o.view && (o.taken ?? 0) > 0)) return "tip";
-  return mode;
+  return o.free || o.blind || o.waived ? "tip" : mode;
 }
 
 /** The short reason by a held shutter. */

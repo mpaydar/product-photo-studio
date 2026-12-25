@@ -94,6 +94,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [flash, setFlash] = useState(false);
   const [taken, setTaken] = useState(0);
+  // Many photos: one "Take it anyway" and the shutter stops waiting until the camera closes (the tips stay)
+  const [waived, setWaived] = useState(false);
 
   // The camera. A phone can end it under us: iOS stops it when the tab goes to the background, the screen locks or
   // another app takes the camera; then it starts again (at once if the page shows, else when it shows again), so the
@@ -416,7 +418,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
 
   const all: CheckAnswer[] = [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
-  const gate = shutterGate(shutterModeFor(test.shutter ?? SHUTTER_MODE, { free, blind: !!test.blind, multiple, view, taken }), level);
+  const gate = shutterGate(shutterModeFor(test.shutter ?? SHUTTER_MODE, { free, blind: !!test.blind, waived }), level);
   if (level && gate.levelTips) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
   if (denied) all.push({ id: "motion", ok: false, tip: MOTION_TIP });
   const picked = pickTip(all);
@@ -557,7 +559,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
               Same look as this item · <span className="font-semibold text-accent">Unlock</span>
             </button>
           )}
-          {state === "live" && cam.locked && <p role="status" className="absolute left-3 top-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
+          {state === "live" && cam.locked && <p role="status" className="absolute left-3 bottom-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
           {/* No live focus on a point (an iPhone): the phone's own camera can, one tap away */}
           {state === "live" && point && linkShown && coarse && cam.controls && !cam.controls.focus.tap && !guide && (
             <button type="button" onClick={() => setGuide(true)}
@@ -617,7 +619,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
 
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
         <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
-          {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={take}>Take it anyway</Button>}</div>
+          {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
           <button type="button" aria-label={seen ? "Take photo, ready" : held && level ? `Take photo, waiting: ${heldReason(level, view)}` : "Take photo"} disabled={state !== "live" || held} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
