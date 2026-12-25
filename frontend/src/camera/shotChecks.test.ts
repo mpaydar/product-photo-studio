@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { pickTip, TIPS } from "./checks";
-import { look, nextPace, shotChecks } from "./shotChecks";
+import { look, nextPace, sameView, shotChecks } from "./shotChecks";
 
 /** Several full 320 px frames a test (the size the limits hold at): room for a slow CI machine. */
 const HEAVY_MS = 30_000;
@@ -82,6 +82,30 @@ it("blur also counts against the sharpest of the last 2 s, since what's in view 
   t = 3000; // the sharp one has left the window
   const later = checks[0].run(soft);
   expect({ soft: softAnswer.ok, later: later.ok }).toEqual({ soft: false, later: true });
+}, HEAVY_MS);
+
+it("pointing the phone at something plainer isn't blur, but the same view going soft is", () => {
+  let t = 0;
+  const blur = shotChecks(() => t).find((c) => c.id === "blur")!;
+  // Random texture on one side, then a plainer item on the other, both sharp
+  const scene = (x0: number, x1: number, dark: number, texture: number) => {
+    const f = frame({ box: [x0, 0.1, x1, 0.9], item: dark, texture: 0 });
+    let seed = 7;
+    for (let p = 0; p < f.width * f.height; p++) {
+      const c = p % f.width, r = (p - c) / f.width;
+      if (c < x0 * f.width || c >= x1 * f.width || r < 24 || r >= 216) continue;
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      f.data.fill(dark + (seed / 0x7fffffff) * texture, p * 4, p * 4 + 3);
+    }
+    return f;
+  };
+  const busy = scene(0.05, 0.6, 20, 200), plain = scene(0.4, 0.9, 60, 60);
+  expect(look(plain).sharp).toBeLessThan(look(busy).sharp * 0.2);
+  expect(blur.run(busy).ok).toBe(true);
+  t = 500;
+  expect(blur.run(plain).ok).toBe(true);
+  t = 600;
+  expect(blur.run(blurred(plain, 1)).ok).toBe(false);
 }, HEAVY_MS);
 
 it("a slow phone checks 5 times a second, and goes back to 10 once it's quick again", () => {
@@ -198,6 +222,94 @@ it("thin items lose detail sooner: a mild blur on a cable is blur, a sharp cable
   expect(look(solid).norm).toBeGreaterThan(0.025);
   expect(look(solid).norm).toBeLessThan(0.2);
   expect(shotChecks(() => 0)[0].run(solid).ok).toBe(true);
+}, HEAVY_MS);
+
+/** The hand's part of a shake: the whole view a little to the side and down, a little darker. */
+function nudged(f: ReturnType<typeof frame>, dx: number, dy: number, light = 1) {
+  const { width: w, height: h, data } = f, o = new Uint8ClampedArray(data.length);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const i = (r * w + c) * 4, j = (Math.min(h - 1, r + dy) * w + Math.min(w - 1, c + dx)) * 4;
+    for (let k = 0; k < 3; k++) o[i + k] = data[j + k] * light;
+    o[i + 3] = 255;
+  }
+  return { data: o, width: w, height: h };
+}
+
+it("a real shake moves the view a little and still counts as blur, in changed light too", () => {
+  const shaken = smeared(nudged(real(), 16, 8, 0.85), 5);
+  // Fine on its own: only the comparison with the sharp frame says it
+  expect(shotChecks(() => 0)[0].run(shaken).ok).toBe(true);
+  let t = 0;
+  const blur = shotChecks(() => t)[0];
+  expect(blur.run(real()).ok).toBe(true);
+  t = 500;
+  expect(blur.run(shaken).ok).toBe(false);
+}, HEAVY_MS);
+
+it("a cable seen a moment ago doesn't make a solid item elsewhere answer to the thin-item limits", () => {
+  let t = 0;
+  const blur = shotChecks(() => t)[0], solid = nudged(soft3(real()), 70, 50);
+  expect(sameView(look(cable()).grid, look(solid).grid)).toBe(false);
+  expect(blur.run(cable()).ok).toBe(true);
+  t = 500;
+  expect(blur.run(solid).ok).toBe(true);
+}, HEAVY_MS);
+
+it("the same view: blind to exposure; a plain view never counts as the same", () => {
+  const grid = (f: (i: number) => number) => Float32Array.from({ length: 64 }, (_, i) => f(i));
+  const scene = grid((i) => (i % 8) * 20 + 40);
+  expect(sameView(scene, grid((i) => scene[i] * 0.6 + 10))).toBe(true);
+  expect(sameView(scene, grid((i) => 240 - scene[i]))).toBe(false);
+  const white = grid((i) => 236 + (i % 2));
+  expect(sameView(white, white)).toBe(false);
+  expect(sameView(white, grid((i) => 234 + ((i >> 1) % 2)))).toBe(false);
+  expect(sameView(white, grid(() => 120))).toBe(false);
+  expect(sameView(white, scene)).toBe(false);
+});
+
+it("a grainy wall, then a smoother backdrop: not blur, only the single-frame limits count", () => {
+  const wall = (grain: number) => {
+    const f = frame({ item: 200, texture: 0 }); let seed = 7;
+    for (let p = 0; p < f.width * f.height; p++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      f.data.fill(200 + (seed / 0x7fffffff - 0.5) * grain, p * 4, p * 4 + 3);
+    }
+    return f;
+  };
+  const grainy = wall(60), smooth = wall(16);
+  expect(look(smooth).sharp).toBeLessThan(look(grainy).sharp * 0.2);
+  let t = 0;
+  const blur = shotChecks(() => t)[0];
+  expect(blur.run(grainy).ok).toBe(true);
+  t = 500;
+  expect(blur.run(smooth).ok).toBe(true);
+  // The single-frame limits still hold: a smeared wall is blur by itself. A bare wall softly out of focus isn't caught
+  t = 1000;
+  expect(blur.run(smeared(grainy)).ok).toBe(false);
+}, HEAVY_MS);
+
+it("from a lit scene onto a bare wall with darker corners: not blur, though the layouts correlate", () => {
+  const scene = real({ bg: 60 });
+  // A wall a little brighter in the middle, with faint grain
+  const wall = frame({ item: 0, texture: 0 }); let seed = 7;
+  for (let p = 0; p < wall.width * wall.height; p++) {
+    const c = p % wall.width, r = (p - c) / wall.width;
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const middle = Math.exp(-(((c - 160) / 70) ** 2 + ((r - 120) / 60) ** 2));
+    wall.data.fill(190 + 9 * middle + (seed / 0x7fffffff) * 14, p * 4, p * 4 + 3);
+  }
+  const a = [...look(scene).grid], b = [...look(wall).grid];
+  const mean = (g: number[]) => g.reduce((x, y) => x + y, 0) / g.length;
+  const co = (g: number[], h: number[]) => mean(g.map((v, i) => (v - mean(g)) * (h[i] - mean(h))));
+  expect(Math.sqrt(co(b, b))).toBeLessThan(4); // plain
+  expect(co(a, b) / Math.sqrt(co(a, a) * co(b, b))).toBeGreaterThan(0.5); // and yet alike
+  expect(look(wall).sharp).toBeLessThan(look(scene).sharp * 0.2);
+  expect(sameView(look(scene).grid, look(wall).grid)).toBe(false);
+  let t = 0;
+  const blur = shotChecks(() => t)[0];
+  expect(blur.run(scene).ok).toBe(true);
+  t = 500;
+  expect(blur.run(wall).ok).toBe(true);
 }, HEAVY_MS);
 
 it("a clearly sharp frame says so (crisp), so a gyroscope's shake alone can't hold it back", () => {

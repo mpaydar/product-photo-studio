@@ -1,6 +1,7 @@
 // node richer.mjs <base url> <WxH...>: Richer darks by itself (rule B), its chip with Undo, the card tag, the Light chip
 import fs from "node:fs";import os from "node:os"; import {spawn,execFileSync} from "node:child_process";
 const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
 // Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
 const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
 // two-handhelds is always the drawn one (standins.py): the public photo has no grey blacks, so rule B can't fire on it

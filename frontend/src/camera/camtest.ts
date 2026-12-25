@@ -10,6 +10,16 @@ export interface CamTest {
   tilt?: Tilt;
   /** &camshake=1 (or 0): the gyroscope says shaking (or steady). */
   shake?: boolean;
+  /** &camcaps=1: show what this camera lets the page control (a real-phone check; nothing about the person). */
+  caps?: boolean;
+  /** &camshutter=tip|hold|off: the shutter setting for a test (shutter.ts), instead of SHUTTER_MODE. */
+  shutter?: "tip" | "hold" | "off";
+  /** &camblind=<round 1-9>: no tips, Ready or green box, but each photo's name says what they'd have been. */
+  blind?: number;
+  /** &camblindlog=1: the blind rounds' log in the camera, to copy (on the phone only). */
+  blindLog?: boolean;
+  /** &camlog=1: everything shown as usual (the hold too), but each photo kept in the same log, as round "log". */
+  log?: boolean;
 }
 
 export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
@@ -29,6 +39,13 @@ export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
   if (tilt?.length === 2 && tilt.every(Number.isFinite)) out.tilt = { pitch: tilt[0], roll: tilt[1] };
   const shake = params.get("camshake");
   if (shake === "1" || shake === "0") out.shake = shake === "1";
+  if (params.get("camcaps") === "1") out.caps = true;
+  const shutter = params.get("camshutter");
+  if (shutter === "tip" || shutter === "hold" || shutter === "off") out.shutter = shutter;
+  const blind = params.get("camblind");
+  if (blind && /^[1-9]$/.test(blind)) out.blind = Number(blind);
+  if (params.get("camblindlog") === "1") out.blindLog = true;
+  if (params.get("camlog") === "1") out.log = true;
   return out;
 }
 

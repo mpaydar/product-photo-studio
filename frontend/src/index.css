@@ -151,6 +151,16 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
+/* The iPhone app's own camera draws under the page: while it's open the page is see-through, and the app's
+   screens under the camera are hidden (only the camera, portalled into body, shows) */
+html.camera-behind,
+html.camera-behind body {
+  background: transparent !important;
+}
+html.camera-behind #root {
+  visibility: hidden;
+}
+
 /* A phone held sideways: the notch and the home bar are at the sides */
 @utility safe-x {
   padding-left: env(safe-area-inset-left);
@@ -243,15 +253,26 @@ input[type="range"].slider:focus-visible {
   z-index: 100;
 }
 .cam-tip {
+  width: max-content; /* centred by its left edge, it would wrap at half the picture; its max-width still holds */
   animation: fade-in 200ms ease-out both;
 }
-@keyframes cam-ready {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-accent) 60%, transparent); }
-  50% { box-shadow: 0 0 0 12px color-mix(in oklab, var(--color-accent) 0%, transparent); }
-}
+/* A ring that opens out and fades. Only transform and opacity move, so it's cheap over the live picture, and the
+   button's own box-shadow stays free for its focus ring */
 .cam-ready {
-  animation: cam-ready 1.2s ease-in-out infinite;
+  position: relative;
+}
+.cam-ready::after {
+  content: "";
+  position: absolute;
+  inset: -4px; /* over the button's 4 px border */
+  border: 2px solid var(--color-accent);
+  border-radius: 9999px;
+  animation: cam-ready 1.4s var(--ease-out) infinite;
+}
+@keyframes cam-ready {
+  from { opacity: 0.9; transform: scale(1); }
+  70%, to { opacity: 0; transform: scale(1.3); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cam-tip, .cam-ready { animation: none; }
+  .cam-tip, .cam-ready::after { animation: none; }
 }

@@ -8,6 +8,8 @@ import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./con
 import { HowToSheet } from "./HowToSheet";
 import { CameraScreen } from "../camera/CameraScreen";
 import { canUseCamera, viewOf } from "../camera/views";
+import { askMotionForBlind } from "../camera/useLevel";
+import { readCamTest } from "../camera/camtest";
 import { request } from "../lib/http";
 import { canSendAgain, whyNot } from "./problems";
 import { isWear, kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
@@ -42,6 +44,9 @@ const onShot = (item: Item, shotId: string) => item.photo_ids.filter((id) => ite
 const shotName = (shot: Shot) => (isWear(shot) ? "Your close-up" : shot.title);
 
 type Card = { kind: "shot"; shot: Shot } | { kind: "wear" } | { kind: "skipped"; shots: Shot[] };
+
+/** Angles the phone can't judge, so the shutter never waits for the level there: the item turned over, a close-up, items together. */
+const FREE_ANGLES = new Set<string>(["under", "closeup", "together"]);
 
 /**
  * The walk with the phone's own camera (UX guided angles §2, §4): one shot card between photos. The photo is
@@ -147,7 +152,11 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   // The camera in the page, with the shot's angle; the phone's own camera when there's none
   const [camera, setCamera] = useState(false);
   const library = useRef<HTMLInputElement>(null);
-  const shoot = () => (canUseCamera() ? setCamera(true) : input.current?.click());
+  const shoot = () => {
+    if (!canUseCamera()) return input.current?.click();
+    askMotionForBlind(!!readCamTest().blind);
+    setCamera(true);
+  };
   const onFile = (file: File, asScreenshot = false) => {
     const wear = card.kind === "wear";
     const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
@@ -459,7 +468,8 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           onPhoto={() => { setHowTo(false); shoot(); }} onScreenshot={() => { setHowTo(false); screenshot.current?.click(); }} />
       )}
       {camera && (
-        <CameraScreen title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
+        <CameraScreen item={item.id} title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
+          free={card.kind !== "shot" || FREE_ANGLES.has(card.shot.angle ?? "")}
           onPhoto={(file) => onFile(file)} onFallback={() => input.current?.click()} onPick={() => library.current?.click()} onClose={() => setCamera(false)} />
       )}
       {picking && <CategoryPicker onPick={(c) => void changeCategory(c)} onClose={() => setPicking(false)} />}

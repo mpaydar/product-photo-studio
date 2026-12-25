@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 const [U, ...sizes] = process.argv.slice(2), PORT = process.env.CDP || "9345";
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
 const OUT = process.env.OUT || (process.env.TMPDIR || "/tmp") + "/checks", P = (process.env.STANDINS || process.env.HOME + "/photo-studio/standins") + "/";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const prof = `${OUT}/prof-${PORT}`;

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { MOTION_TIP, pickTip, TIPS } from "./checks";
+import { blindLabel, MOTION_TIP, offInOrder, pickTip, TIPS, worstOf } from "./checks";
 
 it("shows one tip, the worst for the cutout first; Ready only when all are right", () => {
   expect(pickTip([])).toEqual({ tip: undefined, loud: false, ready: false });
@@ -32,4 +32,22 @@ it("motion not allowed is a quiet hint, last: it never holds back Ready", () => 
   const motion = { id: "motion" as const, ok: false, tip: MOTION_TIP };
   expect(pickTip([{ id: "blur", ok: true }, motion])).toEqual({ tip: MOTION_TIP, loud: false, ready: true });
   expect(pickTip([{ id: "small", ok: false, tip: TIPS.small }, motion]).tip).toBe(TIPS.small);
+});
+
+it("camcaps=1 asks for the controls readout; anything else doesn't", () => {
+  expect(readCamTest("https://x/?camcaps=1#/").caps).toBe(true);
+  expect(readCamTest("https://x/?camcaps=yes#/").caps).toBeUndefined();
+  expect(readCamTest("https://x/#/?camcaps=1").caps).toBe(true);
+});
+
+it("a blind round names each photo by what would have shown: ready, else the worst check (loud before quiet)", () => {
+  expect(blindLabel([{ id: "blur", ok: true }], true)).toBe("ready");
+  expect(blindLabel([{ id: "small", ok: false, tip: "S" }, { id: "blur", ok: false, tip: "B" }], false)).toBe("blur");
+  expect(worstOf([{ id: "dark", ok: false, tip: "D" }, { id: "level", ok: false, tip: "L" }])).toBe("level");
+  expect(worstOf([{ id: "glare", ok: false, tip: "G" }, { id: "dark", ok: false, tip: "D" }])).toBe("dark");
+  expect(blindLabel([], false)).toBe("waiting");
+  expect(offInOrder([{ id: "glare", ok: false, tip: "G" }, { id: "blur", ok: true }, { id: "dark", ok: false, tip: "D" }, { id: "level", ok: false, tip: "L" }])).toEqual(["level", "dark", "glare"]);
+  expect(readCamTest("https://x/?camblind=2#/").blind).toBe(2);
+  expect(readCamTest("https://x/?camblind=0#/").blind).toBeUndefined();
+  expect(readCamTest("https://x/?camblind=x#/").blind).toBeUndefined();
 });

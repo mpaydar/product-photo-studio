@@ -1,0 +1,137 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type { StudioCameraPlugin } from "./definitions";
+import { studioCamera, studioCameraWeb } from "./definitions";
+import { NativeCameraSource } from "./NativeCameraSource";
+import { cameraSource } from "./pick";
+import { WebCameraSource } from "../source";
+
+// The plugin as the contract says, recording every call
+function fakePlugin(over: Partial<Record<keyof StudioCameraPlugin, unknown>> = {}) {
+  const calls: [string, unknown][] = [];
+  const handlers: Record<string, () => void> = {};
+  const base: Record<string, unknown> = {
+    start: async (o: unknown) => { calls.push(["start", o]); return { width: 4032, height: 3024, lens: "Back Camera" }; },
+    capabilities: async () => ({
+      supported: { focusMode: true, exposureMode: true, whiteBalanceMode: true, pointsOfInterest: true, exposureCompensation: true, colorTemperature: true, zoom: true, torch: true, exposureTime: true, iso: true },
+      caps: { focusMode: ["manual", "single-shot", "continuous"], exposureMode: ["manual", "continuous"], whiteBalanceMode: ["manual", "continuous"],
+        exposureCompensation: { min: -8, max: 8, step: 0.1 }, colorTemperature: { min: 2500, max: 8000, step: 50 }, zoom: { min: 1, max: 15, step: 0.1 }, torch: true },
+      photo: { imageWidth: { min: 640, max: 8064, step: 1 }, imageHeight: { min: 480, max: 6048, step: 1 } },
+    }),
+    listLenses: async () => ({ lenses: [{ id: "uw", label: "Back Ultra Wide Camera", kind: "ultraWide" }, { id: "w", label: "Back Camera", kind: "wide" }], current: "w", main: "w" }),
+    addListener: async (e: string, f: () => void) => { handlers[e] = f; return { remove: async () => { delete handlers[e]; } }; },
+    capture: async () => ({ webPath: "capacitor://localhost/_capacitor_file_/tmp/p.jpg", width: 8064, height: 6048, mimeType: "image/jpeg", exif: { ISOSpeedRatings: [100] }, lens: "Back Camera", iso: 100, durationMs: 8 }),
+    ...over,
+  };
+  const plugin = new Proxy(base, { get: (t, k: string) => t[k] ?? (async (o?: unknown) => { calls.push([k, o]); }) }) as unknown as StudioCameraPlugin;
+  return { plugin, calls, handlers };
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("in a browser there's no plugin: the web camera, as today", () => {
+  expect(studioCamera()).toBeUndefined();
+  expect(cameraSource(() => null)).toBeInstanceOf(WebCameraSource);
+  // In the app shell with the plugin: the native one
+  const { plugin } = fakePlugin();
+  vi.stubGlobal("Capacitor", { isNativePlatform: () => true, Plugins: { StudioCamera: plugin } });
+  expect(cameraSource(() => null)).toBeInstanceOf(NativeCameraSource);
+});
+
+it("the web stub says unavailable to everything", async () => {
+  await expect(studioCameraWeb.start({ rect: { x: 0, y: 0, width: 1, height: 1 } })).rejects.toMatchObject({ code: "unavailable" });
+  await expect(studioCameraWeb.capture({})).rejects.toMatchObject({ code: "unavailable" });
+});
+
+it("starts behind the page in the picture box; maps the plugin's capabilities to the same controls as the web", async () => {
+  const { plugin, calls } = fakePlugin();
+  const src = new NativeCameraSource(plugin);
+  expect(src.behind).toBe(true);
+  src.place({ x: 0, y: 80, width: 390, height: 520 });
+  await src.start();
+  expect(calls[0]).toEqual(["start", { lens: undefined, rect: { x: 0, y: 80, width: 390, height: 520 } }]);
+  expect(src.size()).toEqual({ width: 4032, height: 3024 });
+  expect(src.label()).toBe("Back Camera");
+  const c = await src.capabilities();
+  expect(c.focus.tap && c.focus.lock && c.exposure.lock && c.whiteBalance.lock).toBe(true);
+  expect(c.exposure.compensation?.max).toBe(8);
+  expect(c.zoom?.max).toBe(15);
+  expect(c.torch).toBe(true);
+  src.place({ x: 0, y: 60, width: 390, height: 520 });
+  expect(calls.at(-1)).toEqual(["setPreviewRect", { x: 0, y: 60, width: 390, height: 520 }]);
+});
+
+it("each control is one plugin call: point, the three locks, bias, manual and auto, kelvin, zoom, torch", async () => {
+  const { plugin, calls } = fakePlugin();
+  const src = new NativeCameraSource(plugin);
+  await src.start();
+  calls.length = 0;
+  await src.setFocusExposurePoint({ x: 0.2, y: 0.7 });
+  await src.setLock("focus", true);
+  await src.setLock("exposure", true);
+  await src.setLock("whiteBalance", true);
+  await src.setLock("focus", false);
+  await src.setExposureBias(-0.7);
+  await src.setManualExposure({ iso: 64, durationMs: 4 });
+  await src.setManualExposure("auto");
+  await src.setWhiteBalance({ kelvin: 5200, tint: 4 });
+  await src.setWhiteBalance("auto");
+  await src.setZoom(2);
+  await src.setTorch(true);
+  expect(calls.map((c) => c[0])).toEqual(["setFocusExposurePoint", "lockFocus", "lockExposure", "lockWhiteBalance", "unlockFocus", "setExposureBias",
+    "setManualExposure", "setAutoExposure", "setWhiteBalance", "setAutoWhiteBalance", "setZoom", "setTorch"]);
+  expect(calls[0][1]).toEqual({ x: 0.2, y: 0.7 });
+  expect(calls[8][1]).toEqual({ kelvin: 5200, tint: 4 });
+  expect(src.exposureBias()).toBe(-0.7);
+});
+
+it("a refused call says false; nothing is sent once stopped", async () => {
+  const { plugin, calls } = fakePlugin({ setZoom: async () => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); } });
+  const src = new NativeCameraSource(plugin);
+  await src.start();
+  expect(await src.setZoom(20)).toBe(false);
+  src.stop();
+  const n = calls.length;
+  expect(await src.setTorch(true)).toBe(false);
+  expect(calls.slice(n).map((c) => c[0])).toEqual([]);
+});
+
+it("start errors: denied, a lens that won't open, and a stop while starting", async () => {
+  const denied = new NativeCameraSource(fakePlugin({ start: async () => { throw Object.assign(new Error("x"), { code: "denied" }); } }).plugin);
+  await expect(denied.start()).rejects.toMatchObject({ code: "denied" });
+  const lens = new NativeCameraSource(fakePlugin({ start: async () => { throw new Error("x"); } }).plugin);
+  await expect(lens.start({ lensId: "tele" })).rejects.toMatchObject({ code: "lens" });
+  let go: () => void = () => undefined;
+  const slow = fakePlugin({ start: () => new Promise((r) => { go = () => r({ width: 1, height: 1, lens: "Back Camera" }); }) });
+  const src = new NativeCameraSource(slow.plugin);
+  const started = src.start();
+  src.stop();
+  go();
+  await expect(started).rejects.toMatchObject({ code: "stopped" });
+  expect(src.alive()).toBe(false);
+});
+
+it("events: iOS taking the camera, an interruption, a turn", async () => {
+  const { plugin, handlers } = fakePlugin();
+  const src = new NativeCameraSource(plugin);
+  await src.start();
+  await Promise.resolve();
+  const seen: string[] = [];
+  for (const e of ["ended", "mute", "unmute", "size"] as const) src.on(e, () => seen.push(e));
+  handlers.interrupted();
+  handlers.resumed();
+  handlers.size();
+  handlers.ended();
+  expect(seen).toEqual(["mute", "unmute", "size", "ended"]);
+});
+
+it("lenses and capture: the plugin's main lens; the full-size file with its EXIF", async () => {
+  const { plugin } = fakePlugin();
+  const src = new NativeCameraSource(plugin);
+  await src.start();
+  expect((await src.listLenses()).main?.deviceId).toBe("w");
+  vi.stubGlobal("fetch", async () => ({ blob: async () => new Blob(["jpeg"], { type: "image/jpeg" }) }));
+  const got = await src.capture();
+  expect(got?.width).toBe(8064);
+  expect(got?.exif).toEqual({ ISOSpeedRatings: [100] });
+  expect(got?.meta).toMatchObject({ source: "native", lens: "Back Camera", iso: 100, exposureTime: 8 });
+});
