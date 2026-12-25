@@ -16,6 +16,7 @@ import { withTakenAt } from "./exifWrite";
 import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
+import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -436,15 +437,13 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
   }, [gate.held]);
   const held = gate.held && !anyway;
 
-  // One photo at a time: a second tap while the first is being saved does nothing
-  const saving = useRef(false);
+  // One photo per press: taps while it's saved, and just after, do nothing (shutterGuard.ts)
+  const guard = useRef(new ShutterGuard());
   const take = () => {
-    if (saving.current) return;
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live" || held) return;
-    saving.current = true;
+    if (!source.size() || state !== "live" || held || !guard.current.press(performance.now())) return;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
     const at = new Date();
@@ -455,7 +454,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
     void source.capture().catch(() => undefined).then(async (got) => {
       if (got && got.meta.source === "web") got = { ...got, blob: await withTakenAt(got.blob, at) };
-      saving.current = false;
+      guard.current.done(performance.now());
       if (!got) return setNotice(SAVE_TIP);
       // The item's first photo: its look is kept (and set now, for the next shots in this opening)
       if (item && !lookFor(item)) {
@@ -468,7 +467,11 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
       if (blind) addBlind({ at: at.toISOString(), round: blind, name, tips: off, ready, mean: turning?.mean, peak: turning?.peak });
       onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
-      if (!multiple) onClose();
+      if (!multiple) {
+        // The finger may still be tapping: those taps land on nothing, not on what's under the shutter
+        swallowTaps();
+        onClose();
+      }
     });
   };
 
