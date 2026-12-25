@@ -1,16 +1,24 @@
 """The trial's throwaway server: our page and backend with fake models and empty data, on this Mac only (127.0.0.1).
 
     python native/iphone-trial/checks.py serve DATA_FOLDER      PORT (default 8041); never 8023, the live app
+    STUDIO_APP_KEY=... python native/iphone-trial/checks.py wifi DATA_FOLDER [ADDRESS]      the phone step, see below
     python native/iphone-trial/checks.py js 'return document.title'      runs it in the app's page, prints the answer
 
     python native/iphone-trial/checks.py screen SHOT.png BOX.json      is the test picture in the page's box, right way up
 
 "js" is how the checks tap and look: the page asks this server for the next piece of JavaScript. That is only for a
-server nobody else can reach, so this one refuses any other address than 127.0.0.1.
+server nobody else can reach, so "serve" is always on 127.0.0.1.
+
+"wifi" has no "js". It listens on this Mac's Wi-Fi address only, for an hour at most, and answers one phone: the first
+that sends the key built into the app. Until then others get an empty 403, afterwards their connections are dropped.
+STUDIO_ONLY=address,address drops all others from the start. Only while the user is testing, after their yes.
 """
 import asyncio
+import hmac
 import json
 import os
+import re
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -28,11 +36,86 @@ DRIVER = """<script>(async () => {
 })()</script>"""
 
 
-def serve(data):
+def prepare(data):
     if PORT == 8023:
         sys.exit("Port 8023 is the live app")
     os.environ.update(STUDIO_UPLOAD_DIR=str(Path(data).resolve()), STUDIO_FAKE_MODELS="1")
     sys.path.insert(0, str(ROOT))
+
+
+class OnePhone:
+    """Lets through only requests with the app's key, and only from the first address that sent it."""
+
+    def __init__(self, app, key, only=()):
+        self.app, self.key, self.only, self.phone = app, f"StudioTrial/{key}".encode(), only, None
+
+    def welcome(self, address):
+        return (not self.only or address in self.only) and self.phone in (None, address)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            return await self.app(scope, receive, send)
+        agent = dict(scope["headers"]).get(b"user-agent", b"").split(b" ")[-1]
+        address = (scope.get("client") or ("",))[0]
+        if hmac.compare_digest(agent, self.key) and address and self.welcome(address):
+            if self.phone is None:
+                self.phone = address
+                print("The phone is here; no other device is answered from now on.", flush=True)
+            return await self.app(scope, receive, send)
+        if scope["type"] == "http":
+            await send({"type": "http.response.start", "status": 403, "headers": [(b"content-length", b"0")]})
+            await send({"type": "http.response.body", "body": b""})
+        else:
+            await send({"type": "websocket.close", "code": 1008})
+
+
+def wifi(data, address=None):
+    key = os.environ.get("STUDIO_APP_KEY", "")
+    if not re.fullmatch("[0-9a-f]{32}", key):
+        sys.exit("Set STUDIO_APP_KEY to the key the app was built with")
+    if Path(data).exists() and any(Path(data).iterdir()):
+        sys.exit("The data folder must be empty")
+    address = address or subprocess.run(["ipconfig", "getifaddr", "en0"], capture_output=True, text=True).stdout.strip()
+    if not re.fullmatch(r"(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+)+", address):
+        sys.exit(f"Not a private address of this Mac: {address or 'no Wi-Fi'}")
+    prepare(data)
+    import uvicorn
+    from uvicorn.protocols.http.auto import AutoHTTPProtocol
+
+    from backend.app import app
+
+    guard = OnePhone(app, key, [a.strip() for a in os.environ.get("STUDIO_ONLY", "").split(",") if a.strip()])
+
+    class Door(AutoHTTPProtocol):
+        """Drops a connection from any other address before a byte is read or sent."""
+
+        dropped = False
+
+        def connection_made(self, transport):
+            if guard.welcome(transport.get_extra_info("peername")[0]):
+                return super().connection_made(transport)
+            self.dropped = True
+            transport.abort()
+
+        def connection_lost(self, exc):
+            if not self.dropped:
+                super().connection_lost(exc)
+
+    server = uvicorn.Server(uvicorn.Config(guard, http=Door, host=address, port=PORT, log_level="info", server_header=False,
+                                           timeout_graceful_shutdown=5))
+
+    async def an_hour():
+        task = asyncio.create_task(server.serve())
+        await asyncio.wait([task], timeout=int(os.environ.get("STOP_AFTER_S") or 3600))
+        server.should_exit = True
+        await task
+
+    asyncio.run(an_hour())
+    print("Test server closed.")
+
+
+def serve(data):
+    prepare(data)
     import uvicorn
     from starlette.responses import HTMLResponse, JSONResponse
     from starlette.routing import Route
@@ -42,6 +125,10 @@ def serve(data):
     jobs, answers = asyncio.Queue(), asyncio.Queue()
 
     async def page(_):
+        nonlocal jobs
+        old, jobs = jobs, asyncio.Queue()  # a page that's gone may still be waiting on the old one
+        while not old.empty():
+            jobs.put_nowait(old.get_nowait())
         html = (ROOT / "frontend/dist/index.html").read_text()
         return HTMLResponse(html.replace("</body>", DRIVER + "</body>"), headers={"Cache-Control": "no-store"})
 
@@ -84,6 +171,8 @@ def screen(shot, box):
 
 if sys.argv[1] == "serve":
     serve(sys.argv[2])
+elif sys.argv[1] == "wifi":
+    wifi(*sys.argv[2:4])
 elif sys.argv[1] == "screen":
     screen(*sys.argv[2:4])
 else:

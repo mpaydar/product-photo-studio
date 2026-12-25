@@ -21,6 +21,7 @@ final class DeviceCamera: NSObject, CameraEngine {
     private var input: AVCaptureDeviceInput? // queue
     private var takes: [Int64: Take] = [:] // queue
     private var newest: CVPixelBuffer? // frameQueue
+    private var asked = 0 // main: counts starts and stops, so only the newest one decides
     private var rotation: AVCaptureDevice.RotationCoordinator? // main
     private var watchingRotation: NSKeyValueObservation? // main
     private var observers: [NSObjectProtocol] = []
@@ -43,31 +44,42 @@ final class DeviceCamera: NSObject, CameraEngine {
     // MARK: - Start and stop
 
     func start(lens: String?, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
+        asked += 1
+        let mine = asked
+        let fail = { (problem: CameraProblem) in
+            DispatchQueue.main.async { done(.failure(self.asked == mine ? problem : .stopped)) }
+        }
         AVCaptureDevice.requestAccess(for: .video) { allowed in
-            guard allowed else { return done(.failure(.denied)) }
-            self.queue.async {
-                guard let device = Self.device(lens) else { return done(.failure(lens == nil ? .unavailable : .lens)) }
-                do { try self.configure(device) } catch { return done(.failure(lens == nil ? .unavailable : .lens)) }
-                self.session.startRunning()
-                guard self.session.isRunning else { return done(.failure(.unavailable)) }
-                let sensor = device.activeFormat.formatDescription.dimensions
-                DispatchQueue.main.async {
-                    self.follow(device, sensor)
-                    done(.success(CameraStart(size: Self.shown(sensor, self.angle), lens: device.localizedName)))
+            guard allowed else { return fail(.denied) }
+            // Through main, as stop() is: whichever was asked for last also reaches the camera last
+            DispatchQueue.main.async {
+                guard self.asked == mine else { return fail(.stopped) }
+                self.queue.async {
+                    guard let device = Self.device(lens) else { return fail(lens == nil ? .unavailable : .lens) }
+                    do { try self.configure(device) } catch { return fail(lens == nil ? .unavailable : .lens) }
+                    // Only now, after the commit: before it the device can still have its earlier format
+                    if let largest = Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: nil) { self.photoOutput.maxPhotoDimensions = largest }
+                    self.session.startRunning()
+                    guard self.session.isRunning else { return fail(.unavailable) }
+                    let sensor = device.activeFormat.formatDescription.dimensions
+                    DispatchQueue.main.async {
+                        guard self.asked == mine else { return fail(.stopped) }
+                        self.follow(device, sensor)
+                        done(.success(CameraStart(size: Self.shown(sensor, self.angle), lens: device.localizedName)))
+                    }
                 }
             }
         }
     }
 
     func stop(done: @escaping () -> Void) {
-        DispatchQueue.main.async {
-            self.watchingRotation = nil
-            self.rotation = nil
-            self.queue.async {
-                self.session.stopRunning()
-                self.frameQueue.async { self.newest = nil }
-                done()
-            }
+        asked += 1
+        watchingRotation = nil
+        rotation = nil
+        queue.async {
+            self.session.stopRunning()
+            self.frameQueue.async { self.newest = nil }
+            done()
         }
     }
 
@@ -97,7 +109,6 @@ final class DeviceCamera: NSObject, CameraEngine {
             session.addOutput(output)
         }
         photoOutput.maxPhotoQualityPrioritization = .quality
-        if let largest = Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: nil) { photoOutput.maxPhotoDimensions = largest }
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         videoOutput.setSampleBufferDelegate(self, queue: frameQueue)
@@ -153,11 +164,16 @@ final class DeviceCamera: NSObject, CameraEngine {
 
     func capture(within limit: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
         queue.async {
-            guard self.session.isRunning, let device = self.input?.device else { return done(.failure(.stopped)) }
+            // Without a live connection (a call, another app has the camera) iOS stops the app instead of refusing
+            guard self.session.isRunning, !self.session.isInterrupted, let device = self.input?.device,
+                  let connection = self.photoOutput.connection(with: .video), connection.isEnabled, connection.isActive
+            else { return done(.failure(.stopped)) }
             guard self.photoOutput.availablePhotoCodecTypes.contains(.jpeg) else { return done(.failure(.unsupported)) }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .quality
-            if let size = Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: limit) { settings.maxPhotoDimensions = size }
+            let most = self.photoOutput.maxPhotoDimensions
+            let offered = device.activeFormat.supportedMaxPhotoDimensions.filter { $0.width <= most.width && $0.height <= most.height }
+            if let size = Self.photoSize(offered, within: limit) { settings.maxPhotoDimensions = size }
             let id = settings.uniqueID
             let take = Take { result in
                 self.queue.async { self.takes[id] = nil }

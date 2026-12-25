@@ -9,6 +9,7 @@
 
 import Capacitor
 import UIKit
+import WebKit
 
 @objc(StudioCameraPlugin)
 public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -28,10 +29,20 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     private let backdrop = UIView()
     /// The page's own look, put back when the camera stops.
     private var solid: (opaque: Bool, view: UIColor?, scroll: UIColor?)?
+    private var watchingLoads: NSKeyValueObservation?
     private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("studio-camera", isDirectory: true)
 
     override public func load() {
-        try? FileManager.default.removeItem(at: Self.folder) // photos left by a run that was cut off
+        Self.deletePhotos() // left by a run that was cut off
+        // A page that loads anew, or whose process iOS ended, can't say stop any more. A changed #part is no load.
+        watchingLoads = bridge?.webView?.observe(\.isLoading, options: [.new]) { [weak self] _, change in
+            guard change.newValue == true else { return }
+            DispatchQueue.main.async {
+                self?.hidePreview()
+                self?.camera.stop {}
+                Self.deletePhotos()
+            }
+        }
         backdrop.backgroundColor = .black
         backdrop.isUserInteractionEnabled = false
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -41,6 +52,8 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             self?.notifyListeners(event, data: size.map { ["width": Int($0.width), "height": Int($0.height)] } ?? [:])
         }
     }
+
+    private static func deletePhotos() { try? FileManager.default.removeItem(at: folder) }
 
     // MARK: - Start, stop, box
 
@@ -52,7 +65,8 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
                 switch result {
                 case let .success(s): call.resolve(["width": Int(s.size.width), "height": Int(s.size.height), "lens": s.lens])
                 case let .failure(problem):
-                    DispatchQueue.main.async { self.hidePreview() }
+                    // .stopped: the picture is already gone, or belongs to a newer start
+                    if problem != .stopped { DispatchQueue.main.async { self.hidePreview() } }
                     call.reject("Camera didn't start", problem.rawValue)
                 }
             }

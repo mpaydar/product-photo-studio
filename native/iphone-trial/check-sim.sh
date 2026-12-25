@@ -54,8 +54,25 @@ echo "== the shutter, up to the server"
 js 'document.querySelector("[role=dialog] button[aria-label^=\"Take photo\"]").click(); await new Promise((r) => setTimeout(r, 6000)); return "taken"'
 if grep -q '"POST /api/upload HTTP/1.1" 200' "$out/server.log"; then echo "  ok    uploaded"; else echo "  WRONG no upload"; bad=1; fi
 [ -z "$(ls "$files")" ] || { echo "  WRONG the page didn't give the photo back"; bad=1; }
+echo "== a photo over the server's 25 MB"
+js 'const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); return String(a[0]).includes("_capacitor_file_") ? new Response(new Blob([await r.blob(), new Uint8Array(26 * 1024 * 1024)], {type: "image/jpeg"})) : r };
+  document.querySelector("[role=dialog] button[aria-label^=\"Take photo\"]").click(); await new Promise((r) => setTimeout(r, 4000)); window.fetch = real; return "taken"'
 echo "== closed"
 js 'document.querySelector("[aria-label=\"Close camera\"]").click(); await new Promise((r) => setTimeout(r, 1000));
   try { await Capacitor.Plugins.StudioCamera.previewFrame({maxSide: 64}) } catch { return "camera off" } throw new Error("the camera is still on")'
+js 'const said = document.body.innerText.match(/[^\n]*25 MB[^\n]*/); if (!said) throw new Error("nothing says why"); return "the page says: " + said[0]' | tee "$out/said"
+grep -q "the page says" "$out/said" || { echo "  WRONG a too large photo fails silently"; bad=1; }
+
+echo "== the page loads anew with the camera on and a photo not given back"
+js 'const b = [...document.querySelectorAll("button")].find((b) => /Take photo/.test(b.innerText)); b.click(); await new Promise((r) => setTimeout(r, 1500));
+  const P = Capacitor.Plugins.StudioCamera; await P.capture({}); history.replaceState(null, "", "#x"); location.hash = "y"; await new Promise((r) => setTimeout(r, 700));
+  await P.previewFrame({maxSide: 64}); return "a changed # leaves the camera on"' | tee "$out/hash"
+grep -q "leaves the camera on" "$out/hash" || { echo "  WRONG a changed # stopped the camera"; bad=1; }
+[ -n "$(ls "$files")" ] || { echo "  WRONG there should be a photo now"; bad=1; }
+js 'setTimeout(() => location.reload(), 200); return "loading"'
+sleep 4
+js 'try { await Capacitor.Plugins.StudioCamera.previewFrame({maxSide: 64}) } catch { return "camera off after a load" } throw new Error("the camera is still on")' | tee "$out/load"
+grep -q "camera off" "$out/load" || { echo "  WRONG the camera stayed on"; bad=1; }
+[ -z "$(ls "$files" 2>/dev/null)" ] || { echo "  WRONG the photo stayed on the phone"; bad=1; }
 if grep -E " 5[0-9][0-9] |Traceback" "$out/server.log"; then bad=1; fi
 if [ $bad = 0 ]; then echo "ALL OK, pictures in $out"; else echo "PROBLEMS, see $out"; exit 1; fi

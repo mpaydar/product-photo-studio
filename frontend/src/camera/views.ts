@@ -28,7 +28,7 @@ export const canUseCamera = (): boolean => !!studioCamera() || typeof navigator 
 export function useHasCamera(): boolean {
   const [has, setHas] = useState(false);
   useEffect(() => {
-    if (!canUseCamera() || !navigator.mediaDevices.enumerateDevices) return;
+    if (!canUseCamera() || !navigator.mediaDevices?.enumerateDevices) return;
     let gone = false;
     const look = () => void navigator.mediaDevices.enumerateDevices().then((d) => { if (!gone) setHas(d.some((x) => x.kind === "videoinput")); }).catch(() => undefined);
     look();

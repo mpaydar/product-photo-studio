@@ -33,6 +33,7 @@ protocol CameraEngine: AnyObject {
     var previewLayer: CALayer { get }
     /// "ended", "interrupted", "resumed", or "size" with the new size. On the main queue.
     var onEvent: ((String, CGSize?) -> Void)? { get set }
+    /// start and stop: on the main queue. The newest one counts: a start overtaken by either answers .stopped.
     func start(lens: String?, done: @escaping (Result<CameraStart, CameraProblem>) -> Void)
     func stop(done: @escaping () -> Void)
     func capture(within: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void)

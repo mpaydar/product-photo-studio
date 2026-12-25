@@ -8,9 +8,23 @@ if (url !== origin) throw new Error(`STUDIO_SERVER_URL must be the bare address:
 if (protocol !== "http:") throw new Error("STUDIO_SERVER_URL: the trial uses a plain http server on this Mac");
 if (port === "8023") throw new Error("Port 8023 is the live app: use a throwaway server");
 
+const { hostname } = new URL(url);
+const here = ["127.0.0.1", "localhost"].includes(hostname);
+if (!here && !/^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(hostname)) {
+  throw new Error("STUDIO_SERVER_URL: only this Mac or a private address on the same Wi-Fi");
+}
+
+// On the Wi-Fi the server answers only an app that sends this key (checks.py wifi). Made anew for each install and
+// never committed: it's only in the built app.
+const key = process.env.STUDIO_APP_KEY;
+if (!here && !/^[0-9a-f]{32}$/.test(key ?? "")) {
+  throw new Error("Set STUDIO_APP_KEY (openssl rand -hex 16) for a server on the Wi-Fi");
+}
+
 module.exports = {
   appId: "studio.productphoto.trial",
   appName: "Studio Trial",
   webDir: "www",
-  server: { url, cleartext: true },
+  server: { url, cleartext: true, errorPath: "index.html" },
+  ...(key && { ios: { appendUserAgent: `StudioTrial/${key}` } }),
 };
