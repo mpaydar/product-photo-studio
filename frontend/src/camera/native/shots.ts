@@ -25,7 +25,15 @@ export interface Shot {
   closest_focus_cm: number | null;
   width: number;
   height: number;
+  /** The blur check on a small copy of the saved photo, a moment later: its word, and what it read (shotChecks.ts Look). */
+  soft: boolean | null;
+  sharp_norm: number | null;
+  sharp_dir: number | null;
+  sharp_light: number | null;
 }
+
+/** What the blur check read on the saved photo; `soft` is its own answer. */
+export interface Sharpness { soft: boolean; norm: number; dir: number; luma: number }
 
 const round = (n: number | undefined, digits: number) => (n === undefined || !Number.isFinite(n) ? null : Number(n.toFixed(digits)));
 const cm = (m: number | undefined) => round(m === undefined ? undefined : m * 100, 1);
@@ -38,6 +46,7 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     distance_cm: manual ?? measured, manual_cm: manual, measured_cm: measured, lidar_on: !!meta.lidar,
     zoom: round(meta.zoom, 2), zoom_native: meta.zoomNative ?? null, lens: meta.lensKind ?? null, focus_position: round(meta.focusPosition, 3), focusing: !!meta.focusing,
     closest_focus_cm: cm(meta.minFocusM), width, height,
+    soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null,
   };
 }
 
@@ -77,16 +86,35 @@ const know = (more: Record<string, Shot>) => useShots.setState((s) => ({ shots: 
 
 export const noteShot = (name: string, shot: Shot) => keep({ ...waiting(), [name]: { shot } });
 
+/** The ids of photos that have arrived, while the app is open: how sharp one is may be known only after its record went. */
+const arrived = new Map<string, string>();
+
+/** How sharp the saved photo is, into its record: before the photo has arrived or after. */
+export function noteSharp(name: string, s: Sharpness): Promise<void> {
+  const w = waiting(), id = w[name]?.id ?? arrived.get(name), shot = w[name]?.shot ?? (id ? useShots.getState().shots[id] : undefined);
+  if (!shot) return Promise.resolve();
+  const more: Shot = { ...shot, soft: s.soft, sharp_norm: round(s.norm, 4), sharp_dir: round(s.dir, 4), sharp_light: round(s.luma, 1) };
+  keep({ ...w, [name]: { shot: more, id } });
+  if (!id) return Promise.resolve();
+  know({ [id]: more });
+  return sendShots();
+}
+
 /** The photo has arrived under this id. */
 export function shotArrived(name: string, id: string): Promise<void> {
   const w = waiting();
   if (!w[name]) return Promise.resolve();
+  arrived.set(name, id);
   keep({ ...w, [name]: { ...w[name], id } });
   know({ [id]: w[name].shot });
   return sendShots();
 }
 
-async function sendShots() {
+/** One round after another: a record never overtakes a newer one of the same photo. */
+let sending = Promise.resolve();
+const sendShots = () => (sending = sending.then(sendAll));
+
+async function sendAll() {
   for (const [name, { id, shot }] of Object.entries(waiting())) {
     if (!id) continue;
     try {
@@ -95,8 +123,9 @@ async function sendShots() {
     } catch {
       return; // no connection: with the next photo, or when the app opens
     }
-    const { [name]: _sent, ...rest } = waiting();
-    keep(rest);
+    const { [name]: now, ...rest } = waiting();
+    // Its sharpness came while this was on its way: the next round sends it again
+    if (JSON.stringify(now?.shot) === JSON.stringify(shot)) keep(rest);
   }
 }
 

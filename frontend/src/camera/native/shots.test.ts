@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { uploadShot } from "../../items/api";
 import type { CaptureMeta } from "../source";
-import { loadShots, noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
+import { loadShots, noteSharp, noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
 
 const meta: CaptureMeta = { source: "native", lensKind: "wide", zoom: 2, zoomNative: true, focusPosition: 0.3149, minFocusM: 0.2, focusing: false, lidar: true, distanceM: 0.3342 };
 const at = new Date("2026-12-25T20:15:03.120Z");
@@ -18,6 +18,7 @@ it("keeps the hand-picked and the measured distance apart, and says which one co
   expect(shot(meta, 30)).toEqual({
     taken_at: "2026-12-25T20:15:03.120Z", source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: 33.4, lidar_on: true, zoom: 2, zoom_native: true,
     lens: "wide", focus_position: 0.315, focusing: false, closest_focus_cm: 20, width: 3024, height: 4032,
+    soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null,
   });
   expect(shot(meta)).toMatchObject({ source: "measured", distance_cm: 33.4, manual_cm: null });
   expect(shot({ ...meta, distanceM: undefined })).toMatchObject({ source: "none", distance_cm: null, manual_cm: null, measured_cm: null, lidar_on: true });
@@ -77,4 +78,43 @@ it("sends a record once its photo has an id, and again later after a lost connec
   await shotArrived("camera-c.jpg", "photo-c");
   await shotArrived("camera-c.jpg", "photo-c");
   expect(asked).toHaveBeenCalledTimes(1);
+});
+
+it("adds how sharp the photo is, whenever that is known", async () => {
+  const sent: { id: string; soft: boolean | null }[] = [];
+  let answer = () => {};
+  let slow = false;
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    const { id, soft } = JSON.parse(String(init.body));
+    if (slow) await new Promise<void>((r) => { answer = r; });
+    sent.push({ id, soft });
+    return new Response("{}");
+  });
+  const soft = { soft: true, norm: 0.012345, dir: 0.3, luma: 120.04 };
+  // Before the photo has arrived: one record, whole
+  noteShot("s1.jpg", shot(meta));
+  await noteSharp("s1.jpg", soft);
+  expect(sent).toEqual([]);
+  await shotArrived("s1.jpg", "one");
+  expect(sent).toEqual([{ id: "one", soft: true }]);
+  expect(useShots.getState().shots.one).toMatchObject({ soft: true, sharp_norm: 0.0123, sharp_dir: 0.3, sharp_light: 120, measured_cm: 33.4 });
+  // After its record went: sent again, with everything else still in it
+  noteShot("s2.jpg", shot(meta, 20));
+  await shotArrived("s2.jpg", "two");
+  await noteSharp("s2.jpg", { ...soft, soft: false });
+  expect(sent.slice(1)).toEqual([{ id: "two", soft: null }, { id: "two", soft: false }]);
+  expect(useShots.getState().shots.two).toMatchObject({ soft: false, manual_cm: 20 });
+  // While it's on its way: the newer one goes last
+  slow = true;
+  noteShot("s3.jpg", shot(meta));
+  const first = shotArrived("s3.jpg", "three");
+  await vi.waitFor(() => { answer(); expect(sent.at(-1)?.id).toBe("two"); });
+  const second = noteSharp("s3.jpg", soft);
+  slow = false;
+  answer();
+  await Promise.all([first, second]);
+  expect(sent.slice(3)).toEqual([{ id: "three", soft: null }, { id: "three", soft: true }]);
+  // Nothing left to send, and a photo from elsewhere changes nothing
+  await noteSharp("other.jpg", soft);
+  expect(sent).toHaveLength(5);
 });
