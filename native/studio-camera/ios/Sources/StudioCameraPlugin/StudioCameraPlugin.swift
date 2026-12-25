@@ -20,6 +20,7 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         "start", "stop", "setPreviewRect", "capture", "releasePhoto", "previewFrame", "capabilities", "listLenses", "selectLens",
         "setFocusExposurePoint", "lockFocus", "unlockFocus", "lockExposure", "unlockExposure", "setExposureBias", "setZoom", "setTorch",
+        "measureDistance", "distance",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     #if targetEnvironment(simulator)
@@ -38,6 +39,9 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
 
     override public func load() {
         Self.deletePhotos() // left by a run that was cut off
+        #if DEBUG
+        DispatchQueue.global(qos: .utility).async { CameraOffers.log() }
+        #endif
         // A page that loads anew, or whose process iOS ended, can't say stop any more. A changed #part is no load.
         watchingLoads = bridge?.webView?.observe(\.isLoading, options: [.new]) { [weak self] _, change in
             guard change.newValue == true else { return }
@@ -209,6 +213,29 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setZoom(_ call: CAPPluginCall) { set(Self.number(call, "zoom").map(CameraSetting.zoom), call) }
     @objc func setTorch(_ call: CAPPluginCall) { set(call.getBool("on").map(CameraSetting.torch), call) }
 
+    // MARK: - Distance
+
+    @objc func measureDistance(_ call: CAPPluginCall) {
+        guard let on = call.getBool("on") else { return call.reject("Not a value for this", CameraProblem.unsupported.rawValue) }
+        DispatchQueue.main.async {
+            self.camera.measure(on) { result in
+                switch result {
+                case let .success(s): call.resolve(["width": Int(s.size.width), "height": Int(s.size.height)])
+                case let .failure(problem): call.reject("Not changed", problem.rawValue)
+                }
+            }
+        }
+    }
+
+    @objc func distance(_ call: CAPPluginCall) {
+        camera.distance { d in
+            var answer: [String: Any] = ["available": d.available, "on": d.on, "failed": d.failed]
+            answer["metres"] = d.metres
+            answer["zoom"] = d.zoom
+            call.resolve(answer)
+        }
+    }
+
     // MARK: - Photo
 
     @objc func capture(_ call: CAPPluginCall) {
@@ -249,6 +276,10 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             answer["lensKind"] = raw.lensKind
             answer["focusPosition"] = raw.focusPosition
             answer["minFocusM"] = raw.minFocusM
+            answer["zoomNative"] = raw.zoomNative
+            answer["focusing"] = raw.focusing
+            answer["lidar"] = raw.lidar
+            answer["distanceM"] = raw.distanceM
             call.resolve(answer)
         } catch {
             CAPLog.print("studio-camera: photo not handed over:", error)

@@ -52,6 +52,46 @@ def for_the_app(app, only=()):
                                    expose_headers=["Retry-After", "Content-Disposition"]), KEY, only)
 
 
+NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height")
+
+
+def record(sent):
+    """How a photo was taken, for the distance test: these values and no others, whatever the page sends."""
+    kept = {k: sent.get(k) for k in NUMBERS}
+    if any(v is not None and (type(v) not in (int, float) or not 0 <= v < 100_000) for v in kept.values()):
+        raise ValueError
+    named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None)}
+    if any(sent.get(k) not in allowed for k, allowed in named.items()):
+        raise ValueError
+    if not re.fullmatch(r"[\w-]{1,64}", sent["id"], re.A) or not re.fullmatch(r"[\d:.TZ-]{20,24}", sent["taken_at"], re.A):
+        raise ValueError
+    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"),
+            "lidar_on": sent.get("lidar_on") is True, "focusing": sent.get("focusing") is True}
+
+
+def with_shots(app, data):
+    """One small file per photo in the data folder, trial-shots/ID.json: beside the photos, never in them."""
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    folder = Path(data).resolve() / "trial-shots"
+
+    async def keep(request):
+        try:
+            shot = record(json.loads((await request.body())[:4000]))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return JSONResponse({"error": "not a record"}, 400)
+        folder.mkdir(exist_ok=True)
+        (folder / f"{shot['id']}.json").write_text(json.dumps(shot))
+        return JSONResponse({})
+
+    async def known(_):
+        return JSONResponse({"shots": {f.stem: json.loads(f.read_text()) for f in folder.glob("*.json")}})
+
+    app.router.routes[:0] = [Route("/trial/shots", keep, methods=["POST"]), Route("/trial/shots", known)]
+    return app
+
+
 class OnePhone:
     """Lets through only requests with the app's key, and only from the first address that sent it."""
 
@@ -85,12 +125,12 @@ def wifi(data, address=None):
     ours = data / "iphone-trial"  # says the folder is a trial's own, so a restart may go on with its photos
     if data.exists() and any(data.iterdir()) and not ours.is_file():
         sys.exit("The data folder must be empty, or an earlier trial's")
-    data.mkdir(parents=True, exist_ok=True)
-    ours.touch()
     address = address or subprocess.run(["ipconfig", "getifaddr", "en0"], capture_output=True, text=True).stdout.strip()
     if not re.fullmatch(r"(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+)+", address):
         sys.exit(f"Not a private address of this Mac: {address or 'no Wi-Fi'}")
     prepare(data)
+    data.mkdir(parents=True, exist_ok=True)
+    ours.touch()
     import uvicorn
     from uvicorn.protocols.http.auto import AutoHTTPProtocol
 
@@ -104,7 +144,7 @@ def wifi(data, address=None):
         bg_removal.predict(ROOT / "frontend/src/studio/start/headphones-source.jpg")
         print("Real cutouts: the model is loaded.", flush=True)
 
-    guard = for_the_app(app, [a.strip() for a in os.environ.get("STUDIO_ONLY", "").split(",") if a.strip()])
+    guard = for_the_app(with_shots(app, data), [a.strip() for a in os.environ.get("STUDIO_ONLY", "").split(",") if a.strip()])
 
     class Door(AutoHTTPProtocol):
         """Drops a connection from any other address before a byte is read or sent."""
@@ -172,7 +212,7 @@ def serve(data):
 
     app.router.routes[:0] = [Route("/trial/started", started), Route("/trial/next", following),
                              Route("/trial/answer", answer, methods=["POST"]), Route("/trial/run", run, methods=["POST"])]
-    uvicorn.run(for_the_app(app), host="127.0.0.1", port=PORT, log_level="info")
+    uvicorn.run(for_the_app(with_shots(app, data)), host="127.0.0.1", port=PORT, log_level="info")
 
 
 def screen(shot, box):

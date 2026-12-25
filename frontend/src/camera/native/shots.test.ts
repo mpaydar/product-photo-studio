@@ -1,0 +1,51 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CaptureMeta } from "../source";
+import { noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
+
+const meta: CaptureMeta = { source: "native", lensKind: "wide", zoom: 2, zoomNative: true, focusPosition: 0.3149, minFocusM: 0.2, focusing: false, lidar: true, distanceM: 0.3342 };
+const at = new Date("2026-12-25T20:15:03.120Z");
+const shot = (m: CaptureMeta, byHand?: number) => shotOf({ meta: m, width: 3024, height: 4032 }, byHand, at);
+
+const store = new Map<string, string>();
+beforeEach(() => {
+  store.clear();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("keeps the hand-picked and the measured distance apart, and says which one counts", () => {
+  expect(shot(meta, 30)).toEqual({
+    taken_at: "2026-12-25T20:15:03.120Z", source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: 33.4, lidar_on: true, zoom: 2, zoom_native: true,
+    lens: "wide", focus_position: 0.315, focusing: false, closest_focus_cm: 20, width: 3024, height: 4032,
+  });
+  expect(shot(meta)).toMatchObject({ source: "measured", distance_cm: 33.4, manual_cm: null });
+  expect(shot({ ...meta, distanceM: undefined })).toMatchObject({ source: "none", distance_cm: null, manual_cm: null, measured_cm: null, lidar_on: true });
+});
+
+it("never lets a number look measured when it isn't", () => {
+  expect(shotText(shot(meta))).toBe("33 cm measured · 2x");
+  expect(shotText(shot(meta, 30))).toBe("30 cm by hand · 2x");
+  expect(shotText(shot({ ...meta, distanceM: undefined, zoom: 1 }))).toBe("distance not measured · 1x");
+});
+
+it("sends a record once its photo has an id, and again later after a lost connection", async () => {
+  const sent: string[] = [];
+  let up = false;
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    if (!up) throw new TypeError("offline");
+    sent.push(JSON.parse(String(init.body)).id);
+    return new Response("{}");
+  });
+  noteShot("camera-a.jpg", shot(meta, 20));
+  noteShot("camera-b.jpg", shot(meta, 40));
+  await shotArrived("camera-a.jpg", "photo-a");
+  expect(sent).toEqual([]);
+  expect(useShots.getState().shots["photo-a"].manual_cm).toBe(20);
+  up = true;
+  await shotArrived("picked.jpg", "photo-x"); // not from this camera
+  expect(sent).toEqual([]);
+  await shotArrived("camera-b.jpg", "photo-b");
+  expect(sent).toEqual(["photo-a", "photo-b"]);
+  await shotArrived("camera-b.jpg", "photo-b");
+  expect(sent).toHaveLength(2);
+});

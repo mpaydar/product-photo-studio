@@ -25,12 +25,24 @@ final class SimulatedCamera: CameraEngine {
     private var zoom = 1.0
     private var bias = 0.0
     private var point: CGPoint?
+    /// LiDAR's distance in millimetres: nil is a phone without it, 0 a distance it can't tell.
+    private var lidar: Int?
+    private var measuring = false
 
     init() {
         previewLayer.addSublayer(picture)
         picture.contentsGravity = .resizeAspect
         observer = NotificationCenter.default.addObserver(forName: .capacitorViewWillTransition, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.turned() }
+        }
+        // LiDAR, from the Mac: 320 is 32 cm, 0 can't tell, 1 is a phone without it (as at the start):
+        // xcrun simctl spawn DEVICE notifyutil -s studio-camera.distance 320 -p studio-camera.distance
+        var distance: Int32 = 0
+        notify_register_dispatch("studio-camera.distance", &distance, .main) { [weak self] token in
+            var mm: UInt64 = 0
+            notify_get_state(token, &mm)
+            self?.lidar = mm == 1 ? nil : Int(mm)
+            if mm == 1 { self?.measuring = false }
         }
         // To turn the phone from the Mac: xcrun simctl spawn DEVICE notifyutil -p studio-camera.turn
         var token: Int32 = 0
@@ -54,6 +66,7 @@ final class SimulatedCamera: CameraEngine {
             guard let chosen = Self.lenses.first(where: { $0.id == lens ?? "sim-wide" }) else { return done(.failure(.lens)) }
             (self.lens, self.zoom, self.bias, self.point) = (chosen, 1, 0, nil)
             self.running = true
+            self.measuring = false
             self.shownUpright = self.upright
             self.tick()
             done(.success(CameraStart(size: self.size, lens: chosen.label)))
@@ -64,7 +77,24 @@ final class SimulatedCamera: CameraEngine {
         guard running else { return done(.failure(.stopped)) }
         guard let chosen = Self.lenses.first(where: { $0.id == lens }) else { return done(.failure(.lens)) }
         (self.lens, zoom, point) = (chosen, 1, nil)
+        if chosen.kind != "wide" { measuring = false }
         done(.success(CameraStart(size: size, lens: chosen.label)))
+    }
+
+    func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
+        guard running else { return done(.failure(.stopped)) }
+        guard !on || (lidar != nil && lens.kind == "wide") else { return done(.failure(.unsupported)) }
+        measuring = on
+        done(.success(CameraStart(size: size, lens: lens.label)))
+    }
+
+    private var metres: Double? { measuring ? lidar.flatMap { $0 > 0 ? Double($0) / 1000 : nil } : nil }
+
+    func distance(done: @escaping (CameraDistance) -> Void) {
+        DispatchQueue.main.async {
+            guard self.running else { return done(CameraDistance()) }
+            done(CameraDistance(available: self.lidar != nil && self.lens.kind == "wide", on: self.measuring, metres: self.metres, zoom: self.zoom))
+        }
     }
 
     func lenses(done: @escaping (CameraLenses) -> Void) {
@@ -169,10 +199,12 @@ final class SimulatedCamera: CameraEngine {
         DispatchQueue.main.async {
             guard self.running else { return done(.failure(.stopped)) }
             let upright = self.shownUpright, time = CACurrentMediaTime(), lens = self.lens, bias = self.bias, zoom = self.zoom
+            let lidar = self.measuring, metres = self.metres
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let jpeg = Self.photo(upright: upright, at: time) else { return done(.failure(.unavailable)) }
                 done(.success(RawPhoto(jpeg: jpeg, lens: lens.label, iso: 64, durationMs: 8, exposureBias: bias, zoom: zoom,
-                                       lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM)))
+                                       lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM,
+                                       zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres)))
             }
         }
     }

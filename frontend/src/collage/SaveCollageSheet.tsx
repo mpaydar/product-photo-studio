@@ -272,7 +272,7 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
 
             {broken.length > 0 && <RuleNotes broken={broken} />}
 
-            {problem && <p role="alert" className="text-warn">{problem}</p>}
+            {problem && <p role={problem === NO_SAVE_IMAGE ? "status" : "alert"} className={problem === NO_SAVE_IMAGE ? "text-sm text-muted" : "text-warn"}>{problem}</p>}
 
             {!holding && serials.unchecked > 0 && <p className="text-warn">{uncheckedLine(serials.unchecked)}</p>}
             {!holding && serials.covered > 0 && <p role="status">{coveredPart(serials.covered)}</p>}

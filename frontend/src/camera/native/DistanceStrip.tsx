@@ -1,0 +1,87 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { CameraSource, Distance } from "../source";
+import { BY_HAND, pickByHand, pickedByHand, shotText } from "./shots";
+
+const POLL_MS = 250;
+const LIDAR = "studio.lidar";
+
+const Small = ({ on, label, onClick, children }: { on: boolean; label: string; onClick: () => void; children: ReactNode }) => (
+  <button type="button" aria-label={label} aria-pressed={on} onClick={onClick}
+    className={`h-11 min-w-11 shrink-0 rounded-full px-2 text-sm font-semibold tabular-nums outline-none focus-visible:ring-2 ring-accent ${on ? "bg-accent text-accent-ink" : "bg-raised text-ink"}`}>
+    {children}
+  </button>
+);
+
+/**
+ * The iPhone trial's distance test: how far the item is, measured by LiDAR or picked by hand, and 1x or 2x. A row of its
+ * own beside the picture, never over it. It decides nothing about the shutter. `onFree`: switching LiDAR let go of a held focus.
+ */
+export function DistanceStrip({ source, running, onFree, className }: { source: CameraSource; running: number | undefined; onFree: () => void; className: string }) {
+  const [now, setNow] = useState<Distance>();
+  const [hand, setHand] = useState(pickedByHand);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let over = false, timer: ReturnType<typeof setTimeout>, asked = false;
+    const look = async () => {
+      const d = await source.distance?.();
+      if (over) return;
+      setNow(d);
+      // On by itself once each time the camera starts, unless switched off, or the app ended the last time it was
+      if (d?.available && !asked) {
+        asked = true;
+        if (!d.on && !d.failed && localStorage.getItem(LIDAR) !== "off") await source.measureDistance?.(true);
+      }
+      if (!over) timer = setTimeout(() => void look(), POLL_MS);
+    };
+    if (running !== undefined) void look();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+      setNow(undefined);
+    };
+  }, [source, running]);
+
+  const act = async (f: () => Promise<unknown> | undefined) => {
+    if (busy) return;
+    setBusy(true);
+    await f();
+    const d = await source.distance?.();
+    if (d?.on !== now?.on) onFree();
+    setNow(d);
+    setBusy(false);
+  };
+  const pick = (cm: number | undefined) => {
+    pickByHand(cm);
+    setHand(cm);
+    setOpen(false);
+  };
+  if (!now) return <div className={`h-13 shrink-0 ${className}`} />;
+  const measured = now.metres === undefined ? null : now.metres * 100;
+  const text = shotText({ source: hand !== undefined ? "manual" : measured !== null ? "measured" : "none", distance_cm: hand ?? measured, zoom: now.zoom ?? null });
+  return (
+    <div data-distance className={`flex h-13 shrink-0 items-center justify-center gap-1.5 px-2 ${className}`}>
+      {open ? (
+        <>
+          {BY_HAND.map((cm) => <Small key={cm} on={hand === cm} label={`${cm} cm from the item's front edge`} onClick={() => pick(cm)}>{cm}</Small>)}
+          <Small on={hand === undefined} label="No distance by hand" onClick={() => pick(undefined)}>None</Small>
+        </>
+      ) : (
+        <>
+          <button type="button" onClick={() => setOpen(true)} aria-label={`${text}. Pick the distance by hand`}
+            className="min-h-11 min-w-0 flex-1 rounded-control px-1 text-left text-sm leading-tight tabular-nums text-ink outline-none focus-visible:ring-2 ring-accent">
+            {text} <span aria-hidden="true" className="text-muted">▾</span>
+          </button>
+          {now.available && (
+            <Small on={now.on} label={now.on ? "Stop measuring with LiDAR" : "Measure with LiDAR"} onClick={() => void act(() => {
+              localStorage.setItem(LIDAR, now.on ? "off" : "on");
+              return source.measureDistance?.(!now.on);
+            })}>LiDAR</Small>
+          )}
+          {[1, 2].map((x) => <Small key={x} on={now.zoom === x} label={`Zoom ${x}x`} onClick={() => void act(() => source.setZoom(x))}>{x}x</Small>)}
+        </>
+      )}
+    </div>
+  );
+}

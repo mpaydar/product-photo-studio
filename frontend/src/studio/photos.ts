@@ -15,6 +15,7 @@ export const UNDO_MARGIN_MS = 1000;
 const SERVER_UNDO_MS = 8000;
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
+import { shotArrived } from "../camera/native/shots";
 import { itemIdFor, planGroups } from "../items/grouper";
 import type { Item } from "../items/shots";
 
@@ -743,6 +744,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       }
       if (!find(key)) return void deleteImage(images[0].image_id).catch(() => undefined);
       const image: ServerPhoto = images[0];
+      void shotArrived(file.name, image.image_id);
       // It had arrived before, and the server's list has shown it since: one tile is enough
       if (get().photos.some((p) => p.key !== key && p.imageId === image.image_id)) return set({ photos: get().photos.filter((p) => p.key !== key) });
       patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined, ...extras(image) });

@@ -25,6 +25,23 @@ struct RawPhoto {
     /// 0 (the lens's closest) to 1 at the shutter. Not a distance, and not the same on other phones (Apple).
     var focusPosition: Double?
     var minFocusM: Double?
+    /// The sensor gives this zoom real detail; false is a digital crop.
+    var zoomNative: Bool?
+    /// The focus was still on its way at the shutter.
+    var focusing = false
+    /// LiDAR was running; and what it measured at the shutter, to the middle of the picture. Never an estimate.
+    var lidar = false
+    var distanceM: Double?
+}
+
+struct CameraDistance {
+    /// This phone has LiDAR, and the running lens is the one it goes with.
+    var available = false
+    var on = false
+    /// It was being switched on when the app last ended: not to be switched on without the seller.
+    var failed = false
+    var metres: Double?
+    var zoom: Double?
 }
 
 struct CameraFrame {
@@ -85,6 +102,10 @@ protocol CameraEngine: AnyObject {
     /// A new lens starts at zoom 1 with focus and exposure free; exposure bias and light stay as they were.
     func select(lens: String, done: @escaping (Result<CameraStart, CameraProblem>) -> Void)
     func lenses(done: @escaping (CameraLenses) -> Void)
+    /// LiDAR's distance on or off: another camera of iOS's with the main lens's picture, perhaps with smaller photos.
+    /// Exposure bias, light and zoom stay; focus and exposure are free again. Going off by itself: a zoom without depth.
+    func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void)
+    func distance(done: @escaping (CameraDistance) -> Void)
     /// Nil while no camera runs.
     func abilities(done: @escaping (CameraAbilities?) -> Void)
     /// On the main queue. Answers nil once the camera has it.

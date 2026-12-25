@@ -11,4 +11,4 @@ export const CANT_SAVE = "Saving isn't ready in this trial yet.";
  * After the share sheet closed with nothing shared. iOS says the same whether the seller cancelled or didn't allow
  * adding to Photos, and after that leaves Save Image out without a word.
  */
-export const NO_SAVE_IMAGE = "No Save Image? Allow Photos for Studio Trial in Settings.";
+export const NO_SAVE_IMAGE = "Didn't see Save Image? Allow Photos for Studio Trial in Settings.";

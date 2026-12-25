@@ -203,7 +203,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             <div className={`grid place-items-center ${broken.length > 0 ? "h-[15dvh] sm:h-[26dvh]" : "h-[30dvh] sm:h-[38dvh]"} rounded-control bg-paper overflow-hidden`}>
               {finished ? <img src={finished.url} alt="Your finished photo" className={`max-w-full ${broken.length > 0 ? "max-h-[15dvh] sm:max-h-[26dvh]" : "max-h-[30dvh] sm:max-h-[38dvh]"} checkerboard`} /> : <p className="bg-panel rounded-control px-3 py-1.5 text-sm">{problem ? "No preview" : "Preparing your photo…"}</p>}
             </div>
-            {problem && <p role="alert" className="text-warn">{problem}</p>}
+            {problem && <p role={problem === NO_SAVE_IMAGE ? "status" : "alert"} className={problem === NO_SAVE_IMAGE ? "text-sm text-muted" : "text-warn"}>{problem}</p>}
             {warned && (
               <div role="alert" className="text-sm text-warn">
                 <p>Not saved yet. This photo was changed in another window or on another device, and something hidden there may show here.</p>

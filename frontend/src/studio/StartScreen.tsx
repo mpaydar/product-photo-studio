@@ -11,6 +11,8 @@ import { richerTagged, useRicherCheck } from "./richerAuto";
 import { useCollages, type SavedCollage } from "../collage/collages";
 import { isCurrent, JOB, keptJob, type FileJob } from "../collage/fileJob";
 import { request } from "../lib/http";
+import { ShotLabel } from "../camera/native/ShotLabel";
+import { loadShots } from "../camera/native/shots";
 import { useNear } from "../lib/useNear";
 import { DeleteAllDialog, ItemCards, SaveAllBar } from "./screens";
 import { DeletedToast } from "./DeletedToast";
@@ -119,6 +121,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
   // Collages saved on another device, or before this browser's storage was cleared
   const [pulled, setPulled] = useState(collagesPulled);
   useEffect(() => void pull().finally(() => { collagesPulled = true; setPulled(true); }), [pull]);
+  useEffect(() => void loadShots(), []);
   // Nothing here yet, and the server hasn't said: the welcome's words and pictures wait, so nobody sees the wrong
   // page. Its buttons are there from the start, in the same place
   const deciding = !known && !waited && !(loaded && pulled);
@@ -411,6 +414,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>
                         {tileStatus(photo)}
                       </span>
+                      <ShotLabel id={photo.imageId} />
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {

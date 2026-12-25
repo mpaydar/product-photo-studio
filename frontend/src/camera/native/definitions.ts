@@ -72,6 +72,13 @@ export interface NativeCaptureResult {
   /** 0 (the lens's closest) to 1, at the shutter: not a distance, and not the same on another phone. */
   focusPosition?: number;
   minFocusM?: number;
+  /** The sensor gives this zoom real detail; false is a digital crop. */
+  zoomNative?: boolean;
+  /** The focus was still on its way at the shutter. */
+  focusing?: boolean;
+  /** LiDAR was on, and what it measured at the shutter, to the middle of the picture: absent when it couldn't tell. */
+  lidar?: boolean;
+  distanceM?: number;
 }
 
 export interface StudioCameraPlugin {
@@ -98,6 +105,13 @@ export interface StudioCameraPlugin {
   setAutoWhiteBalance(): Promise<void>;
   setZoom(opts: { zoom: number }): Promise<void>;
   setTorch(opts: { on: boolean }): Promise<void>;
+  /**
+   * LiDAR's distance on or off, on the main lens only. It's a camera of its own in iOS: the picture blinks, focus and
+   * exposure are free again, and photos may be smaller. A zoom that iOS doesn't allow with it switches it off.
+   */
+  measureDistance(opts: { on: boolean }): Promise<{ width: number; height: number }>;
+  /** `metres` only while LiDAR says so now. `failed`: the app ended last time as LiDAR was being switched on. */
+  distance(): Promise<{ available: boolean; on: boolean; failed: boolean; metres?: number; zoom?: number }>;
   capture(opts: { maxDimensions?: { width: number; height: number }; quality?: number }): Promise<NativeCaptureResult>;
   /** The page has read the photo: the plugin deletes its file. */
   releasePhoto(opts: { webPath: string }): Promise<void>;
