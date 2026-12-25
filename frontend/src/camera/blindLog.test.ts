@@ -1,0 +1,16 @@
+import { expect, it } from "vitest";
+import { addBlind, blindEntries, blindLines } from "./blindLog";
+
+const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }; };
+
+it("keeps each blind photo's record on the phone, and lists it to copy", () => {
+  const s = memory();
+  expect(blindEntries(s)).toEqual([]);
+  addBlind({ at: "2026-12-25T10:00:00.000Z", round: 1, name: "camera-x-r1-blur.jpg", tips: ["blur", "dim"], ready: false, mean: 12.5, peak: 40 }, s);
+  addBlind({ at: "2026-12-25T10:00:05.000Z", round: 1, name: "camera-y-r1-ready.jpg", tips: [], ready: true }, s);
+  const lines = blindLines(blindEntries(s));
+  expect(lines[0]).toBe("blind rounds: 2 photos");
+  expect(lines[2]).toBe("2026-12-25T10:00:00.000Z\tr1\tcamera-x-r1-blur.jpg\tnot ready\tblur,dim\t12.5\t40");
+  expect(lines[3]).toBe("2026-12-25T10:00:05.000Z\tr1\tcamera-y-r1-ready.jpg\tready\t-\t-\t-");
+  expect(blindEntries({ getItem: () => "not json" })).toEqual([]);
+});

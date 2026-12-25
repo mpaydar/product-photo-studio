@@ -62,8 +62,13 @@ export function pickTip(answers: CheckAnswer[]): { tip?: string; loud: boolean; 
 
 /** The worst thing wrong now, by ORDER: a loud one first, else a quiet one; undefined when nothing is. */
 export function worstOf(answers: CheckAnswer[]): CheckAnswer["id"] | undefined {
+  return offInOrder(answers)[0];
+}
+
+/** The checks that are off, worst first: loud ones by ORDER, then quiet ones. */
+export function offInOrder(answers: CheckAnswer[]): CheckAnswer["id"][] {
   const bad = answers.filter((a) => !a.ok).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  return (bad.find((a) => !QUIET.has(a.id)) ?? bad[0])?.id;
+  return [...bad.filter((a) => !QUIET.has(a.id)), ...bad.filter((a) => QUIET.has(a.id))].map((a) => a.id);
 }
 
 /**

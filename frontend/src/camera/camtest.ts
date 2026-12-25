@@ -16,6 +16,8 @@ export interface CamTest {
   shutter?: "tip" | "hold" | "off";
   /** &camblind=<round 1-9>: no tips, Ready or green box, but each photo's name says what they'd have been. */
   blind?: number;
+  /** &camblindlog=1: the blind rounds' log in the camera, to copy (on the phone only). */
+  blindLog?: boolean;
 }
 
 export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
@@ -40,6 +42,7 @@ export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
   if (shutter === "tip" || shutter === "hold" || shutter === "off") out.shutter = shutter;
   const blind = params.get("camblind");
   if (blind && /^[1-9]$/.test(blind)) out.blind = Number(blind);
+  if (params.get("camblindlog") === "1") out.blindLog = true;
   return out;
 }
 

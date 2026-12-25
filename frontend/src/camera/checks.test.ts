@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { blindLabel, MOTION_TIP, pickTip, TIPS, worstOf } from "./checks";
+import { blindLabel, MOTION_TIP, offInOrder, pickTip, TIPS, worstOf } from "./checks";
 
 it("shows one tip, the worst for the cutout first; Ready only when all are right", () => {
   expect(pickTip([])).toEqual({ tip: undefined, loud: false, ready: false });
@@ -46,6 +46,7 @@ it("a blind round names each photo by what would have shown: ready, else the wor
   expect(worstOf([{ id: "dark", ok: false, tip: "D" }, { id: "level", ok: false, tip: "L" }])).toBe("level");
   expect(worstOf([{ id: "glare", ok: false, tip: "G" }, { id: "dark", ok: false, tip: "D" }])).toBe("dark");
   expect(blindLabel([], false)).toBe("waiting");
+  expect(offInOrder([{ id: "glare", ok: false, tip: "G" }, { id: "blur", ok: true }, { id: "dark", ok: false, tip: "D" }, { id: "level", ok: false, tip: "L" }])).toEqual(["level", "dark", "glare"]);
   expect(readCamTest("https://x/?camblind=2#/").blind).toBe(2);
   expect(readCamTest("https://x/?camblind=0#/").blind).toBeUndefined();
   expect(readCamTest("https://x/?camblind=x#/").blind).toBeUndefined();

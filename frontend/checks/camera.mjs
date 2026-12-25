@@ -261,6 +261,7 @@ for (const size of sizes) {
   await sleep(800);
   ok("blind: no tip shown", !(await text()).includes("Hold still") && !(await ev("!!document.querySelector('[role=dialog] .cam-tip')")), await text());
   ok("blind: no level readout", !(await text()).includes("Angle"), await text());
+  ok("blind: no guides (grid, corners, horizon) and no Show the level", !(await ev("!!document.querySelector('[data-camera-picture] svg')")) && !(await text()).includes("Show the level"), await text());
   await ev("window.__names=[];const F=window.File;window.File=class extends F{constructor(b,n,o){super(b,n,o);window.__names.push(n)}}");
   await click("Take photo");
   ok("blind: the photo's name says blur", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-blur\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
@@ -273,6 +274,13 @@ for (const size of sizes) {
   await ev("window.__names=[];const F=window.File;window.File=class extends F{constructor(b,n,o){super(b,n,o);window.__names.push(n)}}");
   await click("Take photo");
   ok("blind: the photo's name says ready", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-ready\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
+  await click("Close camera");
+  // The log: both photos, on the phone only, shown with ?camblindlog=1
+  const log = await ev("JSON.parse(localStorage['studio.camblind']||'[]').map(e=>e.name.replace(/^camera-.*-r/,'r')+':'+e.ready+':'+e.tips.join(','))");
+  ok("blind: the log has both photos", Array.isArray(log) && log.length === 2 && log[0].startsWith("r1-blur.jpg:false:blur") && log[1] === "r1-ready.jpg:true:", JSON.stringify(log));
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblindlog=1#/" }); await sleep(1500);
+  await openCam();
+  ok("blind log: shown to copy", await until(() => ev("(document.querySelector('[data-camera-caps]')?.textContent??'').startsWith('blind rounds: 2 photos')")), await text());
   await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";

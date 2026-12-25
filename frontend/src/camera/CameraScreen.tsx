@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { blindLabel, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
+import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
+import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 import { describeControls } from "./capabilities";
@@ -278,6 +279,10 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     });
     return () => { over = true; };
   }, [test.caps, running, source]);
+  // ?camblindlog=1: the blind rounds' log, in the same readout
+  useEffect(() => {
+    if (test.blindLog && running !== undefined) setCaps(blindLines(blindEntries()));
+  }, [test.blindLog, running]);
 
   // The browser wanted a tap before it plays the picture
   const startTapped = () => {
@@ -445,6 +450,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     const at = new Date();
     // A blind round: what would have shown, kept for the photo's name
     const label = blind ? blindLabel(all, ready) : undefined;
+    const off = offInOrder(all);
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
     void source.capture().catch(() => undefined).then(async (got) => {
@@ -459,6 +465,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
+      if (blind) addBlind({ at: at.toISOString(), round: blind, name, tips: off, ready, mean: turning?.mean, peak: turning?.peak });
       onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
       if (!multiple) onClose();
@@ -505,7 +512,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && <Overlay level={blind ? undefined : level} ready={seen} />}
+          {state === "live" && !blind && <Overlay level={level} ready={seen} />}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -573,7 +580,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
       </div>
 
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
-        <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
           {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={take}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
           <button type="button" aria-label={seen ? "Take photo, ready" : "Take photo"} disabled={state !== "live" || held} onClick={take}
