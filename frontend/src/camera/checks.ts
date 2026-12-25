@@ -29,16 +29,22 @@ const ORDER: CheckAnswer["id"][] = ["blur", "cut-off", "small", "low-contrast", 
 
 export const TIPS: Record<CheckId, string> = {
   blur: "Hold still: the photo is blurry",
-  dark: "Add light: it's too dark",
-  bright: "Too bright: move out of direct light",
-  glare: "Glare on the item: tilt it or move the light",
-  "low-contrast": "Use a plain background in a different shade than the item",
+  dark: "More light will look better",
+  bright: "Softer light will look better",
+  glare: "Glare on the item: tilt it a little",
+  "low-contrast": "A plain background in another shade makes the item stand out",
   small: "Move closer: fill the box",
   "cut-off": "Step back: part of the item is cut off",
 };
 
-/** The one tip to show, and whether everything is right (Ready). */
-export function pickTip(answers: CheckAnswer[]): { tip?: string; ready: boolean } {
+/**
+ * Quiet hints: about how the listing looks, never holding back Ready (Accuracy: small, light and contrast barely
+ * change the cutout). Blur and a cut-off item are loud; the level and angle stay as built (no tilt data yet).
+ */
+export const QUIET: ReadonlySet<CheckAnswer["id"]> = new Set(["small", "low-contrast", "glare", "dark", "bright"]);
+
+/** The one tip to show, whether it's loud, and whether everything that matters is right (Ready). */
+export function pickTip(answers: CheckAnswer[]): { tip?: string; loud: boolean; ready: boolean } {
   const bad = answers.filter((a) => !a.ok).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  return { tip: bad[0]?.tip, ready: answers.length > 0 && bad.length === 0 };
+  return { tip: bad[0]?.tip, loud: !!bad[0] && !QUIET.has(bad[0].id), ready: answers.length > 0 && bad.every((a) => QUIET.has(a.id)) };
 }

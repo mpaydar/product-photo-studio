@@ -135,7 +135,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 
   const all: CheckAnswer[] = [...answers];
   if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
-  const { tip, ready: right } = pickTip(all);
+  const { tip, loud, ready: right } = pickTip(all);
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -190,7 +190,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
           {state === "live" && <Overlay level={level} ready={ready} />}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
           {state === "live" && tip && (
-            <p role="status" aria-live="polite" key={tip} className="cam-tip absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] rounded-full bg-toast/85 px-4 py-2 text-center text-[15px] font-semibold">{tip}</p>
+            <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] rounded-full text-center ${loud ? "bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "bg-toast/75 px-3 py-1.5 text-sm text-ink"}`}>{tip}</p>
           )}
           {state === "live" && level && (
             <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
