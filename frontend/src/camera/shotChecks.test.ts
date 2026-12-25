@@ -84,6 +84,30 @@ it("blur also counts against the sharpest of the last 2 s, since what's in view 
   expect({ soft: softAnswer.ok, later: later.ok }).toEqual({ soft: false, later: true });
 }, HEAVY_MS);
 
+it("pointing the phone at something plainer isn't blur, but the same view going soft is", () => {
+  let t = 0;
+  const blur = shotChecks(() => t).find((c) => c.id === "blur")!;
+  // Random texture on one side, then a plainer item on the other, both sharp
+  const scene = (x0: number, x1: number, dark: number, texture: number) => {
+    const f = frame({ box: [x0, 0.1, x1, 0.9], item: dark, texture: 0 });
+    let seed = 7;
+    for (let p = 0; p < f.width * f.height; p++) {
+      const c = p % f.width, r = (p - c) / f.width;
+      if (c < x0 * f.width || c >= x1 * f.width || r < 24 || r >= 216) continue;
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      f.data.fill(dark + (seed / 0x7fffffff) * texture, p * 4, p * 4 + 3);
+    }
+    return f;
+  };
+  const busy = scene(0.05, 0.6, 20, 200), plain = scene(0.4, 0.9, 60, 60);
+  expect(look(plain).sharp).toBeLessThan(look(busy).sharp * 0.2);
+  expect(blur.run(busy).ok).toBe(true);
+  t = 500;
+  expect(blur.run(plain).ok).toBe(true);
+  t = 600;
+  expect(blur.run(blurred(plain, 1)).ok).toBe(false);
+}, HEAVY_MS);
+
 it("a slow phone checks 5 times a second, and goes back to 10 once it's quick again", () => {
   const pace = { avg: 0, every: 100 };
   expect(nextPace(pace, 3)).toBe(100);
