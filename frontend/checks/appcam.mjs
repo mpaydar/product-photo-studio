@@ -28,6 +28,12 @@ const APP = `(() => {
     x.fillStyle = "#6d717a"; x.beginPath(); x.moveTo(-76, 8); x.lineTo(76, 8); x.lineTo(82, 34); x.lineTo(-82, 34); x.fill();
     return c;
   };
+  // The saved photo; "soft" smears it as a moved phone does, whatever the live checks said
+  const photo = () => {
+    const sharp = picture(); if (!seen.soft) return sharp;
+    const c = document.createElement("canvas"); c.width = sharp.width; c.height = sharp.height;
+    const x = c.getContext("2d"); x.filter = "blur(" + c.width / 40 + "px)"; x.drawImage(sharp, 0, 0); return c;
+  };
   const show = (r) => {
     seen.rect = r; document.getElementById("appcam")?.remove(); if (!r) return;
     const c = picture(); c.id = "appcam"; c.style.cssText = "position:fixed;z-index:-1;left:" + r.x + "px;top:" + r.y + "px;width:" + r.width + "px;height:" + r.height + "px";
@@ -37,7 +43,7 @@ const APP = `(() => {
     start: async ({ rect }) => { seen.on = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
     stop: async () => { seen.on = false; show(null); },
     setPreviewRect: async (r) => show(r),
-    capture: async () => ({ ...size(), webPath: picture().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, lens: "Drawn Camera" }),
+    capture: async () => ({ ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: .2, zoom: seen.zoom, lens: "Drawn Camera" }),
     releasePhoto: async () => { seen.released++; },
     distance: async () => ({ available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom }),
     measureDistance: async ({ on }) => { seen.lidar = on; return size(); },
@@ -48,6 +54,20 @@ const APP = `(() => {
   const { fetch } = window;
   window.fetch = (u, init) => String(u) !== "/trial/shots" ? fetch.call(window, u, init)
     : Promise.resolve(new Response(init?.method === "POST" ? "{}" : '{"shots":{}}', { status: location.search.includes("sold") ? 404 : 200 }));
+  // What the server would say of the newest photo, to hold each step still: "removing", "edges" (a finding), "clean" (none: the stand-in cutout is an oval, which the real check flags) or "failed"
+  const real = window.fetch;
+  window.fetch = async (u, init) => {
+    const path = String(u).replace(location.origin, ""), r = await real(u, init);
+    if (!seen.says || !(path === "/api/images" || (path.startsWith("/api/images/") && path.endsWith("/cutout"))) || !r.ok) return r;
+    const body = await r.json(), list = body.images ?? [body];
+    for (const i of list) {
+      if (seen.says === "removing") Object.assign(i, { processing: true, waiting_reason: null, version_revisions: {}, progress: { stage: "finding" } });
+      if (seen.says === "edges" && i.version_revisions?.nobg) i.edge_check = { revision: i.version_revisions.nobg, share: .2, check: true, stretches: [] };
+      if (seen.says === "clean" && i.edge_check) i.edge_check.check = false;
+      if (seen.says === "failed") Object.assign(i, { processing: false, version_revisions: {}, progress: null, error: { code: "failed", message: "Stand-in failure", retryable: true } });
+    }
+    return new Response(JSON.stringify(body), { status: r.status, headers: { "Content-Type": "application/json" } });
+  };
   // As the app's bridge does it: @capacitor/core sees iOS, finds the plugin's header, and calls through nativePromise
   const promise = Object.keys(calls);
   window.webkit = { messageHandlers: { bridge: { postMessage() {} } } };
@@ -170,6 +190,82 @@ for (const size of sizes) {
       ok("closed: the camera is off and the page is solid again", await until("!window.appcam.on && !document.documentElement.classList.contains('camera-behind')"));
     }
   }
+  // After a photo: that it was taken, that its background is being removed, and what came out of it
+  const shoot = () => ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').click()");
+  const sign = (want, ms) => until(`document.querySelector('[data-shot-preview]')?.dataset.shotPreview === ${JSON.stringify(want)}`, ms);
+  const line = (want) => until(`document.querySelector('[data-camera-tip]')?.firstChild?.textContent.trim() === ${JSON.stringify(want)}`, 4000);
+  const shotPng = async (name) => fs.writeFileSync(`${D}/app-${size}-${name}.png`, Buffer.from((await c("Page.captureScreenshot")).data, "base64"));
+  const open = async (q) => {
+    await c("Page.navigate", { url: "about:blank" }); await c("Page.navigate", { url: `${U}/?${q}#/` });
+    const b = "[...document.querySelectorAll('button')].find(b=>/^Take photos?$/.test(b.textContent.trim())&&b.offsetParent)";
+    await until(`!!${b}`); await ev(`${b}.click()`); await until("window.appcam.on && !!document.querySelector('[role=dialog] svg path')"); await sleep(900);
+  };
+  const clear = async (name) => {
+    const at = JSON.parse(await ev(`JSON.stringify((() => { const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
+      const root = document.querySelector("[data-shot-preview]"), mine = [root, root.querySelector("[data-shot-caption]")].filter(Boolean).map(box), hit = (a, b) => a.x < b.r - .5 && a.r > b.x + .5 && a.y < b.b - .5 && a.b > b.y + .5;
+      const others = [...document.querySelectorAll("[role=dialog] button, [data-check], [data-camera-picture], [data-camera-tip], [data-distance]")].filter((e) => e.offsetParent && !root.contains(e) && !e.contains(root) && (e.textContent.trim() || e.ariaLabel || e.dataset.cameraPicture !== undefined));
+      return { mine, hits: others.filter((e) => mine.some((m) => hit(m, box(e)))).map((e) => e.ariaLabel || e.textContent.trim() || "the picture") }; })())`));
+    ok(`${name}: the preview and its caption cover nothing`, at.hits.length === 0, JSON.stringify(at));
+    ok(`${name}: they are clear of the edges`, at.mine.every((b) => b.x >= inset.left - .5 && b.r <= W - inset.right + .5 && b.b <= H - inset.bottom + .5), JSON.stringify(at.mine));
+  };
+  const picAt = () => ev("JSON.stringify(document.querySelector('[data-camera-picture]').getBoundingClientRect())");
+
+  await open("camtest=ok&camtilt=0,0");
+  const before = await picAt();
+  await ev("window.appcam.says = 'removing'"); await shoot();
+  ok("taken: the photo lands in the picture's frame", await until("!!document.querySelector('[data-shot-landing] img')", 3000)); await shotPng("taken");
+  ok("taken: seen once, in the picture; the line only reads it out", await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.textContent.trim()==='Photo taken'&&getComputedStyle(t).opacity==='0'})()"));
+  ok("taken: then it's gone from the picture", await until("!document.querySelector('[data-shot-landing]')", 3000));
+  ok("removing: the preview works, and the line says so", (await sign("working")) && (await line("Removing background…"))); await clear("removing"); await shotPng("removing");
+  ok("removing: nothing moved", (await picAt()) === before, [before, await picAt()].join());
+  await shoot();
+  ok("a second photo doesn't wait for the first", await until("window.appcam.released === 2 && /2 photos/.test(document.querySelector('[role=dialog]').innerText)"));
+  await sleep(1500); await shotPng("two");
+  await ev("window.appcam.says = 'edges'");
+  ok("a finding: a dot, never a tick", (await sign("look", 15000)) && (await line("Edges may be wrong: take a look"))); await clear("a finding"); await shotPng("finding");
+  await ev("window.appcam.says = 'clean'"); await shoot();
+  ok("done: a tick and the real cutout", (await sign("good", 15000)) && (await until("!!document.querySelector('[data-shot-preview] [data-shot-cutout]')")) && (await line("Background removed")));
+  ok("done: asked to look at the edges, small, and it fits", await ev("(()=>{const t=document.querySelector('[data-camera-tip]'),m=t.querySelector('span');return m?.textContent==='Take a quick look at the edges before you post'&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)&&m.getBoundingClientRect().height<=21})()")); await clear("done"); await sleep(500); await shotPng("done");
+  ok("then the tips come back", await line("Ready"));
+  await ev("document.querySelector('[data-shot-preview] button').click()");
+  ok("large: the cutout, with every photo of this opening", await until("!!document.querySelector('[data-shot-view] [data-shot-cutout]') && document.querySelectorAll('[data-shot-view] li').length === 3")); await sleep(600); await shotPng("large");
+  ok("large: the distance it was taken from", await ev("document.querySelector('[data-shot-view] [data-shot-label]')?.textContent.startsWith('32 cm measured')"), await ev("document.querySelector('[data-shot-view] [data-shot-label]')?.textContent"));
+  const small = JSON.parse(await ev("JSON.stringify([...document.querySelectorAll('[data-shot-view] button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width < 43.5 || r.height < 43.5 || r.right > innerWidth || r.bottom > innerHeight))"));
+  ok("large: every button is 44 px or more and on the screen", small.length === 0, JSON.stringify(small));
+  await ev("document.activeElement.blur(), document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))"); await sleep(600);
+  ok("large: the shutter is off", (await ev("window.appcam.released")) === 3);
+  await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
+  ok("large: closing it gives the camera back", await until("!document.querySelector('[data-shot-view]') && window.appcam.on && !!document.querySelector('[role=dialog]')"));
+
+  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'failed'"); await shoot();
+  ok("failed: a cross, in words too", (await sign("failed", 15000)) && (await line("Couldn't remove the background"))); await clear("failed"); await shotPng("failed");
+  await ev("document.querySelector('[data-shot-preview] button').click()"); await sleep(400); await shotPng("failed-large");
+  await ev("window.appcam.says = 'clean', [...document.querySelectorAll('[data-shot-view] button')].find((b) => b.textContent.trim() === 'Try again').click()");
+  ok("failed: trying again brings the cutout", await until("!!document.querySelector('[data-shot-view] [data-shot-sign=good]')", 15000));
+
+  await open("camtest=blur&camtilt=0,0"); await ev("window.appcam.says = 'clean'"); await shoot();
+  ok("soft at the shutter: said at once, as a maybe", await until("/^May be a bit soft/.test(document.querySelector('[data-camera-tip]').textContent)", 3000)); await shotPng("soft");
+
+  ok("soft in the live view only: the saved photo's own sharpness takes it back", await sign("good", 15000));
+  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.soft = true"); await shoot();
+  ok("soft in the saved photo: said at once", await line("May be a bit soft: retake?"));
+  ok("soft in the saved photo: a dot, not a tick, though the live view was fine", (await sign("look", 15000)) && (await line("May be a bit soft: retake?"))); await shotPng("soft-done");
+
+  // Lowered after the photo: "Take it anyway" comes up beside the preview, with the phone's real sensor events
+  const hold = (beta, gamma) => c("DeviceOrientation.setDeviceOrientationOverride", { alpha: 0, beta, gamma });
+  // The emulated screen says 0 degrees at every size, so upright is the same pose for all
+  await hold(90, 0); await open("camtest=ok"); await hold(90, 0.1); await sleep(800); await ev("window.appcam.says = 'clean'"); await shoot(); await sign("good", 15000);
+  const level = await picAt();
+  await hold(60, 25);
+  ok("lowered: Take it anyway beside the preview", await until("[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Take it anyway') && !!document.querySelector('[data-shot-preview=good]')")); await clear("lowered");
+  ok("lowered: the picture stays put", (await picAt()) === level, [level, await picAt()].join()); await shotPng("lowered");
+
+  await c("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean'"); await shoot();
+  ok("reduced motion: the line says it instead", await until("(()=>{const t=document.querySelector('[data-camera-tip]');return t?.textContent.trim()==='Photo taken'&&getComputedStyle(t).opacity==='1'})()", 1500));
+  ok("reduced motion: the preview comes, with nothing over the picture", (await sign("good", 15000)) && (await ev("!document.querySelector('[data-shot-landing]')")));
+  ok("reduced motion: nothing of it moves", await ev("[...document.querySelectorAll('[data-shot-preview] *')].every((e) => getComputedStyle(e).animationName === 'none')"));
+  await c("Emulation.setEmulatedMedia", { features: [] });
   ok("no console errors", bad.length === 0, bad.join("\n"));
   await c("Page.close");
 }

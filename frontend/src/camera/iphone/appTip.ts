@@ -4,6 +4,8 @@ export interface AppTip {
   text: string;
   /** ready: the checks say Ready. fix: it holds Ready back. hint: it would look better, but the photo is fine. */
   tone: "ready" | "fix" | "hint";
+  /** A second line, small. */
+  more?: string;
 }
 
 /**
