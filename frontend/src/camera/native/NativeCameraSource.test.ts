@@ -18,7 +18,7 @@ function fakePlugin(over: Partial<Record<keyof StudioCameraPlugin, unknown>> = {
         exposureCompensation: { min: -8, max: 8, step: 0.1 }, colorTemperature: { min: 2500, max: 8000, step: 50 }, zoom: { min: 1, max: 15, step: 0.1 }, torch: true },
       photo: { imageWidth: { min: 640, max: 8064, step: 1 }, imageHeight: { min: 480, max: 6048, step: 1 } },
     }),
-    listLenses: async () => ({ lenses: [{ id: "uw", label: "Back Ultra Wide Camera", kind: "ultraWide" }, { id: "w", label: "Back Camera", kind: "wide" }], current: "w", main: "w" }),
+    listLenses: async () => ({ lenses: [{ id: "uw", label: "Back Ultra Wide Camera", kind: "ultraWide", zoom: 0.5, minFocusM: 0.02 }, { id: "w", label: "Back Camera", kind: "wide" }], current: "w", main: "w" }),
     addListener: async (e: string, f: () => void) => { handlers[e] = f; return { remove: async () => { delete handlers[e]; } }; },
     capture: async () => ({ webPath: "capacitor://localhost/_capacitor_file_/tmp/p.jpg", width: 8064, height: 6048, mimeType: "image/jpeg", exif: { ISOSpeedRatings: [100] }, lens: "Back Camera", iso: 100, durationMs: 8 }),
     ...over,
@@ -169,7 +169,9 @@ it("lenses and capture: the plugin's main lens; the full-size file with its EXIF
   const { plugin } = fakePlugin();
   const src = new NativeCameraSource(plugin);
   await src.start();
-  expect((await src.listLenses()).main?.deviceId).toBe("w");
+  const lenses = await src.listLenses();
+  expect(lenses.main?.deviceId).toBe("w");
+  expect(lenses.all[0]).toMatchObject({ kind: "ultraWide", zoom: 0.5, minFocusM: 0.02 });
   vi.stubGlobal("fetch", async () => ({ ok: true, blob: async () => new Blob(["jpeg"], { type: "image/jpeg" }) }));
   const got = await src.capture();
   expect(got?.width).toBe(8064);

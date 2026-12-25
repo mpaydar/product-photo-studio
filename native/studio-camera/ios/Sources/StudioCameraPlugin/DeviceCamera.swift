@@ -10,6 +10,11 @@ final class DeviceCamera: NSObject, CameraEngine {
 
     /// The server takes photos up to 50 megapixels.
     private static let maxPixels = 50_000_000
+    /// iPhones offer ±8, but the page moves through the whole range in one drag.
+    private static let bias = -2.0...2.0
+    /// Beyond this a photo is mostly made up.
+    private static let maxZoom = 10.0
+    private static let lensTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
 
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "studio-camera.session") // the session and the device
@@ -20,6 +25,7 @@ final class DeviceCamera: NSObject, CameraEngine {
     private let imaging = CIContext()
     private var input: AVCaptureDeviceInput? // queue
     private var takes: [Int64: Take] = [:] // queue
+    private var focusAsked = 0 // queue: counts what was asked of the focus, so a lock still waiting gives way
     private var newest: CVPixelBuffer? // frameQueue
     private var asked = 0 // main: counts starts and stops, so only the newest one decides
     private var rotation: AVCaptureDevice.RotationCoordinator? // main
@@ -56,9 +62,10 @@ final class DeviceCamera: NSObject, CameraEngine {
                 guard self.asked == mine else { return fail(.stopped) }
                 self.queue.async {
                     guard let device = Self.device(lens) else { return fail(lens == nil ? .unavailable : .lens) }
-                    do { try self.configure(device) } catch { return fail(lens == nil ? .unavailable : .lens) }
-                    // Only now, after the commit: before it the device can still have its earlier format
-                    if let largest = Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: nil) { self.photoOutput.maxPhotoDimensions = largest }
+                    do {
+                        try self.configure(device)
+                        try self.prepare(device, bias: 0, torch: false)
+                    } catch { return fail(lens == nil ? .unavailable : .lens) }
                     self.session.startRunning()
                     guard self.session.isRunning else { return fail(.unavailable) }
                     let sensor = device.activeFormat.formatDescription.dimensions
@@ -77,6 +84,11 @@ final class DeviceCamera: NSObject, CameraEngine {
         watchingRotation = nil
         rotation = nil
         queue.async {
+            self.focusAsked += 1
+            if let device = self.input?.device, device.hasTorch, device.torchMode != .off, (try? device.lockForConfiguration()) != nil {
+                device.torchMode = .off
+                device.unlockForConfiguration()
+            }
             self.session.stopRunning()
             self.frameQueue.async { self.newest = nil }
             done()
@@ -86,9 +98,11 @@ final class DeviceCamera: NSObject, CameraEngine {
     /// The plain wide lens unless another is asked for: the ones that switch by themselves hunt on close-ups.
     private static func device(_ id: String?) -> AVCaptureDevice? {
         guard let id else { return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) }
-        return AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
-            mediaType: .video, position: .back).devices.first { $0.uniqueID == id }
+        return backLenses.first { $0.uniqueID == id }
+    }
+
+    private static var backLenses: [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: lensTypes, mediaType: .video, position: .back).devices
     }
 
     private func configure(_ device: AVCaptureDevice) throws {
@@ -112,12 +126,189 @@ final class DeviceCamera: NSObject, CameraEngine {
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         videoOutput.setSampleBufferDelegate(self, queue: frameQueue)
+    }
 
+    /// After configure's commit: before it the device can still have its earlier format. iOS keeps zoom, bias and
+    /// points with each lens, also from an earlier time, so all of them are set.
+    private func prepare(_ device: AVCaptureDevice, bias: Float, torch: Bool) throws {
+        focusAsked += 1
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
-        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
-        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        if let largest = Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: nil) { photoOutput.maxPhotoDimensions = largest }
+        device.videoZoomFactor = max(1, device.minAvailableVideoZoomFactor)
+        Self.follow(CGPoint(x: 0.5, y: 0.5), device)
+        device.setExposureTargetBias(min(device.maxExposureTargetBias, max(device.minExposureTargetBias, bias)))
+        if torch, device.hasTorch, device.isTorchAvailable, device.isTorchModeSupported(.on) { device.torchMode = .on }
         if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
+    }
+
+    /// Focus and exposure at a point of the sensor, following what's there. The device must be locked for changes.
+    private static func follow(_ point: CGPoint, _ device: AVCaptureDevice) {
+        // The point first: only setting the mode after it makes the camera look there
+        if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+    }
+
+    // MARK: - Lenses
+
+    func select(lens: String, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
+        let mine = asked
+        queue.async {
+            let answer = { (device: AVCaptureDevice, problem: CameraProblem?) in
+                let sensor = device.activeFormat.formatDescription.dimensions
+                DispatchQueue.main.async {
+                    guard self.asked == mine else { return done(.failure(.stopped)) }
+                    self.follow(device, sensor)
+                    done(problem.map { .failure($0) } ?? .success(CameraStart(size: Self.shown(sensor, self.angle), lens: device.localizedName)))
+                }
+            }
+            let fail = { (problem: CameraProblem) in DispatchQueue.main.async { done(.failure(problem)) } }
+            guard self.session.isRunning, let old = self.input?.device else { return fail(.stopped) }
+            guard self.takes.isEmpty else { return fail(.busy) } // a change of lens would lose the photo being taken
+            guard let device = Self.device(lens) else { return fail(.lens) }
+            guard device != old else { return answer(old, nil) }
+            let bias = old.exposureTargetBias, torch = old.hasTorch && old.torchMode == .on
+            do {
+                try self.configure(device)
+                try self.prepare(device, bias: bias, torch: torch)
+                answer(device, nil)
+            } catch {
+                try? self.configure(old)
+                try? self.prepare(old, bias: bias, torch: torch)
+                answer(old, .lens)
+            }
+        }
+    }
+
+    private static func kind(_ d: AVCaptureDevice) -> String {
+        d.deviceType == .builtInUltraWideCamera ? "ultraWide" : d.deviceType == .builtInTelephotoCamera ? "telephoto" : "wide"
+    }
+
+    /// iOS gives millimetres, -1 when it doesn't know.
+    private static func minFocusM(_ d: AVCaptureDevice) -> Double? {
+        d.minimumFocusDistance > 0 ? Double(d.minimumFocusDistance) / 1000 : nil
+    }
+
+    func lenses(done: @escaping (CameraLenses) -> Void) {
+        queue.async {
+            let zooms = Self.zooms()
+            let all = Self.backLenses.map { d in
+                CameraLens(id: d.uniqueID, label: d.localizedName, kind: Self.kind(d),
+                           zoom: d.deviceType == .builtInWideAngleCamera ? 1 : zooms[d.uniqueID], minFocusM: Self.minFocusM(d))
+            }
+            let now = self.input?.device
+            done(CameraLenses(all: all, current: now?.uniqueID, zoom: (now?.videoZoomFactor).map(Double.init),
+                              nativeZooms: now?.activeFormat.secondaryNativeResolutionZoomFactors.map(Double.init) ?? [],
+                              main: Self.device(nil)?.uniqueID))
+        }
+    }
+
+    /// Each lens against the main one. iOS says it only through the cameras that switch by themselves: the zoom at
+    /// which each of their lenses takes over, from the widest on.
+    private static func zooms() -> [String: Double] {
+        var found: [String: Double] = [:]
+        for type in [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera] as [AVCaptureDevice.DeviceType] {
+            guard let camera = AVCaptureDevice.default(type, for: .video, position: .back) else { continue }
+            let steps = zip(camera.constituentDevices, [1] + camera.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue))
+            guard let main = steps.first(where: { $0.0.deviceType == .builtInWideAngleCamera })?.1 else { continue }
+            for (lens, zoom) in steps where found[lens.uniqueID] == nil { found[lens.uniqueID] = zoom / main }
+        }
+        return found
+    }
+
+    // MARK: - Focus, exposure, zoom, light
+
+    func abilities(done: @escaping (CameraAbilities?) -> Void) {
+        queue.async {
+            guard self.session.isRunning, let d = self.input?.device else { return done(nil) }
+            var can = CameraAbilities()
+            can.focusModes = [(.locked, "manual"), (.autoFocus, "single-shot"), (.continuousAutoFocus, "continuous")]
+                .filter { (mode: AVCaptureDevice.FocusMode, _: String) in d.isFocusModeSupported(mode) }.map(\.1)
+            can.exposureModes = [(.locked, "manual"), (.autoExpose, "single-shot"), (.continuousAutoExposure, "continuous")]
+                .filter { (mode: AVCaptureDevice.ExposureMode, _: String) in d.isExposureModeSupported(mode) }.map(\.1)
+            can.point = d.isFocusPointOfInterestSupported || d.isExposurePointOfInterestSupported
+            can.bias = Self.biasRange(d)
+            can.zoom = Self.zoomRange(d)
+            can.torch = d.hasTorch && d.isTorchAvailable && d.isTorchModeSupported(.on)
+            let most = self.photoOutput.maxPhotoDimensions
+            can.maxPhoto = CGSize(width: Int(most.width), height: Int(most.height))
+            done(can)
+        }
+    }
+
+    private static func biasRange(_ d: AVCaptureDevice) -> ClosedRange<Double> {
+        bias.clamped(to: Double(d.minExposureTargetBias)...Double(d.maxExposureTargetBias))
+    }
+
+    private static func zoomRange(_ d: AVCaptureDevice) -> ClosedRange<Double> {
+        let least = max(1, Double(d.minAvailableVideoZoomFactor))
+        return least...max(least, min(maxZoom, Double(d.maxAvailableVideoZoomFactor)))
+    }
+
+    func set(_ setting: CameraSetting, done: @escaping (CameraProblem?) -> Void) {
+        // Asked of the preview here on main: it knows the turn, the box and the lens
+        var point = CGPoint.zero
+        if case let .point(shown) = setting {
+            guard preview.connection != nil else { return done(.stopped) }
+            point = preview.captureDevicePointConverted(fromLayerPoint: CGPoint(x: shown.x * preview.bounds.width, y: shown.y * preview.bounds.height))
+            point = CGPoint(x: min(1, max(0, point.x)), y: min(1, max(0, point.y)))
+        }
+        queue.async {
+            guard self.session.isRunning, let device = self.input?.device else { return done(.stopped) }
+            switch setting {
+            case .point, .focusLocked: self.focusAsked += 1
+            default: break
+            }
+            if case .focusLocked(true) = setting { return self.lockFocus(device, self.focusAsked, tries: 40, done: done) }
+            done(self.change(device) {
+                switch setting {
+                case .point:
+                    guard device.isFocusPointOfInterestSupported || device.isExposurePointOfInterestSupported else { return .unsupported }
+                    Self.follow(point, device)
+                case .focusLocked:
+                    guard device.isFocusModeSupported(.continuousAutoFocus) else { return .unsupported }
+                    device.focusMode = .continuousAutoFocus
+                case let .exposureLocked(on):
+                    let mode: AVCaptureDevice.ExposureMode = on ? .locked : .continuousAutoExposure
+                    guard device.isExposureModeSupported(mode) else { return .unsupported }
+                    device.exposureMode = mode
+                case let .bias(ev):
+                    let range = Self.biasRange(device)
+                    device.setExposureTargetBias(Float(min(range.upperBound, max(range.lowerBound, ev))))
+                case let .zoom(factor):
+                    let range = Self.zoomRange(device)
+                    device.videoZoomFactor = CGFloat(min(range.upperBound, max(range.lowerBound, factor)))
+                case let .torch(on):
+                    guard device.hasTorch, device.isTorchModeSupported(on ? .on : .off) else { return .unsupported }
+                    guard !on || device.isTorchAvailable else { return .unavailable } // iOS turns it off when it's too hot
+                    device.torchMode = on ? .on : .off
+                }
+                return nil
+            })
+        }
+    }
+
+    /// Only once the focus has found its place: locked on the way there, every photo would be blurred. Gives up after
+    /// 2 seconds, and the focus goes on by itself.
+    private func lockFocus(_ device: AVCaptureDevice, _ mine: Int, tries: Int, done: @escaping (CameraProblem?) -> Void) {
+        guard focusAsked == mine else { return done(.stopped) }
+        guard device.isFocusModeSupported(.locked) else { return done(.unsupported) }
+        guard device.isAdjustingFocus else {
+            return done(change(device) {
+                device.focusMode = .locked
+                return nil
+            })
+        }
+        guard tries > 0 else { return done(.busy) }
+        queue.asyncAfter(deadline: .now() + 0.05) { self.lockFocus(device, mine, tries: tries - 1, done: done) }
+    }
+
+    private func change(_ device: AVCaptureDevice, _ make: () -> CameraProblem?) -> CameraProblem? {
+        guard (try? device.lockForConfiguration()) != nil else { return .busy }
+        defer { device.unlockForConfiguration() }
+        return make()
     }
 
     // MARK: - Turning (main queue)
@@ -175,6 +366,7 @@ final class DeviceCamera: NSObject, CameraEngine {
             let offered = device.activeFormat.supportedMaxPhotoDimensions.filter { $0.width <= most.width && $0.height <= most.height }
             if let size = Self.photoSize(offered, within: limit) { settings.maxPhotoDimensions = size }
             let id = settings.uniqueID
+            let zoom = Double(device.videoZoomFactor), focus = Double(device.lensPosition) // at the shutter, not when it's done
             let take = Take { result in
                 self.queue.async { self.takes[id] = nil }
                 guard case let .success(photo) = result, let jpeg = photo.fileDataRepresentation() else { return done(.failure(.unavailable)) }
@@ -184,7 +376,7 @@ final class DeviceCamera: NSObject, CameraEngine {
                     iso: (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue,
                     durationMs: (exif[kCGImagePropertyExifExposureTime as String] as? NSNumber).map { $0.doubleValue * 1000 },
                     exposureBias: (exif[kCGImagePropertyExifExposureBiasValue as String] as? NSNumber)?.doubleValue,
-                    zoom: Double(device.videoZoomFactor))))
+                    zoom: zoom, lensKind: Self.kind(device), focusPosition: focus, minFocusM: Self.minFocusM(device))))
             }
             self.takes[id] = take
             self.photoOutput.capturePhoto(with: settings, delegate: take)

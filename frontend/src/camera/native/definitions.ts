@@ -68,6 +68,10 @@ export interface NativeCaptureResult {
   exposureBias?: number;
   kelvin?: number;
   zoom?: number;
+  lensKind?: NativeLens["kind"];
+  /** 0 (the lens's closest) to 1, at the shutter: not a distance, and not the same on another phone. */
+  focusPosition?: number;
+  minFocusM?: number;
 }
 
 export interface StudioCameraPlugin {
@@ -77,7 +81,8 @@ export interface StudioCameraPlugin {
   /** The picture box moved (a turn, a sheet): the preview follows it. */
   setPreviewRect(rect: PreviewRect): Promise<void>;
   capabilities(): Promise<NativeCapabilities>;
-  listLenses(): Promise<{ lenses: NativeLens[]; current?: string; main?: string }>;
+  /** `zoom`: the running lens's now. `nativeZooms`: where its sensor gives real detail beyond 1 (2 on many main lenses). */
+  listLenses(): Promise<{ lenses: NativeLens[]; current?: string; main?: string; zoom?: number; nativeZooms?: number[] }>;
   selectLens(opts: { id: string }): Promise<{ width: number; height: number }>;
   setFocusExposurePoint(opts: { x: number; y: number }): Promise<void>;
   lockFocus(): Promise<void>;

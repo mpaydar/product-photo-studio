@@ -1,8 +1,7 @@
 // studio-camera: the iPhone's camera under the app's see-through web view (Capacitor 9, iOS 17+).
 //
-// The contract is frontend/src/camera/native/definitions.ts. The trial has the camera's start, stop, box, photo and
-// live frames; lenses, focus, exposure, white balance, zoom and torch come later, and until then those calls answer
-// "not implemented", which the page takes as "this camera can't".
+// The contract is frontend/src/camera/native/definitions.ts. White balance and manual exposure come later: until then
+// those calls answer "not implemented" and capabilities() leaves them out, so the page doesn't offer them.
 //
 // Privacy: a photo is cleaned of everything that could say where it was made (PhotoPrivacy) before it's saved for the
 // page, and deleted once the page has it.
@@ -18,8 +17,10 @@ import notify
 public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "StudioCameraPlugin"
     public let jsName = "StudioCamera"
-    public let pluginMethods: [CAPPluginMethod] = ["start", "stop", "setPreviewRect", "capture", "releasePhoto", "previewFrame"]
-        .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    public let pluginMethods: [CAPPluginMethod] = [
+        "start", "stop", "setPreviewRect", "capture", "releasePhoto", "previewFrame", "capabilities", "listLenses", "selectLens",
+        "setFocusExposurePoint", "lockFocus", "unlockFocus", "lockExposure", "unlockExposure", "setExposureBias", "setZoom", "setTorch",
+    ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     #if targetEnvironment(simulator)
     private let camera: CameraEngine = SimulatedCamera()
@@ -136,6 +137,78 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
         return CGRect(x: n("x"), y: n("y"), width: max(0, n("width")), height: max(0, n("height")))
     }
 
+    // MARK: - Lenses, focus, exposure, zoom, light
+
+    @objc func listLenses(_ call: CAPPluginCall) {
+        camera.lenses { found in
+            var answer: [String: Any] = ["nativeZooms": found.nativeZooms, "lenses": found.all.map { lens in
+                var l: [String: Any] = ["id": lens.id, "label": lens.label, "kind": lens.kind]
+                l["zoom"] = lens.zoom
+                l["minFocusM"] = lens.minFocusM
+                return l
+            }]
+            answer["current"] = found.current
+            answer["zoom"] = found.zoom
+            answer["main"] = found.main
+            call.resolve(answer)
+        }
+    }
+
+    @objc func selectLens(_ call: CAPPluginCall) {
+        guard let id = call.getString("id") else { return call.reject("No lens given", CameraProblem.lens.rawValue) }
+        DispatchQueue.main.async {
+            self.camera.select(lens: id) { result in
+                switch result {
+                case let .success(s): call.resolve(["width": Int(s.size.width), "height": Int(s.size.height)])
+                case let .failure(problem): call.reject("Lens not changed", problem.rawValue)
+                }
+            }
+        }
+    }
+
+    @objc func capabilities(_ call: CAPPluginCall) {
+        camera.abilities { can in
+            guard let can else { return call.reject("No camera is running", CameraProblem.stopped.rawValue) }
+            let range = { (r: ClosedRange<Double>) in ["min": r.lowerBound, "max": r.upperBound, "step": 0.1] }
+            var caps: [String: Any] = ["focusMode": can.focusModes, "exposureMode": can.exposureModes, "torch": can.torch]
+            caps["exposureCompensation"] = can.bias.map(range)
+            caps["zoom"] = can.zoom.map(range)
+            var answer: [String: Any] = [
+                "supported": ["focusMode": true, "exposureMode": true, "exposureCompensation": can.bias != nil, "zoom": can.zoom != nil,
+                              "torch": can.torch, "pointsOfInterest": can.point],
+                "caps": caps, "photo": [String: Any](),
+            ]
+            answer["maxPhoto"] = can.maxPhoto.map { ["width": Int($0.width), "height": Int($0.height)] }
+            call.resolve(answer)
+        }
+    }
+
+    private func set(_ setting: CameraSetting?, _ call: CAPPluginCall) {
+        guard let setting else { return call.reject("Not a value for this", CameraProblem.unsupported.rawValue) }
+        DispatchQueue.main.async {
+            self.camera.set(setting) { problem in
+                if let problem { call.reject("Not set", problem.rawValue) } else { call.resolve() }
+            }
+        }
+    }
+
+    private static func number(_ call: CAPPluginCall, _ key: String) -> Double? {
+        call.getDouble(key).flatMap { $0.isFinite ? $0 : nil }
+    }
+
+    @objc func setFocusExposurePoint(_ call: CAPPluginCall) {
+        guard let x = Self.number(call, "x"), let y = Self.number(call, "y") else { return set(nil, call) }
+        set(.point(CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y)))), call)
+    }
+
+    @objc func lockFocus(_ call: CAPPluginCall) { set(.focusLocked(true), call) }
+    @objc func unlockFocus(_ call: CAPPluginCall) { set(.focusLocked(false), call) }
+    @objc func lockExposure(_ call: CAPPluginCall) { set(.exposureLocked(true), call) }
+    @objc func unlockExposure(_ call: CAPPluginCall) { set(.exposureLocked(false), call) }
+    @objc func setExposureBias(_ call: CAPPluginCall) { set(Self.number(call, "ev").map(CameraSetting.bias), call) }
+    @objc func setZoom(_ call: CAPPluginCall) { set(Self.number(call, "zoom").map(CameraSetting.zoom), call) }
+    @objc func setTorch(_ call: CAPPluginCall) { set(call.getBool("on").map(CameraSetting.torch), call) }
+
     // MARK: - Photo
 
     @objc func capture(_ call: CAPPluginCall) {
@@ -173,6 +246,9 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             answer["durationMs"] = raw.durationMs
             answer["exposureBias"] = raw.exposureBias
             answer["zoom"] = raw.zoom
+            answer["lensKind"] = raw.lensKind
+            answer["focusPosition"] = raw.focusPosition
+            answer["minFocusM"] = raw.minFocusM
             call.resolve(answer)
         } catch {
             CAPLog.print("studio-camera: photo not handed over:", error)

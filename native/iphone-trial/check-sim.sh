@@ -51,6 +51,30 @@ xcrun simctl spawn "$id" notifyutil -p studio-camera.turn; sleep 2.5
 look sideways 1
 xcrun simctl spawn "$id" notifyutil -p studio-camera.turn; sleep 2.5
 
+echo "== a tap on the picture, lenses, zoom, exposure, light"
+js 'const P = Capacitor.Plugins.StudioCamera, must = (ok, what) => { if (!ok) throw new Error(what) }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const refused = async (f) => { try { await f() } catch (e) { return e.code } return "accepted" };
+  const green = async () => { const f = await P.previewFrame({maxSide: 640}), i = new Image(); i.src = "data:image/jpeg;base64," + f.jpeg; await i.decode();
+    const c = Object.assign(document.createElement("canvas"), {width: f.width, height: f.height}).getContext("2d"); c.drawImage(i, 0, 0);
+    const [r, g, b] = c.getImageData(f.width * .25, f.height * .75, 1, 1).data; return g > r + 60 && g > b + 60 };
+  must(!(await green()), "a point before the tap");
+  const at = [...document.querySelectorAll("[role=dialog] div")].filter((e) => { const q = e.getBoundingClientRect(); return q.width > 200 && q.height > 200 }).at(-1), q = at.getBoundingClientRect();
+  const finger = (type) => at.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 7, pointerType: "touch", clientX: q.x + q.width * .25, clientY: q.y + q.height * .75}));
+  finger("pointerdown"); await wait(60); finger("pointerup"); await wait(400);
+  must(await green(), "the tap is not where the finger was");
+  const {lenses, current, main} = await P.listLenses(); must(lenses.length === 3 && current === main, "lenses");
+  const can = await P.capabilities(); must(can.caps.torch && can.caps.zoom.max > 2 && can.caps.exposureCompensation.max === 2, "capabilities");
+  await P.setExposureBias({ev: 1}); await P.selectLens({id: lenses.find((l) => l.kind === "telephoto").id}); await P.setZoom({zoom: 2});
+  let r = await P.capture({}); await P.releasePhoto({webPath: r.webPath});
+  must(/Telephoto/.test(r.lens) && r.zoom === 2 && r.exposureBias === 1, "photo: " + [r.lens, r.zoom, r.exposureBias]);
+  for (const f of ["lockFocus", "lockExposure", "unlockFocus", "unlockExposure"]) await P[f]();
+  await P.setTorch({on: true}); await P.setTorch({on: false});
+  const no = [await refused(() => P.selectLens({id: "none"})), await refused(() => P.setZoom({zoom: "2"})), await refused(() => P.setFocusExposurePoint({x: .5}))];
+  must(no.join() === "lens,unsupported,unsupported", "wrong values: " + no);
+  await P.selectLens({id: main}); r = await P.capture({}); await P.releasePhoto({webPath: r.webPath});
+  must(r.zoom === 1 && r.exposureBias === 1, "a new lens starts at zoom 1 and keeps the exposure"); await P.setExposureBias({ev: 0}); return "controls work"' | tee "$out/controls"
+grep -q "controls work" "$out/controls" || { echo "  WRONG controls"; bad=1; }
+
 echo "== the shutter, up to the server"
 js 'document.querySelector("[role=dialog] button[aria-label^=\"Take photo\"]").click(); await new Promise((r) => setTimeout(r, 6000)); return "taken"'
 if grep -q '"POST /api/upload HTTP/1.1" 200' "$out/server.log"; then echo "  ok    uploaded"; else echo "  WRONG no upload"; bad=1; fi

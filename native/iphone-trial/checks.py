@@ -34,8 +34,8 @@ APP = "capacitor://localhost"  # the packed page's origin
 
 
 def prepare(data):
-    if PORT == 8023:
-        sys.exit("Port 8023 is the live app")
+    if PORT in (8023, 8024, 8090):
+        sys.exit(f"Port {PORT} is not for the trial: 8023 is the live app")
     if not re.fullmatch("[0-9a-f]{32}", KEY):
         sys.exit("Set STUDIO_APP_KEY to the key the app was built with")
     os.environ.update(STUDIO_UPLOAD_DIR=str(Path(data).resolve()), STUDIO_ITEMS="1")
@@ -81,8 +81,12 @@ class OnePhone:
 
 
 def wifi(data, address=None):
-    if Path(data).exists() and any(Path(data).iterdir()):
-        sys.exit("The data folder must be empty")
+    data = Path(data)
+    ours = data / "iphone-trial"  # says the folder is a trial's own, so a restart may go on with its photos
+    if data.exists() and any(data.iterdir()) and not ours.is_file():
+        sys.exit("The data folder must be empty, or an earlier trial's")
+    data.mkdir(parents=True, exist_ok=True)
+    ours.touch()
     address = address or subprocess.run(["ipconfig", "getifaddr", "en0"], capture_output=True, text=True).stdout.strip()
     if not re.fullmatch(r"(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+)+", address):
         sys.exit(f"Not a private address of this Mac: {address or 'no Wi-Fi'}")

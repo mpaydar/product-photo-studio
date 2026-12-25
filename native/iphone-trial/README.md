@@ -4,7 +4,7 @@ A small Capacitor 9.2.1 app: our page, packed into the app, with the phone's own
 
 - `npm ci --ignore-scripts` here and in `frontend`. Then, with `STUDIO_SERVER_URL` and `STUDIO_APP_KEY` set (`openssl rand -hex 16`): `node pack.js`, `npx cap sync ios`, and Xcode or xcodebuild on `ios/App/App.xcodeproj`.
 - `pack.js` builds the page and puts `server.js` in front of it, which sends `/api/...` requests and pictures to the test server. Packed, the page counts as secure, which iOS wants before it gives the level the phone's motion.
-- There is no default server address. Port 8023 (the live app), https and public addresses are refused, so it only ever talks to a throwaway server.
+- There is no default server address. Ports 8023 (the live app), 8024 and 8090, https and public addresses are refused, so it only ever talks to a throwaway server.
 - `checks.py` is that server: `serve` on 127.0.0.1 for the checks, `wifi` for the phone. It answers only the app's key and the app's origin. `STUDIO_MODEL_FILE` gives real cutouts.
 - `check-sim.sh` tries the whole way in the Simulator.
 - Files leave the app through the share sheet only; web downloads do nothing there, so none are offered.

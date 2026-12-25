@@ -183,6 +183,11 @@ export interface Lens {
   deviceId: string;
   label: string;
   facing?: string;
+  /** Only from the phone's own camera (native/definitions.ts NativeLens); a browser doesn't say. */
+  kind?: string;
+  /** Against the main lens: 0.5, 1, 3… */
+  zoom?: number;
+  minFocusM?: number;
 }
 
 /**
