@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchItems, itemsOn } from "./useItems";
 
 // A stand-in server: answers by path, and remembers what was asked
@@ -41,5 +41,20 @@ describe("Home asks for items only when the server has them", () => {
   it("Items on but the list fails: no Items, nothing thrown", async () => {
     const s = server({ "/api/rules": { features: { items: true } } });
     expect(await fetchItems(s.get, itemsOn(s.get))).toBeUndefined();
+  });
+});
+
+describe("asked once a page", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks again when the server couldn't be reached the first time, and not after an answer", async () => {
+    vi.resetModules();
+    const { itemsOnOnce } = await import("./useItems");
+    const ask = vi.fn().mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue({ ok: true, json: async () => ({ features: { items: true } }) });
+    vi.stubGlobal("fetch", ask);
+    expect(await itemsOnOnce()).toBe(false);
+    expect(await itemsOnOnce()).toBe(true);
+    expect(await itemsOnOnce()).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,4 @@
-import { CANT_SAVE, inApp } from "../lib/inApp";
+import { CANT_SAVE, inApp, NO_SAVE_IMAGE } from "../lib/inApp";
 import { useEffect, useRef, useState } from "react";
 import { canSaveToFolder, FolderError, forgetFolder, mayWrite, newProgress, pickFolder, savedFolder, writeItems, type FolderHandle } from "../lib/folderSave";
 import { bothLine, changedLine, findDrafts, leftOutNote, phoneExtraNote, shortName, unaskedLine, unreadLine } from "./saveAll";
@@ -256,7 +256,7 @@ export function SaveAllBar({ chosen, collage, onDelete, onHeight }: {
       setStep({ kind: "idle", unasked: unaskedOf(result), saved: savedLine(result), checks: checksOf(result, photos, to, "files", late), note: [leftOutNote(result.leftOut, false), phoneExtraNote(result, to)].filter(Boolean).join("\n") || undefined });
     } catch (err) {
       // Closing the share sheet isn't a problem; anything else falls back to the ZIP
-      if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle" });
+      if (err instanceof DOMException && err.name === "AbortError") setStep({ kind: "idle", note: inApp() ? NO_SAVE_IMAGE : undefined });
       else if (inApp()) setStep({ kind: "idle", problem: { text: "Sharing didn't work. Please try again.", retry: "again" } });
       else {
         download(await zipOf(result));

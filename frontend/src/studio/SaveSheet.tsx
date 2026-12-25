@@ -1,4 +1,4 @@
-import { CANT_SAVE, inApp } from "../lib/inApp";
+import { CANT_SAVE, inApp, NO_SAVE_IMAGE } from "../lib/inApp";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
@@ -171,12 +171,14 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
   const shareable = finished && navigator.canShare?.({ files: [finished.file] });
   const share = async () => {
     setWarned(undefined);
+    setProblem(undefined);
     try {
       await navigator.share({ files: [finished!.file] });
       markSaved(key);
       setUnaskedSaved(unasked.current);
     } catch (err) {
       if (!(err instanceof DOMException && err.name === "AbortError")) setProblem(inApp() ? "Sharing didn't work. Please try again." : "Sharing didn't work. Please download the photo instead.");
+      else if (inApp()) setProblem(NO_SAVE_IMAGE);
     }
   };
 
@@ -233,6 +235,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                   {waiting ? "Saving when the check is done…" : "Download when checked"}
                 </Button>
               ) : null}
+              {holding && checking && inApp() && <Button kind="primary" icon="share" className="min-h-13" disabled>Checking…</Button>}
               {finished && inApp() ? (!shareable && !holding && <p role="alert" className="text-center">{CANT_SAVE}</p>) : finished ? (
                 <a ref={downloadLink} hidden={holding} style={holding ? { display: "none" } : undefined} href={finished.url} download={finished.file.name} onClick={(e) => {
                   if (!knows.current) {

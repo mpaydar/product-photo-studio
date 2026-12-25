@@ -1,4 +1,4 @@
-import { CANT_SAVE, inApp } from "../lib/inApp";
+import { CANT_SAVE, inApp, NO_SAVE_IMAGE } from "../lib/inApp";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../lib/http";
@@ -169,7 +169,7 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
       });
       keepJob({ serverId, of, file: (await res.json()) as ServerFile });
     } catch (err) {
-      setProblem(`${(err as Error).message} You can save a smaller version now.`);
+      setProblem(`${(err as Error).message} ${inApp() ? "Please try again." : "You can save a smaller version now."}`);
     }
   };
   useEffect(() => {
@@ -215,11 +215,19 @@ export function SaveCollageSheet({ collageKey, photoName, picture, pictures, siz
   const shareableThere = typeof navigator.canShare === "function" && !!fetched && navigator.canShare({ files: [fetched.file] });
   const share = async (what = made) => {
     if (!what) return;
+    setProblem(undefined);
     try {
       await navigator.share({ files: [what.file] });
       setSaved(what.safe ? safeCopyNote(picture) : "Shared.");
+      onSaved();
+      // The app has no Download to finish this: a changed format makes a new file
+      if (inApp() && what === fetched) {
+        keepJob(undefined);
+        setFetched(undefined);
+      }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === "AbortError")) setProblem(inApp() ? "Sharing didn't work. Please try again." : "Sharing didn't work. Please download the file instead.");
+      else if (inApp()) setProblem(NO_SAVE_IMAGE);
     }
   };
   const saveSafe = async () => {
