@@ -44,7 +44,7 @@ look() { # NAME ORIENTATION: what's on the screen, and the photo's file
   js 'await Capacitor.Plugins.StudioCamera.releasePhoto({webPath: photo.webPath}); return "released"'
   [ -z "$(ls "$files")" ] || { echo "  WRONG the photo is still on the phone"; bad=1; }
   xcrun simctl io "$id" screenshot "$out/$1.png" > /dev/null 2>&1
-  js 'const q = [...document.querySelectorAll("[role=dialog] div")].map((e) => e.getBoundingClientRect()).filter((q) => q.width > 200 && q.height > 200).at(-1); return [q.x, q.y, q.width, q.height, innerWidth]' > "$out/box.json"
+  js 'const q = document.querySelector("[data-camera-picture]").getBoundingClientRect(); return [q.x, q.y, q.width, q.height, innerWidth]' > "$out/box.json"
   "$python" checks.py screen "$out/$1.png" "$out/box.json" || bad=1
 }
 look upright 6
@@ -59,7 +59,7 @@ js 'const P = Capacitor.Plugins.StudioCamera, must = (ok, what) => { if (!ok) th
     const c = Object.assign(document.createElement("canvas"), {width: f.width, height: f.height}).getContext("2d"); c.drawImage(i, 0, 0);
     const [r, g, b] = c.getImageData(f.width * .25, f.height * .75, 1, 1).data; return g > r + 60 && g > b + 60 };
   must(!(await green()), "a point before the tap");
-  const at = [...document.querySelectorAll("[role=dialog] div")].filter((e) => { const q = e.getBoundingClientRect(); return q.width > 200 && q.height > 200 }).at(-1), q = at.getBoundingClientRect();
+  const at = document.querySelector("[data-camera-picture]"), q = at.getBoundingClientRect();
   const finger = (type) => at.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerId: 7, pointerType: "touch", clientX: q.x + q.width * .25, clientY: q.y + q.height * .75}));
   finger("pointerdown"); await wait(60); finger("pointerup"); await wait(400);
   must(await green(), "the tap is not where the finger was");
