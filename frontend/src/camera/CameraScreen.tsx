@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
+import { blindLabel, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
@@ -405,7 +405,9 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     const t = setTimeout(() => setFaded(tip), QUIET_MS);
     return () => clearTimeout(t);
   }, [tip, loud]);
-  const showTip = tip && (loud || faded !== tip);
+  // A blind round shows no tips (a photo that couldn't be saved still says so)
+  const blind = test.blind;
+  const showTip = blind ? !!notice : tip && (loud || faded !== tip);
   const tipInStrip = upright && !loud;
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
@@ -413,10 +415,12 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     if (!right) return setReady(false);
     const t = setTimeout(() => {
       setReady(true);
-      navigator.vibrate?.(30);
+      if (!blind) navigator.vibrate?.(30);
     }, READY_MS);
     return () => clearTimeout(t);
-  }, [right]);
+  }, [right, blind]);
+  // What the seller sees: nothing of it in a blind round
+  const seen = ready && !blind;
 
   // "hold": the shutter waits for the level; after a while the seller may take it anyway
   const [anyway, setAnyway] = useState(false);
@@ -439,6 +443,8 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
     const at = new Date();
+    // A blind round: what would have shown, kept for the photo's name
+    const label = blind ? blindLabel(all, ready) : undefined;
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
     void source.capture().catch(() => undefined).then(async (got) => {
@@ -452,7 +458,8 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
       }
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      onPhoto(new File([got.blob], `camera-${stamp}.jpg`, { type: got.blob.type || "image/jpeg" }));
+      const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
+      onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
       if (!multiple) onClose();
     });
@@ -476,7 +483,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5">
           {/* The level's numbers, here so they never cover the picture or its box; the arrow says which way to go */}
-          {state === "live" && level && (
+          {state === "live" && level && !blind && (
             <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
               className={`whitespace-nowrap rounded-full bg-raised px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
               {turnArrow(level, view) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level, view)}</span>}
@@ -498,7 +505,7 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && <Overlay level={level} ready={ready} />}
+          {state === "live" && <Overlay level={blind ? undefined : level} ready={seen} />}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -569,11 +576,11 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
         <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
           {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={take}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
-          <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live" || held} onClick={take}
-            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
+          <button type="button" aria-label={seen ? "Take photo, ready" : "Take photo"} disabled={state !== "live" || held} onClick={take}
+            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
-          <p aria-hidden="true" className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${ready ? "font-semibold text-accent" : "text-muted pointer-coarse:invisible"}`}>
-            {ready ? "Ready" : <>Take photo<span className="block text-xs">Space</span></>}
+          <p aria-hidden="true" className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : "text-muted pointer-coarse:invisible"}`}>
+            {seen ? "Ready" : <>Take photo<span className="block text-xs">Space</span></>}
           </p>
         </div>
         <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>

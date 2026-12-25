@@ -254,6 +254,26 @@ for (const size of sizes) {
   await openCam();
   ok("off: no level tip, Ready even tilted", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")) && !(await text()).includes("to level it"), await text());
   await click("Close camera");
+  // A blind round (the user's phone test): nothing shown, but each photo's name says what would have been
+  await c("Page.navigate", { url: U + "/?camtest=blur&camtilt=0,0&camblind=1#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  await sleep(800);
+  ok("blind: no tip shown", !(await text()).includes("Hold still") && !(await ev("!!document.querySelector('[role=dialog] .cam-tip')")), await text());
+  ok("blind: no level readout", !(await text()).includes("Angle"), await text());
+  await ev("window.__names=[];const F=window.File;window.File=class extends F{constructor(b,n,o){super(b,n,o);window.__names.push(n)}}");
+  await click("Take photo");
+  ok("blind: the photo's name says blur", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-blur\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblind=1#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  await sleep(800);
+  ok("blind, all right: no Ready shown", !(await ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")) && !(await text()).includes("Ready"), await text());
+  await ev("window.__names=[];const F=window.File;window.File=class extends F{constructor(b,n,o){super(b,n,o);window.__names.push(n)}}");
+  await click("Take photo");
+  ok("blind: the photo's name says ready", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-ready\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
+  await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";
   let jd = await fresh(wl + "navigator.mediaDevices.getUserMedia=()=>new Promise(()=>{})");

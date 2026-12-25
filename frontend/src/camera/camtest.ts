@@ -14,6 +14,8 @@ export interface CamTest {
   caps?: boolean;
   /** &camshutter=tip|hold|off: the shutter setting for a test (shutter.ts), instead of SHUTTER_MODE. */
   shutter?: "tip" | "hold" | "off";
+  /** &camblind=<round 1-9>: no tips, Ready or green box, but each photo's name says what they'd have been. */
+  blind?: number;
 }
 
 export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
@@ -36,6 +38,8 @@ export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
   if (params.get("camcaps") === "1") out.caps = true;
   const shutter = params.get("camshutter");
   if (shutter === "tip" || shutter === "hold" || shutter === "off") out.shutter = shutter;
+  const blind = params.get("camblind");
+  if (blind && /^[1-9]$/.test(blind)) out.blind = Number(blind);
   return out;
 }
 
