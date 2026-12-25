@@ -10,6 +10,7 @@ import { useLevel } from "./useLevel";
 import { describeControls } from "./capabilities";
 import { canLock, evAfterDrag, gestureOf, GESTURE, pointOf, type Point } from "./controls";
 import { useControls } from "./useControls";
+import { HOLD_MS, SHUTTER_MODE, shutterGate } from "./shutter";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
 import { shakeCounts, useShake } from "./shake";
@@ -363,7 +364,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 
   const all: CheckAnswer[] = [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
-  if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
+  const gate = shutterGate(test.shutter ?? SHUTTER_MODE, level);
+  if (level && gate.levelTips) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
   if (denied) all.push({ id: "motion", ok: false, tip: MOTION_TIP });
   const picked = pickTip(all);
   // A photo that couldn't be saved says so, loud, over any tip
@@ -396,6 +398,15 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     return () => clearTimeout(t);
   }, [right]);
 
+  // "hold": the shutter waits for the level; after a while the seller may take it anyway
+  const [anyway, setAnyway] = useState(false);
+  useEffect(() => {
+    if (!gate.held) return setAnyway(false);
+    const t = setTimeout(() => setAnyway(true), HOLD_MS);
+    return () => clearTimeout(t);
+  }, [gate.held]);
+  const held = gate.held && !anyway;
+
   // One photo at a time: a second tap while the first is being saved does nothing
   const saving = useRef(false);
   const take = () => {
@@ -403,7 +414,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live") return;
+    if (!source.size() || state !== "live" || held) return;
     saving.current = true;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
@@ -521,9 +532,10 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
       </div>
 
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
-        <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
+          {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={take}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
-          <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live"} onClick={take}
+          <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live" || held} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
           <p aria-hidden="true" className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${ready ? "font-semibold text-accent" : "text-muted pointer-coarse:invisible"}`}>

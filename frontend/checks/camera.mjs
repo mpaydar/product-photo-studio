@@ -237,6 +237,23 @@ for (const size of sizes) {
     ok("…and back", !(await text()).includes("Press and hold to lock"));
   } else ok("a computer: no link", !(await text()).includes("Focus on a part?"));
   await click("Close camera");
+  // The shutter setting (open with the user; "tip" stays the default): hold waits for the level, then "Take it anyway"
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=hold#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
+  ok("hold, not level: the shutter waits", await until(() => ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')?.disabled === true")), await text());
+  ok("…then Take it anyway", await until(() => text().then((t) => t.includes("Take it anyway")), 5000), await text());
+  await click("Take it anyway");
+  ok("…which takes it", await until(() => text().then((t) => t.includes("1 photo"))), await text());
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camshutter=hold#/" }); await sleep(1500);
+  await openCam();
+  ok("hold, level: the shutter works, Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]:not([disabled])')")));
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=off#/" }); await sleep(1500);
+  await openCam();
+  ok("off: no level tip, Ready even tilted", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")) && !(await text()).includes("to level it"), await text());
+  await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";
   let jd = await fresh(wl + "navigator.mediaDevices.getUserMedia=()=>new Promise(()=>{})");
