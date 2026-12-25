@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import type { Angle } from "../items/shots";
 import type { View } from "./level";
 
-/** The angle a guided shot asks for: straight down for the top, 45° for everything together, none for a close-up. */
+/** The angle a guided shot asks for: straight down for the top and the underside, 45° for everything together, none for a close-up. */
 export function viewOf(angle?: Angle): View | undefined {
   if (!angle || angle === "closeup") return undefined;
-  if (angle === "top") return "top";
+  // The underside and its label are shot from straight above, the item turned over
+  if (angle === "top" || angle === "under") return "top";
   if (angle === "together") return "three-quarter";
   return "front";
 }

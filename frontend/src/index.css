@@ -231,7 +231,11 @@ input[type="range"].slider:focus-visible {
   }
 }
 
-/* The camera: a tip fades in; the shutter pulses once ready */
+/* The camera: above every toast, sheet and note; a tip fades in; the shutter pulses once ready */
+.cam-layer {
+  position: relative;
+  z-index: 100;
+}
 .cam-tip {
   animation: fade-in 200ms ease-out both;
 }
