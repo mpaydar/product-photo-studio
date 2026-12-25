@@ -86,7 +86,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,down,close}=aw
  // Optional shots say so; skip goes on, and comes back at the end
  ok("Skip, it's optional",(await text()).includes("Skip, it's optional"));
  await click("Skip, it's optional");ok("skipped to Underside",await has("Take photo: Underside and label",1500));
- ok("the sensitive line",(await text()).includes("We'll cover the serial number for you"));
+ ok("the sensitive line",(await text()).includes("Check for serial numbers before you post."));
  ok("the skipped chip",await ev("[...document.querySelectorAll('[aria-label=Shots] button')].some(b=>b.ariaLabel==='Keyboard and trackpad, skipped')"));
  await shot("3-skipped");
  // Retake: Lid closed again replaces its photo, no extra photo
