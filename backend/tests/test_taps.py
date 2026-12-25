@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.services import batch_work, model_process, taps as taps_module
+from backend.services import batch_work, library as library_module, model_process, taps as taps_module
 from backend.services.taps import choose, covered
 
 from .conftest import png, product_photo
@@ -159,6 +159,36 @@ def test_taps_in_a_batch(client, library, monkeypatch):
     # A selection belongs to its photo
     assert_error(client.post(f"/api/images/{photo}/select/apply", json={"selection_id": body["selection_id"],
                                                                         "area": 0}), 404, "not_found")
+
+
+def test_taps_that_add_nothing_leave_a_batch_photo_and_its_versions_alone(client, library, monkeypatch):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    assert batch_work.process_next_photo(library)
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    url = f"/api/batches/{batch}/photos/{photo}"
+    ready(client, url)
+    row = lambda: dict(library._one("SELECT cutout, last_number, stored_bytes FROM photos WHERE id = ?", photo))  # noqa: E731
+    versions = lambda: [r["number"] for r in library._all(  # noqa: E731
+        "SELECT number FROM revisions WHERE photo_id = ? ORDER BY number", photo)]
+
+    def keep(revision, at, **sent):
+        body = client.post(f"{url}/select", json={"revision": revision, "points": [at], "action": "keep"}).json()
+        return client.post(f"{url}/select/apply",
+                           json={"selection_id": body["selection_id"], "area": 0, **sent}).json()
+
+    first = row()["cutout"]
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 3)
+    second = keep(first, [0.15, 0.15])["revision"]
+    third = keep(second, [0.85, 0.15])["revision"]
+    before, kept = row(), versions()
+    assert before["cutout"] == third and {first, second, third} <= set(kept)
+    for _ in range(4):  # one more version would already push the second one out
+        body = keep(first, [0.5, 0.5], instead_of=third)
+        assert (body["added"], body["revision"]) == (False, first)
+    assert row() == before, "the same current cutout, and no storage used"
+    assert versions() == kept, "Undo and Redo still have every version"
 
 
 def test_refusals(client, photo, upload):
