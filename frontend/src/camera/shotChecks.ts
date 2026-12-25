@@ -82,16 +82,15 @@ function coarse(Y: Float32Array, w: number, h: number): Float32Array {
 }
 /**
  * Whether two frames show the same view: how well their grids correlate (mean taken off, divided by the spread, so a
- * change of exposure doesn't matter). Two plain views (bare walls, backdrops) have no pattern to
- * tell them apart, so they never count as the same: only the single-frame limits apply (Accuracy: a grainy wall, then
- * a smoother backdrop read as blur; real white-on-white product photos aren't this plain).
+ * change of exposure doesn't matter). A plain view (a bare wall, a backdrop) never counts as the same as anything: what
+ * pattern it has is mostly darker corners, which also fit a lit product scene or another wall, and moving onto it would
+ * read as blur. Only the single-frame limits apply there; real white-on-white product photos aren't this plain.
  * Moving the item by hand resets the comparison, so a soft frame right after is judged by the absolute limits only (intended).
  */
 export function sameView(a: Float32Array, b: Float32Array): boolean {
   const stats = (g: Float32Array) => { const m = g.reduce((x, y) => x + y, 0) / g.length; return { m, sd: Math.sqrt(g.reduce((x, y) => x + (y - m) ** 2, 0) / g.length) }; };
   const p = stats(a), q = stats(b);
-  if (p.sd < LIMITS.plainSpread && q.sd < LIMITS.plainSpread) return false;
-  if (p.sd === 0 || q.sd === 0) return false;
+  if (p.sd < LIMITS.plainSpread || q.sd < LIMITS.plainSpread) return false;
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += (a[i] - p.m) * (b[i] - q.m);
   return sum / a.length / (p.sd * q.sd) >= LIMITS.sameView;

@@ -255,7 +255,7 @@ it("a cable seen a moment ago doesn't make a solid item elsewhere answer to the 
   expect(blur.run(solid).ok).toBe(true);
 }, HEAVY_MS);
 
-it("the same view: blind to exposure; two plain views never count as the same", () => {
+it("the same view: blind to exposure; a plain view never counts as the same", () => {
   const grid = (f: (i: number) => number) => Float32Array.from({ length: 64 }, (_, i) => f(i));
   const scene = grid((i) => (i % 8) * 20 + 40);
   expect(sameView(scene, grid((i) => scene[i] * 0.6 + 10))).toBe(true);
@@ -286,6 +286,30 @@ it("a grainy wall, then a smoother backdrop: not blur, only the single-frame lim
   // The single-frame limits still hold: a smeared wall is blur by itself. A bare wall softly out of focus isn't caught
   t = 1000;
   expect(blur.run(smeared(grainy)).ok).toBe(false);
+}, HEAVY_MS);
+
+it("from a lit scene onto a bare wall with darker corners: not blur, though the layouts correlate", () => {
+  const scene = real({ bg: 60 });
+  // A wall a little brighter in the middle, with faint grain
+  const wall = frame({ item: 0, texture: 0 }); let seed = 7;
+  for (let p = 0; p < wall.width * wall.height; p++) {
+    const c = p % wall.width, r = (p - c) / wall.width;
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const middle = Math.exp(-(((c - 160) / 70) ** 2 + ((r - 120) / 60) ** 2));
+    wall.data.fill(190 + 9 * middle + (seed / 0x7fffffff) * 14, p * 4, p * 4 + 3);
+  }
+  const a = [...look(scene).grid], b = [...look(wall).grid];
+  const mean = (g: number[]) => g.reduce((x, y) => x + y, 0) / g.length;
+  const co = (g: number[], h: number[]) => mean(g.map((v, i) => (v - mean(g)) * (h[i] - mean(h))));
+  expect(Math.sqrt(co(b, b))).toBeLessThan(4); // plain
+  expect(co(a, b) / Math.sqrt(co(a, a) * co(b, b))).toBeGreaterThan(0.5); // and yet alike
+  expect(look(wall).sharp).toBeLessThan(look(scene).sharp * 0.2);
+  expect(sameView(look(scene).grid, look(wall).grid)).toBe(false);
+  let t = 0;
+  const blur = shotChecks(() => t)[0];
+  expect(blur.run(scene).ok).toBe(true);
+  t = 500;
+  expect(blur.run(wall).ok).toBe(true);
 }, HEAVY_MS);
 
 it("a clearly sharp frame says so (crisp), so a gyroscope's shake alone can't hold it back", () => {
