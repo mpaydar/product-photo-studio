@@ -717,7 +717,7 @@
         "angle": "closeup",
         "title": "Model label",
         "chip": "Label",
-        "hint": "Show where the model is printed. We'll cover the serial number."
+        "hint": "Show where the model is printed. We try to cover the serial number."
       },
       {
         "id": "headphones.accessories",
