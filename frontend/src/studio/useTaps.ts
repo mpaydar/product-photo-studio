@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
+import type { History } from "../lib/history";
 import { ApiError } from "../lib/http";
 import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { applyTapResult, isThin, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS } from "./tap";
+import { applyTapResult, isThin, keepOutcome, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS, withOtherSize, withoutTap } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
 export interface Mark {
@@ -27,6 +28,8 @@ export type TapNote =
   | { kind: "finding"; slow: boolean }
   | { kind: "removed"; more: boolean; less: boolean }
   | { kind: "added"; less: boolean }
+  /** A keep tap found nothing missing there, or too little to see. */
+  | { kind: "nothing-added" }
   | { kind: "ask-add"; parts: number; more: boolean; less: boolean }
   | { kind: "ask-remove"; parts: number; more: boolean; less: boolean }
   /** A remove tap on the confirmed item: never offered. */
@@ -53,6 +56,8 @@ interface Chosen {
   before: EditState;
   /** Set once applied. */
   revision?: number;
+  /** The server's word on a keep tap; see keepOutcome. */
+  added?: boolean | null;
   group?: string;
   at?: number;
 }
@@ -164,7 +169,7 @@ function noteFor(err: unknown): TapNote {
  * Tap to choose on one photo, and the check around the item (smart camera, stage 1). The UX design is
  * "Fix cutout: tap to choose" and "Smart camera", 21 December 2026.
  */
-export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, active }: {
+export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHistory, active }: {
   photoKey: string;
   imageId?: string;
   state: EditState;
@@ -172,6 +177,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   onEnd: () => void;
   /** The editor's own Undo: a tap is one step there. */
   onUndo: () => void;
+  /** Less and More change the tap's own step, wherever it is by now: they drop its cutout from the server. */
+  onHistory: (update: (h: History<EditState>) => History<EditState>) => void;
   /** Fix cutout is open in Tap mode. */
   active: boolean;
 }) {
@@ -193,8 +200,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     flowRef.current = next;
     setFlowState(next);
   };
-  const latest = useRef({ state, onEdit, onEnd, onUndo });
-  latest.current = { state, onEdit, onEnd, onUndo };
+  const latest = useRef({ state, onEdit, onEnd, onUndo, onHistory });
+  latest.current = { state, onEdit, onEnd, onUndo, onHistory };
 
   // The check around the item
   const [confirming, setConfirming] = useState(false);
@@ -294,17 +301,22 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     });
   };
 
-  /** Applies one area. Removes and their Less and More join one undo step. */
+  /**
+   * Applies one area. Removes and their Less and More join one undo step. A tap that added nothing leaves
+   * none (keepOutcome).
+   */
   const applyChosen = async (chosen: Chosen, index: number, group: string): Promise<Chosen | undefined> => {
     if (!imageId) return undefined;
-    const area = await applyArea(imageId, {
+    const { revision, added } = await applyArea(imageId, {
       selection_id: chosen.selection.selection_id,
       area: index,
       brush: chosen.before.brush,
       instead_of: chosen.revision ?? null,
     });
-    const applied: Chosen = { ...chosen, index, revision: area, group, at: Date.now() };
-    latest.current.onEdit(applyTapResult(latest.current.state, area, chosen.before.brush), group);
+    const applied: Chosen = { ...chosen, index, revision, added, group, at: Date.now() };
+    const was = chosen.revision, { edit } = keepOutcome(added, was !== undefined);
+    if (was !== undefined) latest.current.onHistory((h) => (edit === "undo" ? withoutTap(h, was, chosen.before) : withOtherSize(h, was, revision)));
+    else if (edit === "take") latest.current.onEdit(applyTapResult(latest.current.state, revision, chosen.before.brush), group);
     return applied;
   };
 
@@ -554,6 +566,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       setNote({ kind: "finding", slow: false });
       const applied = await applyChosen(f.chosen, index, f.chosen.group!);
       if (!applied) return;
+      if (keepOutcome(applied.added, true).nothing) {
+        setFlow({ kind: "idle" });
+        setNote({ kind: "nothing-added" });
+        return;
+      }
       setFlow({ kind: "applied", chosen: applied });
       setNote(applied.action === "remove" ? removeNotes(applied) : { kind: "added", less: applied.index > 0 });
     } catch (err) {
@@ -578,9 +595,10 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
         if (!applied) return;
         latest.current.onEnd();
         if (f.kind === "only") keepPoints.current = [];
-        setFlow({ kind: "applied", chosen: applied });
-        setNote({ kind: "added", less: applied.index > 0 });
-        afterKeep(chosen.points, applied.revision!);
+        const { check, nothing } = keepOutcome(applied.added, false);
+        setFlow(nothing ? { kind: "idle" } : { kind: "applied", chosen: applied });
+        setNote(nothing ? { kind: "nothing-added" } : { kind: "added", less: applied.index > 0 });
+        if (check) afterKeep(chosen.points, applied.revision!);
       }
     } catch (err) {
       setNote(noteFor(err));
@@ -651,7 +669,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
         continue;
       }
       const sent = latest.current.state.brush;
-      const revision = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
+      const { revision } = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
       latest.current.onEdit(applyTapResult(latest.current.state, revision, sent), group);
       removed.push(label);
       last = { action: "remove", points: [check.point], selection, index: selection.suggested, before, revision, group, at: Date.now() };

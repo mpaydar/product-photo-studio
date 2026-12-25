@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.services import batch_work, model_process, taps as taps_module
+from backend.services import batch_work, library as library_module, model_process, taps as taps_module
 from backend.services.taps import choose, covered
 
 from .conftest import png, product_photo
@@ -65,10 +65,74 @@ def test_prepare_once_then_tap_to_bring_back(client, photo):
     assert body["note"] is None and body["suggested"] is not None
     res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0})
     assert res.status_code == 200 and res.json()["revision"] > revision
+    assert res.json()["added"] is True
     after = alpha(client, photo)
     assert after[30, 30] == 255 and after[100, 100] == 255 and after[2, 198] == 0
     colour = Image.open(io.BytesIO(client.get(f"{url}", params={"version": "nobg"}).content)).getpixel((30, 30))
     assert colour[:3] == (20, 40, 220), "colours come from the photo"
+
+
+def test_only_the_part_that_was_tapped_comes_back(client, photo):
+    """The largest area covers both spots rubbed out before; the seller tapped one of them."""
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    body = client.post(f"{url}/select", json={"revision": cutout_revision(client, photo), "points": [[0.375, 0.375]],
+                                              "action": "keep"}).json()
+    rubbed = [{"mode": "erase", "size": 0.12, "points": [at, at, at, at]} for at in (0.375, 0.625)]
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": len(body["areas"]) - 1,
+                                                   "brush": rubbed})
+    assert res.json()["added"] is True
+    after = alpha(client, photo)
+    assert after[75, 75] == 255 and after[125, 125] == 0
+    # Less and More go by the same tapped place
+    for area in (0, len(body["areas"]) - 1):
+        res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": area, "brush": rubbed,
+                                                       "instead_of": res.json()["revision"]})
+        after = alpha(client, photo)
+        assert res.json()["added"] is True and after[75, 75] == 255 and after[125, 125] == 0
+
+
+def test_a_keep_tap_with_nothing_to_add_saves_nothing(client, photo):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    revision, before = cutout_revision(client, photo), alpha(client, photo)
+    tap = {"revision": revision, "points": [[0.5, 0.5]], "action": "keep"}
+    chosen = client.post(f"{url}/select", json=tap).json()["selection_id"]
+    body = client.post(f"{url}/select/apply", json={"selection_id": chosen, "area": 0}).json()
+    assert (body["added"], body["revision"]) == (False, revision), "no version that Undo would do nothing with"
+    assert cutout_revision(client, photo) == revision
+
+    # With strokes from before the tap, and in place of another size: the page stays where it is and keeps both
+    other = client.post(f"{url}/select", json={**tap, "points": [[0.15, 0.15]]}).json()["selection_id"]
+    bigger = client.post(f"{url}/select/apply", json={"selection_id": other, "area": 0}).json()["revision"]
+    stroke = {"mode": "erase", "size": 0.05, "points": [0.3, 0.3, 0.3, 0.3]}
+    sent = {"selection_id": chosen, "area": 0, "brush": [stroke], "instead_of": bigger}
+    body = client.post(f"{url}/select/apply", json=sent).json()
+    assert (body["added"], body["revision"]) == (False, revision), "the version the tap was made on, not the newest"
+    assert cutout_revision(client, photo) == bigger
+    for number in (revision, bigger):  # both still there, for Undo and Redo
+        assert client.get(url, params={"revision": number}).status_code == 200
+    assert np.array_equal(before, np.array(Image.open(io.BytesIO(
+        client.get(url, params={"revision": revision}).content)).getchannel("A")))
+
+
+def test_the_untouched_cutout_is_found_through_every_change(client, photo, library):
+    url, first = f"/api/images/{photo}", cutout_revision(client, photo)
+    owner = library._one("SELECT b.owner FROM photos p JOIN batches b ON b.id = p.batch_id WHERE p.id = ?", photo)["owner"]
+    data = client.get(url, params={"revision": first}).content
+    untouched = lambda number: taps_module.get_taps()._untouched(owner, photo, number, None)  # noqa: E731
+    stored = lambda number: library._revision_file(library._editable(owner, photo, None), number)  # noqa: E731
+    second = library.save_revision(owner, photo, "nobg", data, source="tap", based_on=first)
+    third = library.save_revision(owner, photo, "nobg", data, source="edge_brush", based_on=second)
+    library.drop_cutout(owner, photo, second)
+    assert untouched(first) == untouched(third) == stored(first), "also over a version that is gone"
+
+    # A new cutout by the model, as after a Retake: from then on that one counts, not the photo's first
+    again = library.save_revision(owner, photo, "nobg", data)
+    after = library.save_revision(owner, photo, "nobg", data, source="tap", based_on=again)
+    assert untouched(after) == stored(again)
+    unknown = library.save_revision(owner, photo, "nobg", data, source="tap")
+    assert untouched(unknown) is None
 
 
 def test_remove_suggests_a_safe_area_and_sizes_replace_each_other(client, photo, library):
@@ -87,6 +151,33 @@ def test_remove_suggests_a_safe_area_and_sizes_replace_each_other(client, photo,
     assert alpha(client, photo)[75, 75] == 0
     numbers = [r["number"] for r in library._all("SELECT number FROM revisions WHERE photo_id = ?", photo)]
     assert first["revision"] not in numbers and second["revision"] in numbers and revision in numbers
+
+
+def test_another_size_never_drops_the_cutout_the_saved_edit_shows(client, photo, library, monkeypatch):
+    """Until the page saves again, a reload still asks for the size that was replaced."""
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    owner = library._one("SELECT b.owner FROM photos p JOIN batches b ON b.id = p.batch_id WHERE p.id = ?", photo)["owner"]
+    first = cutout_revision(client, photo)
+    tap = {"revision": first, "points": [[0.5, 0.5]], "action": "remove"}
+    chosen = client.post(f"{url}/select", json=tap).json()["selection_id"]
+    apply = lambda area, **sent: client.post(  # noqa: E731
+        f"{url}/select/apply", json={"selection_id": chosen, "area": area, **sent}).json()["revision"]
+    save = lambda number, base: library.save_edit(  # noqa: E731
+        owner, photo, {"version": 1, "source": {"removeBackground": True, "originalRevision": None, "cutoutRevision": number}}, base)
+    loads = lambda number: client.get(url, params={"revision": number}).status_code == 200  # noqa: E731
+
+    one = apply(0)
+    edit = save(one, 0)
+    two = apply(1, instead_of=one)
+    assert loads(one), "the saved edit still shows it"
+
+    # Once the page has saved the new size, the old one is like any other: it goes when room is needed
+    save(two, edit)
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 3)
+    three = apply(0)
+    assert not loads(one)
+    assert loads(first) and loads(two) and loads(three)
 
 
 def test_brush_strokes_from_before_the_tap_are_drawn_in(client, photo):
@@ -115,6 +206,36 @@ def test_taps_in_a_batch(client, library, monkeypatch):
     # A selection belongs to its photo
     assert_error(client.post(f"/api/images/{photo}/select/apply", json={"selection_id": body["selection_id"],
                                                                         "area": 0}), 404, "not_found")
+
+
+def test_taps_that_add_nothing_leave_a_batch_photo_and_its_versions_alone(client, library, monkeypatch):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo()))},
+                        data={"client_key": "a"}).json()["id"]
+    assert batch_work.process_next_photo(library)
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    url = f"/api/batches/{batch}/photos/{photo}"
+    ready(client, url)
+    row = lambda: dict(library._one("SELECT cutout, last_number, stored_bytes FROM photos WHERE id = ?", photo))  # noqa: E731
+    versions = lambda: [r["number"] for r in library._all(  # noqa: E731
+        "SELECT number FROM revisions WHERE photo_id = ? ORDER BY number", photo)]
+
+    def keep(revision, at, **sent):
+        body = client.post(f"{url}/select", json={"revision": revision, "points": [at], "action": "keep"}).json()
+        return client.post(f"{url}/select/apply",
+                           json={"selection_id": body["selection_id"], "area": 0, **sent}).json()
+
+    first = row()["cutout"]
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 3)
+    second = keep(first, [0.15, 0.15])["revision"]
+    third = keep(second, [0.85, 0.15])["revision"]
+    before, kept = row(), versions()
+    assert before["cutout"] == third and {first, second, third} <= set(kept)
+    for _ in range(4):  # one more version would already push the second one out
+        body = keep(first, [0.5, 0.5], instead_of=third)
+        assert (body["added"], body["revision"]) == (False, first)
+    assert row() == before, "the same current cutout, and no storage used"
+    assert versions() == kept, "Undo and Redo still have every version"
 
 
 def test_refusals(client, photo, upload):

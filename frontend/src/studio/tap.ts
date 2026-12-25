@@ -1,5 +1,6 @@
 import type { EditState, Rect } from "../editor/editState";
 import type { Point } from "../editor/geometry";
+import { mapHistory, type History } from "../lib/history";
 import type { Area, Box, Check } from "./select";
 
 /** The inverse of outputToPhoto: a point on the unturned photo, as fractions, to the output. */
@@ -75,6 +76,38 @@ export function applyTapResult(latest: EditState, revision: number, sent: EditSt
     source: { ...latest.source, removeBackground: true, cutoutRevision: revision },
     brush: latest.brush.filter((s) => !drawn.has(JSON.stringify(s))),
   };
+}
+
+/** An edit without the tap: the cutout from before it and the strokes that were drawn into the tap's own. The rest stays. */
+export function takeBackTap(latest: EditState, before: EditState): EditState {
+  const drawn = new Set(before.brush.map((s) => JSON.stringify(s)));
+  return { ...latest, source: before.source, brush: [...before.brush, ...latest.brush.filter((s) => !drawn.has(JSON.stringify(s)))] };
+}
+
+/** Less or More changed a tap's area: the server dropped the cutout it had, so every step on it moves to the new one. */
+export const withOtherSize = (h: History<EditState>, was: number, now: number): History<EditState> =>
+  mapHistory(h, (s) => (s.source.cutoutRevision === was ? { ...s, source: { ...s.source, cutoutRevision: now } } : s));
+
+/**
+ * The history without a tap whose cutout may be gone from the server (Less or More left nothing added): no step shows
+ * `revision` any more, the tap's own step is gone, and what was edited since stays. Redo is emptied, as it could lead
+ * back to that cutout.
+ */
+export function withoutTap(h: History<EditState>, revision: number, before: EditState): History<EditState> {
+  const back = mapHistory(h, (s) => (s.source.cutoutRevision === revision ? takeBackTap(s, before) : s));
+  const steps = [...back.past, back.present], was = [...h.past, h.present];
+  const kept = steps.filter((s, i) => i === 0 || s === was[i] || JSON.stringify(s) !== JSON.stringify(steps[i - 1]));
+  return { past: kept.slice(0, -1), present: kept.at(-1)!, future: [], group: undefined };
+}
+
+/**
+ * What follows a keep tap, by what the server says it added; only a plain false means nothing. Then the page never takes
+ * over the answer's cutout: at the first Add it stays as it was, and after Less or More (`again`) the tap itself is
+ * taken back, so no Undo is left that changes nothing.
+ */
+export function keepOutcome(added: boolean | null | undefined, again: boolean): { edit: "take" | "stay" | "undo"; check: boolean; nothing: boolean } {
+  if (added === false) return { edit: again ? "undo" : "stay", check: false, nothing: true };
+  return { edit: "take", check: !again, nothing: false };
 }
 
 /** A short fingerprint of a long string, such as a mask's data URL. */

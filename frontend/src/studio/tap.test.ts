@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { change, endGroup, redo, startHistory, undo } from "../lib/history";
 import { newEditState, type EditState } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import type { Check } from "./select";
-import { applyTapResult, checkMessage, fingerprint, isThin, photoToOutput, withTapResult } from "./tap";
+import { applyTapResult, checkMessage, fingerprint, isThin, keepOutcome, takeBackTap, withoutTap, withOtherSize, photoToOutput, withTapResult } from "./tap";
 
 const place = { x: 30, y: 20, width: 400, height: 300 };
 const check = (kind: Check["kind"], name: string | null): Check => ({
@@ -97,5 +98,65 @@ describe("checkMessage", () => {
   it("handles plural names and articles", () => {
     expect(checkMessage([check("near", "papers")])).toBe("Some papers are close to your item.");
     expect(checkMessage([check("touching", "earbud")])).toBe("An earbud is touching your item.");
+  });
+});
+
+describe("keepOutcome", () => {
+  it("Add that added nothing: the photo stays as it was, no step, no check, and it says so", () => {
+    expect(keepOutcome(false, false)).toEqual({ edit: "stay", check: false, nothing: true });
+  });
+  it("Less that leaves nothing added: the tap's own step goes, and it says so", () => {
+    expect(keepOutcome(false, true)).toEqual({ edit: "undo", check: false, nothing: true });
+  });
+  it("an older server doesn't say, and Start over gets null: as before", () => {
+    for (const added of [true, null, undefined]) {
+      expect(keepOutcome(added, false)).toEqual({ edit: "take", check: true, nothing: false });
+      expect(keepOutcome(added, true)).toEqual({ edit: "take", check: false, nothing: false });
+    }
+  });
+});
+
+describe("takeBackTap", () => {
+  const stroke = (at: number) => ({ mode: "erase" as const, size: 0.02, points: [at, at, at + 0.1, at + 0.1] });
+  it("only the tap goes: its cutout, not what was done since; the strokes drawn into it come back", () => {
+    const before: EditState = { ...newEditState(3), brush: [stroke(0.1)] };
+    const tapped = applyTapResult(before, 4, before.brush);
+    const since: EditState = { ...tapped, brush: [stroke(0.5)], crop: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } };
+    const back = takeBackTap(since, before);
+    expect(back.source.cutoutRevision).toBe(3);
+    expect(back.brush).toEqual([stroke(0.1), stroke(0.5)]);
+    expect(back.crop).toEqual(since.crop);
+    expect(takeBackTap(tapped, before)).toEqual(before);
+  });
+});
+
+describe("withoutTap", () => {
+  const stroke = (at: number) => ({ mode: "erase" as const, size: 0.02, points: [at, at, at + 0.1, at + 0.1] });
+  const start: EditState = newEditState(3), before: EditState = { ...start, brush: [stroke(0.1)] };
+  const tapped = applyTapResult(before, 4, before.brush);
+  const added = endGroup(change(change(startHistory(start), before), tapped, "tap"));
+  const revisions = (h: typeof added) => [...h.past, h.present, ...h.future].map((s) => s.source.cutoutRevision);
+  it("Add, then Less down to nothing: no step left of it, and no Redo to a cutout the server has dropped", () => {
+    const h = withoutTap(added, 4, before);
+    expect(h).toEqual({ past: [start], present: before, future: [], group: undefined });
+    expect(redo(h)).toBe(h);
+    expect(undo(h).present).toEqual(start);
+  });
+  it("edited since: that stays as its own step, and neither Undo nor Redo reaches the dropped cutout", () => {
+    const h = withoutTap(change(added, { ...tapped, brush: [stroke(0.5)] }), 4, before);
+    expect(h.present).toEqual({ ...before, brush: [stroke(0.1), stroke(0.5)] });
+    expect(h.past).toEqual([start, before]);
+    expect(revisions(h)).toEqual([3, 3, 3]);
+  });
+  it("edited since, then Less twice, the second down to nothing: nothing is left on either cutout", () => {
+    const smaller = withOtherSize(change(added, { ...tapped, brush: [stroke(0.5)] }), 4, 5);
+    expect(revisions(smaller)).toEqual([3, 3, 5, 5]);
+    expect(smaller.present.brush).toEqual([stroke(0.5)]);
+    expect(undo(smaller).present.source.cutoutRevision).toBe(5); // the stroke undone, the tap still there
+    expect(revisions(withoutTap(smaller, 5, before))).toEqual([3, 3, 3]);
+  });
+  it("edited since and undone: what could be redone was on the dropped cutout, so it goes", () => {
+    const h = withoutTap(undo(change(added, { ...tapped, brush: [stroke(0.5)] })), 4, before);
+    expect(h).toMatchObject({ past: [start], present: before, future: [] });
   });
 });

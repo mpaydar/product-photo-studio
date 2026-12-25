@@ -49,7 +49,6 @@ EDGES = os.environ.get("STUDIO_TAP_EDGES", "1") != "0"
 # The check around the item the seller chose (smart camera, stage 1): STUDIO_CHECKS=0 turns it off
 CHECKS = os.environ.get("STUDIO_CHECKS", "1") != "0"
 SPECK = 0.001  # holes smaller than this share of the photo are the model's noise
-HALO_LOW, HALO_HIGH = 64, 191  # the edge ramp: below 64 becomes clear, above 191 solid
 NEAR_TAP = 0.01  # pieces within this share of the photo's diagonal of a tap count as tapped
 
 
@@ -74,6 +73,7 @@ class Selection:
     action: str
     masks: np.ndarray  # the chosen areas, small to large, at the prepared size, 0 or 1
     created: float
+    points: tuple[tuple[float, float], ...] = ()  # where the seller tapped, as fractions of the photo
 
 
 def _fraction_box(mask: np.ndarray) -> dict:
@@ -367,7 +367,7 @@ class Taps:
         with self._lock:
             self._selections[selection_id] = Selection(owner, photo_id, batch_id, revision, action,
                                                        np.stack([masks[i] for i in picked["order"]]).astype(np.uint8),
-                                                       time.time())
+                                                       time.time(), tuple((float(x), float(y)) for x, y in points))
             self._forget_old()
         return {"selection_id": selection_id, "areas": areas, "suggested": picked["suggested"], "note": picked["note"]}
 
@@ -411,10 +411,31 @@ class Taps:
             raise ApiError(422, "not_a_cutout", "Taps change a cutout. Remove the background first.")
         return self.lib._revision_file(photo, revision)
 
+    def _untouched(self, owner: str, photo_id: str, revision: int, batch_id: Optional[str]) -> Optional[Path]:
+        """The model's own cutout that this one was made from, step by step; None when it isn't known or stored any
+        more. Not simply the photo's first cutout: after a Retake that shows the old photo."""
+        seen = set()
+        number: Optional[int] = revision
+        while number is not None and number not in seen:
+            seen.add(number)
+            row = self.lib._one("SELECT source, based_on FROM revision_sources WHERE photo_id = ? AND number = ?",
+                                photo_id, number)
+            if row is None:
+                return None
+            if row["source"] == "model":
+                try:
+                    return self._cutout_file(owner, photo_id, number, batch_id)
+                except ApiError:
+                    return None
+            number = row["based_on"]
+        return None
+
     # --- applying
 
     def apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
-              instead_of: Optional[int], batch_id: Optional[str] = None) -> int:
+              instead_of: Optional[int], batch_id: Optional[str] = None) -> tuple[int, Optional[bool]]:
+        """The new revision, and for a tap to keep whether it added anything (None for the other actions). When it
+        didn't, nothing is saved or dropped, and the revision is the one the tap was made on."""
         token = self.lib.hold(photo_id)  # its files stay where they are until the new cutout is saved
         try:
             return self._apply(owner, photo_id, selection_id, area, brush, instead_of, batch_id)
@@ -422,7 +443,7 @@ class Taps:
             self.lib.release_hold(token)
 
     def _apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
-               instead_of: Optional[int], batch_id: Optional[str]) -> int:
+               instead_of: Optional[int], batch_id: Optional[str]) -> tuple[int, Optional[bool]]:
         original = self._original(owner, photo_id, batch_id)  # the photo and its owner first
         selection = self._selections.get(selection_id)
         if selection is None or (selection.owner, selection.photo_id, selection.batch_id) != (owner, photo_id, batch_id):
@@ -430,15 +451,21 @@ class Taps:
         if not 0 <= area < len(selection.masks):
             raise ApiError(422, "invalid_area", "That area doesn't exist.")
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
-        data, thumb = self._draw(original, base, selection, area, [Stroke(**s) for s in brush])
+        untouched = self._untouched(owner, photo_id, selection.revision, batch_id) if selection.action == "keep" else None
+        data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush], untouched)
+        if data is None:  # nothing saved, so no Undo that does nothing; and nothing dropped, so Redo still works
+            return selection.revision, added
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
                                         based_on=selection.revision)
         if instead_of is not None:
             self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
-        return number
+        return number, added
 
     def _draw(self, original_path: Path, base_path: Path, selection: Selection, area: int,
-              strokes: list[Stroke]) -> tuple[bytes, Optional[bytes]]:
+              strokes: list[Stroke], untouched_path: Optional[Path] = None,
+              ) -> tuple[Optional[bytes], Optional[bytes], Optional[bool]]:
+        """The new cutout, its thumbnail in a batch, and for a tap to keep whether it added anything. No cutout when
+        it didn't."""
         from backend.services.render import _brush
 
         cutout = load_image(base_path).convert("RGBA")
@@ -456,12 +483,22 @@ class Taps:
         if selection.action == "remove":  # a little wider, so no rim of it stays
             reach = max(2, round(0.002 * min(w, h)))
             mask = cv2.dilate(mask, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))
+        slack = tap_edges.slack_for((w, h))
         if EDGES:  # the cutout's own edge where it has one, else the coarse outline snapped to the photo
             def gray_of(box: tuple[int, int, int, int]) -> np.ndarray:
                 return np.asarray(source.crop(box).convert("L"), np.float32) / 255
 
-            cut = None if selection.action == "remove" else pixels[..., 3]
-            soft = tap_edges.area_alpha(mask > 0, cut, gray_of, tap_edges.slack_for((w, h))).astype(np.float32)
+            if selection.action == "keep":
+                untouched = None
+                if untouched_path is not None:
+                    untouched = np.asarray(load_image(untouched_path).convert("RGBA").getchannel("A"))
+                    if untouched.shape != mask.shape:
+                        untouched = None
+                at = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in selection.points]
+                soft = tap_edges.add_missing(mask > 0, pixels[..., 3], gray_of, slack, untouched, at)
+            else:
+                cut = None if selection.action == "remove" else pixels[..., 3]
+                soft = tap_edges.area_alpha(mask > 0, cut, gray_of, slack).astype(np.float32)
         else:
             soft = cv2.GaussianBlur(mask.astype(np.float32) * 255, (3, 3), 0)
         if selection.action == "keep":
@@ -474,10 +511,15 @@ class Taps:
             band = max(2, round(0.004 * min(w, h)))  # only along the area's own edge
             edge = mask - cv2.erode(mask, np.ones((2 * band + 1, 2 * band + 1), np.uint8))
             new_alpha = np.where((edge > 0) & (alpha > 0) & (alpha < 255), alpha, soft)
-        if EDGES:  # the snapped edge is a little too soft and shows a faint halo: steepen it where a tap changed it
+        if EDGES and selection.action != "keep":  # the snapped edge shows a faint halo: steepen it where it changed
             soft_edge = (new_alpha > 0) & (new_alpha < 255) & (np.abs(new_alpha - alpha) >= 1)
-            new_alpha = np.where(soft_edge, (new_alpha - HALO_LOW) * 255 / (HALO_HIGH - HALO_LOW), new_alpha)
+            new_alpha = np.where(soft_edge, tap_edges.steepen(new_alpha), new_alpha)
         new_alpha = np.clip(new_alpha + 0.5, 0, 255).astype(np.uint8)
+        added = None
+        if selection.action == "keep":  # less than a square of the limit for a missing part is nothing to see
+            added = bool((new_alpha - alpha).sum() / 255 >= (tap_edges.MISSING * slack) ** 2)
+            if not added:
+                return None, None, False
         revealed = (pixels[..., 3] == 0) & (new_alpha > 0)
         pixels[..., :3][revealed] = original[revealed]
         pixels[..., 3] = new_alpha
@@ -491,7 +533,7 @@ class Taps:
             from backend.services.batch_work import _thumb
 
             thumb = _thumb(result)
-        return buf.getvalue(), thumb
+        return buf.getvalue(), thumb, added
 
 
 def _clean_changed_edges(cutout: Image.Image, original: np.ndarray, changed: np.ndarray) -> Image.Image:
@@ -508,7 +550,9 @@ def _clean_changed_edges(cutout: Image.Image, original: np.ndarray, changed: np.
     part = cutout.crop(box)
     cleaned = clean_edges(Image.fromarray(original[top:bottom, left:right]), part.getchannel("A"))
     alpha = np.asarray(part.getchannel("A"))
-    edge = Image.fromarray(((alpha > 0) & (alpha < 255) & changed[top:bottom, left:right]).astype(np.uint8) * 255)
+    # Also where it's solid now: a pixel that was partly see-through has an estimated colour, without the photo's
+    # detail. clean_edges gives solid pixels the photo's own.
+    edge = Image.fromarray(((alpha > 0) & changed[top:bottom, left:right]).astype(np.uint8) * 255)
     rgb = part.convert("RGB")
     rgb.paste(cleaned.convert("RGB"), mask=edge)
     rgb.putalpha(part.getchannel("A"))
