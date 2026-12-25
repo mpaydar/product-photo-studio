@@ -18,4 +18,7 @@ it("the underside and its label are shot from straight above", () => {
   expect(viewOf("together")).toBe("three-quarter");
   expect(viewOf("closeup")).toBeUndefined();
   expect(viewOf("front")).toBe("front");
+  // A monitor's stand: 45°, to show its shape and height adjustment
+  expect(viewOf("under", "desktop_monitor.stand")).toBe("three-quarter");
+  expect(viewOf("under", "laptop.underside-label")).toBe("top");
 });
