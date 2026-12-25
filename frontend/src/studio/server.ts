@@ -16,6 +16,8 @@ export interface ServerPhoto extends ImageEntry {
   ahead?: number | null;
   /** Check the edges, for the cutout it names. Servers with the edge check only. */
   edge_check?: EdgeCheck | null;
+  /** How much of one side of the picture the first cutout touches, 0 to 1: the largest of the four sides. Servers that measure it only. */
+  edge_contact?: number | null;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */

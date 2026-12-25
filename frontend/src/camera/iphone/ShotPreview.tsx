@@ -3,7 +3,7 @@ import { ShotLabel } from "../native/ShotLabel";
 import { photoUrl } from "../../studio/server";
 import type { StudioPhoto } from "../../studio/photos";
 import { Button, IconButton } from "../../studio/ui";
-import type { ShotResult, Sign, TakenWith } from "./shotResult";
+import { notesOf, type ShotResult, type Sign, type TakenWith } from "./shotResult";
 
 /** One photo of this opening of the camera. */
 export interface ShotShown {
@@ -127,7 +127,7 @@ export function ShotView({ shots, at, onAt, onRetry, onEdit, onClose }: {
   useEffect(() => { box.current?.focus(); }, []);
   if (!shot) return null;
   const { sign, text, more } = shot.result;
-  const notes = (shot.taken?.notes ?? []).filter((n) => n !== text);
+  const notes = notesOf(shot.photo, shot.taken, text);
   return (
     <div ref={box} tabIndex={-1} role="group" aria-label="Your photo" data-shot-view
       className="rise-in absolute inset-0 z-20 flex flex-col gap-3 bg-paper px-4 pt-[env(safe-area-inset-top)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)] outline-none land:grid land:grid-cols-[minmax(0,1fr)_18rem] land:grid-rows-[minmax(0,1fr)_auto_auto] land:pt-3 land:pr-[max(1rem,env(safe-area-inset-right))] land:pl-[max(1rem,env(safe-area-inset-left))]">

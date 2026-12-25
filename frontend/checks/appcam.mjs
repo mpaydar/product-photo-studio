@@ -66,6 +66,7 @@ const APP = `(() => {
       if (seen.says === "removing") Object.assign(i, { processing: true, waiting_reason: null, version_revisions: {}, progress: { stage: "finding" } });
       if (seen.says === "edges" && i.version_revisions?.nobg) i.edge_check = { revision: i.version_revisions.nobg, share: .2, check: true, stretches: [] };
       if (seen.says === "clean" && i.edge_check) i.edge_check.check = false;
+      if (seen.says === "cut" && i.version_revisions?.nobg) { i.edge_contact = .33; i.edge_check = { revision: i.version_revisions.nobg, share: .2, check: true, stretches: [] }; }
       if (seen.says === "failed") stuck.add(i.image_id); else if (path.endsWith("/cutout")) stuck.delete(i.image_id);
       if (stuck.has(i.image_id)) Object.assign(i, { processing: false, version_revisions: {}, progress: null, error: { code: "failed", message: "Stand-in failure", retryable: true } });
     }
@@ -285,7 +286,11 @@ for (const size of sizes) {
   await sign("good", 15000); await ev("document.querySelector('[data-shot-preview] button').click()");
   ok("the photo keeps its own, as by hand", await until("/^15 cm by hand/.test(document.querySelector('[data-shot-view] [data-shot-label]')?.textContent)", 4000), await ev("document.querySelector('[data-shot-view] [data-shot-label]')?.textContent"));
   await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.metres = .12"); await line(near); await shoot();
-  ok("too close: the longest line is said, and fits", (await line("Photo was too close to be sharp: move back and retake?")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("too-close");
+  ok("too close: said about the photo, and fits", (await line("Photo was too close to be sharp: move back and retake?")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("too-close");
+  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'cut'"); await shoot(); await sign("look", 15000);
+  ok("cut off: the longest line is said, and fits", (await line("Part of the item may be cut off: step back and take it again")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("cut-off");
+  await ev("document.querySelector('[data-shot-preview] button').click()");
+  ok("cut off: the large view still names the edges", await until("/Edges may be wrong/.test(document.querySelector('[data-shot-view]')?.innerText)", 4000), await ev("document.querySelector('[data-shot-view]')?.innerText"));
 
   // Lowered after the photo: "Take it anyway" comes up beside the preview, with the phone's real sensor events
   const hold = (beta, gamma) => c("DeviceOrientation.setDeviceOrientationOverride", { alpha: 0, beta, gamma });

@@ -69,6 +69,8 @@ export interface StudioPhoto {
   guess?: string;
   /** Where the outline may be a guess, for the cutout it names. */
   edgeCheck?: EdgeCheck;
+  /** How much of one side of the picture the first cutout touches, 0 to 1, where the server measured it. */
+  edgeContact?: number;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -86,6 +88,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   const expires = Date.parse(image.expires_at ?? "");
   if (!Number.isNaN(expires)) out.expiresAt = expires;
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
+  if (image.edge_contact !== undefined) out.edgeContact = image.edge_contact ?? undefined;
   return out;
 };
 
