@@ -298,7 +298,12 @@ for (const size of sizes) {
   await sleep(500);
   ok("multi, once taken anyway: tilted, the shutter works at once", await until(() => ev(shutterOn + "?.disabled === false"), 1500) && !(await text()).includes("Take it anyway"), await text());
   ok("…and the tip stays", (await text()).includes("to level it"), await text());
+  // A second photo, then closed: with two or more, Home stays and offers "Take photo" (one alone opens its page)
+  await ev(shutterOn + "?.click()");
+  ok("…a second photo, not held", await until(() => text().then((t) => t.includes("2 photos"))), await text());
   await click("Close camera");
+  // Opened again in the same page, through Home's own button: it waits again
+  ok("Home after photos offers Take photo", await until(() => ev("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Take photo'&&b.offsetParent)")), await ev("document.body.innerText.slice(0,300)"));
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
   ok("opened again: it waits again", await until(() => ev(shutterOn + "?.disabled === true")), await text());
@@ -347,7 +352,7 @@ for (const size of sizes) {
   ok("blind: the photo's name says ready", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-ready\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
   await click("Close camera");
   // The log: both photos, on the phone only, shown with ?camblindlog=1
-  const log = await ev("JSON.parse(localStorage['studio.camblind']||'[]').map(e=>e.name.replace(/^camera-.*-r/,'r')+':'+e.ready+':'+e.tips.join(','))");
+  const log = await ev("JSON.parse(localStorage['studio.camblind']||'[]').map(e=>e.name.replace(/^camera-.*?-r(?=\\d)/,'r')+':'+e.ready+':'+e.tips.join(','))");
   ok("blind: the log has both photos", Array.isArray(log) && log.length === 2 && log[0].startsWith("r1-blur.jpg:false:blur") && log[1] === "r1-ready.jpg:true:", JSON.stringify(log));
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblindlog=1#/" }); await sleep(1500);
   await openCam();
@@ -388,7 +393,8 @@ for (const size of sizes) {
   // ?camlog=1: everything shown, the hold too, and the photo in the log as "shown"
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camlog=1#/" }); await sleep(1500);
   await openCam();
-  await live();
+  // The picture only: live() waits for a working shutter, and the hold keeps it dimmed until Take it anyway
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
   ok("camlog: the hold shows as usual", await until(() => ev("document.querySelector('[data-camera-word]')?.textContent === 'Level the phone'")), await text());
   ok("camlog: Take it anyway", await until(() => text().then((t) => t.includes("Take it anyway")), 5000), await text());
   await click("Take it anyway");

@@ -49,11 +49,15 @@ for (const size of sizes) {
     const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.9));const f=new FormData();f.append('files',new File([blob],'stand-in.jpg',{type:'image/jpeg'}));f.append('one_item','true');
     const up=await (await fetch('/api/upload',{method:'POST',body:f})).json();const id=up.images[0].image_id;const st=await (await fetch('/api/images/'+id+'/status')).json();
     let item=await (await fetch('/api/items/'+st.item_id)).json();
-    item=await (await fetch('/api/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_revision:item.revision,category:'laptop'})})).json();return item.id})()`);
+    item=await (await fetch('/api/items/'+item.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_revision:item.revision,category:'laptop'})})).json();
+    item=await (await fetch('/api/items/'+item.id+'/photos/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({shot_id:'laptop.main-screen-on'})})).json();return item.id})()`);
   ok("an item: " + itemId, typeof itemId === "string" && !itemId.startsWith("ERR"));
   const ofShot = async () => { const m = {}; for (const x of await images()) if (x.item_id === itemId && x.shot_id) m[x.shot_id] = (m[x.shot_id] ?? 0) + 1; return m; };
   for (const [n, gap] of BURSTS) {
-    const before = await ofShot();
+    // Underside empty again for each burst (once it has a photo its card offers a retake instead): only our photos
+    for (const x of await images()) if (x.item_id === itemId && x.shot_id === "laptop.underside-label" && !before.has(x.image_id)) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
+    await sleep(300);
+    const was = await ofShot();
     await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/item/" + itemId + "/walk?shot=laptop.underside-label" });
     const opener = await until(() => centre("button[aria-label='Take photo: Underside and label']"));
     if (!opener) { ok(`walk ${n}x${gap}: the Underside card`, false); continue; }
@@ -62,7 +66,7 @@ for (const size of sizes) {
     await sleep(600);
     await burst(await centre(SHUTTER), n, gap);
     await sleep(2500);
-    const after = await ofShot(), added = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v - (before[k] ?? 0)]).filter(([, v]) => v));
+    const after = await ofShot(), added = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, v - (was[k] ?? 0)]).filter(([, v]) => v));
     const open = await ev("!!document.querySelector('[role=dialog] video')");
     ok(`walk ${n}x${gap}: one photo, on Underside; the camera stays closed`, JSON.stringify(added) === '{"laptop.underside-label":1}' && !open, JSON.stringify({ added, open }));
   }
