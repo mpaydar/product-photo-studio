@@ -1,11 +1,13 @@
 """Colours after an Edge pass or a tap changed the mask: the same as in a fresh cutout with that mask."""
+import io
+
 import cv2
 import numpy as np
 import pytest
 from PIL import Image
 
 pytest.importorskip("pymatting")
-from backend.services import bg_removal, edge_jobs  # noqa: E402
+from backend.services import bg_removal, edge_jobs, taps  # noqa: E402
 
 RIM = 200  # the item is left of this column
 BACKGROUND = 235
@@ -33,11 +35,14 @@ def rim_photo() -> tuple[np.ndarray, np.ndarray]:
     return tuple(np.repeat(p.round().astype(np.uint8)[..., None], 3, axis=2) for p in (photo, item))
 
 
+def cutout(photo: np.ndarray, mask: np.ndarray) -> Image.Image:
+    colours = bg_removal.clean_edges(Image.fromarray(photo), Image.fromarray(mask))
+    return Image.fromarray(np.dstack([np.asarray(colours), mask]), "RGBA")
+
+
 def refined(photo: np.ndarray, first: np.ndarray, then: np.ndarray) -> np.ndarray:
     """A first cutout with one mask, then an Edge pass that finds another."""
-    img = Image.fromarray(photo)
-    cut = Image.fromarray(np.dstack([np.asarray(bg_removal.clean_edges(img, Image.fromarray(first))), first]), "RGBA")
-    return np.asarray(edge_jobs._compose(cut, photo, then))
+    return np.asarray(edge_jobs._compose(cutout(photo, first), photo, then))
 
 
 def lines(rgb: np.ndarray) -> float:
@@ -73,3 +78,18 @@ def test_no_light_fringe_comes_back_at_a_dark_rim():
     on_black = out[..., :3] * alpha
     too_light = (on_black - item * alpha)[:, RIM - 20 : RIM + 20, 0].mean(axis=0)
     assert too_light.max() < 20
+
+
+def test_a_tap_that_makes_a_soft_rim_solid_gets_the_photos_own_detail_back(tmp_path):
+    photo, _ = rim_photo()
+    first = ramp(RIM - 8, 24)
+    Image.fromarray(photo).save(tmp_path / "photo.png")
+    cutout(photo, first).save(tmp_path / "cutout.png")
+    item = np.zeros((1, 300, 400), np.uint8)
+    item[0, :, :RIM] = 1
+    chosen = taps.Selection("owner", "photo", None, 1, "keep", item, 0)
+    data, _ = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [])
+    out = np.asarray(Image.open(io.BytesIO(data)))
+    solid = np.s_[:, RIM - 18 : RIM - 4]
+    assert (out[solid][..., 3] == 255).all() and (first[solid] < 250).any()
+    assert np.array_equal(out[solid][..., :3], photo[solid])
