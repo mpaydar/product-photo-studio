@@ -26,6 +26,7 @@ for (const size of sizes) {
   const ok = (name, x, more = "") => { if (!x) problems.push(name); console.log(W, x ? "ok  " : "FAIL", name, more); };
   const { c, ev, bad } = await open();
   for (const d of ["Page", "Runtime"]) await c(d + ".enable");
+  await c("Page.setInterceptFileChooserDialog", { enabled: true }); // a picker opened by a fallback stays shut
   await c("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: touch ? 2 : 1, mobile: touch });
   if (touch) await c("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   const tilt = (beta, gamma) => c("DeviceOrientation.setDeviceOrientationOverride", { alpha: 0, beta, gamma });
@@ -69,6 +70,22 @@ for (const size of sizes) {
   ok("camtest=glare: its tip", await until(() => text().then((t) => t.includes("Glare on the item"))), await text());
   await shot("3-glare");
   await click("Close camera");
+  // Own photos can always come in: the camera refused, and a computer with no camera at all
+  const uploads = () => ev("[...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>b.textContent.trim()).join('|')");
+  const fresh = async (script) => { const id = (await c("Page.addScriptToEvaluateOnNewDocument", { source: script })).identifier; await c("Page.navigate", { url: U + "/#/" }); await sleep(1500); return id; };
+  let id = await fresh("navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('denied','NotAllowedError'))");
+  ok("denied: Choose photos still there", /Choose photos|Add your photos/.test(await uploads()), await uploads());
+  await openCam();
+  ok("denied: the camera says so, with a way on", await until(() => text().then((t) => t.includes("isn't available here") && t.includes("Use your phone's camera or a photo"))), await text());
+  await shot("4-denied");
+  await click("Use your phone's camera or a photo");
+  ok("denied: closed, the picker was opened", !(await ev("!!document.querySelector('[role=dialog]')")));
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: id });
+  id = await fresh("navigator.mediaDevices.enumerateDevices=()=>Promise.resolve([])");
+  const list = await uploads();
+  ok(touch ? "no camera found: a phone still offers Take photo" : "no camera on a computer: no Take photos, Choose photos still there",
+    touch ? /Take photos?/.test(list) : !/Take photos?/.test(list) && /Choose photos|Add your photos/.test(list), list);
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: id });
   ok("no errors", bad.length === 0, bad.join(" | ").slice(0, 400));
   console.log(W, "names", names);
   if (problems.length) { console.log(W, problems.length, "FAILED"); failed.push(size); } else console.log(W, "all ok");

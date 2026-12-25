@@ -5,15 +5,24 @@ import { tiltOf, type Tilt } from "./level";
 type Asking = { requestPermission?: () => Promise<"granted" | "denied"> };
 
 /**
- * The phone's tilt, live. iPhones ask first, and only after a tap: `ask` is set until then. A computer (no
- * orientation) gives no tilt, so no level is shown. A test's fixed tilt (camtest) wins.
+ * The phone's tilt, live. It listens at once: most browsers just send it (Android, Chrome on a computer). Only if
+ * nothing comes within a second and the browser can ask (an iPhone, after a tap) is `ask` set. A computer with no
+ * sensor gives no tilt, so no level is shown. A test's fixed tilt (camtest) wins.
  */
 export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
   const [tilt, setTilt] = useState<Tilt | undefined>(test.tilt);
-  const needs = typeof DeviceOrientationEvent !== "undefined" && typeof (DeviceOrientationEvent as unknown as Asking).requestPermission === "function";
-  const [allowed, setAllowed] = useState(!needs);
+  // Only a phone or tablet is worth asking: a computer's browser may be able to ask but has nothing to tell
+  const can = typeof DeviceOrientationEvent !== "undefined" && typeof (DeviceOrientationEvent as unknown as Asking).requestPermission === "function"
+    && !!globalThis.matchMedia?.("(pointer: coarse)").matches;
+  const [silent, setSilent] = useState(false);
+  const [asked, setAsked] = useState(false);
   useEffect(() => {
-    if (test.tilt || !allowed || typeof window === "undefined") return;
+    if (test.tilt || tilt || !can || asked) return;
+    const t = setTimeout(() => setSilent(true), 1000);
+    return () => clearTimeout(t);
+  }, [test.tilt, tilt, can, asked]);
+  useEffect(() => {
+    if (test.tilt || typeof window === "undefined") return;
     let last = 0;
     // Smoothed on the roll's sine and cosine, so it never jumps going round ±180°
     let sm: { s: number; c: number; p: number } | undefined;
@@ -30,9 +39,10 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void } {
     };
     window.addEventListener("deviceorientation", on);
     return () => window.removeEventListener("deviceorientation", on);
-  }, [allowed, test.tilt]);
-  const ask = needs && !allowed && !test.tilt
-    ? () => { void (DeviceOrientationEvent as unknown as Asking).requestPermission!().then((r) => setAllowed(r === "granted")).catch(() => undefined); }
+    // Listening doesn't wait for the answer: once allowed, the readings just start coming
+  }, [test.tilt]);
+  const ask = can && silent && !tilt && !asked && !test.tilt
+    ? () => { setAsked(true); void (DeviceOrientationEvent as unknown as Asking).requestPermission!().catch(() => undefined); }
     : undefined;
   return { tilt: test.tilt ?? tilt, ask };
 }
