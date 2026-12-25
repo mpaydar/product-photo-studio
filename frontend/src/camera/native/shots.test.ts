@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { uploadShot } from "../../items/api";
 import type { CaptureMeta } from "../source";
 import { loadShots, noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
 
@@ -26,6 +27,18 @@ it("never lets a number look measured when it isn't", () => {
   expect(shotText(shot(meta))).toBe("33 cm measured · 2x");
   expect(shotText(shot(meta, 30))).toBe("30 cm by hand · 2x");
   expect(shotText(shot({ ...meta, distanceM: undefined, zoom: 1 }))).toBe("distance not measured · 1x");
+});
+
+it("sends a guided shot's record too", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url !== "/trial/shots") return new Response(JSON.stringify({ images: [{ image_id: "guided" }] }));
+    sent.push(JSON.parse(String(init?.body)).id);
+    return new Response("{}");
+  });
+  noteShot("camera-g.jpg", shot(meta, 20));
+  await uploadShot("item", new File(["x"], "camera-g.jpg"), { id: "front" });
+  await vi.waitFor(() => expect(sent).toEqual(["guided"]));
 });
 
 it("is the trial only when its server says so", async () => {

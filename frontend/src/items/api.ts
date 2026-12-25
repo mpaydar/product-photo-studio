@@ -1,3 +1,4 @@
+import { shotArrived } from "../camera/native/shots";
 import { ApiError, request } from "../lib/http";
 import type { ImageEntry } from "../lib/types";
 import type { Item } from "./shots";
@@ -57,6 +58,7 @@ export async function uploadShot(itemId: string, file: File, shot: { id?: string
   else form.append("remove_bg", "true");
   const data = (await (await request("/api/upload", { method: "POST", body: form })).json()) as { images: ImageEntry[]; errors?: { message: string }[] };
   if (!data.images?.length) throw new Error(data.errors?.[0]?.message ?? "This photo couldn't be added.");
+  void shotArrived(file.name, data.images[0].image_id);
   return data.images[0];
 }
 
