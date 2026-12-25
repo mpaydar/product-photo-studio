@@ -215,10 +215,10 @@ for (const size of sizes) {
   // A long press: AE/AF lock at the camera's current values; a tap unlocks
   await ptr("pointerdown", 0.6, 0.4); await sleep(900); await ptr("pointerup", 0.6, 0.4);
   ok("long press: AE/AF lock", await until(() => text().then((t) => t.includes("AE/AF lock"))), await text());
-  ok("…held at the current focus", (await applied()).some((x) => x.focusMode === "manual" && x.focusDistance === 0.5 && x.exposureMode === "manual"), JSON.stringify((await applied()).slice(-3)));
+  ok("…held at the current focus and exposure", (await applied()).some((x) => x.focusMode === "manual" && x.focusDistance === 0.5) && (await applied()).some((x) => x.exposureMode === "manual"), JSON.stringify((await applied()).slice(-3)));
   await ptr("pointerdown", 0.5, 0.5); await sleep(80); await ptr("pointerup", 0.5, 0.5);
   ok("tap: unlocked", await until(() => text().then((t) => !t.includes("AE/AF lock"))), await text());
-  ok("…the camera finds them again", (await applied()).some((x) => x.focusMode === "continuous" && x.exposureMode === "continuous"));
+  ok("…the camera finds them again", await until(() => applied().then((a) => { const t = a.slice(-4); return t.some((x) => x.focusMode === "continuous") && t.some((x) => x.exposureMode === "continuous"); })), JSON.stringify((await applied()).slice(-4)));
   ok("the shutter still works", await live());
   await click("Close camera");
   await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: pd });

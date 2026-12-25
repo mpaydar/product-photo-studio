@@ -7,9 +7,11 @@ import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
-import { describeControls, readControls, type ControlTrack } from "./capabilities";
+import { describeControls } from "./capabilities";
 import { canLock, evAfterDrag, gestureOf, GESTURE, pointOf, type Point } from "./controls";
-import { lensToPin, useControls } from "./useControls";
+import { useControls } from "./useControls";
+import { CameraError, type CameraSource } from "./source";
+import { cameraSource } from "./native/pick";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -61,6 +63,15 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const test = useMemo(() => readCamTest(), []);
   const checks = useMemo(() => given ?? shotChecks(), [given]);
   const video = useRef<HTMLVideoElement>(null);
+  // Where the picture comes from: the browser's camera today; the phone's own through the app shell later
+  const source = useMemo<CameraSource>(() => cameraSource(() => video.current), []);
+  // The phone's own camera draws under the page: the page goes see-through while the camera is open (native only)
+  const behind = !!source.behind;
+  useEffect(() => {
+    if (!behind) return;
+    document.documentElement.classList.add("camera-behind");
+    return () => document.documentElement.classList.remove("camera-behind");
+  }, [behind]);
   const [state, setState] = useState<CamState>("starting");
   // Each new value starts the camera afresh (it ended, or the seller asked to try again)
   const [attempt, setAttempt] = useState(0);
@@ -75,13 +86,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   // another app takes the camera; then it starts again (at once if the page shows, else when it shows again), so the
   // seller never gets a frozen picture that still says Ready
   useEffect(() => {
-    let stream: MediaStream | undefined;
     let over = false;
-    const media = navigator.mediaDevices;
-    if (!media?.getUserMedia) {
-      setState("none");
-      return;
-    }
+    let started = false;
     setState("starting");
     const again = () => {
       if (over) return;
@@ -89,86 +95,76 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
       const now = Date.now();
       restarts.current = restarts.current.filter((t) => now - t < RESTART_MS);
       if (restarts.current.length >= RESTARTS) {
-        stream?.getTracks().forEach((t) => t.stop());
+        source.stop();
         return setState("none");
       }
       restarts.current.push(now);
       setAttempt((n) => n + 1);
     };
     // Some phones never answer while another app holds the camera: offer the other ways in, still listening
-    const slow = setTimeout(() => !over && !stream && setState("slow"), START_MS);
+    const slow = setTimeout(() => !over && !started && setState("slow"), START_MS);
     const pinned = lens.current.id;
-    const which = pinned ? { deviceId: { exact: pinned } } : { facingMode: { ideal: "environment" } };
-    media.getUserMedia({ video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
-      .then(async (s) => {
-        if (over) return s.getTracks().forEach((t) => t.stop());
-        stream = s;
-        clearTimeout(slow);
-        const v = video.current;
-        if (!v) return;
-        v.srcObject = s;
-        const track = s.getVideoTracks()[0];
-        track?.addEventListener("ended", () => { if (!document.hidden) again(); });
-        track?.addEventListener("mute", () => { if (!over) setState((st) => (st === "live" ? "paused" : st)); });
-        track?.addEventListener("unmute", () => { if (!over) setState((st) => (st === "paused" ? "live" : st)); });
-        try {
-          await v.play();
-        } catch {
-          if (!over) setState("tap");
-          return;
-        }
-        if (over) return;
-        setSize({ width: v.videoWidth, height: v.videoHeight });
-        setState("live");
-        // A phone's default back camera may be a lens that switches by itself or the ultra-wide: the main lens
-        // focuses close-ups steadily (2x on it for the closest)
-        if (track && !lens.current.tried) {
-          lens.current.tried = true;
-          void lensToPin(track).then((id) => {
-            if (!id || over) return;
-            lens.current.id = id;
-            setAttempt((n) => n + 1);
-          });
-        }
-      })
-      .catch(() => {
-        if (over) return;
-        clearTimeout(slow);
-        // The pinned lens wouldn't open: back to the browser's own choice
-        if (pinned) {
-          lens.current.id = undefined;
-          return setAttempt((n) => n + 1);
-        }
-        setState("none");
-      });
+    const offs = [
+      source.on("ended", () => { if (!over && !document.hidden) again(); }),
+      source.on("mute", () => { if (!over) setState((st) => (st === "live" ? "paused" : st)); }),
+      source.on("unmute", () => { if (!over) setState((st) => (st === "paused" ? "live" : st)); }),
+      // The phone turned: the picture's shape changed
+      source.on("size", () => { const z = source.size(); if (!over && z) setSize(z); }),
+    ];
+    source.start({ lensId: pinned }).then(() => {
+      if (over) return;
+      started = true;
+      clearTimeout(slow);
+      setSize(source.size());
+      setState("live");
+      // A phone's default back camera may be a lens that switches by itself or the ultra-wide: the main lens
+      // focuses close-ups steadily (2x on it for the closest)
+      if (!lens.current.tried) {
+        lens.current.tried = true;
+        void source.listLenses().then(({ main, current }) => {
+          if (!main || over || main.deviceId === current) return;
+          lens.current.id = main.deviceId;
+          setAttempt((n) => n + 1);
+        });
+      }
+    }, (e: unknown) => {
+      const code = e instanceof CameraError ? e.code : "unavailable";
+      if (over || code === "stopped") return;
+      started = true;
+      clearTimeout(slow);
+      if (code === "play") return setState("tap");
+      // The pinned lens wouldn't open: back to the browser's own choice
+      if (code === "lens") {
+        lens.current.id = undefined;
+        return setAttempt((n) => n + 1);
+      }
+      setState("none");
+    });
     // Shown again: a camera that ended while hidden starts afresh; one the browser paused plays on
     const shown = () => {
-      if (document.hidden || over || !stream) return;
-      const track = stream.getVideoTracks()[0];
-      if (!track || track.readyState === "ended") return again();
-      const v = video.current;
-      if (v?.paused) v.play().catch(() => { if (!over) setState("tap"); });
+      if (document.hidden || over) return;
+      void source.wake().then((r) => {
+        if (over) return;
+        if (r === "restart") again();
+        else if (r === "play") setState("tap");
+      });
     };
     document.addEventListener("visibilitychange", shown);
     return () => {
       over = true;
       clearTimeout(slow);
+      offs.forEach((off) => off());
       document.removeEventListener("visibilitychange", shown);
-      stream?.getTracks().forEach((t) => t.stop());
+      source.stop();
     };
-  }, [attempt]);
+  }, [attempt, source]);
   const tryAgain = () => {
     restarts.current = [];
     setAttempt((n) => n + 1);
   };
-  // The live track, for its controls: the same one through a pause, none while it starts again
-  const [track, setTrack] = useState<MediaStreamTrack>();
-  useEffect(() => {
-    const now = (video.current?.srcObject as MediaStream | null | undefined)?.getVideoTracks()[0];
-    if (state === "live" && now) setTrack((was) => (was === now ? was : now));
-    else if (state !== "paused") setTrack(undefined);
-  }, [state, attempt]);
-  const cam = useControls(track);
+  // Which start of the camera is running, for its controls: the same through a pause, none while it starts again
+  const running = state === "live" || state === "paused" ? attempt : undefined;
+  const cam = useControls(source, running);
 
   // The seller's finger on the picture: a tap focuses and exposes there, a long press locks both, and a vertical
   // drag moves the exposure, but only after a tap has set the point (a swipe on its own never changes it)
@@ -188,7 +184,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     const t = setTimeout(() => setLinkShown(false), LINK_MS);
     return () => clearTimeout(t);
   }, [point?.p]);
-  useEffect(() => { setPoint(undefined); }, [track]);
+  useEffect(() => { setPoint(undefined); }, [running]);
   const press = useRef<Press>(undefined);
   const dragTo = (st: Press, dy: number, height: number) => {
     const r = cam.controls?.exposure.compensation;
@@ -252,22 +248,20 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const [caps, setCaps] = useState<string[]>();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
-    if (!test.caps || !track) return;
+    if (!test.caps || running === undefined) return;
     let over = false;
-    void readControls(track as unknown as ControlTrack).then((c) => {
+    void source.capabilities().then((c) => {
       if (over) return;
-      const lines = [`${track.label || "camera"}`, ...describeControls(c)];
       console.info("[camera] controls:", c);
-      setCaps(lines);
+      setCaps([source.label(), ...describeControls(c)]);
     });
     return () => { over = true; };
-  }, [test.caps, track]);
+  }, [test.caps, running, source]);
 
   // The browser wanted a tap before it plays the picture
   const startTapped = () => {
-    const v = video.current;
-    v?.play().then(() => {
-      setSize({ width: v.videoWidth, height: v.videoHeight });
+    source.resume().then(() => {
+      setSize(source.size());
       setState("live");
     }, () => setState("none"));
   };
@@ -295,15 +289,6 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     };
   }, [state]);
 
-  // The phone turned: the picture's shape changed
-  useEffect(() => {
-    const v = video.current;
-    if (!v) return;
-    const on = () => v.videoWidth && setSize({ width: v.videoWidth, height: v.videoHeight });
-    v.addEventListener("resize", on);
-    return () => v.removeEventListener("resize", on);
-  }, []);
-
   // The picture as it shows: the largest box of the picture's shape that fits the stage, so the guides sit on the
   // picture and never on the bars around it (object-fit: contain)
   const stage = useRef<HTMLDivElement>(null);
@@ -316,6 +301,15 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     return () => ro.disconnect();
   }, []);
   const shown = fitBox(size, room);
+  // Native: the preview follows the picture box
+  const picture = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = picture.current;
+    if (!behind || !el || !source.place) return;
+    const r = el.getBoundingClientRect();
+    source.place({ x: r.left, y: r.top, width: r.width, height: r.height });
+  }, [behind, source, shown?.width, shown?.height, room?.width, room?.height]);
+  const bar = behind ? "bg-paper" : "";
 
   // The keyboard on a computer: Space or Enter takes the photo, Escape closes
   const keys = useRef({ take: () => {}, onClose });
@@ -344,28 +338,28 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   useEffect(() => {
     if (test.state) return setAnswers(test.state === "ok" ? forcedAnswers("blur").map((a) => ({ id: a.id, ok: true })) : forcedAnswers(test.state));
     if (state !== "live" || checks.length === 0) return;
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     // The rate adapts: when the checks average over SLOW_MS a frame, 5 a second, so a slow phone's preview stays smooth
     const pace = { avg: 0, every: CHECK_MS };
     let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      const v = video.current;
-      if (v && ctx && v.videoWidth && !document.hidden) {
+    let over = false;
+    const tick = async () => {
+      if (!document.hidden) {
         const t0 = performance.now();
-        const k = CHECK_PX / Math.max(v.videoWidth, v.videoHeight);
-        canvas.width = Math.round(v.videoWidth * k);
-        canvas.height = Math.round(v.videoHeight * k);
-        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
-        pace.every = nextPace(pace, performance.now() - t0);
+        const frame = await source.previewFrame(CHECK_PX).catch(() => undefined);
+        if (over) return;
+        if (frame) {
+          setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
+          pace.every = nextPace(pace, performance.now() - t0);
+        }
       }
       timer = setTimeout(tick, pace.every);
     };
     timer = setTimeout(tick, pace.every);
-    return () => clearTimeout(timer);
-  }, [state, checks, test.state]);
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [state, checks, test.state, source]);
 
   const all: CheckAnswer[] = [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
@@ -409,23 +403,20 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    const v = video.current;
-    if (!v || !v.videoWidth || state !== "live") return;
+    if (!source.size() || state !== "live") return;
     saving.current = true;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
-    const { videoWidth: w, videoHeight: h } = v;
-    const done = (blob: Blob | null) => {
+    // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so
+    void source.capture().catch(() => undefined).then((got) => {
       saving.current = false;
-      if (!blob) return setNotice(SAVE_TIP);
+      if (!got) return setNotice(SAVE_TIP);
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      onPhoto(new File([blob], `camera-${stamp}.jpg`, { type: "image/jpeg" }));
+      onPhoto(new File([got.blob], `camera-${stamp}.jpg`, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
       if (!multiple) onClose();
-    };
-    // Short of memory, a phone may give no photo at full size: once more at half the size, then say so
-    toJpeg(grab(v, w, h), (blob) => (blob ? done(blob) : toJpeg(grab(v, Math.round(w / 2), Math.round(h / 2)), done)));
+    });
   };
 
   useEffect(() => { keys.current = { take, onClose }; });
@@ -436,9 +427,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     {/* A phone: the whole screen. A computer: a large window over the page */}
     <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom safe-x desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]">
+      className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent" : "bg-paper"} text-ink safe-top safe-bottom safe-x desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]`}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
-      <div className="flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5">
+      <div className={`flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5 ${bar}`}>
         <IconButton icon="close" label="Close camera" onClick={onClose} />
         <div className="min-w-0 flex-1">
           {title && <p className="truncate font-semibold">{title}</p>}
@@ -459,15 +450,15 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 
       {/* Its height kept while a hint comes and goes, so the picture doesn't jump */}
       {upright && state === "live" && (
-        <div className="flex h-8 shrink-0 items-center justify-center px-3">
+        <div className={`flex h-8 shrink-0 items-center justify-center px-3 ${bar}`}>
           {showTip && tipInStrip && <p role="status" aria-live="polite" key={tip} className="cam-tip truncate whitespace-nowrap text-sm text-muted">{tip}</p>}
         </div>
       )}
 
-      <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black land:col-start-1 land:row-start-2">
+      <div ref={stage} className={`relative flex-1 min-h-0 flex items-center justify-center ${behind ? "bg-transparent" : "bg-black"} land:col-start-1 land:row-start-2`}>
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
-        <div data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
-          <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
+        <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
+          <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
           {state === "live" && <Overlay level={level} ready={ready} />}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
@@ -529,7 +520,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2">
+      <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
         <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
         <div className="relative flex items-center gap-3">
           <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live"} onClick={take}
@@ -559,39 +550,6 @@ export function fitBox(picture?: { width: number; height: number }, room?: { wid
   if (!picture?.width || !picture.height || !room?.width || !room.height) return undefined;
   const k = Math.min(room.width / picture.width, room.height / picture.height);
   return { width: Math.floor(picture.width * k), height: Math.floor(picture.height * k) };
-}
-
-/** A canvas of the picture as it is now, `width` by `height`; undefined when the phone can't make one that big. */
-function grab(source: HTMLVideoElement, width: number, height: number): HTMLCanvasElement | undefined {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  try {
-    if (!ctx) throw new Error("no canvas");
-    ctx.drawImage(source, 0, 0, width, height);
-    return canvas;
-  } catch {
-    free(canvas);
-    return undefined;
-  }
-}
-
-/** Hands a canvas's memory back now: iOS keeps it until the canvas is collected, and a full-size one is 30 MB or more. */
-function free(canvas: HTMLCanvasElement) {
-  canvas.width = 0;
-  canvas.height = 0;
-}
-
-/** The canvas as a JPEG, then frees it; null when the browser couldn't make one. */
-function toJpeg(canvas: HTMLCanvasElement | undefined, then: (blob: Blob | null) => void) {
-  if (!canvas) return then(null);
-  try {
-    canvas.toBlob((blob) => { free(canvas); then(blob); }, "image/jpeg", 0.92);
-  } catch {
-    free(canvas);
-    then(null);
-  }
 }
 
 /** The exposure as the seller reads it: +0.5, 0, −1.0. */
