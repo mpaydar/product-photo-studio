@@ -79,8 +79,9 @@ for (const size of sizes) {
   // The camera's Pick a photo opens the library: no capture on the input it opens
   const picked = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?JSON.stringify({capture:got.getAttribute('capture'),type:got.type}):''})()`);
   ok("Pick a photo opens the library (no capture)", picked && JSON.parse(picked).capture === null, picked);
-  // Capture never waits for Ready
-  await click("Take photo");
+  // Capture never waits for Ready (the hold waits for the level only: level again, and at once, before Ready)
+  await tilt(90, 0); await sleep(250);
+  ok("level, Ready or not: the shutter works", await ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]:not([disabled])');b?.click();return !!b})()"), await text());
   ok("1 photo taken", await until(() => text().then((t) => t.includes("1 photo"))), await text());
   await tilt(90, 0); await sleep(600);
   if (touch) await click("Take photo, ready");
@@ -260,18 +261,40 @@ for (const size of sizes) {
   ok("starting: Pick a photo within 2 s", await until(() => text().then((t) => t.includes("Starting the camera") && t.includes("Pick a photo")), 2000), await text());
   await click("Close camera");
   await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: hang });
-  // The shutter setting (open with the user; "tip" stays the default): hold waits for the level, then "Take it anyway"
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=hold#/" }); await sleep(1500);
+  // The shutter holds by default (the user's choice): tilted, it waits and says why; "Take it anyway" after ~3 s
+  const shutterOn = "document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')";
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10#/" }); await sleep(1500);
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
-  ok("hold, not level: the shutter waits", await until(() => ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')?.disabled === true")), await text());
-  ok("…then Take it anyway", await until(() => text().then((t) => t.includes("Take it anyway")), 5000), await text());
+  const t0 = Date.now();
+  ok("hold, tilted: the shutter waits, dimmed", await until(() => ev(shutterOn + "?.disabled === true")), await text());
+  ok("…saying why", await until(() => ev("document.querySelector('[data-camera-word]')?.textContent === 'Level the phone'") ), await ev(shutterOn + "?.ariaLabel"));
+  ok("…not Take it anyway at once", !(await text()).includes("Take it anyway"), await text());
+  const appeared = await until(() => text().then((t) => t.includes("Take it anyway")), 5000), after = Date.now() - t0;
+  ok("…then Take it anyway, after about 3 s", appeared && after >= 2500 && after <= 5500, String(after) + " ms");
   await click("Take it anyway");
   ok("…which takes it", await until(() => text().then((t) => t.includes("1 photo"))), await text());
+  // Many photos with no angle asked for: after the first, the shutter doesn't wait
+  await sleep(500);
+  ok("multi, after the first: tilted, the shutter works at once", await until(() => ev(shutterOn + "?.disabled === false"), 1500) && !(await text()).includes("Take it anyway"), await text());
   await click("Close camera");
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camshutter=hold#/" }); await sleep(1500);
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
   await openCam();
-  ok("hold, level: the shutter works, Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]:not([disabled])')")));
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  ok("hold, level: the shutter works at once", await ev(shutterOn + "?.disabled === false"), await text());
+  ok("…and Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]:not([disabled])')")));
+  await click("Close camera");
+  // A blind round never holds: round 1 mustn't give itself away
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camblind=1#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  await sleep(500);
+  ok("blind, tilted: never held", await ev(shutterOn + "?.disabled === false") && !(await text()).includes("Level the phone"), await text());
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=tip#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  ok("tip (a switch now): tilted, the shutter works", await until(() => ev(shutterOn + "?.disabled === false")), await text());
   await click("Close camera");
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=off#/" }); await sleep(1500);
   await openCam();
