@@ -133,6 +133,33 @@ def test_remove_suggests_a_safe_area_and_sizes_replace_each_other(client, photo,
     assert first["revision"] not in numbers and second["revision"] in numbers and revision in numbers
 
 
+def test_another_size_never_drops_the_cutout_the_saved_edit_shows(client, photo, library, monkeypatch):
+    """Until the page saves again, a reload still asks for the size that was replaced."""
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    owner = library._one("SELECT b.owner FROM photos p JOIN batches b ON b.id = p.batch_id WHERE p.id = ?", photo)["owner"]
+    first = cutout_revision(client, photo)
+    tap = {"revision": first, "points": [[0.5, 0.5]], "action": "remove"}
+    chosen = client.post(f"{url}/select", json=tap).json()["selection_id"]
+    apply = lambda area, **sent: client.post(  # noqa: E731
+        f"{url}/select/apply", json={"selection_id": chosen, "area": area, **sent}).json()["revision"]
+    save = lambda number, base: library.save_edit(  # noqa: E731
+        owner, photo, {"version": 1, "source": {"removeBackground": True, "originalRevision": None, "cutoutRevision": number}}, base)
+    loads = lambda number: client.get(url, params={"revision": number}).status_code == 200  # noqa: E731
+
+    one = apply(0)
+    edit = save(one, 0)
+    two = apply(1, instead_of=one)
+    assert loads(one), "the saved edit still shows it"
+
+    # Once the page has saved the new size, the old one is like any other: it goes when room is needed
+    save(two, edit)
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 3)
+    three = apply(0)
+    assert not loads(one)
+    assert loads(first) and loads(two) and loads(three)
+
+
 def test_brush_strokes_from_before_the_tap_are_drawn_in(client, photo):
     url = f"/api/images/{photo}"
     ready(client, url)
