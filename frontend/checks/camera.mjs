@@ -351,7 +351,48 @@ for (const size of sizes) {
   ok("blind: the log has both photos", Array.isArray(log) && log.length === 2 && log[0].startsWith("r1-blur.jpg:false:blur") && log[1] === "r1-ready.jpg:true:", JSON.stringify(log));
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblindlog=1#/" }); await sleep(1500);
   await openCam();
-  ok("blind log: shown to copy", await until(() => ev("(document.querySelector('[data-camera-caps]')?.textContent??'').startsWith('blind rounds: 2 photos')")), await text());
+  ok("blind log: shown to copy", await until(() => ev("(document.querySelector('[data-camera-caps]')?.textContent??'').startsWith('camera log: 2 photos')")), await text());
+  await click("Close camera");
+  // Blind with real motion readings (not camtilt): tilted, then shaking, then motion refused. Nothing of the level,
+  // the shake or the motion note may show
+  const quiet = async (what) => {
+    const t = await text();
+    const shown = await ev("JSON.stringify({svg:!!document.querySelector('[data-camera-picture] svg'),bubble:!!document.querySelector('[data-bubble]'),held:!!document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')?.disabled})");
+    const s = JSON.parse(shown);
+    ok("blind, " + what + ": nothing of the level, shake or motion shows", !/Level|Angle|↺|↻|↑|↓|No level|Hold still|Hold it flat|Aim /.test(t) && !s.svg && !s.bubble && !s.held, t.replace(/\n/g, " | ") + " " + shown);
+  };
+  await c("Page.navigate", { url: U + "/?camtest=ok&camblind=1#/" }); await sleep(1500);
+  await tilt(70, 20); // aimed 20° low, turned
+  await openCam();
+  await live(); await sleep(1200);
+  await quiet("tilted");
+  await ev("(()=>{const e=()=>new DeviceMotionEvent('devicemotion',{rotationRate:{alpha:60,beta:20,gamma:0},interval:16});window.__shake=setInterval(()=>window.dispatchEvent(e()),16)})()");
+  await sleep(1500);
+  await quiet("shaking");
+  await ev("clearInterval(window.__shake)");
+  await click("Close camera");
+  await tilt(90, 0);
+  if (touch) {
+    // An iPhone that was refused motion: no readings, and its ask says no
+    const { identifier: refuse } = await c("Page.addScriptToEvaluateOnNewDocument", { source: "window.__asks=0;for(const E of [DeviceOrientationEvent,DeviceMotionEvent])E.requestPermission=()=>{window.__asks++;return Promise.resolve('denied')}" });
+    await c("DeviceOrientation.clearDeviceOrientationOverride");
+    await c("Page.navigate", { url: U + "/?camtest=ok&camblind=1#/" }); await c("Page.reload"); await sleep(1500);
+    await openCam();
+    ok("blind: motion asked in the tap that opened the camera", await until(() => ev("window.__asks >= 2"), 2000), String(await ev("window.__asks")));
+    await live(); await sleep(1500);
+    await quiet("motion refused");
+    await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: refuse });
+    await click("Close camera");
+    await tilt(90, 0);
+  }
+  // ?camlog=1: everything shown, the hold too, and the photo in the log as "shown"
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camlog=1#/" }); await sleep(1500);
+  await openCam();
+  await live();
+  ok("camlog: the hold shows as usual", await until(() => ev("document.querySelector('[data-camera-word]')?.textContent === 'Level the phone'")), await text());
+  ok("camlog: Take it anyway", await until(() => text().then((t) => t.includes("Take it anyway")), 5000), await text());
+  await click("Take it anyway");
+  ok("camlog: kept in the log, as shown, with the tilt", await until(() => ev("JSON.parse(localStorage['studio.camblind']||'[]').some(e=>e.round===0&&e.roll===10&&!e.ready)")), await ev("localStorage['studio.camblind']"));
   await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";

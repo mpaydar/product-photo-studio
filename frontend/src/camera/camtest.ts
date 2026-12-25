@@ -18,6 +18,8 @@ export interface CamTest {
   blind?: number;
   /** &camblindlog=1: the blind rounds' log in the camera, to copy (on the phone only). */
   blindLog?: boolean;
+  /** &camlog=1: everything shown as usual (the hold too), but each photo kept in the same log, as round "log". */
+  log?: boolean;
 }
 
 export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
@@ -43,6 +45,7 @@ export function readCamTest(href = globalThis.location?.href ?? ""): CamTest {
   const blind = params.get("camblind");
   if (blind && /^[1-9]$/.test(blind)) out.blind = Number(blind);
   if (params.get("camblindlog") === "1") out.blindLog = true;
+  if (params.get("camlog") === "1") out.log = true;
   return out;
 }
 

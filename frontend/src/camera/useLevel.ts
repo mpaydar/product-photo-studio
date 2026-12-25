@@ -64,3 +64,19 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void; denied
     : undefined;
   return { tilt: test.tilt ?? tilt, ask, denied: denied && !tilt && !test.tilt };
 }
+
+/**
+ * A blind round (?camblind=N): asks for motion in the tap that opens the camera, before the camera's own request, so
+ * an iPhone's log gets the tilt and turning from the first photo with no level shown. iOS asks only from a tap, so
+ * this runs at once, never after an await; neither answer is waited for, and a no just leaves the log without them.
+ */
+export function askMotionForBlind(blind: boolean | undefined) {
+  if (!blind) return;
+  for (const E of [globalThis.DeviceMotionEvent, globalThis.DeviceOrientationEvent] as unknown as (Asking | undefined)[]) {
+    try {
+      void E?.requestPermission?.().catch(() => undefined);
+    } catch {
+      // not from a tap, or not asked here: carry on without it
+    }
+  }
+}

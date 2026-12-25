@@ -1,4 +1,4 @@
-import type { Level, View } from "./level";
+import { PITCH, type Level } from "./level";
 
 /**
  * How the level holds the shutter: one setting for the whole camera.
@@ -23,9 +23,12 @@ export function shutterModeFor(mode: ShutterMode, o: { free?: boolean; blind?: b
   return o.free || o.blind || o.waived ? "tip" : mode;
 }
 
-/** The short reason by a held shutter. */
-export function heldReason(level: Level, view?: View): string {
-  if (!level.atAngle) return view === "top" ? "Hold it flat" : view === "three-quarter" ? "Aim at 45°" : "Aim straight on";
+/**
+ * The short reason by a held shutter, from the angle the level aims for (not the shot's view: a front shot held
+ * flat aims straight down, as the tip says, and the start page guesses its angle from how the phone is held).
+ */
+export function heldReason(level: Level): string {
+  if (!level.atAngle && level.target !== undefined) return level.target === PITCH.top ? "Hold it flat" : level.target === PITCH["three-quarter"] ? "Aim at 45°" : "Aim straight on";
   return "Level the phone";
 }
 

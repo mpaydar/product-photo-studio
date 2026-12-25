@@ -5,6 +5,7 @@
  */
 export interface BlindEntry {
   at: string;
+  /** The blind round (1-9), or 0 for a photo taken with everything shown (?camlog=1). */
   round: number;
   name: string;
   /** The checks that were off at the shutter, worst first as the tips would have come. */
@@ -13,6 +14,8 @@ export interface BlindEntry {
   /** Turning at the shutter, degrees a second: the 300 ms mean and the last second's peak (none without a gyroscope). */
   mean?: number;
   peak?: number;
+  /** Motion wasn't allowed or there's no sensor: a note, not a fault (it never stops Ready). */
+  noMotion?: boolean;
   /** The tilt at the shutter, degrees (pitch below the horizon, roll of the horizon): any level limit can be judged again from it. */
   pitch?: number;
   roll?: number;
@@ -40,6 +43,6 @@ export function addBlind(e: BlindEntry, store: Pick<Storage, "getItem" | "setIte
 
 /** One line a photo, tab-separated, with a header: to paste into an email or a sheet. */
 export function blindLines(entries: BlindEntry[]): string[] {
-  const rows = entries.map((e) => [e.at, `r${e.round}`, e.name, e.ready ? "ready" : "not ready", e.tips.join(",") || "-", e.mean ?? "-", e.peak ?? "-", e.pitch ?? "-", e.roll ?? "-"].join("\t"));
-  return [`blind rounds: ${entries.length} photos`, ["time", "round", "photo", "ready", "off at the shutter", "turn mean °/s", "turn peak °/s", "pitch °", "roll °"].join("\t"), ...rows];
+  const rows = entries.map((e) => [e.at, e.round ? `r${e.round}` : "shown", e.name, e.ready ? "ready" : "not ready", e.tips.join(",") || "-", e.mean ?? "-", e.peak ?? "-", e.pitch ?? "-", e.roll ?? "-", e.noMotion ? "no motion" : "-"].join("\t"));
+  return [`camera log: ${entries.length} photos`, ["time", "round", "photo", "ready", "off at the shutter", "turn mean °/s", "turn peak °/s", "pitch °", "roll °", "note"].join("\t"), ...rows];
 }
