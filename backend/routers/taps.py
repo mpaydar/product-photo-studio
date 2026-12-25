@@ -67,7 +67,8 @@ async def check(image_id: str, req: Check, owner: Owner, taps: Store):
 async def apply(image_id: str, req: Apply, owner: Owner, taps: Store):
     revision, added = await worker.images.run(taps.apply, owner, image_id, req.selection_id, req.area, req.brush,
                                               req.instead_of)
-    # added: false when a tap to keep found nothing big enough to add; null for the other actions
+    # added: false when a tap to keep found nothing big enough to add. Nothing was saved then, the strokes sent along
+    # neither, and revision is the one the tap was made on. null for the other actions
     return {**edit_response(taps.lib, owner, image_id, "nobg", revision), "added": added}
 
 

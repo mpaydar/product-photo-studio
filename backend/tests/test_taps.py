@@ -72,6 +72,30 @@ def test_prepare_once_then_tap_to_bring_back(client, photo):
     assert colour[:3] == (20, 40, 220), "colours come from the photo"
 
 
+def test_a_keep_tap_with_nothing_to_add_saves_nothing(client, photo):
+    url = f"/api/images/{photo}"
+    ready(client, url)
+    revision, before = cutout_revision(client, photo), alpha(client, photo)
+    tap = {"revision": revision, "points": [[0.5, 0.5]], "action": "keep"}
+    chosen = client.post(f"{url}/select", json=tap).json()["selection_id"]
+    body = client.post(f"{url}/select/apply", json={"selection_id": chosen, "area": 0}).json()
+    assert (body["added"], body["revision"]) == (False, revision), "no version that Undo would do nothing with"
+    assert cutout_revision(client, photo) == revision
+
+    # With strokes from before the tap, and in place of another size: the page stays where it is and keeps both
+    other = client.post(f"{url}/select", json={**tap, "points": [[0.15, 0.15]]}).json()["selection_id"]
+    bigger = client.post(f"{url}/select/apply", json={"selection_id": other, "area": 0}).json()["revision"]
+    stroke = {"mode": "erase", "size": 0.05, "points": [0.3, 0.3, 0.3, 0.3]}
+    sent = {"selection_id": chosen, "area": 0, "brush": [stroke], "instead_of": bigger}
+    body = client.post(f"{url}/select/apply", json=sent).json()
+    assert (body["added"], body["revision"]) == (False, revision), "the version the tap was made on, not the newest"
+    assert cutout_revision(client, photo) == bigger
+    for number in (revision, bigger):  # both still there, for Undo and Redo
+        assert client.get(url, params={"revision": number}).status_code == 200
+    assert np.array_equal(before, np.array(Image.open(io.BytesIO(
+        client.get(url, params={"revision": revision}).content)).getchannel("A")))
+
+
 def test_remove_suggests_a_safe_area_and_sizes_replace_each_other(client, photo, library):
     url = f"/api/images/{photo}"
     ready(client, url)

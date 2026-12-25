@@ -33,6 +33,9 @@ def keep(tmp_path):
         Image.fromarray(np.dstack([photo, first]), "RGBA").save(tmp_path / "cutout.png")
         chosen = taps.Selection("owner", "photo", None, 1, "keep", area[None].astype(np.uint8), 0)
         data, _, added = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [])
+        if data is None:  # nothing to save: the picture stays the first one
+            assert added is False
+            return first, added
         return np.asarray(Image.open(io.BytesIO(data)).getchannel("A")), added
     return run
 
@@ -99,6 +102,16 @@ def test_a_missing_cable_comes_back(keep):
 def test_a_sliver_too_thin_for_a_tap_says_nothing_was_added(keep):
     whole = item()
     whole[150:450, : EDGE + round(1.5 * SLACK)] = True
+    first = soft(item())
+    alpha, added = keep(first, whole, whole)
+    assert added is False
+    assert np.array_equal(alpha, first)
+
+
+def test_a_few_pixels_are_not_added_behind_the_sellers_back(keep):
+    """Too little to see counts as nothing: then the picture stays exactly as it was."""
+    whole = item()
+    whole[298:303, : EDGE + round(2.5 * SLACK)] = True
     first = soft(item())
     alpha, added = keep(first, whole, whole)
     assert added is False

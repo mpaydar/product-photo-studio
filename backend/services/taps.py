@@ -414,7 +414,8 @@ class Taps:
 
     def apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
               instead_of: Optional[int], batch_id: Optional[str] = None) -> tuple[int, Optional[bool]]:
-        """The new revision, and for a tap to keep whether it added anything (None for the other actions)."""
+        """The new revision, and for a tap to keep whether it added anything (None for the other actions). When it
+        didn't, nothing is saved or dropped, and the revision is the one the tap was made on."""
         token = self.lib.hold(photo_id)  # its files stay where they are until the new cutout is saved
         try:
             return self._apply(owner, photo_id, selection_id, area, brush, instead_of, batch_id)
@@ -431,6 +432,8 @@ class Taps:
             raise ApiError(422, "invalid_area", "That area doesn't exist.")
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
         data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush])
+        if data is None:  # nothing saved, so no Undo that does nothing; and nothing dropped, so Redo still works
+            return selection.revision, added
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
                                         based_on=selection.revision)
         if instead_of is not None:
@@ -438,8 +441,9 @@ class Taps:
         return number, added
 
     def _draw(self, original_path: Path, base_path: Path, selection: Selection, area: int,
-              strokes: list[Stroke]) -> tuple[bytes, Optional[bytes], Optional[bool]]:
-        """The new cutout, its thumbnail in a batch, and for a tap to keep whether it added anything."""
+              strokes: list[Stroke]) -> tuple[Optional[bytes], Optional[bytes], Optional[bool]]:
+        """The new cutout, its thumbnail in a batch, and for a tap to keep whether it added anything. No cutout when
+        it didn't."""
         from backend.services.render import _brush
 
         cutout = load_image(base_path).convert("RGBA")
@@ -483,9 +487,11 @@ class Taps:
             soft_edge = (new_alpha > 0) & (new_alpha < 255) & (np.abs(new_alpha - alpha) >= 1)
             new_alpha = np.where(soft_edge, tap_edges.steepen(new_alpha), new_alpha)
         new_alpha = np.clip(new_alpha + 0.5, 0, 255).astype(np.uint8)
-        # Less than a square of the limit for a missing part: nothing the seller would see
-        gained = (new_alpha - alpha).sum() / 255
-        added = bool(gained >= (tap_edges.MISSING * slack) ** 2) if selection.action == "keep" else None
+        added = None
+        if selection.action == "keep":  # less than a square of the limit for a missing part is nothing to see
+            added = bool((new_alpha - alpha).sum() / 255 >= (tap_edges.MISSING * slack) ** 2)
+            if not added:
+                return None, None, False
         revealed = (pixels[..., 3] == 0) & (new_alpha > 0)
         pixels[..., :3][revealed] = original[revealed]
         pixels[..., 3] = new_alpha
