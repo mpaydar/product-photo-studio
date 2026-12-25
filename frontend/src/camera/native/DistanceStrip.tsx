@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CameraSource, Distance } from "../source";
 import { NEAR_TIP, nearAfter, type CheckAnswer, type NearState } from "../checks";
+import { zoomKeepingLidar } from "./lidarZoom";
 import { BY_HAND, distanceOf, pickByHand, shotText, useByHand } from "./shots";
 
 const POLL_MS = 250;
@@ -23,6 +24,7 @@ export function DistanceStrip({ source, running, onFree, onNear, className }: { 
   const hand = useByHand((s) => s.cm);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const lost = useRef(false);
   const free = useRef(onFree), tell = useRef(onNear), nearState = useRef<NearState>(undefined);
   useEffect(() => { free.current = onFree; tell.current = onNear; });
   // Told only when it changes: undefined, near or far enough
@@ -36,6 +38,7 @@ export function DistanceStrip({ source, running, onFree, onNear, className }: { 
 
   useEffect(() => {
     let over = false, timer: ReturnType<typeof setTimeout>, asked = false;
+    lost.current = false;
     const look = async () => {
       if (document.hidden) return void (timer = setTimeout(() => void look(), POLL_MS * 4));
       const d = await source.distance?.();
@@ -87,11 +90,12 @@ export function DistanceStrip({ source, running, onFree, onNear, className }: { 
           </button>
           {now.available && (
             <Small on={now.on} label={now.on ? "Stop measuring with LiDAR" : "Measure with LiDAR"} onClick={() => void act(() => {
+              lost.current = false;
               localStorage.setItem(LIDAR, now.on ? "off" : "on");
               return source.measureDistance?.(!now.on);
             })}>LiDAR</Small>
           )}
-          {[1, 2].map((x) => <Small key={x} on={now.zoom === x} label={`Zoom ${x}x`} onClick={() => void act(() => source.setZoom(x))}>{x}x</Small>)}
+          {[1, 2].map((x) => <Small key={x} on={now.zoom === x} label={`Zoom ${x}x`} onClick={() => void act(() => zoomKeepingLidar(source, x, now.on, lost))}>{x}x</Small>)}
         </>
       )}
     </div>
