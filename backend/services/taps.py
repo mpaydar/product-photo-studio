@@ -508,7 +508,9 @@ def _clean_changed_edges(cutout: Image.Image, original: np.ndarray, changed: np.
     part = cutout.crop(box)
     cleaned = clean_edges(Image.fromarray(original[top:bottom, left:right]), part.getchannel("A"))
     alpha = np.asarray(part.getchannel("A"))
-    edge = Image.fromarray(((alpha > 0) & (alpha < 255) & changed[top:bottom, left:right]).astype(np.uint8) * 255)
+    # Also where it's solid now: a pixel that was partly see-through has an estimated colour, without the photo's
+    # detail. clean_edges gives solid pixels the photo's own.
+    edge = Image.fromarray(((alpha > 0) & changed[top:bottom, left:right]).astype(np.uint8) * 255)
     rgb = part.convert("RGB")
     rgb.paste(cleaned.convert("RGB"), mask=edge)
     rgb.putalpha(part.getchannel("A"))
