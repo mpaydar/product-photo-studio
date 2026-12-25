@@ -148,6 +148,7 @@ const put = (name: string, id: string, shot: Shot) => {
 /** Comes with the photo's cutout, each time the server's list is read. */
 export function noteContact(id: string, contact: number | null | undefined) {
   const shot = useShots.getState().shots[id];
+  // Not from this camera, not the trial, or an older server: nothing to note
   if (shot && typeof contact === "number" && shot.edge_contact !== contact) void put(`contact ${id}`, id, { ...shot, edge_contact: contact });
 }
 

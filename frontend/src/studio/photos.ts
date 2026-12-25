@@ -15,7 +15,7 @@ export const UNDO_MARGIN_MS = 1000;
 const SERVER_UNDO_MS = 8000;
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
-import { shotArrived } from "../camera/native/shots";
+import { noteContact, shotArrived } from "../camera/native/shots";
 import { itemIdFor, planGroups } from "../items/grouper";
 import type { Item } from "../items/shots";
 
@@ -89,6 +89,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (!Number.isNaN(expires)) out.expiresAt = expires;
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
   if (image.edge_contact !== undefined) out.edgeContact = image.edge_contact ?? undefined;
+  noteContact(image.image_id, image.edge_contact);
   return out;
 };
 
@@ -919,7 +920,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, thumb: undefined, error: undefined,
+        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, edgeContact: undefined, thumb: undefined, error: undefined,
         stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
       });
       // The server queued it already; asking again is harmless and starts the usual following
@@ -932,7 +933,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, thumb: undefined,
+        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, edgeContact: undefined, thumb: undefined,
         error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
       });
     },
