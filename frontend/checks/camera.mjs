@@ -57,11 +57,16 @@ for (const size of sizes) {
   // Nothing on the page covers the camera: a toast showing as it opens (as the item's "Added to this item" does)
   const free = () => ev(`(()=>{const b=document.querySelector('[role=dialog] button[aria-label^="Take photo"]').getBoundingClientRect(),e=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return !!e?.closest('button[aria-label^="Take photo"]')})()`);
   ok("the shutter can be tapped", await free());
+  const bar = await ev(`JSON.stringify([...document.querySelectorAll('[role=dialog] button')].filter(b=>b.offsetParent&&b.textContent.trim()).map(b=>{const r=b.getBoundingClientRect(),lh=parseFloat(getComputedStyle(b).lineHeight)||20;return[b.textContent.trim(),Math.round(r.height/lh)]}))`).then(JSON.parse);
+  ok("no button wraps", bar.every(([, lines]) => lines <= 2), JSON.stringify(bar));
+  const clear = await ev(`(()=>{const p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),l=[...document.querySelectorAll('[role=dialog] p')].find(x=>/Angle/.test(x.textContent));if(!l)return 'no readout';const r=l.getBoundingClientRect();return r.bottom<=p.top||r.top>=p.bottom||r.right<=p.left||r.left>=p.right?'clear':'over the picture'})()`);
+  ok("the level's numbers sit clear of the picture", clear === "clear", clear);
   ok("the level and angle show", await until(() => text().then((t) => /Level 0° · Angle 0°/.test(t))), await text());
   ok("level: Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("1-level");
   await tilt(80, 89.9); // turned 10° clockwise (Chrome takes gamma below 90 only)
   ok("turned: one tip, to level it", await until(() => text().then((t) => t.includes("Turn the phone left to level it"))), await text());
+  ok("turned: the arrow says which way", (await text()).includes("↺"));
   ok("and not Ready", await until(() => ev("!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("2-turned");
   // The camera's Pick a photo opens the library: no capture on the input it opens
@@ -111,6 +116,9 @@ for (const size of sizes) {
   ok("denied: Choose photos still there", /Choose photos|Add your photos/.test(await uploads()), await uploads());
   await openCam();
   ok("denied: the camera says so, with a way on", await until(() => text().then((t) => t.includes("isn't available here") && t.includes("Use your phone's camera or a photo"))), await text());
+  const lib = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?String(got.getAttribute('capture')):'none'})()`);
+  ok("denied: Pick a photo opens the library too", lib === "null", lib);
+  await openCam(); await until(() => text().then((t) => t.includes("isn't available here")));
   await shot("4-denied");
   await click("Use your phone's camera or a photo");
   ok("denied: closed, the picker was opened", !(await ev("!!document.querySelector('[role=dialog]')")));
