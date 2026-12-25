@@ -12,14 +12,20 @@ export interface CheckAnswer {
   tip?: string;
 }
 
-/** A live check: run at most 10 times a second on a frame scaled down to about 160 px. */
+/** A frame's pixels (RGBA), as ImageData has them; a plain object in tests. */
+export type Frame = Pick<ImageData, "data" | "width" | "height">;
+
+/** A live check: run at most 10 times a second on a frame 320 px on its long side (shotChecks.CHECK_PX). */
 export interface ShotCheck {
   id: CheckId;
-  run: (frame: ImageData) => CheckAnswer;
+  run: (frame: Frame) => CheckAnswer;
 }
 
-/** The order tips are shown in: what ruins the cutout first. */
-const ORDER: CheckAnswer["id"][] = ["blur", "cut-off", "small", "dark", "bright", "glare", "low-contrast", "angle", "level"];
+/**
+ * The order tips are shown in: what hurts the cutout first. Blur is the one fault Accuracy has seen eat the item's
+ * edges; light barely changes the cutout, so its tips come last and stay gentle.
+ */
+const ORDER: CheckAnswer["id"][] = ["blur", "cut-off", "small", "low-contrast", "angle", "level", "glare", "dark", "bright"];
 
 export const TIPS: Record<CheckId, string> = {
   blur: "Hold still: the photo is blurry",

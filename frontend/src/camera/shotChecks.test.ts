@@ -1,0 +1,87 @@
+import { expect, it } from "vitest";
+import { pickTip, TIPS } from "./checks";
+import { nextPace, shotChecks } from "./shotChecks";
+
+/** A drawn stand-in frame: a plain background with a textured box (the item) where asked. */
+function frame(o: { bg?: number; item?: number; box?: [number, number, number, number]; texture?: number; glare?: number } = {}) {
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4);
+  const [x0, y0, x1, y1] = o.box ?? [0.25, 0.2, 0.75, 0.8];
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const inside = c >= x0 * w && c < x1 * w && r >= y0 * h && r < y1 * h;
+    let v = inside ? (o.item ?? 40) + ((r + c) % 2 ? (o.texture ?? 40) : 0) : (o.bg ?? 200);
+    if (inside && o.glare && r < y0 * h + (y1 - y0) * h * o.glare) v = 255;
+    const i = (r * w + c) * 4;
+    data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+/** Out of focus: a box blur, a few times over. */
+function blurred(f: ReturnType<typeof frame>, times = 4) {
+  const { width: w, height: h } = f; let d = f.data;
+  for (let t = 0; t < times; t++) {
+    const o = new Uint8ClampedArray(d.length);
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) for (let k = 0; k < 4; k++) {
+      let s = 0, n = 0;
+      for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) { const rr = r + dr, cc = c + dc; if (rr >= 0 && rr < h && cc >= 0 && cc < w) { s += d[(rr * w + cc) * 4 + k]; n++; } }
+      o[(r * w + c) * 4 + k] = s / n;
+    }
+    d = o;
+  }
+  return { data: d, width: w, height: h };
+}
+/** A big item whose middle is mostly close to the background: 2 of 3 pixels near it, 1 in 3 clearly not. */
+function blendsIn() {
+  const f = frame({ bg: 120 }); const { width: w, height: h, data } = f;
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    if (c < 0.1 * w || c >= 0.9 * w || r < 0.1 * h || r >= 0.9 * h) continue;
+    const i = (r * w + c) * 4; const v = (r + c) % 3 === 0 ? 40 : 126 + ((r + c) % 3) * 4;
+    data[i] = data[i + 1] = data[i + 2] = v;
+  }
+  return f;
+}
+const run = (f: ReturnType<typeof frame>) => { const checks = shotChecks(); return checks.map((c) => c.run(f)); };
+const bad = (f: ReturnType<typeof frame>) => run(f).filter((a) => !a.ok).map((a) => a.id);
+
+it("a sharp, well-lit item filling the box on a plain background: all right", () => {
+  expect(bad(frame())).toEqual([]);
+  expect(pickTip(run(frame())).ready).toBe(true);
+});
+
+it("each problem gives its own tip", () => {
+  expect(bad(blurred(frame()))).toContain("blur");
+  expect(bad(frame({ bg: 20, item: 5, texture: 10 }))).toContain("dark");
+  expect(bad(frame({ bg: 250, item: 200, texture: 50 }))).toContain("bright");
+  expect(bad(frame({ glare: 0.2 }))).toContain("glare");
+  expect(bad(blendsIn())).toEqual(["low-contrast"]);
+  // Nothing found at all (under 1% stands out): no size or contrast tip, it's the estimate that failed
+  expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).not.toContain("low-contrast");
+  expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).not.toContain("small");
+  expect(bad(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).toEqual(["small"]);
+  expect(bad(frame({ box: [0.3, 0.2, 1, 0.8] }))).toContain("cut-off");
+  expect(pickTip(run(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).tip).toBe(TIPS.small);
+});
+
+it("blur also counts against the sharpest of the last 2 s, since what's in view changes the number", () => {
+  let t = 0;
+  const checks = shotChecks(() => t);
+  const sharp = frame({ texture: 120 });
+  expect(checks[0].run(sharp).ok).toBe(true);
+  // Softer, but well over 100: still blurry next to what this camera just showed
+  const soft = blurred(frame({ texture: 120 }), 1);
+  t = 500;
+  const softAnswer = checks[0].run(soft);
+  t = 3000; // the sharp one has left the window
+  const later = checks[0].run(soft);
+  expect({ soft: softAnswer.ok, later: later.ok }).toEqual({ soft: false, later: true });
+});
+
+it("a slow phone checks 5 times a second, and goes back to 10 once it's quick again", () => {
+  const pace = { avg: 0, every: 100 };
+  expect(nextPace(pace, 3)).toBe(100);
+  for (let i = 0; i < 10; i++) pace.every = nextPace(pace, 14);
+  expect(pace.every).toBe(200);
+  pace.every = nextPace(pace, 6); // in between: stays
+  expect(pace.every).toBe(200);
+  for (let i = 0; i < 10; i++) pace.every = nextPace(pace, 2);
+  expect(pace.every).toBe(100);
+});

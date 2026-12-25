@@ -4,11 +4,10 @@ import { forcedAnswers, readCamTest } from "./camtest";
 import { pickTip, type CheckAnswer, type ShotCheck } from "./checks";
 import { levelOf, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
+import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 
-/** The checks' frame: small and few, so a phone stays cool (at most 10 a second, about 160 px). */
-const CHECK_MS = 100;
-const CHECK_PX = 160;
+// The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
 /** Ready only once everything has been right this long, so it doesn't blink. */
 const READY_MS = 300;
 
@@ -17,12 +16,12 @@ const READY_MS = 300;
  * the shot asks for, and one tip at a time. Capture always works (warn, never block). Without a camera, or when
  * it isn't allowed, the seller picks a photo or uses the phone's own camera instead.
  */
-export function CameraScreen({ title, view, checks = [], multiple = false, onPhoto, onFallback, onClose }: {
+export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
   /** The angle the shot asks for; none for a close-up. */
   view?: View;
-  /** The live shot checks (Habibi's piece mounts here). */
+  /** The live shot checks (Habibi's piece mounts here); our first versions when none are given. */
   checks?: ShotCheck[];
   /** Stays open after a photo (the start screen); one photo, then closes (a guided shot). */
   multiple?: boolean;
@@ -32,6 +31,7 @@ export function CameraScreen({ title, view, checks = [], multiple = false, onPho
   onClose: () => void;
 }) {
   const test = useMemo(() => readCamTest(), []);
+  const checks = useMemo(() => given ?? shotChecks(), [given]);
   const video = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<"starting" | "live" | "none">("starting");
   const [size, setSize] = useState<{ width: number; height: number }>();
@@ -84,17 +84,25 @@ export function CameraScreen({ title, view, checks = [], multiple = false, onPho
     if (state !== "live" || checks.length === 0) return;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    const timer = setInterval(() => {
+    // The rate adapts: when the checks average over SLOW_MS a frame, 5 a second, so a slow phone's preview stays smooth
+    const pace = { avg: 0, every: CHECK_MS };
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
       const v = video.current;
-      if (!v || !ctx || !v.videoWidth || document.hidden) return;
-      const k = CHECK_PX / Math.max(v.videoWidth, v.videoHeight);
-      canvas.width = Math.round(v.videoWidth * k);
-      canvas.height = Math.round(v.videoHeight * k);
-      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
-    }, CHECK_MS);
-    return () => clearInterval(timer);
+      if (v && ctx && v.videoWidth && !document.hidden) {
+        const t0 = performance.now();
+        const k = CHECK_PX / Math.max(v.videoWidth, v.videoHeight);
+        canvas.width = Math.round(v.videoWidth * k);
+        canvas.height = Math.round(v.videoHeight * k);
+        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
+        pace.every = nextPace(pace, performance.now() - t0);
+      }
+      timer = setTimeout(tick, pace.every);
+    };
+    timer = setTimeout(tick, pace.every);
+    return () => clearTimeout(timer);
   }, [state, checks, test.state]);
 
   const all: CheckAnswer[] = [...answers];
