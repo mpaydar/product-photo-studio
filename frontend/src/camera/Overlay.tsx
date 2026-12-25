@@ -1,5 +1,5 @@
 import { Guides } from "./Guides";
-import type { Level } from "./level";
+import { PITCH, type Level } from "./level";
 
 /** The box the item should fill: about 60% of the picture, with room on every side. */
 export const FILL = 0.78;
@@ -10,25 +10,39 @@ export const FILL = 0.78;
  */
 export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
   const straight = level && level.straight && level.atAngle;
+  const bubble = level?.bubble;
+  // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
+  const centred = level?.target === undefined ? !!level && level.tilt.pitch >= PITCH.top - 2 : straight;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       <Guides fill={FILL} ready={ready} />
-      {level && level.tilt.pitch < 60 && (
-        // The horizon: turns with the phone; level when it lines up with the marks
+      {level && !bubble && (
+        // The horizon: turns with the phone; level when it lines up with the marks. Open in the middle, for the cross
         <>
-          <div className="absolute top-1/2 left-[10%] right-[10%] h-0 border-t border-dashed border-ink/40" />
-          <div className="absolute top-1/2 left-[22%] right-[22%] h-0.5 -mt-px rounded-full shadow-[0_0_0_1px_var(--color-paper)]"
-            style={{ transform: `rotate(${-level.tilt.roll}deg)`, background: straight ? "var(--color-accent)" : "var(--color-ink)" }} />
+          <Sides className="h-px bg-ink/70" />
+          <Sides className={`h-0.5 ${straight ? "bg-accent" : "bg-ink"}`} inner turn={-level.tilt.roll} />
         </>
       )}
-      {level && level.tilt.pitch >= 60 && (
-        // Straight down: a bubble that sits in the ring when flat
+      {bubble && (
+        // Straight down: a bubble that sits in the ring when flat, and moves to the side that's too high
         <>
-          <div className="absolute top-1/2 left-1/2 size-12 -mt-6 -ml-6 rounded-full border-2 border-ink/70" />
-          <div className={`absolute top-1/2 left-1/2 size-5 -mt-2.5 -ml-2.5 rounded-full ${straight ? "bg-accent" : "bg-ink"}`}
-            style={{ transform: `translate(${Math.max(-60, Math.min(60, (90 - level.tilt.pitch) * 4))}px, 0)` }} />
+          <div className={`absolute top-1/2 left-1/2 size-12 -mt-6 -ml-6 rounded-full border border-ink/70 ${EDGE}`} />
+          <div data-bubble="" className={`absolute top-1/2 left-1/2 size-5 -mt-2.5 -ml-2.5 rounded-full transition-colors duration-150 ${EDGE} ${centred ? "bg-accent" : "bg-ink"}`}
+            style={{ transform: `translate(${bubble.x * 4}px, ${bubble.y * 4}px)` }} />
         </>
       )}
+    </div>
+  );
+}
+
+/** The soft dark edge that keeps a light line readable on white. */
+const EDGE = "shadow-[0_0_0_1px_color-mix(in_srgb,var(--color-paper)_70%,transparent)]";
+
+/** A line through the middle in two halves, 16 px free on each side of it. */
+function Sides({ className, inner = false, turn = 0 }: { className: string; inner?: boolean; turn?: number }) {
+  return (
+    <div className={`absolute top-1/2 flex -translate-y-1/2 items-center gap-8 ${inner ? "inset-x-[22%]" : "inset-x-[10%]"}`} style={{ rotate: `${turn}deg` }}>
+      {[0, 1].map((k) => <span key={k} className={`flex-1 rounded-full transition-colors duration-150 ${EDGE} ${className}`} />)}
     </div>
   );
 }

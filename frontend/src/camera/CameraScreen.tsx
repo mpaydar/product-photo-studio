@@ -384,7 +384,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 
 /** Which way to move: aim (↑ ↓) before the horizon (↺ ↻), as the tip says; none when both are right. */
 export function turnArrow(level: Level, view?: View): string | undefined {
-  if (!level.atAngle && view) return view === "top" ? "↓" : level.tilt.pitch - PITCH[view] > 0 ? "↑" : "↓";
+  if (!level.atAngle && view) return level.target === PITCH.top ? "↓" : level.tilt.pitch > (level.target ?? PITCH[view]) ? "↑" : "↓";
   if (!level.straight) return level.tilt.roll > 0 ? "↺" : "↻";
   return undefined;
 }
