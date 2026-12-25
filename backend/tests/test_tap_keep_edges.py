@@ -27,15 +27,17 @@ def item() -> np.ndarray:
 @pytest.fixture
 def keep(tmp_path):
     """keep(first, area, whole): the new alpha, and whether the tap added anything. whole is the item in the photo,
-    untouched the cutout from before any change (left out: no longer stored)."""
-    def run(first: np.ndarray, area: np.ndarray, whole: np.ndarray, untouched: Optional[np.ndarray] = None):
+    untouched the cutout from before any change (left out: no longer stored), at the tapped places in px."""
+    def run(first: np.ndarray, area: np.ndarray, whole: np.ndarray, untouched: Optional[np.ndarray] = None,
+            at: tuple[tuple[int, int], ...] = ()):
         grey = (200 - soft(whole) * (120 / 255)).round().astype(np.uint8)
         photo = np.repeat(grey[..., None], 3, axis=2)
         Image.fromarray(photo).save(tmp_path / "photo.png")
         Image.fromarray(np.dstack([photo, first]), "RGBA").save(tmp_path / "cutout.png")
         if untouched is not None:
             Image.fromarray(np.dstack([photo, untouched]), "RGBA").save(tmp_path / "untouched.png")
-        chosen = taps.Selection("owner", "photo", None, 1, "keep", area[None].astype(np.uint8), 0)
+        chosen = taps.Selection("owner", "photo", None, 1, "keep", area[None].astype(np.uint8), 0,
+                                tuple((x / SIZE[0], y / SIZE[1]) for x, y in at))
         data, _, added = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [],
                                                tmp_path / "untouched.png" if untouched is not None else None)
         if data is None:  # nothing to save: the picture stays the first one
@@ -187,3 +189,66 @@ def test_a_spot_erased_elsewhere_stays_erased(keep):
     alpha, _ = keep(first, item(), item(), soft(item()))
     near = around(spot, 3 * SLACK)
     assert np.array_equal(alpha[near], first[near])
+
+
+# The tapped area covers the whole item, so it can be wrong, or right, far from the tapped place
+BITE = (EDGE - 2 * SLACK, 450)
+
+
+def bitten(*places: tuple[int, int]) -> np.ndarray:
+    return item() & ~np.logical_or.reduce([around(p, 5 * SLACK) for p in places])
+
+
+def test_nothing_is_added_far_from_the_tap(keep):
+    """The area runs into the background further up the item: that isn't what the seller tapped."""
+    area = item()
+    area[60:140, : EDGE + 8 * SLACK] = True
+    first = soft(bitten(BITE))
+    alpha, added = keep(first, area, item(), soft(item()), at=(BITE,))
+    assert added is True and alpha[BITE[1], BITE[0]] > 250
+    far = np.s_[: 450 - 12 * SLACK]
+    assert np.array_equal(alpha[far], first[far])
+
+
+def test_a_part_the_model_missed_from_the_start_comes_back(keep):
+    whole = item() | around((EDGE + 6 * SLACK, 300), 8 * SLACK)
+    first = soft(item())
+    alpha, added = keep(first, whole, whole, first, at=((EDGE + 6 * SLACK, 300),))
+    lost = whole & ~item()
+    assert added is True
+    assert alpha[lost].mean() > 0.97 * soft(whole)[lost].mean()
+
+
+def test_two_missing_parts_come_back_with_a_tap_each(keep):
+    other = (EDGE - 2 * SLACK, 120)
+    first, full = soft(bitten(BITE, other)), soft(item())
+    once, _ = keep(first, item(), item(), full, at=(BITE,))
+    near = around(other, 8 * SLACK)
+    assert once[BITE[1], BITE[0]] > 250 and np.array_equal(once[near], first[near])
+    twice, added = keep(once, item(), item(), full, at=(other,))
+    assert added is True
+    assert twice[other[1], other[0]] > 250 and twice[BITE[1], BITE[0]] > 250
+
+
+@pytest.mark.parametrize("margins, added", [(1.5, True), (12, False)])
+def test_a_tap_beside_a_missing_part_counts_but_not_one_far_from_it(keep, margins, added):
+    beside = (BITE[0] - round((5 + margins) * SLACK), BITE[1])
+    first = soft(bitten(BITE))
+    alpha, said = keep(first, item(), item(), soft(item()), at=(beside,))
+    assert said is added
+    assert (alpha[BITE[1], BITE[0]] > 250) is np.bool_(added)
+
+
+def test_each_of_several_taps_brings_back_its_own_part(keep):
+    other, third = (EDGE - 2 * SLACK, 120), (400, 300)
+    first = soft(bitten(BITE, other, third))
+    alpha, _ = keep(first, item(), item(), soft(item()), at=(BITE, other))
+    assert alpha[BITE[1], BITE[0]] > 250 and alpha[other[1], other[0]] > 250
+    near = around(third, 8 * SLACK)
+    assert np.array_equal(alpha[near], first[near]), "nobody tapped there"
+
+
+def test_a_selection_without_its_points_adds_every_missing_part(keep):
+    other = (EDGE - 2 * SLACK, 120)
+    alpha, _ = keep(soft(bitten(BITE, other)), item(), item(), soft(item()))
+    assert alpha[BITE[1], BITE[0]] > 250 and alpha[other[1], other[0]] > 250

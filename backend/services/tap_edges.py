@@ -5,7 +5,7 @@ there (solid inside, empty outside); elsewhere the tapped shape's soft edge is s
 edges with a guided filter (He et al.). Work is done only in a box around the area, so a 20 MP photo costs
 no more than the part that changed.
 """
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import cv2
 import numpy as np
@@ -62,9 +62,11 @@ def steepen(alpha: np.ndarray) -> np.ndarray:
 
 
 def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],
-                slack: int, untouched: Optional[np.ndarray] = None) -> np.ndarray:
+                slack: int, untouched: Optional[np.ndarray] = None, at: Sequence[tuple[int, int]] = ()) -> np.ndarray:
     """The cutout's alpha with the tapped area's missing parts added (float32 0-255). It is never lowered, and stays
-    exactly as it is away from those parts. untouched: the alpha from before any change, to close pockets with."""
+    exactly as it is away from those parts. untouched: the alpha from before any change, to close pockets with.
+    at: the tapped pixels. The area often covers the whole item and may be wrong far from them, so only the parts
+    there are added; all of them when it's empty."""
     result = cutout.astype(np.float32)
     h, w = tap.shape
     ys, xs = np.nonzero(tap)
@@ -76,6 +78,8 @@ def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[in
     box = np.s_[top:bottom, left:right]
     beyond = cv2.distanceTransform((cutout[box] <= 127).astype(np.uint8), cv2.DIST_L2, 5) > MISSING * slack
     missing = (tap[box] & beyond).astype(np.uint8)
+    if at:
+        missing = _parts_at(missing, [(x - left, y - top) for x, y in at], (MISSING + 2) * slack)
     if not missing.any():
         return result
     # Back to the item, over the soft edge where the part was cut off, and fading out along the edges beside it
@@ -86,6 +90,21 @@ def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[in
     if untouched is not None:
         _close_pockets(result[box], cutout[box], np.minimum(own, untouched[box]), slack)
     return result
+
+
+def _parts_at(missing: np.ndarray, points: Sequence[tuple[int, int]], reach: int) -> np.ndarray:
+    """The connected parts of a mask at these pixels: for each, the nearest one that isn't further away than reach."""
+    ys, xs = np.nonzero(missing)
+    if not len(xs):
+        return missing
+    labels = cv2.connectedComponents(missing, connectivity=8)[1]
+    wanted = []
+    for x, y in points:
+        away = np.hypot(xs - x, ys - y)
+        nearest = int(away.argmin())
+        if away[nearest] <= reach:
+            wanted.append(labels[ys[nearest], xs[nearest]])
+    return np.isin(labels, wanted).astype(np.uint8)
 
 
 def _close_pockets(alpha: np.ndarray, before: np.ndarray, own: np.ndarray, slack: int) -> None:

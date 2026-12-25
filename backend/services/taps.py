@@ -73,6 +73,7 @@ class Selection:
     action: str
     masks: np.ndarray  # the chosen areas, small to large, at the prepared size, 0 or 1
     created: float
+    points: tuple[tuple[float, float], ...] = ()  # where the seller tapped, as fractions of the photo
 
 
 def _fraction_box(mask: np.ndarray) -> dict:
@@ -366,7 +367,7 @@ class Taps:
         with self._lock:
             self._selections[selection_id] = Selection(owner, photo_id, batch_id, revision, action,
                                                        np.stack([masks[i] for i in picked["order"]]).astype(np.uint8),
-                                                       time.time())
+                                                       time.time(), tuple((float(x), float(y)) for x, y in points))
             self._forget_old()
         return {"selection_id": selection_id, "areas": areas, "suggested": picked["suggested"], "note": picked["note"]}
 
@@ -493,7 +494,8 @@ class Taps:
                     untouched = np.asarray(load_image(untouched_path).convert("RGBA").getchannel("A"))
                     if untouched.shape != mask.shape:
                         untouched = None
-                soft = tap_edges.add_missing(mask > 0, pixels[..., 3], gray_of, slack, untouched)
+                at = [(min(int(x * w), w - 1), min(int(y * h), h - 1)) for x, y in selection.points]
+                soft = tap_edges.add_missing(mask > 0, pixels[..., 3], gray_of, slack, untouched, at)
             else:
                 cut = None if selection.action == "remove" else pixels[..., 3]
                 soft = tap_edges.area_alpha(mask > 0, cut, gray_of, slack).astype(np.float32)
