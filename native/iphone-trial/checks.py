@@ -223,7 +223,9 @@ def screen(shot, box):
     x, y, w, h, page = json.loads(Path(box).read_text())["ok"]
     k, edge = im.width / page, min(w, h) / 40
     top, left, middle = (im.getpixel((int(a * k), int(b * k))) for a, b in ((x + w * .8, y + edge), (x + edge, y + h * .8), (x + w * .87, y + h * .75)))
-    ok = top[0] > 200 > 120 > top[2] and left[2] > 200 > 80 > left[0] and min(middle) > 150 and max(im.getpixel((im.width // 2, 3))) < 40
+    # Beside the picture the page is solid: above it, or left of it where it reaches the top of the screen
+    beside = im.getpixel((im.width // 2, 3) if y * k > 10 else (3, im.height // 2))
+    ok = top[0] > 200 > 120 > top[2] and left[2] > 200 > 80 > left[0] and min(middle) > 150 and max(beside) < 40
     print("  ok   " if ok else "  WRONG", f"on the screen: top edge {top}, left edge {left}, picture {middle}")
     sys.exit(not ok)
 

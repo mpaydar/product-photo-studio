@@ -27,6 +27,7 @@ mkdir "$out/data"
 "$python" checks.py serve "$out/data" > "$out/server.log" 2>&1 & server=$!
 trap 'kill $server 2>/dev/null; xcrun simctl terminate "$id" $app 2>/dev/null || true' EXIT
 for _ in $(seq 60); do curl -sf -A "StudioTrial/$STUDIO_APP_KEY" "$STUDIO_SERVER_URL/api/health" > /dev/null && break; sleep .5; done
+xcrun simctl uninstall "$id" $app # and what an earlier run or tester chose in it
 xcrun simctl install "$id" "$build/Build/Products/Debug-iphonesimulator/App.app"
 xcrun simctl launch "$id" $app > /dev/null
 files=$(xcrun simctl get_app_container "$id" $app data)/tmp/studio-camera
