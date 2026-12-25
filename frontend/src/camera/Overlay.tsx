@@ -19,7 +19,7 @@ export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
   const straight = level && level.straight && level.atAngle;
   const bubble = level?.bubble;
   // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
-  const centred = level?.target === undefined ? !!level && level.tilt.pitch >= PITCH.top - 2 : straight;
+  const centred = level?.target === undefined ? !!level && level.tilt.pitch >= PITCH.top - 3 : straight;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full" fill="none">

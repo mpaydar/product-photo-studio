@@ -78,18 +78,19 @@ const FLAT = { in: 70, out: 65 };
 
 /**
  * Close enough to count as there; once green it stays green a little further out, so it doesn't flicker: 2° (out at
- * 3°) for the horizon, straight on and straight down; 5° (out at 7°) for 45°.
+ * 3°) for the horizon; 3° (out at 4°) for straight on and straight down, as a hand's tremor makes 2° a chase; 5° (out
+ * at 7°) for 45°.
  */
 const ROLL = { in: 2, out: 3 };
-const PITCH_IN: Record<View, number> = { front: 2, "three-quarter": 5, top: 2 };
-const PITCH_OUT: Record<View, number> = { front: 3, "three-quarter": 7, top: 3 };
+const PITCH_IN: Record<View, number> = { front: 3, "three-quarter": 5, top: 3 };
+const PITCH_OUT: Record<View, number> = { front: 4, "three-quarter": 7, top: 4 };
 
 export interface Level {
   /** As read; the roll is 0 when looking down, where there is no horizon. */
   tilt: Tilt;
   /** The camera looks down: where the bubble sits, instead of a horizon. */
   bubble?: { x: number; y: number };
-  /** The angle aimed for, in degrees below the horizon; none without a view. */
+  /** The angle aimed for, in degrees below the horizon; none without a view. "free" may have one. */
   target?: number;
   /** The horizon is straight (always, when looking down). */
   straight: boolean;
@@ -99,9 +100,18 @@ export interface Level {
   tip?: string;
 }
 
-/** `was`: the last reading, for the band between in and out. */
-export function levelOf(read: Tilt, view?: View, was?: Level): Level {
+/** Held within this of straight ahead, a photo without a shot is meant straight on; once it is, until a little further. */
+const AHEAD = { in: 20, out: 25 };
+
+/**
+ * `asked`: the shot's view, or none (a close-up, a lit screen). "free" is a photo without a shot, from the start page:
+ * its view follows how the phone is held, straight down or straight on, and in between there is none.
+ * `was`: the last reading, for the band between in and out.
+ */
+export function levelOf(read: Tilt, asked?: View | "free", was?: Level): Level {
   const flat = read.pitch >= (was?.bubble ? FLAT.out : FLAT.in);
+  const ahead = read.pitch <= (was?.target === PITCH.front ? AHEAD.out : AHEAD.in);
+  const view = asked !== "free" ? asked : flat ? "top" : ahead ? "front" : undefined;
   const tilt = flat ? { pitch: read.pitch, roll: 0 } : read;
   const straight = Math.abs(tilt.roll) <= (was?.straight && !was.bubble ? ROLL.out : ROLL.in);
   // Straight on: ahead at an item that stands, or straight down at one that lies flat. The phone can't know which,

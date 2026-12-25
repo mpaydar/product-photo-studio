@@ -79,7 +79,11 @@ for (const size of sizes) {
   for (const [name, b, g, want] of [["flat", 0, 0, "[0,0]"], ["top raised", 10, 0, "[0,-40]"], ["top lowered", -10, 0, "[0,40]"], ["left raised", 0, 10, "[-40,0]"], ["right raised", 0, -10, "[40,0]"]]) {
     await tilt(b, g);
     ok("bubble: " + name, await until(async () => (await bubble()) === want, 3000), String(await bubble()));
-    if (name === "top raised") await shot("2b-bubble");
+    if (name === "top raised") {
+      // From the start page the angle follows how the phone is held: 10° off straight down is not Ready
+      ok("off straight down: a tip, not Ready", await until(async () => (await text()).includes("Hold the phone flat") && !(await ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")), 3000), await text());
+      await shot("2b-bubble");
+    }
   }
   // On its side with the screen turned along: level, not 180
   if (touch) {
