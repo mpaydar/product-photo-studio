@@ -151,7 +151,7 @@ export function ItemScreen({ itemId, walkFrom }: { itemId: string; walkFrom?: st
   };
 
   return (
-    <div className="min-h-dvh bg-paper lg:flex">
+    <div className="min-h-dvh safe-top safe-bottom bg-paper lg:flex">
       <div className="lg:flex-1 lg:min-w-0 lg:p-6">
         <div className="flex items-center gap-2 p-2 lg:p-0 lg:mb-4">
           <a href="#/" className="min-h-11 px-3 grid place-items-center rounded-control text-sm font-semibold outline-none focus-visible:ring-2 ring-accent">‹ Home</a>
