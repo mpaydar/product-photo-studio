@@ -1,33 +1,21 @@
+import { Guides } from "./Guides";
 import { PITCH, type Level } from "./level";
 
 /** The box the item should fill: about 60% of the picture, with room on every side. */
 export const FILL = 0.78;
 
 /**
- * The guides over the camera: a thirds grid, the fill box's corners and the horizon. Thin light lines on a soft
- * dark edge, so they read over any background (Arshia styles them). Green where it's right.
+ * The guides over the camera: the grid, the centre and the fill box (Guides), and the level. Thin light lines on a
+ * soft dark edge, so they read over any background. Green where it's right.
  */
 export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
-  const m = ((1 - FILL) / 2) * 100;
-  const c = 6; // the corner marks' length, in percent
-  const corners = [
-    `M${m} ${m + c}V${m}H${m + c}`, `M${100 - m - c} ${m}H${100 - m}V${m + c}`,
-    `M${m} ${100 - m - c}V${100 - m}H${m + c}`, `M${100 - m - c} ${100 - m}H${100 - m}V${100 - m - c}`,
-  ].join("");
-  const grid = "M33.333 0V100M66.667 0V100M0 33.333H100M0 66.667H100";
-  const tone = ready ? "stroke-accent" : "stroke-ink";
   const straight = level && level.straight && level.atAngle;
   const bubble = level?.bubble;
   // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
   const centred = level?.target === undefined ? !!level && level.tilt.pitch >= PITCH.top - 3 : straight;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full" fill="none">
-        <path d={grid} className="stroke-paper/35" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-        <path d={grid} className={`${tone} opacity-70`} strokeWidth="1" vectorEffect="non-scaling-stroke" />
-        <path d={corners} className="stroke-paper/40" strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-        <path d={corners} className={tone} strokeWidth="2.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      </svg>
+      <Guides fill={FILL} ready={ready} />
       {level && !bubble && (
         // The horizon: turns with the phone; level when it lines up with the marks. Open in the middle, for the cross
         <>
