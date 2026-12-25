@@ -1,6 +1,6 @@
 # studio-camera (draft)
 
-Our own Capacitor plugin for the iPhone camera, MIT licensed. iOS draws the camera preview under a see-through web view, and the React camera screen (its guides, checks and tips) stays on top of it.
+Our own Capacitor plugin for the iPhone camera. iOS draws the camera preview under a see-through web view, and the React camera screen (its guides, checks and tips) stays on top of it.
 
 - The contract both sides keep is `frontend/src/camera/native/definitions.ts`, in `StudioCameraPlugin`.
 - The JS side is `frontend/src/camera/native/NativeCameraSource.ts`. It implements the camera screen's `CameraSource`, and the browser uses `WebCameraSource` instead.

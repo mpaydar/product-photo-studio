@@ -1,4 +1,4 @@
-// studio-camera: the iPhone's camera under the app's see-through web view (Capacitor, iOS 16+). MIT.
+// studio-camera: the iPhone's camera under the app's see-through web view (Capacitor 9, iOS 17+).
 //
 // DRAFT, never compiled: written on Linux to the contract in frontend/src/camera/native/definitions.ts, from Apple's
 // AVFoundation documentation and our own design only (clean room: no code from other camera projects). The Mac
