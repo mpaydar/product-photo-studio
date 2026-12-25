@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 {
   const [u, ...all] = process.argv.slice(2);
+  await (await import("./guard.mjs")).throwaway(u); // never anything but run.sh's throwaway server
   if (all.length > 1) {
     let bad = 0;
     for (const s of all) bad |= spawnSync(process.execPath, [new URL(import.meta.url).pathname, u, s], { stdio: "inherit" }).status ?? 1;

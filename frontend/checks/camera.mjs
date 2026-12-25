@@ -2,6 +2,7 @@
 // pattern, no photos of anyone), the guides, the level from a set tilt, one tip at a time, Ready, capture and upload
 import fs from "node:fs"; import { spawn } from "node:child_process";
 const [U, ...sizes] = process.argv.slice(2), D = process.env.OUT || (process.env.TMPDIR || "/tmp") + "/checks", sleep = (t) => new Promise((r) => setTimeout(r, t));
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
 fs.mkdirSync(D, { recursive: true }); fs.rmSync(D + "/prof-cam", { recursive: true, force: true });
 const CDP = process.env.CDP || "9351";
 const ch = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--remote-debugging-port=" + CDP, "--user-data-dir=" + D + "/prof-cam", "--no-first-run", "--disable-component-update",
@@ -21,6 +22,7 @@ const open = async () => {
 };
 const until = async (f, ms = 8000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await sleep(200); } return false; };
 let failed = [];
+const start = await (await import("./guard.mjs")).imagesNow(U);
 for (const size of sizes) {
   const [W, H] = size.split("x").map(Number), touch = W < 1024, problems = [];
   const ok = (name, x, more = "") => { if (!x) problems.push(name); console.log(W, x ? "ok  " : "FAIL", name, more); };
@@ -36,9 +38,10 @@ for (const size of sizes) {
   const click = async (s) => { const n = await ev(`(()=>{const b=[...document.querySelectorAll('button')].filter(b=>(b.ariaLabel||b.textContent.trim())===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`); ok("button " + s, n > 0); await sleep(300); };
   // The start screen says "Take photos" before any photo, "Take photo" after
   const openCam = async () => { const n = await ev(`(()=>{const b=[...document.querySelectorAll('button')].filter(b=>/^Take photos?$/.test(b.textContent.trim())&&b.offsetParent);b[0]?.click();return b.length})()`); ok("a Take photo button", n > 0); await sleep(300); };
-  const images = async () => ((await (await fetch(U + "/api/images")).json()).images ?? []).length;
+  // Only this check's own images count, and only they are deleted
+  const { imagesNow, deleteOwn } = await import("./guard.mjs"), before = await imagesNow(U);
+  const images = async () => [...(await imagesNow(U))].filter((id) => !before.has(id)).length;
   // A clean start; stand-in uploads are only the fake camera's pattern
-  for (const x of (await (await fetch(U + "/api/images")).json()).images ?? []) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
   await c("Page.navigate", { url: U + "/" }); await sleep(400); await ev("localStorage.clear()");
   // The live checks look at the picture; the fake camera's test pattern isn't a product shot, so they're forced ok
   // here and the level is what moves Ready (camtilt not set: the tilt comes from the orientation override)
@@ -225,6 +228,6 @@ for (const size of sizes) {
   console.log(W, "names", names);
   if (problems.length) { console.log(W, problems.length, "FAILED"); failed.push(size); } else console.log(W, "all ok");
 }
-for (const x of (await (await fetch(U + "/api/images")).json()).images ?? []) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
+await (await import("./guard.mjs")).deleteOwn(U, start);
 if (failed.length) console.log("FAILED at", failed.join(", "));
 end(failed.length ? 1 : 0);

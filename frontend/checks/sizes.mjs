@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export async function eachSize(check) {
   const [base, ...sizes] = process.argv.slice(2);
+  await (await import("./guard.mjs")).throwaway(base); // never anything but run.sh's throwaway server
   // No size, or one that can't be read, must never pass for a size that was checked
   const odd = sizes.filter((s) => !/^[1-9]\d{2,3}x[1-9]\d{2,3}$/.test(s));
   if (!sizes.length || odd.length) {

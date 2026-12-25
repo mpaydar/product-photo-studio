@@ -129,6 +129,8 @@ if [ -f "$note" ] && [ -O "$note" ] && [ ! -L "$note" ]; then
   rm -f "$note"
 fi
 
+# This run's token: the checks delete images only on a server that answers with it (guard.mjs)
+export CHECK_TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export OUT=${OUT:-${TMPDIR:-/tmp}/checks} CHECK_DATA=${CHECK_DATA:-${TMPDIR:-/tmp}/check-data} PORT=${PORT:-8029}
 if [ $build = 1 ] || [ ! -f frontend/dist/index.html ]; then (cd frontend && npx vite build 2>&1 | grep -E "built|rror") || exit 1; fi
 if [ -z "${STANDINS:-}" ] && [ ! -d "$HOME/photo-studio/standins" ]; then

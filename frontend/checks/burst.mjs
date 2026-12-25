@@ -2,6 +2,7 @@
 // one photo per burst, in the walk and in multi mode; in the walk, the taps after the camera closes land on nothing
 import fs from "node:fs"; import { spawn } from "node:child_process";
 const [U, ...sizes] = process.argv.slice(2), D = process.env.OUT || (process.env.TMPDIR || "/tmp") + "/checks", sleep = (t) => new Promise((r) => setTimeout(r, t));
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
 fs.mkdirSync(D, { recursive: true }); fs.rmSync(D + "/prof-burst", { recursive: true, force: true });
 const CDP = process.env.CDP || "9351";
 const ch = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--remote-debugging-port=" + CDP, "--user-data-dir=" + D + "/prof-burst", "--no-first-run", "--disable-component-update",
@@ -30,7 +31,7 @@ for (const size of sizes) {
   await c("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 2, mobile: true });
   await c("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   const images = async () => (await (await fetch(U + "/api/images")).json()).images ?? [];
-  for (const x of await images()) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
+  const { imagesNow, deleteOwn } = await import("./guard.mjs"), before = await imagesNow(U);
   await c("Page.navigate", { url: U + "/" }); await sleep(400); await ev("localStorage.clear()");
   const centre = (sel) => ev(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(sel)})].filter(b=>b.offsetParent&&!b.disabled).at(-1);if(!b)return null;const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
   // A real finger: touch down and up at a point (Chrome makes the pointer events and the click from them)
@@ -81,7 +82,7 @@ for (const size of sizes) {
   } else ok("multi: the camera opens", false);
 
   ok("no console errors", !bad.length, bad.slice(0, 3).join(" | "));
-  for (const x of await images()) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
+  await deleteOwn(U, before);
   await c("Page.close");
   if (problems.length) failed.push(size + ": " + problems.join(", "));
 }
