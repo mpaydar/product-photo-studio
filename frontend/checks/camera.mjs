@@ -87,7 +87,14 @@ for (const size of sizes) {
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
   ok("camtest=glare: its tip", await until(() => text().then((t) => t.includes("Glare on the item"))), await text());
+  ok("glare is a quiet hint: still Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("3-glare");
+  await click("Close camera");
+  // Blur is loud and holds back Ready
+  await c("Page.navigate", { url: U + "/?camtest=blur&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  ok("camtest=blur: the loud tip", await until(() => text().then((t) => t.includes("Hold still"))), await text());
+  ok("blur: not Ready, the shutter still works", await until(() => ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return b&&!b.disabled&&b.ariaLabel==='Take photo'})()"), 3000));
   await click("Close camera");
   // The live checks on the real frames: they run, say at most one tip, and never stop a photo
   await c("Page.navigate", { url: U + "/#/" }); await sleep(1500);

@@ -3,8 +3,8 @@ import { forcedAnswers, readCamTest } from "./camtest";
 import { pickTip, TIPS } from "./checks";
 
 it("shows one tip, the worst for the cutout first; Ready only when all are right", () => {
-  expect(pickTip([])).toEqual({ tip: undefined, ready: false });
-  expect(pickTip([{ id: "blur", ok: true }, { id: "level", ok: true }])).toEqual({ tip: undefined, ready: true });
+  expect(pickTip([])).toEqual({ tip: undefined, loud: false, ready: false });
+  expect(pickTip([{ id: "blur", ok: true }, { id: "level", ok: true }])).toEqual({ tip: undefined, loud: false, ready: true });
   expect(pickTip([{ id: "level", ok: false, tip: "L" }, { id: "dark", ok: false, tip: "D" }, { id: "blur", ok: false, tip: "B" }]).tip).toBe("B");
 });
 
@@ -16,4 +16,14 @@ it("the test flag forces a state and a tilt, only when in the address", () => {
   const glare = forcedAnswers("glare");
   expect(pickTip(glare).tip).toBe(TIPS.glare);
   expect(pickTip(forcedAnswers("glare").map((a) => ({ ...a, ok: true }))).ready).toBe(true);
+});
+
+it("blur and a cut-off item are loud and hold back Ready; size, light and contrast are quiet hints that don't", () => {
+  expect(pickTip([{ id: "blur", ok: false, tip: "B" }, { id: "small", ok: false, tip: "S" }])).toEqual({ tip: "B", loud: true, ready: false });
+  expect(pickTip([{ id: "cut-off", ok: false, tip: "C" }])).toMatchObject({ loud: true, ready: false });
+  for (const id of ["small", "low-contrast", "glare", "dark", "bright"] as const) {
+    expect(pickTip([{ id: "blur", ok: true }, { id, ok: false, tip: "Q" }])).toEqual({ tip: "Q", loud: false, ready: true });
+  }
+  // The level as built (no tilt data yet): a hint when off, and Ready waits for it
+  expect(pickTip([{ id: "blur", ok: true }, { id: "level", ok: false, tip: "L" }])).toEqual({ tip: "L", loud: true, ready: false });
 });
