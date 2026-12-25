@@ -33,3 +33,9 @@ it("motion not allowed is a quiet hint, last: it never holds back Ready", () => 
   expect(pickTip([{ id: "blur", ok: true }, motion])).toEqual({ tip: MOTION_TIP, loud: false, ready: true });
   expect(pickTip([{ id: "small", ok: false, tip: TIPS.small }, motion]).tip).toBe(TIPS.small);
 });
+
+it("camcaps=1 asks for the controls readout; anything else doesn't", () => {
+  expect(readCamTest("https://x/?camcaps=1#/").caps).toBe(true);
+  expect(readCamTest("https://x/?camcaps=yes#/").caps).toBeUndefined();
+  expect(readCamTest("https://x/#/?camcaps=1").caps).toBe(true);
+});

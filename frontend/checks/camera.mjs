@@ -145,9 +145,12 @@ for (const size of sizes) {
   // Real phones (camera-5). A double tap saves one photo; a photo the browser can't save says so
   const live = () => until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video'),b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return !!v&&v.videoWidth>0&&!v.paused&&!!b&&!b.disabled})()"));
   const streamId = () => ev("document.querySelector('[role=dialog] video')?.srcObject?.id ?? ''");
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camcaps=1#/" }); await sleep(1500);
   await openCam();
   ok("phone: the camera starts", await live());
+  // camcaps: what the camera lets the page control (Chrome's fake camera: little or nothing)
+  ok("camcaps: the readout", await until(() => ev("document.querySelector('[data-camera-caps]')?.textContent.includes('camera controls:')")), await ev("document.querySelector('[data-camera-caps]')?.textContent ?? ''"));
+  console.log(W, "caps", JSON.stringify(await ev("document.querySelector('[data-camera-caps]')?.textContent ?? ''")));
   await ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');b.click();b.click()})()");
   ok("double tap: one photo", await until(() => text().then((t) => t.includes("1 photo"))), await text());
   await sleep(800);
@@ -184,6 +187,88 @@ for (const size of sizes) {
   const shook = await ev(`new Promise((r)=>{const e=()=>new DeviceMotionEvent('devicemotion',{rotationRate:{alpha:40,beta:0,gamma:0},interval:16});const i=setInterval(()=>window.dispatchEvent(e()),16);const t0=performance.now();const j=setInterval(()=>{const seen=(document.querySelector('[role=dialog]')?.innerText??'').includes('Hold still');if(seen||performance.now()-t0>2000){clearInterval(i);clearInterval(j);r(JSON.stringify({seen,rate:e().rotationRate?.alpha??null}))}},50)})`);
   ok("shaking: Hold still", JSON.parse(shook).seen, shook);
   ok("readings stop: Hold still goes", await until(() => text().then((t) => !t.includes("Hold still")), 2000), await text());
+  await click("Close camera");
+  // Pro controls (6b), on a camera that reports them as Chrome on Android does (a stand-in: the track's controls are
+  // stubbed, the picture is still the fake camera's): continuous focus, tap, drag, lock, unlock, and the main lens
+  const android = `(()=>{const P=MediaStreamTrack.prototype;window.__applied=[];window.__gum=[];
+    const caps={focusMode:["manual","single-shot","continuous"],exposureMode:["manual","continuous"],exposureCompensation:{min:-2,max:2,step:0.5},focusDistance:{min:0.1,max:10,step:0.01}};
+    const set={focusMode:"single-shot",exposureMode:"continuous",exposureCompensation:0,focusDistance:0.5};
+    const gc=P.getCapabilities,gs=P.getSettings;
+    P.getCapabilities=function(){return {...gc.call(this),...(this.kind==="video"?caps:{})}};
+    P.getSettings=function(){return {...gs.call(this),...(this.kind==="video"?set:{})}};
+    P.applyConstraints=function(c){const a=(c&&c.advanced&&c.advanced[0])||{};window.__applied.push(a);Object.assign(set,a);return Promise.resolve()};
+    const md=navigator.mediaDevices,sc=md.getSupportedConstraints.bind(md),gum=md.getUserMedia.bind(md);
+    md.getSupportedConstraints=()=>({...sc(),focusMode:true,exposureMode:true,exposureCompensation:true,focusDistance:true,pointsOfInterest:true});
+    md.enumerateDevices=()=>Promise.resolve([{deviceId:"ultra",label:"Back Ultra Wide Camera",kind:"videoinput",groupId:"g"},{deviceId:"main",label:"Back Camera",kind:"videoinput",groupId:"g"}]);
+    md.getUserMedia=(c)=>{window.__gum.push(JSON.stringify(c.video));const v={...c.video};delete v.deviceId;return gum({...c,video:v})};
+  })()`;
+  const ptr = (type, fx, fy) => ev(`(()=>{const el=document.querySelector('[data-camera-picture]'),r=el.getBoundingClientRect();el.dispatchEvent(new PointerEvent('${type}',{bubbles:true,cancelable:true,pointerId:7,isPrimary:true,pointerType:'touch',button:0,clientX:r.left+r.width*${fx},clientY:r.top+r.height*${fy}}));return 1})()`);
+  const applied = () => ev("JSON.stringify(window.__applied)").then(JSON.parse);
+  let pd = await fresh(android);
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  ok("controls: live", await live());
+  ok("lens: the main back lens pinned", await until(() => ev("window.__gum.some(g=>g.includes('\"exact\":\"main\"'))")), await ev("JSON.stringify(window.__gum)"));
+  ok("lens: live on it", await live());
+  ok("focus: set to continuous", await until(() => applied().then((a) => a.some((x) => x.focusMode === "continuous" && !x.pointsOfInterest))), JSON.stringify(await applied()));
+  let before = (await applied()).length;
+  await ptr("pointerdown", 0.25, 0.5); await sleep(80); await ptr("pointerup", 0.25, 0.5);
+  ok("tap: focus and expose at the point", await until(() => applied().then((a) => a.slice(before).some((x) => x.pointsOfInterest?.[0]?.x === 0.25 && x.pointsOfInterest?.[0]?.y === 0.5 && x.focusMode === "single-shot"))), JSON.stringify((await applied()).slice(before)));
+  ok("tap: the square, with the exposure", await until(() => ev("document.querySelector('[data-camera-point]')?.textContent.includes('☀ 0')")));
+  // A drag up a quarter of the picture after the tap: +1 EV
+  await ptr("pointerdown", 0.25, 0.5);
+  for (const f of [0.45, 0.4, 0.35, 0.3, 0.25]) { await ptr("pointermove", 0.25, f); await sleep(30); }
+  await ptr("pointerup", 0.25, 0.25);
+  ok("drag after a tap: exposure +1", await until(() => applied().then((a) => a.some((x) => x.exposureCompensation === 1))), JSON.stringify((await applied()).slice(before)));
+  ok("…shown by the square", (await ev("document.querySelector('[data-camera-point]')?.textContent ?? ''")).includes("+1.0"));
+  // The point gone (3 s), a swipe changes nothing
+  await sleep(3400);
+  before = (await applied()).length;
+  await ptr("pointerdown", 0.5, 0.7);
+  for (const f of [0.65, 0.55, 0.45, 0.35]) { await ptr("pointermove", 0.5, f); await sleep(30); }
+  await ptr("pointerup", 0.5, 0.35); await sleep(400);
+  ok("a swipe with no point set: nothing", (await applied()).slice(before).length === 0, JSON.stringify((await applied()).slice(before)));
+  // A long press: AE/AF lock at the camera's current values; a tap unlocks
+  await ptr("pointerdown", 0.6, 0.4); await sleep(900); await ptr("pointerup", 0.6, 0.4);
+  ok("long press: AE/AF lock", await until(() => text().then((t) => t.includes("AE/AF lock"))), await text());
+  ok("…held at the current focus and exposure", (await applied()).some((x) => x.focusMode === "manual" && x.focusDistance === 0.5) && (await applied()).some((x) => x.exposureMode === "manual"), JSON.stringify((await applied()).slice(-3)));
+  await ptr("pointerdown", 0.5, 0.5); await sleep(80); await ptr("pointerup", 0.5, 0.5);
+  ok("tap: unlocked", await until(() => text().then((t) => !t.includes("AE/AF lock"))), await text());
+  ok("…the camera finds them again", await until(() => applied().then((a) => { const t = a.slice(-4); return t.some((x) => x.focusMode === "continuous") && t.some((x) => x.exposureMode === "continuous"); })), JSON.stringify((await applied()).slice(-4)));
+  ok("the shutter still works", await live());
+  await click("Close camera");
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: pd });
+  // A camera that can't be pointed (as an iPhone): the tap shows the square, and a phone gets the link to its own camera
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await c("Page.reload"); await sleep(1500);
+  await openCam();
+  await live();
+  await ptr("pointerdown", 0.5, 0.5); await sleep(80); await ptr("pointerup", 0.5, 0.5);
+  ok("no live focus: the square still shows", await until(() => ev("!!document.querySelector('[data-camera-point]')")));
+  if (touch) {
+    ok("no live focus, a phone: the link to its own camera", await until(() => text().then((t) => t.includes("Focus on a part?"))), await text());
+    await ev("[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.startsWith('Focus on a part?'))?.click()"); await sleep(300);
+    ok("…its 3-line guide", (await text()).includes("Press and hold to lock focus and exposure"), await text());
+    await shot("5-guide");
+    await click("Back to this camera");
+    ok("…and back", !(await text()).includes("Press and hold to lock"));
+  } else ok("a computer: no link", !(await text()).includes("Focus on a part?"));
+  await click("Close camera");
+  // The shutter setting (open with the user; "tip" stays the default): hold waits for the level, then "Take it anyway"
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=hold#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
+  ok("hold, not level: the shutter waits", await until(() => ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')?.disabled === true")), await text());
+  ok("…then Take it anyway", await until(() => text().then((t) => t.includes("Take it anyway")), 5000), await text());
+  await click("Take it anyway");
+  ok("…which takes it", await until(() => text().then((t) => t.includes("1 photo"))), await text());
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camshutter=hold#/" }); await sleep(1500);
+  await openCam();
+  ok("hold, level: the shutter works, Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]:not([disabled])')")));
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=off#/" }); await sleep(1500);
+  await openCam();
+  ok("off: no level tip, Ready even tilted", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")) && !(await text()).includes("to level it"), await text());
   await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";
