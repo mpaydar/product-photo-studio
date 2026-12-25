@@ -35,6 +35,10 @@ const START_MS = 8000;
 /** A camera that keeps ending: at most this many restarts in RESTART_MS, then the seller gets the other ways in. */
 const RESTARTS = 3;
 const RESTART_MS = 10000;
+/** A live picture that hasn't moved this long, or whose camera has ended without saying so, starts again. */
+export const STUCK_MS = 3000;
+/** While the camera starts (or the browser asks to allow it), Pick a photo is offered after this. */
+const PICK_MS = 1000;
 /** How long the "Focus on a part?" link stays after a tap. */
 const LINK_MS = 8000;
 /** One finger on the picture, from down to up. */
@@ -111,10 +115,23 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     // Some phones never answer while another app holds the camera: offer the other ways in, still listening
     const slow = setTimeout(() => !over && !started && setState("slow"), START_MS);
     const pinned = lens.current.id;
+    // Watched once a second while live: an ended track or a picture that stopped moving (track.stop() sends no
+    // "ended") restarts it, so the picture never sits frozen saying Ready. Not while paused by the phone (a call)
+    let muted = false;
+    let seen: { at: number; p: number } | undefined;
+    const watch = setInterval(() => {
+      if (over || !started || muted || document.hidden) return void (seen = undefined);
+      if (!source.alive()) return again();
+      const p = source.progress?.();
+      if (p === undefined) return void (seen = undefined);
+      const now = Date.now();
+      if (!seen || p !== seen.p) seen = { at: now, p };
+      else if (now - seen.at >= STUCK_MS) again();
+    }, 1000);
     const offs = [
       source.on("ended", () => { if (!over && !document.hidden) again(); }),
-      source.on("mute", () => { if (!over) setState((st) => (st === "live" ? "paused" : st)); }),
-      source.on("unmute", () => { if (!over) setState((st) => (st === "paused" ? "live" : st)); }),
+      source.on("mute", () => { muted = true; if (!over) setState((st) => (st === "live" ? "paused" : st)); }),
+      source.on("unmute", () => { muted = false; seen = undefined; if (!over) setState((st) => (st === "paused" ? "live" : st)); }),
       // The phone turned: the picture's shape changed
       source.on("size", () => { const z = source.size(); if (!over && z) setSize(z); }),
     ];
@@ -160,11 +177,18 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
     return () => {
       over = true;
       clearTimeout(slow);
+      clearInterval(watch);
       offs.forEach((off) => off());
       document.removeEventListener("visibilitychange", shown);
       source.stop();
     };
   }, [attempt, source]);
+  const [pickNow, setPickNow] = useState(false);
+  useEffect(() => {
+    if (state !== "starting") return setPickNow(false);
+    const t = setTimeout(() => setPickNow(true), PICK_MS);
+    return () => clearTimeout(t);
+  }, [state]);
   const tryAgain = () => {
     restarts.current = [];
     setAttempt((n) => n + 1);
@@ -565,7 +589,13 @@ export function CameraScreen({ title, view, item, checks: given, multiple = fals
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
-          {state === "starting" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Starting the camera…</p>}
+          {state === "starting" && (
+            // The browser may be asking to allow the camera: a photo can come in another way meanwhile
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center">
+              <p role="status" className="text-muted">Starting the camera…</p>
+              {pickNow && <Button className="min-h-11" onClick={() => { onPick(); onClose(); }}>Pick a photo</Button>}
+            </div>
+          )}
           {state === "paused" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Camera paused</p>}
           {state === "tap" && (
             <div className="absolute inset-0 flex items-center justify-center p-6">

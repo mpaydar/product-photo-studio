@@ -15,7 +15,7 @@ setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 480
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 const open = async () => {
   const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r)); let k = 0; const Q = {}, bad = [];
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) Q[m.id]?.(m.result ?? m); else if (m.method == "Runtime.exceptionThrown") bad.push("JS " + m.params.exceptionDetails.exception?.description); else if (m.method == "Runtime.consoleAPICalled" && m.params.type == "error") bad.push("console " + m.params.args.map((a) => a.value ?? a.description).join(" ")); };
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) Q[m.id]?.(m.result ?? m); else if (m.method == "Runtime.exceptionThrown") bad.push("JS " + m.params.exceptionDetails.exception?.description); else if (m.method == "Runtime.consoleAPICalled" && String(m.params.args[0]?.value ?? "").startsWith("[gum]")) console.log("  page:", m.params.args.map((a) => a.value ?? a.description).join(" ")); else if (m.method == "Runtime.consoleAPICalled" && m.params.type == "error") bad.push("console " + m.params.args.map((a) => a.value ?? a.description).join(" ")); };
   const c = (method, params = {}) => new Promise((r) => { Q[++k] = r; ws.send(JSON.stringify({ id: k, method, params })); });
   const ev = async (x) => { const r = await c("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true, userGesture: true }); return r.exceptionDetails ? "ERR " + r.exceptionDetails.exception?.description : r.result?.value; };
   return { c, ev, bad };
@@ -28,6 +28,8 @@ for (const size of sizes) {
   const ok = (name, x, more = "") => { if (!x) problems.push(name); console.log(W, x ? "ok  " : "FAIL", name, more); };
   const { c, ev, bad } = await open();
   for (const d of ["Page", "Runtime"]) await c(d + ".enable");
+  // Every camera request that fails says so in this log (Akil: a camera stopped starting once, with nothing recorded)
+  await c("Page.addScriptToEvaluateOnNewDocument", { source: `(()=>{const M=MediaDevices.prototype,g=M.getUserMedia;M.getUserMedia=function(...a){const t0=performance.now();return g.apply(this,a).catch(e=>{console.info('[gum] failed after '+Math.round(performance.now()-t0)+' ms:',e&&e.name,e&&e.message,JSON.stringify(a[0]));throw e})}})()` });
   await c("Page.setInterceptFileChooserDialog", { enabled: true }); // a picker opened by a fallback stays shut
   await c("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: touch ? 2 : 1, mobile: touch });
   if (touch) await c("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -244,6 +246,20 @@ for (const size of sizes) {
   } else ok("a computer: no link", !(await text()).includes("Focus on a part?"));
   await click("Close camera");
   await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: nofocus });
+  // A camera stopped without an "ended" event (track.stop()): the picture freezes, and the camera starts again by itself
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  await live();
+  await ev("window.__was=document.querySelector('[role=dialog] video').srcObject;window.__was.getVideoTracks()[0].stop()");
+  ok("stopped silently: the camera starts again", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&!!v.srcObject&&v.srcObject!==window.__was&&v.srcObject.getVideoTracks()[0]?.readyState==='live'})()"), 8000), await text());
+  await click("Close camera");
+  // While the camera starts (or the browser asks), Pick a photo after a second, not 8
+  const { identifier: hang } = await c("Page.addScriptToEvaluateOnNewDocument", { source: "MediaDevices.prototype.getUserMedia=function(){return new Promise(()=>{})}" });
+  await c("Page.navigate", { url: U + "/?camtest=ok#/" }); await c("Page.reload"); await sleep(1500);
+  await openCam();
+  ok("starting: Pick a photo within 2 s", await until(() => text().then((t) => t.includes("Starting the camera") && t.includes("Pick a photo")), 2000), await text());
+  await click("Close camera");
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: hang });
   // The shutter setting (open with the user; "tip" stays the default): hold waits for the level, then "Take it anyway"
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=hold#/" }); await sleep(1500);
   await openCam();
