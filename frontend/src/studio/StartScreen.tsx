@@ -1,4 +1,6 @@
 import { flagOn } from "../lib/flags";
+import { CameraScreen } from "../camera/CameraScreen";
+import { canUseCamera, useHasCamera } from "../camera/views";
 import { useEffect, useRef, useState } from "react";
 import { itemOf, useItems } from "../items/useItems";
 import { GroupSwitch } from "../items/GroupSwitch";
@@ -179,6 +181,17 @@ export function StartScreen({ missing }: { missing: boolean }) {
     setWaited(false);
     if (keys.length === 1) window.location.hash = `/photo/${keys[0]}`;
   };
+  // The camera in the page: several photos in a row; one photo opens it, as before
+  const [inCamera, setInCamera] = useState(false);
+  // On a computer only when it has a camera; a phone always offers it (its own camera at the least)
+  const webcam = useHasCamera();
+  const onlyTouch = webcam ? "" : " not-pointer-coarse:hidden";
+  const shot = useRef<string[]>([]);
+  const openCamera = () => {
+    if (!canUseCamera()) return camera.current?.click();
+    shot.current = [];
+    setInCamera(true);
+  };
   const latestPick = useRef(pick);
   useEffect(() => {
     latestPick.current = pick;
@@ -283,7 +296,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           <div className={returning ? "" : "flex flex-col items-center text-center"}>
           {returning ? (
           <div className="grid grid-cols-2 not-pointer-coarse:flex gap-3">
-            <Button kind="primary" icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>
+            <Button kind="primary" icon="camera" className={`min-h-13${onlyTouch}`} onClick={openCamera}>
               Take photo
             </Button>
             <Button icon="photos" className="min-h-13 pointer-coarse:col-auto col-span-2 not-pointer-coarse:bg-accent not-pointer-coarse:border-accent not-pointer-coarse:text-accent-ink" onClick={() => library.current?.click()}>
@@ -294,7 +307,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
             <>
               <div className="w-full flex flex-col gap-3 not-pointer-coarse:items-center">
                 <Button kind="primary" icon="photos" className="min-h-15 px-8! text-[20px]!" onClick={() => library.current?.click()}>Add your photos</Button>
-                <Button icon="camera" className="min-h-13 not-pointer-coarse:hidden" onClick={() => camera.current?.click()}>Take photos</Button>
+                <Button icon="camera" className={`min-h-13${onlyTouch}`} onClick={openCamera}>Take photos</Button>
                 {/* Before the first photo there's no Your photos header: the switch is here, by the buttons it's about, on the first screen */}
                 {items !== undefined && photos.length === 0 && <div className="flex justify-center -mb-3"><GroupSwitch /></div>}
               </div>
@@ -328,6 +341,11 @@ export function StartScreen({ missing }: { missing: boolean }) {
           <p className={`${returning ? "mt-1" : "mt-4"} text-sm text-muted hidden not-pointer-coarse:block`}>You can also drop photos here or paste one.</p>
           </div>
           {input(camera, { capture: "environment" })}
+          {inCamera && (
+            <CameraScreen multiple onPhoto={(file) => { shot.current.push(...add([file], { group: "camera" })); setWaited(false); }}
+              onFallback={() => camera.current?.click()}
+              onClose={() => { setInCamera(false); if (shot.current.length === 1) window.location.hash = `/photo/${shot.current[0]}`; }} />
+          )}
           {input(library, { multiple: true })}
           <input ref={collagePicker} type="file" accept={ACCEPT} hidden multiple onChange={(e) => {
             pickForCollage(e.target.files);
