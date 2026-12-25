@@ -23,7 +23,7 @@ export function SplitRoute({ target }: { target: string }) {
   const demo = target === "demo";
   const api = useMemo<SplitApi>(() => (demo ? mockApi({ pendingPolls: 1 }) : realApi), [demo]);
   if (demo) return <SplitScreen api={api} imageId="demo" url={demoImageUrl()} size={DEMO_SIZE} demo />;
-  if (!photo?.imageId || !photo.width || !photo.height) return <p className="p-6 text-muted">Opening your photo…</p>;
+  if (!photo?.imageId || !photo.width || !photo.height) return <p className="page-words text-muted">Opening your photo…</p>;
   return <SplitScreen api={api} imageId={photo.imageId} url={getImageUrl({ image_id: photo.imageId, version_revisions: undefined })} size={{ width: photo.width, height: photo.height }} />;
 }
 
@@ -196,17 +196,17 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
     }
   };
 
-  if (phase === "finding") return <p role="status" className="p-6 text-muted">Looking for the items in your photo…</p>;
+  if (phase === "finding") return <p role="status" className="page-words text-muted">Looking for the items in your photo…</p>;
   if (phase === "error")
     return (
-      <div className="p-6 space-y-3" role="alert">
+      <div className="page-words space-y-3" role="alert">
         <p>{error}</p>
         <Button onClick={() => (window.location.hash = "")}>Back</Button>
       </div>
     );
   if (phase === "done")
     return (
-      <div className="p-6 space-y-3" role="status">
+      <div className="page-words space-y-3" role="status">
         <p className="font-semibold">{made === 1 ? "Made 1 photo." : `Made ${made} photos.`}{demo && " (Demo: nothing was saved.)"}</p>
         <Button kind="primary" onClick={() => (window.location.hash = "")}>Done</Button>
       </div>
@@ -215,7 +215,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
   const handle = px(TARGET);
   const lowSel = review.boxes.find((b) => sel.length === 1 && b.id === sel[0] && isLow(b));
   return (
-    <div className="min-h-dvh bg-paper flex flex-col lg:flex-row outline-none" >
+    <div className="min-h-dvh bg-paper safe-top flex flex-col lg:flex-row outline-none" >
       <div className="flex-1 min-h-0 p-3 grid place-items-center">
         <svg
           ref={svg}
@@ -291,7 +291,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
         </svg>
       </div>
 
-      <div className="bg-panel border-t lg:border-t-0 lg:border-l border-line p-3 lg:w-80 space-y-3 sticky bottom-0 lg:static lg:overflow-y-auto">
+      <div className="bg-panel border-t lg:border-t-0 lg:border-l border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:w-80 space-y-3 sticky bottom-0 lg:static lg:overflow-y-auto">
         <p className="text-lg font-semibold" aria-live="polite">{n === 1 ? "1 item found" : `${n} items found`}</p>
         {n === 0 && <p className="text-sm text-muted">No boxes yet. Tap Add box, then drag around an item.</p>}
         <div role="group" aria-label="Pick boxes" className="flex flex-wrap gap-2">

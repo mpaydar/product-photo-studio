@@ -45,7 +45,7 @@ export function StudioApp() {
   }, [finished]);
 
   if (route === "/print" && flagOn("printCatalog")) {
-    if (!loaded) return <p className="p-6 text-muted">Opening your photos…</p>;
+    if (!loaded) return <p className="page-words text-muted">Opening your photos…</p>;
     return (
       <Suspense fallback={null}>
         <PrintScreen />
@@ -61,7 +61,7 @@ export function StudioApp() {
   // Split into items (frontend flag, see docs/split-api.md): "#/split/demo" or "#/split/<photo key>"
   if (route.startsWith("/split/") && splitReviewOn()) return <SplitRoute key={route} target={route.slice("/split/".length)} />;
   if (route.startsWith("/collage/")) {
-    if (!loaded) return <p className="p-6 text-muted">Opening your collage…</p>;
+    if (!loaded) return <p className="page-words text-muted">Opening your collage…</p>;
     return <CollageRoute key={route} collageKey={route.slice("/collage/".length)} />;
   }
   const [path, query = ""] = route.split("?");
@@ -70,6 +70,6 @@ export function StudioApp() {
   const photo = photos.find((p) => p.key === key);
   // A retaken photo opens afresh: new pixels, history, cutout and check
   if (photo) return <EditorScreen key={`${photo.key}:${photo.stamp ?? 0}`} photo={photo} from={from} />;
-  if (key && !loaded) return <p className="p-6 text-muted">Opening your photo…</p>;
+  if (key && !loaded) return <p className="page-words text-muted">Opening your photo…</p>;
   return <StartScreen missing={key !== undefined} />;
 }

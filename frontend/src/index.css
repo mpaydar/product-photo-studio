@@ -162,6 +162,12 @@ html.camera-behind #root {
 }
 
 /* A phone held sideways: the notch and the home bar are at the sides */
+/* A page that is only a few words (opening, not found): p-6, with its top clear of an iPhone's clock */
+@utility page-words {
+  padding: 1.5rem;
+  padding-top: calc(1.5rem + env(safe-area-inset-top));
+}
+
 @utility safe-x {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
