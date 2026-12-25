@@ -32,7 +32,7 @@ export const TIPS: Record<CheckId, string> = {
   dark: "More light will look better",
   bright: "Softer light will look better",
   glare: "Glare on the item: tilt it a little",
-  "low-contrast": "A plain background in another shade makes the item stand out",
+  "low-contrast": "Try a plainer background",
   small: "Move closer: fill the box",
   "cut-off": "Step back: part of the item is cut off",
 };

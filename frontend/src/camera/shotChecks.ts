@@ -187,27 +187,31 @@ export function look(f: Frame): Look {
  * - Cut-off: a side whose 3% strip is over 15% item AND whose item pixels there stand out (mean distance 35+;
  *   shadows and table edges joined to the item read 20–29, real cut-offs 39–60). Not judged when busy.
  * - Busy: the third busiest side of the ring over 20 (plain stand-ins 0–18, rooms over 20).
- * - Bright: luma over 230, or a blown-out frame (clip 25%+) with the item blown out too (5%+): a white backdrop
- *   behind a well-lit item is what a seller wants.
+ * - Bright: the item blown out (5%+) in a clipped frame (25%+), or luma over 230 with no clear, unclipped item:
+ *   a white backdrop behind a well-lit item is what a seller wants, and a small one there gets "Move closer".
  * - Small: 0.3% to 12% of the frame, distinct 30+, solid 0.3+ (cables and handles are 0.2–0.5 solid).
- * - Blends in: busy; or, at luma 40+, not small, not blown out, and the core under 12 or the item faint (under 30).
+ * - Dim: luma under 58, a quiet light hint ahead of the background one (the tester's dim stills read 49–55).
+ * - Blends in (supervisor, after the held-out run: it showed on 15 of 26 stills): only a really faint item, its
+ *   mean distance under 28 (the dark-grey table 26, dark on dark 23; headphones on wood 61), or none found in a
+ *   flat centre (under 8). Clutter alone no longer says it: busy only stops the size and cut-off judgements.
  */
 export const LIMITS = {
   norm: 0.02, dir: 0.05, sharpShare: 0.2, sharpWindowMs: 2000, sharpLight: 50,
-  dark: 40, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
-  contrast: 12, faint: 30, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
+  dark: 40, dim: 58, bright: 230, clip: 0.25, glare: 0.04, glareBright: 0.05,
+  contrast: 12, faint: 28, faintGone: 8, found: 0.003, size: 0.12, edge: 0.15, edgeE: 35, busy: 20, distinct: 30, solid: 0.3,
 };
 
 const busy = (l: Look) => l.busy > LIMITS.busy;
-const blownOut = (l: Look) => l.luma > LIMITS.bright || (l.clip > LIMITS.clip && l.glare > LIMITS.glareBright);
+/** A clearly found item, not blown out itself: its own exposure is what matters, not a white backdrop's. */
+const clearItem = (l: Look) => l.size >= LIMITS.found && l.distinct >= LIMITS.distinct && l.glare <= LIMITS.glareBright;
+const blownOut = (l: Look) => (l.clip > LIMITS.clip && l.glare > LIMITS.glareBright) || (l.luma > LIMITS.bright && !clearItem(l));
 /** Small: a clearly distinct, solid item joined to the centre, but under LIMITS.size of the frame. A quiet framing tip. */
 const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found && l.size < LIMITS.size && l.distinct >= LIMITS.distinct && l.solid >= LIMITS.solid;
 /** Blends in: a busy ring, or (in enough light) the core close to the background or the item only faintly different. */
-const blends = (l: Look) => busy(l) || (l.luma >= LIMITS.dark && !small(l) && !blownOut(l) && (l.contrast < LIMITS.contrast || (l.size >= LIMITS.found && l.distinct < LIMITS.faint)));
+const blends = (l: Look) => !blownOut(l) && (l.size >= LIMITS.found ? l.distinct < LIMITS.faint : l.contrast < LIMITS.faintGone);
 /** Cut off: the item itself (standing out, not a shadow or a table edge) running into an edge. */
 const cutOff = (l: Look) => !busy(l) && l.edges.some((share, i) => share > LIMITS.edge && l.edgeE[i] >= LIMITS.edgeE);
 const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): CheckAnswer => (bad ? { id, ok: false, tip } : { id, ok: true });
-export const BUSY_TIP = "A plain background helps";
 
 /** The checks, sharing one look a frame (the screen runs them on the same frame, one after another). */
 export function shotChecks(now: () => number = () => performance.now()): ShotCheck[] {
@@ -228,9 +232,9 @@ export function shotChecks(now: () => number = () => performance.now()): ShotChe
     // The item reaching an edge, not any pixel unlike the ring; a busy room can't be judged
     { id: "cut-off", run: (f) => answer("cut-off", cutOff(at(f))) },
     { id: "small", run: (f) => answer("small", small(at(f))) },
-    { id: "low-contrast", run: (f) => { const l = at(f); return answer("low-contrast", blends(l), busy(l) ? BUSY_TIP : TIPS["low-contrast"]); } },
+    { id: "low-contrast", run: (f) => answer("low-contrast", blends(at(f))) },
     { id: "glare", run: (f) => { const l = at(f); return answer("glare", l.luma <= LIMITS.bright && l.glare > LIMITS.glare); } },
-    { id: "dark", run: (f) => answer("dark", at(f).luma < LIMITS.dark) },
+    { id: "dark", run: (f) => answer("dark", at(f).luma < LIMITS.dim) },
     { id: "bright", run: (f) => answer("bright", blownOut(at(f))) },
   ];
 }

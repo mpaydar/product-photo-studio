@@ -43,7 +43,7 @@ function blendsIn() {
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
     const inside = c >= 0.15 * w && c < 0.85 * w && r >= 0.15 * h && r < 0.85 * h;
-    const v = inside ? 132 + rnd() * 26 : 120 + rnd() * 6;
+    const v = inside ? 126 + rnd() * 14 : 120 + rnd() * 6;
     const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
   }
   return { data, width: w, height: h };
@@ -143,4 +143,14 @@ it("blown-out light is the light hint, never Move closer (tester MEDIUM)", () =>
   const out = frame({ bg: 252, item: 235, texture: 18 });
   expect(bad(out)).toContain("bright");
   expect(bad(out)).not.toContain("small");
+}, HEAVY_MS);
+
+it("quiet hints only when they help (supervisor, after the held-out run)", () => {
+  // Dim but usable light: the light hint wins over the background one
+  const dim = real({ light: 0.27 }); // luma about 53, like the tester's dim stills
+  expect(pickTip(run(dim)).tip).toBe(TIPS.dark);
+  // A small, well-lit item on a clipped white backdrop: Move closer, not Softer light
+  const white = frame({ bg: 255, item: 90, texture: 60, box: [0.42, 0.42, 0.58, 0.58] });
+  expect(bad(white)).not.toContain("bright");
+  expect(pickTip(run(white)).tip).toBe(TIPS.small);
 }, HEAVY_MS);

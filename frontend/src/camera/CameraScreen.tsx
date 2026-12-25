@@ -17,6 +17,9 @@ const READY_MS = 300;
  * the shot asks for, and one tip at a time. Capture always works (warn, never block). Without a camera, or when
  * it isn't allowed, the seller picks a photo or uses the phone's own camera instead.
  */
+/** How long a quiet hint stays up unchanged before it fades. */
+const QUIET_MS = 3000;
+
 export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
@@ -136,6 +139,14 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const all: CheckAnswer[] = [...answers];
   if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
   const { tip, loud, ready: right } = pickTip(all);
+  // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
+  const [faded, setFaded] = useState<string>();
+  useEffect(() => {
+    if (!tip || loud) return;
+    const t = setTimeout(() => setFaded(tip), QUIET_MS);
+    return () => clearTimeout(t);
+  }, [tip, loud]);
+  const showTip = tip && (loud || faded !== tip);
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -200,8 +211,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
           <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
           {state === "live" && <Overlay level={level} ready={ready} />}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
-          {state === "live" && tip && (
-            <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] rounded-full text-center ${loud ? "bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "bg-toast/75 px-3 py-1.5 text-sm text-ink"}`}>{tip}</p>
+          {state === "live" && showTip && (
+            // Quiet hints: one line at the very top, over the edge of the picture rather than the item
+            <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
           {state === "starting" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Starting the camera…</p>}
           {state === "none" && (
