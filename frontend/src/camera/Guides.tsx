@@ -11,9 +11,10 @@ const corner = (x: 1 | -1, y: 1 | -1) => `M0 ${28 * y}V${12 * y}Q0 0 ${12 * x} 0
 /**
  * The still guides over the camera: thirds, a small cross in the middle and the corners of the box the item should
  * fill (`fill`: its share of each side). The cross and the corners turn green when the shot is ready; the grid
- * never does, so the green stands out. Lines only: the camera's picture may be behind the page, not in it.
+ * never does, so the green stands out. `soft` (the iPhone app) makes the grid barely there and leaves the cross out, so
+ * the corners and the level line stand alone. Lines only: the camera's picture may be behind the page, not in it.
  */
-export function Guides({ fill, ready }: { fill: number; ready: boolean }) {
+export function Guides({ fill, ready, soft = false }: { fill: number; ready: boolean; soft?: boolean }) {
   const near = `${(1 - fill) * 50}%`;
   const far = `${(1 + fill) * 50}%`;
   const tone = `${ready ? "stroke-accent" : "stroke-ink"} ${TURNS}`;
@@ -34,12 +35,12 @@ export function Guides({ fill, ready }: { fill: number; ready: boolean }) {
   );
   return (
     <svg className="absolute inset-0 size-full" fill="none" strokeLinecap="round">
-      <g className={GRID_EDGE} strokeWidth="2">{grid}</g>
-      <g className="stroke-ink/70" strokeWidth="1">{grid}</g>
-      <g className={EDGE} strokeWidth="3.5">{cross}</g>
-      <g className={tone} strokeWidth="1.5">{cross}</g>
-      <g className={EDGE} strokeWidth="4.5">{box}</g>
-      <g className={tone} strokeWidth="2.5">{box}</g>
+      <g className={soft ? "stroke-paper/20" : GRID_EDGE} strokeWidth="2">{grid}</g>
+      <g className={soft ? "stroke-ink/35" : "stroke-ink/70"} strokeWidth="1">{grid}</g>
+      {!soft && <g className={EDGE} strokeWidth="3.5">{cross}</g>}
+      {!soft && <g className={tone} strokeWidth="1.5">{cross}</g>}
+      <g className={EDGE} strokeWidth={soft ? 5.5 : 4.5}>{box}</g>
+      <g className={tone} strokeWidth={soft ? 3.5 : 2.5}>{box}</g>
     </svg>
   );
 }

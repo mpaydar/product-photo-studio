@@ -16,6 +16,9 @@ import { withTakenAt } from "./exifWrite";
 import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
+import { BigTip, CheckLabels } from "./iphone/AppGuide";
+import { AppTop } from "./iphone/AppTop";
+import { appTip, labelsOf } from "./iphone/appTip";
 import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
@@ -364,7 +367,6 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     const r = el.getBoundingClientRect();
     source.place({ x: r.left, y: r.top, width: r.width, height: r.height });
   }, [behind, source, shown?.width, shown?.height, room?.width, room?.height]);
-  const bar = behind ? "bg-paper" : "";
 
   // The keyboard on a computer: Space or Enter takes the photo, Escape closes
   const keys = useRef({ take: () => {}, onClose });
@@ -431,7 +433,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   }, [notice]);
   const tip = notice ?? picked.tip;
   const loud = !!notice || picked.loud;
-  const right = state === "live" && picked.ready;
+  // The iPhone app shows each check's reading, so there Ready waits for the picture's own answers
+  const right = state === "live" && picked.ready && (!behind || answers.length > 0);
   // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
   const [faded, setFaded] = useState<string>();
   useEffect(() => {
@@ -441,7 +444,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   }, [tip, loud]);
   // A blind round shows no tips (a photo that couldn't be saved still says so)
   const blind = test.blind;
-  const showTip = blind ? !!notice : tip && (loud || faded !== tip);
+  const showTip = blind ? !!notice : tip && (loud || behind || faded !== tip); // the iPhone app's tip stays: it's the first thing to look at
   const tipInStrip = upright && !loud;
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
@@ -455,6 +458,10 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   }, [right, blind]);
   // What the seller sees: nothing of it in a blind round
   const seen = ready && !blind;
+  // The iPhone app: four labels and one big tip, both from the checks alone
+  const big = behind && state === "live" ? appTip({ tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
+  const beside = behind ? "px-3! text-[14px]!" : ""; // one each side of the shutter, on the narrowest iPhone too
+  const labels = behind && !blind ? labelsOf(state === "live" ? all : []) : undefined;
 
   // "hold": the shutter waits for the level; after a while the seller may take it anyway
   const [anyway, setAnyway] = useState(false);
@@ -516,9 +523,12 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     {/* A phone: the whole screen. A computer: a large window over the page */}
     <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent" : "bg-paper"} text-ink safe-top safe-bottom safe-x desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]`}>
+      className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent land:grid-cols-[auto_minmax(0,1fr)_auto] land:grid-rows-1" : "bg-paper safe-top safe-bottom safe-x land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]"} text-ink desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid`}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
-      <div className={`flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5 ${bar}`}>
+      {behind ? <AppTop title={title} level={state === "live" && !blind ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}>
+        {labels && !upright && <CheckLabels labels={labels} column />}
+      </AppTop> : (
+      <div className="flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5">
         <IconButton icon="close" label="Close camera" onClick={onClose} />
         <div className="min-w-0 flex-1">
           {title && <p className="truncate font-semibold">{title}</p>}
@@ -536,19 +546,20 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
           {multiple && taken > 0 && <p role="status" className="text-sm text-muted">{taken === 1 ? "1 photo" : `${taken} photos`}</p>}
         </div>
       </div>
+      )}
 
       {/* Its height kept while a hint comes and goes, so the picture doesn't jump */}
-      {upright && state === "live" && (
-        <div className={`flex h-8 shrink-0 items-center justify-center px-3 ${bar}`}>
+      {upright && !behind && state === "live" && (
+        <div className="flex h-8 shrink-0 items-center justify-center px-3">
           {showTip && tipInStrip && <p role="status" aria-live="polite" key={tip} className="cam-tip truncate whitespace-nowrap text-sm text-muted">{tip}</p>}
         </div>
       )}
 
-      <div ref={stage} className={`relative flex-1 min-h-0 flex items-center justify-center ${behind ? "bg-transparent" : "bg-black"} land:col-start-1 land:row-start-2`}>
+      <div ref={stage} className={`relative flex-1 min-h-0 flex items-center justify-center ${behind ? "bg-transparent land:col-start-2 land:row-start-1" : "bg-black land:col-start-1 land:row-start-2"}`}>
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && !blind && <Overlay level={level} ready={seen} />}
+          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} />}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -593,7 +604,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
               <pre data-camera-caps className="select-text whitespace-pre-wrap text-[12px] leading-snug text-ink">{caps.join("\n")}</pre>
             </div>
           )}
-          {state === "live" && showTip && !tipInStrip && (
+          {big && !upright && <div className="pointer-events-none absolute inset-x-3 top-3 flex justify-center"><BigTip tip={big} over /></div>}
+          {state === "live" && !behind && showTip && !tipInStrip && (
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
@@ -621,18 +633,25 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         </div>
       </div>
 
-      <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
-        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
-          {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
+      {behind && upright && (
+        // Room for two lines, so a longer tip never moves the picture
+        <div className="shrink-0 bg-paper px-3 pt-2">
+          {labels && <CheckLabels labels={labels} />}
+          <div className="mt-1 flex h-12 items-center justify-center"><BigTip tip={big} /></div>
+        </div>
+      )}
+      <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className={`min-h-11 ${beside}`} onClick={ask}>Show the level</Button>}
+          {gate.held && anyway && state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
           <button type="button" aria-label={seen ? "Take photo, ready" : held && level ? `Take photo, waiting: ${heldReason(level)}` : "Take photo"} disabled={state !== "live" || held} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
-          <p aria-hidden="true" data-camera-word className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : held && level && state === "live" ? "font-semibold text-ink" : "text-muted pointer-coarse:invisible"}`}>
+          {!behind && <p aria-hidden="true" data-camera-word className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : held && level && state === "live" ? "font-semibold text-ink" : "text-muted pointer-coarse:invisible"}`}>
             {seen ? "Ready" : held && level && state === "live" ? heldReason(level) : <>Take photo<span className="block text-xs">Space</span></>}
-          </p>
+          </p>}
         </div>
-        <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
+        <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
       </div>
     </div>
     </div>,

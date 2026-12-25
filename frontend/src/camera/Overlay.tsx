@@ -8,19 +8,19 @@ export const FILL = 0.78;
  * The guides over the camera: the grid, the centre and the fill box (Guides), and the level. Thin light lines on a
  * soft dark edge, so they read over any background. Green where it's right.
  */
-export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
+export function Overlay({ level, ready, soft }: { level?: Level; ready: boolean; soft?: boolean }) {
   const straight = level && level.straight && level.atAngle;
   const bubble = level?.bubble;
   // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
   const centred = level?.target === undefined ? !!level && level.tilt.pitch >= PITCH.top - 3 : straight;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-      <Guides fill={FILL} ready={ready} />
+      <Guides fill={FILL} ready={ready} soft={soft} />
       {level && !bubble && (
         // The horizon: turns with the phone; level when it lines up with the marks. Open in the middle, for the cross
         <>
           <Sides className="h-px bg-ink/70" />
-          <Sides className={`h-0.5 ${straight ? "bg-accent" : "bg-ink"}`} inner turn={-level.tilt.roll} />
+          <Sides className={`h-0.5 ${straight ? "bg-accent" : soft ? "bg-warn" : "bg-ink"}`} inner turn={-level.tilt.roll} />
         </>
       )}
       {bubble && (
