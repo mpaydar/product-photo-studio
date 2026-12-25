@@ -1,17 +1,21 @@
-"""The trial's throwaway server: our page and backend with fake models and empty data, on this Mac only (127.0.0.1).
+"""The trial's throwaway server: our backend with empty data, for the page packed into the trial app.
 
-    python native/iphone-trial/checks.py serve DATA_FOLDER      PORT (default 8041); never 8023, the live app
-    STUDIO_APP_KEY=... python native/iphone-trial/checks.py wifi DATA_FOLDER [ADDRESS]      the phone step, see below
+    python native/iphone-trial/checks.py serve DATA_FOLDER      on 127.0.0.1, with "js"
+    python native/iphone-trial/checks.py wifi DATA_FOLDER [ADDRESS]      for the phone, see below
     python native/iphone-trial/checks.py js 'return document.title'      runs it in the app's page, prints the answer
-
     python native/iphone-trial/checks.py screen SHOT.png BOX.json      is the test picture in the page's box, right way up
 
-"js" is how the checks tap and look: the page asks this server for the next piece of JavaScript. That is only for a
-server nobody else can reach, so "serve" is always on 127.0.0.1.
+STUDIO_APP_KEY is the key the app was built with, for all but "screen". PORT is 8041 unless set; never 8023, the live
+app. STUDIO_MODEL_FILE gives real cutouts; without it they are drawn stand-ins.
 
-"wifi" has no "js". It listens on this Mac's Wi-Fi address only, for an hour at most, and answers one phone: the first
-that sends the key built into the app. Until then others get an empty 403, afterwards their connections are dropped.
-STUDIO_ONLY=address,address drops all others from the start. Only while the user is testing, after their yes.
+Every request needs the key, which only the app sends (in its User-Agent), and one that names an origin must name the
+app's. "js" is how the checks tap and look: the page asks this server for the next piece of JavaScript. "serve" is
+always on 127.0.0.1.
+
+"wifi" has no "js". It binds this Mac's private address on the Wi-Fi, so other devices there can reach the port, and is
+guarded: it answers one phone only, the first that sends the key. Until then others get an empty 403, afterwards their
+connections are dropped. STUDIO_ONLY=address,address drops all others from the start. It ends after an hour at most.
+Only while the user is testing, after their yes.
 """
 import asyncio
 import hmac
@@ -25,22 +29,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = int(os.environ.get("PORT") or 8041)
-DRIVER = """<script>(async () => {
-  const F = Object.getPrototypeOf(async function(){}).constructor;
-  for (;;) try {
-    const job = await (await fetch('/trial/next')).json();
-    if (!job.js) continue;
-    let out; try { out = {ok: await new F(job.js)()} } catch (e) { out = {error: String(e && e.stack || e)} }
-    await fetch('/trial/answer', {method: 'POST', body: JSON.stringify(out)});
-  } catch (e) { await new Promise((r) => setTimeout(r, 1000)) }
-})()</script>"""
+KEY = os.environ.get("STUDIO_APP_KEY", "")
+APP = "capacitor://localhost"  # the packed page's origin
 
 
 def prepare(data):
     if PORT == 8023:
         sys.exit("Port 8023 is the live app")
-    os.environ.update(STUDIO_UPLOAD_DIR=str(Path(data).resolve()), STUDIO_FAKE_MODELS="1")
+    if not re.fullmatch("[0-9a-f]{32}", KEY):
+        sys.exit("Set STUDIO_APP_KEY to the key the app was built with")
+    os.environ.update(STUDIO_UPLOAD_DIR=str(Path(data).resolve()), STUDIO_ITEMS="1")
+    if not os.environ.get("STUDIO_MODEL_FILE"):
+        os.environ["STUDIO_FAKE_MODELS"] = "1"
     sys.path.insert(0, str(ROOT))
+
+
+def for_the_app(app, only=()):
+    """The page is not from this server: its origin, and no other, may read the answers, errors included."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    return OnePhone(CORSMiddleware(app, allow_origins=[APP], allow_methods=["*"], allow_headers=["*"],
+                                   expose_headers=["Retry-After", "Content-Disposition"]), KEY, only)
 
 
 class OnePhone:
@@ -55,9 +64,11 @@ class OnePhone:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             return await self.app(scope, receive, send)
-        agent = dict(scope["headers"]).get(b"user-agent", b"").split(b" ")[-1]
+        headers = dict(scope["headers"])
+        agent = headers.get(b"user-agent", b"").split(b" ")[-1]
         address = (scope.get("client") or ("",))[0]
-        if hmac.compare_digest(agent, self.key) and address and self.welcome(address):
+        ours = headers.get(b"origin", APP.encode()) == APP.encode()  # plain pictures name none
+        if hmac.compare_digest(agent, self.key) and ours and address and self.welcome(address):
             if self.phone is None:
                 self.phone = address
                 print("The phone is here; no other device is answered from now on.", flush=True)
@@ -70,9 +81,6 @@ class OnePhone:
 
 
 def wifi(data, address=None):
-    key = os.environ.get("STUDIO_APP_KEY", "")
-    if not re.fullmatch("[0-9a-f]{32}", key):
-        sys.exit("Set STUDIO_APP_KEY to the key the app was built with")
     if Path(data).exists() and any(Path(data).iterdir()):
         sys.exit("The data folder must be empty")
     address = address or subprocess.run(["ipconfig", "getifaddr", "en0"], capture_output=True, text=True).stdout.strip()
@@ -84,7 +92,15 @@ def wifi(data, address=None):
 
     from backend.app import app
 
-    guard = OnePhone(app, key, [a.strip() for a in os.environ.get("STUDIO_ONLY", "").split(",") if a.strip()])
+    if os.environ.get("STUDIO_MODEL_FILE"):
+        from backend.services import bg_removal, model_process
+
+        # Loaded before the port opens, with a public picture that never enters the library, and kept for the hour
+        model_process.IDLE_SECONDS = 3600.0
+        bg_removal.predict(ROOT / "frontend/src/studio/start/headphones-source.jpg")
+        print("Real cutouts: the model is loaded.", flush=True)
+
+    guard = for_the_app(app, [a.strip() for a in os.environ.get("STUDIO_ONLY", "").split(",") if a.strip()])
 
     class Door(AutoHTTPProtocol):
         """Drops a connection from any other address before a byte is read or sent."""
@@ -117,20 +133,19 @@ def wifi(data, address=None):
 def serve(data):
     prepare(data)
     import uvicorn
-    from starlette.responses import HTMLResponse, JSONResponse
+    from starlette.responses import JSONResponse
     from starlette.routing import Route
 
     from backend.app import app
 
     jobs, answers = asyncio.Queue(), asyncio.Queue()
 
-    async def page(_):
+    async def started(_):
         nonlocal jobs
         old, jobs = jobs, asyncio.Queue()  # a page that's gone may still be waiting on the old one
         while not old.empty():
             jobs.put_nowait(old.get_nowait())
-        html = (ROOT / "frontend/dist/index.html").read_text()
-        return HTMLResponse(html.replace("</body>", DRIVER + "</body>"), headers={"Cache-Control": "no-store"})
+        return JSONResponse({})
 
     async def following(_):
         try:
@@ -151,9 +166,9 @@ def serve(data):
         except asyncio.TimeoutError:
             return JSONResponse({"error": "the page didn't answer"})
 
-    app.router.routes[:0] = [Route("/", page), Route("/trial/next", following),
+    app.router.routes[:0] = [Route("/trial/started", started), Route("/trial/next", following),
                              Route("/trial/answer", answer, methods=["POST"]), Route("/trial/run", run, methods=["POST"])]
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="info")
+    uvicorn.run(for_the_app(app), host="127.0.0.1", port=PORT, log_level="info")
 
 
 def screen(shot, box):
@@ -176,7 +191,8 @@ elif sys.argv[1] == "wifi":
 elif sys.argv[1] == "screen":
     screen(*sys.argv[2:4])
 else:
-    with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/trial/run", sys.argv[2].encode()), timeout=50) as r:
+    with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/trial/run", sys.argv[2].encode(),
+                                                       {"User-Agent": f"StudioTrial/{KEY}"}), timeout=50) as r:
         out = json.load(r)
     print(json.dumps(out, indent=1))
     sys.exit("error" in out)

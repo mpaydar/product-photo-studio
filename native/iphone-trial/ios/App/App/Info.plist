@@ -31,6 +31,8 @@
 	<string>Studio Trial uses the camera to take photos of your products.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Studio Trial sends your test photos to the test server on your own Mac.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Saves your finished product photos to Photos when you ask.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

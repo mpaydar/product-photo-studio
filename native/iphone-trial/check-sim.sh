@@ -2,7 +2,7 @@
 # The whole way in the Simulator: our page over the camera's picture, a full-size photo upright and sideways, the
 # phone's own file read back (no place in it), its deletion, and the camera off once closed.
 #   lockf -k /private/tmp/claude-501/studio-heavy.lock native/iphone-trial/check-sim.sh SIMULATOR_ID
-# Needs: npm ci --ignore-scripts here and in frontend, a built page (frontend/dist), and PYTHON with the server's
+# Needs: npm ci --ignore-scripts here and in frontend, and PYTHON with the server's
 # packages (Pillow 13: older ones can't read photos macOS writes). Boots the simulator and leaves it on. Pictures, logs
 # and the server's data go to a new folder each time, named at the end; BUILD keeps the compiled app between runs.
 set -eu
@@ -10,12 +10,13 @@ cd "$(dirname "$0")"
 id=$1 python=${PYTHON:-python3} out=$(mktemp -d)
 build=${BUILD:-$out/build}
 export PORT=${PORT:-8041} PYTHONDONTWRITEBYTECODE=1 CI=1
-export STUDIO_SERVER_URL=http://127.0.0.1:$PORT
+export STUDIO_SERVER_URL=http://127.0.0.1:$PORT STUDIO_APP_KEY=$(openssl rand -hex 16)
 app=studio.productphoto.trial bad=0
 echo "output: $out"
 js() { "$python" checks.py js "$1" | tr -d '\n'; echo; }
 
 if curl -s -o /dev/null "$STUDIO_SERVER_URL"; then echo "PORT $PORT BUSY"; exit 1; fi
+node pack.js --driver
 npx --no-install cap sync ios > "$out/sync.log" 2>&1
 xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination "generic/platform=iOS Simulator" \
   -derivedDataPath "$build" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet > "$out/build.log" 2>&1 || { grep "error:" "$out/build.log"; exit 1; }
@@ -25,7 +26,7 @@ xcrun simctl terminate "$id" $app 2>/dev/null || true
 mkdir "$out/data"
 "$python" checks.py serve "$out/data" > "$out/server.log" 2>&1 & server=$!
 trap 'kill $server 2>/dev/null; xcrun simctl terminate "$id" $app 2>/dev/null || true' EXIT
-for _ in $(seq 60); do curl -sf "$STUDIO_SERVER_URL/api/health" > /dev/null && break; sleep .5; done
+for _ in $(seq 60); do curl -sf -A "StudioTrial/$STUDIO_APP_KEY" "$STUDIO_SERVER_URL/api/health" > /dev/null && break; sleep .5; done
 xcrun simctl install "$id" "$build/Build/Products/Debug-iphonesimulator/App.app"
 xcrun simctl launch "$id" $app > /dev/null
 files=$(xcrun simctl get_app_container "$id" $app data)/tmp/studio-camera

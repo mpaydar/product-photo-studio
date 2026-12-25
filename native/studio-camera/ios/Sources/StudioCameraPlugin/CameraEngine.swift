@@ -1,5 +1,5 @@
 // What the plugin needs from a camera: the phone's own (DeviceCamera), or in the Simulator, which has none, a
-// stand-in (SimulatedCamera). Both hand over the raw photo; cleaning, saving and sending it on is the plugin's. MIT.
+// stand-in (SimulatedCamera). Both hand over the raw photo; cleaning, saving and sending it on is the plugin's.
 
 import UIKit
 

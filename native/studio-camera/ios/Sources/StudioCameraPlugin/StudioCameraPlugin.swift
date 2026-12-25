@@ -1,4 +1,4 @@
-// studio-camera: the iPhone's camera under the app's see-through web view (Capacitor 9, iOS 17+). MIT.
+// studio-camera: the iPhone's camera under the app's see-through web view (Capacitor 9, iOS 17+).
 //
 // The contract is frontend/src/camera/native/definitions.ts. The trial has the camera's start, stop, box, photo and
 // live frames; lenses, focus, exposure, white balance, zoom and torch come later, and until then those calls answer
@@ -10,6 +10,9 @@
 import Capacitor
 import UIKit
 import WebKit
+#if targetEnvironment(simulator)
+import notify
+#endif
 
 @objc(StudioCameraPlugin)
 public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -43,6 +46,14 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
                 Self.deletePhotos()
             }
         }
+        #if targetEnvironment(simulator)
+        // iOS opens the share sheet only after a real tap; code run from here counts as one. The checks set trialTap and
+        // call: xcrun simctl spawn DEVICE notifyutil -p studio-camera.tap
+        var token: Int32 = 0
+        notify_register_dispatch("studio-camera.tap", &token, .main) { [weak self] _ in
+            self?.bridge?.webView?.evaluateJavaScript("window.trialTap && window.trialTap(); 0")
+        }
+        #endif
         backdrop.backgroundColor = .black
         backdrop.isUserInteractionEnabled = false
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]

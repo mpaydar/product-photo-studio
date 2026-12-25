@@ -1,5 +1,5 @@
 // Simulator builds only, where there is no camera: a moving test picture, and full-size photos with a made-up place
-// written into every metadata block, so the way from the camera to the server can be tried and read back. MIT.
+// written into every metadata block, so the way from the camera to the server can be tried and read back.
 
 #if targetEnvironment(simulator)
 import Capacitor

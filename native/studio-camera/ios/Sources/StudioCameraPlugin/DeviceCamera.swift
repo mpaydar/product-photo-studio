@@ -1,4 +1,4 @@
-// The iPhone's back camera. Written from Apple's AVFoundation documentation and headers only. MIT.
+// The iPhone's back camera. Written from Apple's AVFoundation documentation and headers only.
 
 import AVFoundation
 import CoreImage
