@@ -331,7 +331,7 @@ for (const size of sizes) {
   ok("blind: the log has both photos", Array.isArray(log) && log.length === 2 && log[0].startsWith("r1-blur.jpg:false:blur") && log[1] === "r1-ready.jpg:true:", JSON.stringify(log));
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblindlog=1#/" }); await sleep(1500);
   await openCam();
-  ok("blind log: shown to copy", await until(() => ev("(document.querySelector('[data-camera-caps]')?.textContent??'').startsWith('blind rounds: 2 photos')")), await text());
+  ok("blind log: shown to copy", await until(() => ev("(document.querySelector('[data-camera-caps]')?.textContent??'').startsWith('camera log: 2 photos')")), await text());
   await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";

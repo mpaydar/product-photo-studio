@@ -468,6 +468,9 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   // One photo per press: taps while it's saved, and just after, do nothing (shutterGuard.ts)
   const guard = useRef(new ShutterGuard());
   const take = () => {
+    // A blind round on an iPhone: motion is asked for in the shutter's own tap, with no level shown (iOS's prompt says
+    // nothing about the test), so the log gets the tilt and turning from then on
+    if (blind && ask) ask();
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
@@ -477,7 +480,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     const at = new Date();
     // A blind round: what would have shown, kept for the photo's name
     const label = blind ? blindLabel(all, ready) : undefined;
-    const off = offInOrder(all);
+    // Motion not allowed is a note in the log, not a fault (it never stops Ready)
+    const off = offInOrder(all).filter((id) => id !== "motion");
     const tilted = level?.tilt;
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
@@ -493,7 +497,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (blind) addBlind({ at: at.toISOString(), round: blind, name, tips: off, ready, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
+      if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
       if (!multiple) {
@@ -561,7 +565,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
           )}
           {state === "live" && cam.locked && <p role="status" className="absolute left-3 bottom-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
           {/* No live focus on a point (an iPhone): the phone's own camera can, one tap away */}
-          {state === "live" && point && linkShown && coarse && cam.controls && !cam.controls.focus.tap && !guide && (
+          {state === "live" && point && linkShown && coarse && !blind && cam.controls && !cam.controls.focus.tap && !guide && (
             <button type="button" onClick={() => setGuide(true)}
               className="absolute bottom-3 left-1/2 min-h-11 max-w-[94%] -translate-x-1/2 truncate whitespace-nowrap rounded-full bg-toast/85 px-4 py-2 text-sm text-ink">
               Focus on a part? {ios ? "Use iPhone Camera" : "Use the phone's camera"}

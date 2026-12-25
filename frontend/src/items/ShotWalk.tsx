@@ -8,6 +8,8 @@ import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./con
 import { HowToSheet } from "./HowToSheet";
 import { CameraScreen } from "../camera/CameraScreen";
 import { canUseCamera, viewOf } from "../camera/views";
+import { askMotionForBlind } from "../camera/useLevel";
+import { readCamTest } from "../camera/camtest";
 import { request } from "../lib/http";
 import { canSendAgain, whyNot } from "./problems";
 import { isWear, kicker, listFor, nextShot, photoFor, progress, walkFor, wearShot, type Item, type Shot } from "./shots";
@@ -150,7 +152,11 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   // The camera in the page, with the shot's angle; the phone's own camera when there's none
   const [camera, setCamera] = useState(false);
   const library = useRef<HTMLInputElement>(null);
-  const shoot = () => (canUseCamera() ? setCamera(true) : input.current?.click());
+  const shoot = () => {
+    if (!canUseCamera()) return input.current?.click();
+    askMotionForBlind(!!readCamTest().blind);
+    setCamera(true);
+  };
   const onFile = (file: File, asScreenshot = false) => {
     const wear = card.kind === "wear";
     const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
