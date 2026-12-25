@@ -20,6 +20,7 @@ const open = async () => {
   const ev = async (x) => { const r = await c("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true, userGesture: true }); return r.exceptionDetails ? "ERR " + r.exceptionDetails.exception?.description : r.result?.value; };
   return { c, ev, bad };
 };
+const until = async (f, ms = 8000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await sleep(200); } return false; };
 const BURSTS = [[2, 0], [3, 0], [2, 40], [3, 40], [2, 120], [3, 120]];
 let failed = [];
 for (const size of sizes) {
