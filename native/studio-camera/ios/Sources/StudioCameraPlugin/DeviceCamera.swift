@@ -27,6 +27,7 @@ final class DeviceCamera: NSObject, CameraEngine {
     private let imaging = CIContext()
     private var input: AVCaptureDeviceInput? // queue
     private var takes: [Int64: Take] = [:] // queue
+    private var turned: CGFloat = 90 // queue: the newest angle, for the connections a new camera brings
     private var focusAsked = 0 // queue: counts what was asked of the focus, so a lock still waiting gives way
     private var measuring = false // queue: LiDAR's camera is the input, and its depth comes in
     private var reading: (metres: Double, at: CFTimeInterval)? // depthQueue
@@ -136,6 +137,10 @@ final class DeviceCamera: NSObject, CameraEngine {
         videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         videoOutput.setSampleBufferDelegate(self, queue: frameQueue)
         if depth { try addDepth(device, zoom) }
+        // New connections start unturned, and a photo already asked for comes before main can turn them
+        for connection in [videoOutput.connection(with: .video), photoOutput.connection(with: .video)] {
+            if let connection, connection.isVideoRotationAngleSupported(turned) { connection.videoRotationAngle = turned }
+        }
     }
 
     /// After configure's commit: before it the device can still have its earlier format. iOS keeps zoom, bias and
@@ -263,7 +268,7 @@ final class DeviceCamera: NSObject, CameraEngine {
             let d = f.formatDescription.dimensions
             return d.width >= 1400 && d.width * 3 == d.height * 4 && f.formatDescription.mediaSubType.rawValue == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
                 && !f.supportedDepthDataFormats.isEmpty && !f.unsupportedCaptureOutputClasses.contains { $0 == AVCaptureDepthDataOutput.self }
-                && Self.depthAllows(f, zoom)
+                && zoom <= f.videoMaxZoomFactor && Self.depthAllows(f, zoom)
         }.max { score($0) < score($1) }
         guard let format, session.canAddOutput(depthOutput) else { throw CameraProblem.unsupported }
         try device.lockForConfiguration()
@@ -436,6 +441,7 @@ final class DeviceCamera: NSObject, CameraEngine {
     /// Preview, live frames and photos all turn alike, so the photo is what the seller saw on the screen, also with
     /// the phone's rotation lock on.
     private func turn(to angle: CGFloat) {
+        queue.async { self.turned = angle }
         for connection in [preview.connection, videoOutput.connection(with: .video), photoOutput.connection(with: .video)] {
             if let connection, connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
         }

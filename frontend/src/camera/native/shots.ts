@@ -71,7 +71,8 @@ const keep = (w: Waiting) => {
   }
 };
 
-export const useShots = create<{ shots: Record<string, Shot> }>(() => ({ shots: {} }));
+/** `trial`: the server keeps records, so this is the trial. Without it nothing of the distance test shows or runs. */
+export const useShots = create<{ shots: Record<string, Shot>; trial: boolean }>(() => ({ shots: {}, trial: false }));
 const know = (more: Record<string, Shot>) => useShots.setState((s) => ({ shots: { ...s.shots, ...more } }));
 
 export const noteShot = (name: string, shot: Shot) => keep({ ...waiting(), [name]: { shot } });
@@ -90,7 +91,7 @@ async function sendShots() {
     if (!id) continue;
     try {
       const r = await fetch("/trial/shots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...shot }) });
-      if (!r.ok) continue;
+      if (!r.ok && r.status !== 400) continue; // refused for good: not sent again
     } catch {
       return; // no connection: with the next photo, or when the app opens
     }
@@ -99,13 +100,15 @@ async function sendShots() {
   }
 }
 
-/** When the app opens: what's still to send, then what the server knows. */
+/** When the app or the camera opens: what's still to send, then what the server knows. */
 export async function loadShots() {
   if (!inApp()) return;
   await sendShots();
   try {
     const r = await fetch("/trial/shots");
-    if (r.ok) know(((await r.json()) as { shots: Record<string, Shot> }).shots);
+    if (!r.ok) return;
+    know(((await r.json()) as { shots: Record<string, Shot> }).shots);
+    useShots.setState({ trial: true });
   } catch {
     // the photos show without their labels
   }

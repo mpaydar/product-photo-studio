@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CaptureMeta } from "../source";
-import { noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
+import { loadShots, noteShot, shotArrived, shotOf, shotText, useShots } from "./shots";
 
 const meta: CaptureMeta = { source: "native", lensKind: "wide", zoom: 2, zoomNative: true, focusPosition: 0.3149, minFocusM: 0.2, focusing: false, lidar: true, distanceM: 0.3342 };
 const at = new Date("2026-12-25T20:15:03.120Z");
@@ -28,6 +28,16 @@ it("never lets a number look measured when it isn't", () => {
   expect(shotText(shot({ ...meta, distanceM: undefined, zoom: 1 }))).toBe("distance not measured · 1x");
 });
 
+it("is the trial only when its server says so", async () => {
+  vi.stubGlobal("Capacitor", { isNativePlatform: () => true });
+  vi.stubGlobal("fetch", async () => new Response("{}", { status: 404 }));
+  await loadShots();
+  expect(useShots.getState().trial).toBe(false);
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ shots: { p: shot(meta) } })));
+  await loadShots();
+  expect(useShots.getState()).toMatchObject({ trial: true, shots: { p: { source: "measured" } } });
+});
+
 it("sends a record once its photo has an id, and again later after a lost connection", async () => {
   const sent: string[] = [];
   let up = false;
@@ -48,4 +58,10 @@ it("sends a record once its photo has an id, and again later after a lost connec
   expect(sent).toEqual(["photo-a", "photo-b"]);
   await shotArrived("camera-b.jpg", "photo-b");
   expect(sent).toHaveLength(2);
+  const asked = vi.fn(async () => new Response("{}", { status: 400 }));
+  vi.stubGlobal("fetch", asked);
+  noteShot("camera-c.jpg", shot(meta));
+  await shotArrived("camera-c.jpg", "photo-c");
+  await shotArrived("camera-c.jpg", "photo-c");
+  expect(asked).toHaveBeenCalledTimes(1);
 });

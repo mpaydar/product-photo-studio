@@ -17,7 +17,7 @@ import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook"
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
 import { DistanceStrip } from "./native/DistanceStrip";
-import { noteShot, pickedByHand, shotOf } from "./native/shots";
+import { loadShots, noteShot, pickedByHand, shotOf, useShots } from "./native/shots";
 import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
@@ -90,6 +90,9 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   const [state, setState] = useState<CamState>("starting");
   // Each new value starts the camera afresh (it ended, or the seller asked to try again)
   const [attempt, setAttempt] = useState(0);
+  // The iPhone trial's distance test: only with the trial's server
+  const trial = useShots((t) => t.trial) && !!source.distance;
+  useEffect(() => { if (!trial && source.distance) void loadShots(); }, [trial, source]);
   const restarts = useRef<number[]>([]);
   // The main back lens, pinned once it's known (labels come after the camera is allowed); tried once a visit
   const lens = useRef<{ id?: string; tried: boolean }>({ tried: false });
@@ -500,7 +503,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (source.distance) noteShot(name, shotOf(got, byHand, at));
+      if (trial) noteShot(name, shotOf(got, byHand, at));
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
@@ -520,7 +523,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     {/* A phone: the whole screen. A computer: a large window over the page */}
     <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent" : "bg-paper"} text-ink safe-top safe-bottom safe-x desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] ${source.distance ? "land:grid-rows-[auto_1fr_auto]" : "land:grid-rows-[auto_1fr]"}`}>
+      className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent" : "bg-paper"} text-ink safe-top safe-bottom safe-x desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] ${trial ? "land:grid-rows-[auto_1fr_auto]" : "land:grid-rows-[auto_1fr]"}`}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
       <div className={`flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5 ${bar}`}>
         <IconButton icon="close" label="Close camera" onClick={onClose} />
@@ -625,9 +628,9 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         </div>
       </div>
 
-      {source.distance && !blind && <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }} className={`land:col-start-1 land:row-start-3 ${bar}`} />}
+      {trial && !blind && <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }} className={`land:col-start-1 land:row-start-3 ${bar}`} />}
 
-      <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 ${source.distance ? "land:row-span-3" : "land:row-span-2"} land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
+      <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 ${trial ? "land:row-span-3" : "land:row-span-2"} land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
         <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
           {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">

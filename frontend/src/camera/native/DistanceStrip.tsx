@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CameraSource, Distance } from "../source";
 import { BY_HAND, pickByHand, pickedByHand, shotText } from "./shots";
 
@@ -21,17 +21,20 @@ export function DistanceStrip({ source, running, onFree, className }: { source: 
   const [hand, setHand] = useState(pickedByHand);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const free = useRef(onFree);
+  useEffect(() => { free.current = onFree; });
 
   useEffect(() => {
     let over = false, timer: ReturnType<typeof setTimeout>, asked = false;
     const look = async () => {
+      if (document.hidden) return void (timer = setTimeout(() => void look(), POLL_MS * 4));
       const d = await source.distance?.();
       if (over) return;
       setNow(d);
       // On by itself once each time the camera starts, unless switched off, or the app ended the last time it was
       if (d?.available && !asked) {
         asked = true;
-        if (!d.on && !d.failed && localStorage.getItem(LIDAR) !== "off") await source.measureDistance?.(true);
+        if (!d.on && !d.failed && localStorage.getItem(LIDAR) !== "off" && (await source.measureDistance?.(true)) && !over) free.current();
       }
       if (!over) timer = setTimeout(() => void look(), POLL_MS);
     };
