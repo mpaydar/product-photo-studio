@@ -54,7 +54,9 @@ const edgesInDoubt = (photo: StudioPhoto) => !!photo.edgeCheck?.check && photo.e
  * edges, for a seller who can't step back.
  */
 export function notesOf(photo: StudioPhoto, taken: TakenWith | undefined, text: string): string[] {
-  const notes = (taken?.notes ?? []).filter((n) => n !== text && !(n === TIPS.small && (text === CUT_OFF.text || cutOff(photo))));
+  const said = taken?.notes ?? [];
+  const tooBig = text === CUT_OFF.text || said.includes(CUT_OFF.text) || cutOff(photo);
+  const notes = said.filter((n) => n !== text && !(n === TIPS.small && tooBig));
   return cutOff(photo) && edgesInDoubt(photo) ? [EDGES.text, ...notes] : notes;
 }
 

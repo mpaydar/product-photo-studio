@@ -193,3 +193,10 @@ it("never \"Move closer\" for an item that doesn't fit; the live check's finding
   expect(notesOf(photo({ cutoutRevision: 1, edgeContact: 0.33, edgeCheck: edges(1) }), taken, CUT_OFF)).toEqual(["Edges may be wrong: take a look", TIPS.dark]);
   expect(notesOf(photo({ cutoutRevision: 2, edgeContact: 0.33, edgeCheck: edges(1) }), taken, CUT_OFF)).toEqual([TIPS.dark]);
 });
+
+it("a cut-off the camera saw itself never comes with Move closer, whatever the server measured", () => {
+  const live = [off("cut-off", TIPS["cut-off"]), off("small", TIPS.small)];
+  for (const edgeContact of [undefined, 0, 0.1])
+    for (const answers of [live, [off("shake"), ...live]])
+      expect(notesOf(photo({ cutoutRevision: 1, edgeContact }), takenWith(answers, {}, "read"), "")).not.toContain(TIPS.small);
+});
