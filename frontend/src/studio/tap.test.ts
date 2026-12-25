@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { newEditState, type EditState } from "../editor/editState";
 import { outputToPhoto } from "../editor/geometry";
 import type { Check } from "./select";
-import { applyTapResult, checkMessage, fingerprint, isThin, photoToOutput, withTapResult } from "./tap";
+import { applyTapResult, checkMessage, fingerprint, isThin, keepOutcome, takeBackTap, photoToOutput, withTapResult } from "./tap";
 
 const place = { x: 30, y: 20, width: 400, height: 300 };
 const check = (kind: Check["kind"], name: string | null): Check => ({
@@ -97,5 +97,34 @@ describe("checkMessage", () => {
   it("handles plural names and articles", () => {
     expect(checkMessage([check("near", "papers")])).toBe("Some papers are close to your item.");
     expect(checkMessage([check("touching", "earbud")])).toBe("An earbud is touching your item.");
+  });
+});
+
+describe("keepOutcome", () => {
+  it("Add that added nothing: the photo stays as it was, no step, no check, and it says so", () => {
+    expect(keepOutcome(false, false)).toEqual({ edit: "stay", check: false, nothing: true });
+  });
+  it("Less that leaves nothing added: the tap's own step goes, and it says so", () => {
+    expect(keepOutcome(false, true)).toEqual({ edit: "undo", check: false, nothing: true });
+  });
+  it("an older server doesn't say, and Start over gets null: as before", () => {
+    for (const added of [true, null, undefined]) {
+      expect(keepOutcome(added, false)).toEqual({ edit: "take", check: true, nothing: false });
+      expect(keepOutcome(added, true)).toEqual({ edit: "take", check: false, nothing: false });
+    }
+  });
+});
+
+describe("takeBackTap", () => {
+  const stroke = (at: number) => ({ mode: "erase" as const, size: 0.02, points: [at, at, at + 0.1, at + 0.1] });
+  it("only the tap goes: its cutout, not what was done since; the strokes drawn into it come back", () => {
+    const before: EditState = { ...newEditState(3), brush: [stroke(0.1)] };
+    const tapped = applyTapResult(before, 4, before.brush);
+    const since: EditState = { ...tapped, brush: [stroke(0.5)], crop: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } };
+    const back = takeBackTap(since, before);
+    expect(back.source.cutoutRevision).toBe(3);
+    expect(back.brush).toEqual([stroke(0.1), stroke(0.5)]);
+    expect(back.crop).toEqual(since.crop);
+    expect(takeBackTap(tapped, before)).toEqual(before);
   });
 });

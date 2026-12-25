@@ -738,7 +738,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
       )}
-      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
+      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onBringBack={() => onFixMode("restore")} onPaintEdge={() => onFixMode("edge")} />
       <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
       {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
         <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />

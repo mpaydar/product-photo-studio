@@ -86,7 +86,40 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  console.log(W,"second tap:",asked?"asked":"no question",removed?"removed":"not removed","|",(await ev("[...document.querySelectorAll('[role=status],[role=alert]')].map(e=>e.textContent.trim()).filter(Boolean).join(' / ')")).slice(0,160));
  ok("second tap on the same thing goes on without asking",!asked&&removed);
  await shot("3-again");
- // 4. Brush tap fix (#44): a single Erase tap still changes the picture
+ // 4. A tap to add where nothing is missing: the hint, no new step, and its button opens Bring back. The server's word is stood in for: its simple cutout has no slivers
+ if((await text()).includes("Got it"))await click("Got it");
+ await sleep(5200); // past the time in which a tap goes on removing without asking
+ await ev("(()=>{const real=window.fetch;window.fetch=async(u,i)=>{const r=await real(u,i);if(window.addsNothing===undefined||!String(u).includes('/select/apply')||!r.ok)return r;return new Response(JSON.stringify({...await r.json(),added:!window.addsNothing}),{status:r.status,headers:{'Content-Type':'application/json'}})}})()");
+ const rev3=await rev();await ev("window.addsNothing=true");await tap(...mid(.5,.5));
+ ok("a tap where it's cut away asks to add",await has("Add this?",8000));await click("Add");
+ ok("nothing added: it says so",await has("Nothing to add here with a tap. Use Bring back to paint it in.",8000));await shot("4-nothing-added");
+ ok("nothing added: never Brought back",!(await text()).includes("Brought back."));
+ const line4=JSON.parse(await ev("(()=>{const l=[...document.querySelectorAll('[role=status]')].find(e=>e.textContent.startsWith('Nothing to add')),r=l.getBoundingClientRect();return JSON.stringify({in:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,b:[...l.querySelectorAll('button')].map(b=>b.textContent.trim()||b.ariaLabel)})})()"));
+ ok("nothing added: on the screen, with Bring back and Close only "+JSON.stringify(line4),line4.in&&line4.b.join()==="Bring back,Close message");
+ await sleep(2000);ok("nothing added: the photo keeps its cutout",(await rev())===rev3);
+ await ev("[...document.querySelectorAll('[role=status] button')].find(b=>b.textContent.trim()==='Bring back').click()");await sleep(500);
+ ok("its button opens Bring back",await ev("[...document.querySelectorAll('button[aria-pressed=true]')].some(b=>b.textContent.trim()==='Bring back'&&b.offsetParent)")&&!(await text()).includes("Nothing to add here"));
+ const until4=async(want)=>{let r;for(let i=0;i<40;i++){r=await rev();if(want(r))return true;await sleep(250)}console.log(W,"revision stays",r);return false};
+ const top=async(name)=>{await ev(`[...document.querySelectorAll('button')].filter(b=>b.ariaLabel?.startsWith(${JSON.stringify(name)})&&b.offsetParent&&!b.disabled)[0]?.click()`);await sleep(300)};
+ await top("Undo");ok("nothing added: the next Undo takes back what came before it",await until4(r=>r!==rev3));
+ await top("Redo");ok("and Redo brings it back",await until4(r=>r===rev3));
+ await click("Tap");await ev("window.addsNothing=false");await tap(...mid(.5,.5));
+ ok("asks to add again",await has("Add this?",8000));await click("Add");ok("something added: Brought back.",await has("Brought back.",8000));
+ ok("something added: a new cutout",await until4(r=>r!==rev3));
+ await ev("window.addsNothing=true");await click("Less");
+ ok("Less that leaves nothing added: it says so, never Brought back",await has("Nothing to add here with a tap.",8000)&&!(await text()).includes("Brought back."));
+ ok("Less that leaves nothing added: back on the cutout from before the tap",await until4(r=>r===rev3));
+ await top("Undo");ok("and the next Undo is the one before it, not an empty one",await until4(r=>r!==rev3));await top("Redo");await until4(r=>r===rev3);
+ // The same after a stroke drawn since the tap: the tap goes, the stroke stays
+ const strokes=async()=>(await api("/api/images/"+iid+"/edit"))?.state?.brush?.length??0;
+ await ev("window.addsNothing=false");await tap(...mid(.5,.5));
+ ok("asks to add a third time",await has("Add this?",8000));await click("Add");ok("added again",await has("Brought back.",8000)&&await until4(r=>r!==rev3));
+ const drawn=await strokes();await click("Erase");await sleep(400);await tap(...mid(.3,.3));let more=0;for(let i=0;i<40&&(more=await strokes())<=drawn;i++)await sleep(250);
+ ok("a stroke after the tap",more===drawn+1);ok("its message is still there",(await text()).includes("Brought back."));
+ await ev("window.addsNothing=true");await click("Less");ok("Less after a stroke: it says so",await has("Nothing to add here with a tap.",8000));
+ ok("Less after a stroke: the tap is taken back, the stroke stays",await until4(r=>r===rev3)&&(await strokes())===more);
+ await top("Undo");await sleep(1500);await top("Undo");await sleep(1500);
+ // 5. Brush tap fix (#44): a single Erase tap still changes the picture
  await click("Erase");await sleep(400);
  const before=await stagePixels();
  await tap(...mid(.3,.35));await sleep(800);

@@ -5,7 +5,7 @@ import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { applyTapResult, isThin, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS } from "./tap";
+import { applyTapResult, isThin, keepOutcome, takeBackTap, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
 export interface Mark {
@@ -27,6 +27,8 @@ export type TapNote =
   | { kind: "finding"; slow: boolean }
   | { kind: "removed"; more: boolean; less: boolean }
   | { kind: "added"; less: boolean }
+  /** A keep tap found nothing missing there, or too little to see. */
+  | { kind: "nothing-added" }
   | { kind: "ask-add"; parts: number; more: boolean; less: boolean }
   | { kind: "ask-remove"; parts: number; more: boolean; less: boolean }
   /** A remove tap on the confirmed item: never offered. */
@@ -53,6 +55,8 @@ interface Chosen {
   before: EditState;
   /** Set once applied. */
   revision?: number;
+  /** The server's word on a keep tap; see keepOutcome. */
+  added?: boolean | null;
   group?: string;
   at?: number;
 }
@@ -195,6 +199,12 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   };
   const latest = useRef({ state, onEdit, onEnd, onUndo });
   latest.current = { state, onEdit, onEnd, onUndo };
+  /** The edit right after the last applied tap. While it's still the current one, the newest undo step is the tap's. */
+  const tapped = useRef<{ revision: number; state?: EditState }>(undefined);
+  useEffect(() => {
+    const t = tapped.current;
+    if (t && !t.state && t.revision === state.source.cutoutRevision) t.state = state;
+  }, [state]);
 
   // The check around the item
   const [confirming, setConfirming] = useState(false);
@@ -294,17 +304,30 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     });
   };
 
-  /** Applies one area. Removes and their Less and More join one undo step. */
+  /**
+   * Applies one area. Removes and their Less and More join one undo step. A tap that added nothing leaves
+   * none (keepOutcome).
+   */
   const applyChosen = async (chosen: Chosen, index: number, group: string): Promise<Chosen | undefined> => {
     if (!imageId) return undefined;
-    const area = await applyArea(imageId, {
+    const { revision, added } = await applyArea(imageId, {
       selection_id: chosen.selection.selection_id,
       area: index,
       brush: chosen.before.brush,
       instead_of: chosen.revision ?? null,
     });
-    const applied: Chosen = { ...chosen, index, revision: area, group, at: Date.now() };
-    latest.current.onEdit(applyTapResult(latest.current.state, area, chosen.before.brush), group);
+    const applied: Chosen = { ...chosen, index, revision, added, group, at: Date.now() };
+    const { edit } = keepOutcome(added, chosen.revision !== undefined);
+    if (edit === "take") {
+      tapped.current = { revision };
+      latest.current.onEdit(applyTapResult(latest.current.state, revision, chosen.before.brush), group);
+    }
+    if (edit === "undo") {
+      latest.current.onEnd();
+      if (tapped.current?.state === latest.current.state) latest.current.onUndo();
+      else latest.current.onEdit(takeBackTap(latest.current.state, chosen.before)); // edited since: a step of its own
+      latest.current.onEnd();
+    }
     return applied;
   };
 
@@ -554,6 +577,11 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       setNote({ kind: "finding", slow: false });
       const applied = await applyChosen(f.chosen, index, f.chosen.group!);
       if (!applied) return;
+      if (keepOutcome(applied.added, true).nothing) {
+        setFlow({ kind: "idle" });
+        setNote({ kind: "nothing-added" });
+        return;
+      }
       setFlow({ kind: "applied", chosen: applied });
       setNote(applied.action === "remove" ? removeNotes(applied) : { kind: "added", less: applied.index > 0 });
     } catch (err) {
@@ -578,9 +606,10 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
         if (!applied) return;
         latest.current.onEnd();
         if (f.kind === "only") keepPoints.current = [];
-        setFlow({ kind: "applied", chosen: applied });
-        setNote({ kind: "added", less: applied.index > 0 });
-        afterKeep(chosen.points, applied.revision!);
+        const { check, nothing } = keepOutcome(applied.added, false);
+        setFlow(nothing ? { kind: "idle" } : { kind: "applied", chosen: applied });
+        setNote(nothing ? { kind: "nothing-added" } : { kind: "added", less: applied.index > 0 });
+        if (check) afterKeep(chosen.points, applied.revision!);
       }
     } catch (err) {
       setNote(noteFor(err));
@@ -651,7 +680,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
         continue;
       }
       const sent = latest.current.state.brush;
-      const revision = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
+      const { revision } = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
       latest.current.onEdit(applyTapResult(latest.current.state, revision, sent), group);
       removed.push(label);
       last = { action: "remove", points: [check.point], selection, index: selection.suggested, before, revision, group, at: Date.now() };

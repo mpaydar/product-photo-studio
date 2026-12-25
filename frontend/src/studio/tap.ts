@@ -77,6 +77,25 @@ export function applyTapResult(latest: EditState, revision: number, sent: EditSt
   };
 }
 
+/**
+ * Takes back a tap after other edits followed it: the cutout from before it and the strokes that were drawn into the
+ * tap's own cutout. What was done since stays.
+ */
+export function takeBackTap(latest: EditState, before: EditState): EditState {
+  const drawn = new Set(before.brush.map((s) => JSON.stringify(s)));
+  return { ...latest, source: before.source, brush: [...before.brush, ...latest.brush.filter((s) => !drawn.has(JSON.stringify(s)))] };
+}
+
+/**
+ * What follows a keep tap, by what the server says it added; only a plain false means nothing. Then the page never takes
+ * over the answer's cutout: at the first Add it stays as it was, and after Less or More (`again`) the tap itself is
+ * taken back, so no Undo is left that changes nothing.
+ */
+export function keepOutcome(added: boolean | null | undefined, again: boolean): { edit: "take" | "stay" | "undo"; check: boolean; nothing: boolean } {
+  if (added === false) return { edit: again ? "undo" : "stay", check: false, nothing: true };
+  return { edit: "take", check: !again, nothing: false };
+}
+
 /** A short fingerprint of a long string, such as a mask's data URL. */
 export function fingerprint(text: string): string {
   let h = 2166136261;

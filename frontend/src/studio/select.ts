@@ -68,11 +68,14 @@ export async function select(
   return (await postJson(base(imageId), body)).json();
 }
 
-/** Gives the new cutout revision. `instead_of` drops the revision another size of the same selection made. */
+/**
+ * Gives the new cutout revision, and for a keep tap whether it `added` anything: null for the other actions, not there
+ * from an older server. `instead_of` drops the revision another size of the same selection made.
+ */
 export async function applyArea(
   imageId: string, body: { selection_id: string; area: number; brush: unknown[]; instead_of?: number | null },
-): Promise<number> {
-  return ((await (await postJson(`${base(imageId)}/apply`, body)).json()) as { revision: number }).revision;
+): Promise<{ revision: number; added?: boolean | null }> {
+  return (await postJson(`${base(imageId)}/apply`, body)).json();
 }
 
 /** `points` are the seller's keep taps on the item; none when they confirmed the cutout as their item. */
