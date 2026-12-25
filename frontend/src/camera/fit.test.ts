@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { fitBox } from "./CameraScreen";
+import { fitBox, turnArrow } from "./CameraScreen";
+import { levelOf } from "./level";
 import { viewOf } from "./views";
 
 it("the guides cover the picture as shown, never the bars around it", () => {
@@ -21,4 +22,14 @@ it("the underside and its label are shot from straight above", () => {
   // A monitor's stand: 45°, to show its shape and height adjustment
   expect(viewOf("under", "desktop_monitor.stand")).toBe("three-quarter");
   expect(viewOf("under", "laptop.underside-label")).toBe("top");
+  // Only its own entries: never an inherited key
+  expect(viewOf("front", "toString")).toBe("front");
+});
+
+it("the arrow says which way: aim first, then the horizon", () => {
+  expect(turnArrow(levelOf({ pitch: 20, roll: 0 }, "front"), "front")).toBe("↑");
+  expect(turnArrow(levelOf({ pitch: -20, roll: 0 }, "front"), "front")).toBe("↓");
+  expect(turnArrow(levelOf({ pitch: 0, roll: 8 }, "front"), "front")).toBe("↺");
+  expect(turnArrow(levelOf({ pitch: 0, roll: -8 }, "front"), "front")).toBe("↻");
+  expect(turnArrow(levelOf({ pitch: 0, roll: 0 }, "front"), "front")).toBeUndefined();
 });

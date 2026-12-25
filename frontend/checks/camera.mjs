@@ -50,6 +50,8 @@ for (const size of sizes) {
   ok("the camera starts", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()")));
   const box = await ev("JSON.stringify((()=>{const d=document.querySelector('[role=dialog]').getBoundingClientRect(),v=document.querySelector('[role=dialog] video').getBoundingClientRect();return{d:[d.width,d.height],v:[Math.round(v.width),Math.round(v.height)]}})())").then(JSON.parse);
   ok(touch ? "full screen on a phone" : "a window on a computer", touch ? box.d[0] === W && box.d[1] === H : box.d[0] < W && box.d[0] >= 900, JSON.stringify(box));
+  // Held sideways, the picture still gets most of the height (the shutter moves to the side)
+  if (H < 500) ok("sideways: the picture keeps the height", box.v[1] >= H * 0.75, JSON.stringify(box));
   ok("the guides show", await ev("!!document.querySelector('[role=dialog] svg path')"));
   // The guides sit on the picture as shown (the fake camera is 640x480, landscape: bars on a portrait phone)
   const fit = await ev(`JSON.stringify((()=>{const v=document.querySelector('[role=dialog] video'),p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),g=document.querySelector('[data-camera-picture] svg').getBoundingClientRect();return{ratio:v.videoWidth/v.videoHeight,box:p.width/p.height,p:[p.x,p.y,p.width,p.height].map(Math.round),g:[g.x,g.y,g.width,g.height].map(Math.round)}})())`).then(JSON.parse);
@@ -57,11 +59,16 @@ for (const size of sizes) {
   // Nothing on the page covers the camera: a toast showing as it opens (as the item's "Added to this item" does)
   const free = () => ev(`(()=>{const b=document.querySelector('[role=dialog] button[aria-label^="Take photo"]').getBoundingClientRect(),e=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return !!e?.closest('button[aria-label^="Take photo"]')})()`);
   ok("the shutter can be tapped", await free());
+  const bar = await ev(`JSON.stringify([...document.querySelectorAll('[role=dialog] button')].filter(b=>b.offsetParent&&b.textContent.trim()).map(b=>{const r=b.getBoundingClientRect(),lh=parseFloat(getComputedStyle(b).lineHeight)||20;return[b.textContent.trim(),Math.round(r.height/lh)]}))`).then(JSON.parse);
+  ok("no button wraps", bar.every(([, lines]) => lines <= 2), JSON.stringify(bar));
+  const clear = await ev(`(()=>{const p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),l=[...document.querySelectorAll('[role=dialog] p')].find(x=>/Angle/.test(x.textContent));if(!l)return 'no readout';const r=l.getBoundingClientRect();return r.bottom<=p.top||r.top>=p.bottom||r.right<=p.left||r.left>=p.right?'clear':'over the picture'})()`);
+  ok("the level's numbers sit clear of the picture", clear === "clear", clear);
   ok("the level and angle show", await until(() => text().then((t) => /Level 0° · Angle 0°/.test(t))), await text());
   ok("level: Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("1-level");
   await tilt(80, 89.9); // turned 10° clockwise (Chrome takes gamma below 90 only)
   ok("turned: one tip, to level it", await until(() => text().then((t) => t.includes("Turn the phone left to level it"))), await text());
+  ok("turned: the arrow says which way", (await text()).includes("↺"));
   ok("and not Ready", await until(() => ev("!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("2-turned");
   // The camera's Pick a photo opens the library: no capture on the input it opens
@@ -87,7 +94,14 @@ for (const size of sizes) {
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
   ok("camtest=glare: its tip", await until(() => text().then((t) => t.includes("Glare on the item"))), await text());
+  ok("glare is a quiet hint: still Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')"), 3000));
   await shot("3-glare");
+  await click("Close camera");
+  // Blur is loud and holds back Ready
+  await c("Page.navigate", { url: U + "/?camtest=blur&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  ok("camtest=blur: the loud tip", await until(() => text().then((t) => t.includes("Hold still"))), await text());
+  ok("blur: not Ready, the shutter still works", await until(() => ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]');return b&&!b.disabled&&b.ariaLabel==='Take photo'})()"), 3000));
   await click("Close camera");
   // The live checks on the real frames: they run, say at most one tip, and never stop a photo
   await c("Page.navigate", { url: U + "/#/" }); await sleep(1500);
@@ -104,6 +118,9 @@ for (const size of sizes) {
   ok("denied: Choose photos still there", /Choose photos|Add your photos/.test(await uploads()), await uploads());
   await openCam();
   ok("denied: the camera says so, with a way on", await until(() => text().then((t) => t.includes("isn't available here") && t.includes("Use your phone's camera or a photo"))), await text());
+  const lib = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?String(got.getAttribute('capture')):'none'})()`);
+  ok("denied: Pick a photo opens the library too", lib === "null", lib);
+  await openCam(); await until(() => text().then((t) => t.includes("isn't available here")));
   await shot("4-denied");
   await click("Use your phone's camera or a photo");
   ok("denied: closed, the picker was opened", !(await ev("!!document.querySelector('[role=dialog]')")));

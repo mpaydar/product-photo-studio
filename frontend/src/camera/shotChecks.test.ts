@@ -1,0 +1,156 @@
+import { expect, it } from "vitest";
+import { pickTip, TIPS } from "./checks";
+import { nextPace, shotChecks } from "./shotChecks";
+
+/** Several full 320 px frames a test (the size the limits hold at): room for a slow CI machine. */
+const HEAVY_MS = 30_000;
+
+/** A drawn stand-in frame: a plain background with a textured box (the item) where asked. */
+function frame(o: { bg?: number; item?: number; box?: [number, number, number, number]; texture?: number; glare?: number } = {}) {
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4);
+  const [x0, y0, x1, y1] = o.box ?? [0.25, 0.2, 0.75, 0.8];
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const inside = c >= x0 * w && c < x1 * w && r >= y0 * h && r < y1 * h;
+    let v = inside ? (o.item ?? 40) + ((r + c) % 2 ? (o.texture ?? 40) : 0) : (o.bg ?? 200);
+    if (inside && o.glare && r < y0 * h + (y1 - y0) * h * o.glare) v = 255;
+    const i = (r * w + c) * 4;
+    data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+/** Out of focus: a 5-wide box blur, a few times over; separable and on one channel (the frames are grey), so cheap. */
+function blurred(f: { data: Uint8ClampedArray; width: number; height: number }, times = 4) {
+  const { width: w, height: h } = f;
+  let g = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++) g[p] = f.data[p * 4];
+  const pass = (src: Float32Array, dx: number, dy: number) => {
+    const o = new Float32Array(w * h);
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+      let s = 0, n = 0;
+      for (let k = -2; k <= 2; k++) { const rr = r + k * dy, cc = c + k * dx; if (rr >= 0 && rr < h && cc >= 0 && cc < w) { s += src[rr * w + cc]; n++; } }
+      o[r * w + c] = s / n;
+    }
+    return o;
+  };
+  for (let t = 0; t < times; t++) g = pass(pass(g, 1, 0), 0, 1);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let p = 0; p < w * h; p++) { data[p * 4] = data[p * 4 + 1] = data[p * 4 + 2] = g[p]; data[p * 4 + 3] = 255; }
+  return { data, width: w, height: h };
+}
+/** A big item only faintly different from its background (a grey thing on a grey table), with real texture. */
+function blendsIn() {
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4); let seed = 3;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const inside = c >= 0.15 * w && c < 0.85 * w && r >= 0.15 * h && r < 0.85 * h;
+    const v = inside ? 126 + rnd() * 14 : 120 + rnd() * 6;
+    const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+const run = (f: ReturnType<typeof frame>) => { const checks = shotChecks(); return checks.map((c) => c.run(f)); };
+const bad = (f: ReturnType<typeof frame>) => run(f).filter((a) => !a.ok).map((a) => a.id);
+
+it("a sharp, well-lit item filling the box on a plain background: all right", () => {
+  expect(bad(frame())).toEqual([]);
+  expect(pickTip(run(frame())).ready).toBe(true);
+}, HEAVY_MS);
+
+it("each problem gives its own tip", () => {
+  expect(bad(blurred(frame()))).toContain("blur");
+  expect(bad(frame({ bg: 20, item: 5, texture: 10 }))).toContain("dark");
+  expect(bad(frame({ bg: 250, item: 200, texture: 50 }))).toContain("bright");
+  expect(bad(frame({ glare: 0.2 }))).toContain("glare");
+  expect(bad(blendsIn())).toEqual(["low-contrast"]);
+  // Barely found because it blends in: the contrast hint, never "small" (tester, 1583f0e)
+  expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).toContain("low-contrast");
+  expect(bad(frame({ bg: 60, item: 55, texture: 0 }))).not.toContain("small");
+  expect(bad(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).toEqual(["small"]);
+  expect(bad(frame({ box: [0.3, 0.2, 1, 0.8] }))).toContain("cut-off");
+  expect(pickTip(run(frame({ box: [0.4, 0.4, 0.6, 0.6] }))).tip).toBe(TIPS.small);
+}, HEAVY_MS);
+
+it("blur also counts against the sharpest of the last 2 s, since what's in view changes the number", () => {
+  let t = 0;
+  const checks = shotChecks(() => t);
+  const sharp = real();
+  expect(checks[0].run(sharp).ok).toBe(true);
+  // Softer, but not blurry on its own: still blurry next to what this camera just showed
+  const soft = blurred(real(), 1);
+  t = 500;
+  const softAnswer = checks[0].run(soft);
+  t = 3000; // the sharp one has left the window
+  const later = checks[0].run(soft);
+  expect({ soft: softAnswer.ok, later: later.ok }).toEqual({ soft: false, later: true });
+}, HEAVY_MS);
+
+it("a slow phone checks 5 times a second, and goes back to 10 once it's quick again", () => {
+  const pace = { avg: 0, every: 100 };
+  expect(nextPace(pace, 3)).toBe(100);
+  for (let i = 0; i < 10; i++) pace.every = nextPace(pace, 14);
+  expect(pace.every).toBe(200);
+  pace.every = nextPace(pace, 6); // in between: stays
+  expect(pace.every).toBe(200);
+  for (let i = 0; i < 10; i++) pace.every = nextPace(pace, 2);
+  expect(pace.every).toBe(100);
+}, HEAVY_MS);
+
+/** A smear along x: each row averaged over `len` pixels (motion blur, side to side). */
+function smeared(f: ReturnType<typeof frame>, len = 25) {
+  const { width: w, height: h, data } = f; const o = new Uint8ClampedArray(data.length);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) for (let k = 0; k < 4; k++) {
+    let s = 0, n = 0;
+    for (let d = -(len >> 1); d <= len >> 1; d++) { const cc = Math.min(w - 1, Math.max(0, c + d)); s += data[(r * w + cc) * 4 + k]; n++; }
+    o[(r * w + c) * 4 + k] = s / n;
+  }
+  return { data: o, width: w, height: h };
+}
+/** A textured item (random, like a real one) on a plain background. */
+function real(o: { bg?: number; light?: number; clutter?: boolean } = {}) {
+  const w = 320, h = 240, data = new Uint8ClampedArray(w * h * 4); let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const inside = c >= 0.3 * w && c < 0.7 * w && r >= 0.25 * h && r < 0.75 * h;
+    let v = inside ? 40 + rnd() * 120 : o.bg ?? 205;
+    // A cluttered room: shelves and things all around the edges, not joined to the item
+    if (o.clutter && !inside && (r < 0.15 * h || r > 0.85 * h || c < 0.12 * w || c > 0.88 * w)) v = ((r >> 3) + (c >> 3)) % 2 ? 30 + rnd() * 60 : 150 + rnd() * 90;
+    v *= o.light ?? 1;
+    const i = (r * w + c) * 4; data[i] = data[i + 1] = data[i + 2] = v; data[i + 3] = 255;
+  }
+  return { data, width: w, height: h };
+}
+
+it("a side-to-side smear is blur, though edges along it stay sharp (tester HIGH 1)", () => {
+  expect(bad(real())).toEqual([]);
+  expect(bad(smeared(real()))).toContain("blur");
+  expect(pickTip(run(smeared(real())))).toMatchObject({ loud: true, ready: false });
+}, HEAVY_MS);
+
+it("a sharp photo in a cluttered room reaches Ready: the clutter isn't the item (tester HIGH 2)", () => {
+  const room = real({ clutter: true });
+  expect(bad(room)).not.toContain("cut-off");
+  expect(pickTip(run(room)).ready).toBe(true);
+}, HEAVY_MS);
+
+it("a dark photo gets the light hint, not blur (tester HIGH 3)", () => {
+  const dark = real({ light: 0.15 });
+  expect(bad(dark)).toContain("dark");
+  expect(bad(dark)).not.toContain("blur");
+  expect(pickTip(run(dark)).ready).toBe(true);
+}, HEAVY_MS);
+
+it("blown-out light is the light hint, never Move closer (tester MEDIUM)", () => {
+  const out = frame({ bg: 252, item: 235, texture: 18 });
+  expect(bad(out)).toContain("bright");
+  expect(bad(out)).not.toContain("small");
+}, HEAVY_MS);
+
+it("quiet hints only when they help (supervisor, after the held-out run)", () => {
+  // Dim but usable light: the light hint wins over the background one
+  const dim = real({ light: 0.27 }); // luma about 53, like the tester's dim stills
+  expect(pickTip(run(dim)).tip).toBe(TIPS.dark);
+  // A small, well-lit item on a clipped white backdrop: Move closer, not Softer light
+  const white = frame({ bg: 255, item: 90, texture: 60, box: [0.42, 0.42, 0.58, 0.58] });
+  expect(bad(white)).not.toContain("bright");
+  expect(pickTip(run(white)).tip).toBe(TIPS.small);
+}, HEAVY_MS);

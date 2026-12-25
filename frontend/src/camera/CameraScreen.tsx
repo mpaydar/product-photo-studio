@@ -3,13 +3,12 @@ import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { pickTip, type CheckAnswer, type ShotCheck } from "./checks";
-import { levelOf, VIEW_NAME, type Level, type View } from "./level";
+import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
+import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 
-/** The checks' frame: small and few, so a phone stays cool (at most 10 a second, about 160 px). */
-const CHECK_MS = 100;
-const CHECK_PX = 160;
+// The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
 /** Ready only once everything has been right this long, so it doesn't blink. */
 const READY_MS = 300;
 
@@ -18,12 +17,15 @@ const READY_MS = 300;
  * the shot asks for, and one tip at a time. Capture always works (warn, never block). Without a camera, or when
  * it isn't allowed, the seller picks a photo or uses the phone's own camera instead.
  */
-export function CameraScreen({ title, view, checks = [], multiple = false, onPhoto, onFallback, onPick, onClose }: {
+/** How long a quiet hint stays up unchanged before it fades. */
+const QUIET_MS = 3000;
+
+export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
   /** The angle the shot asks for; none for a close-up. */
   view?: View;
-  /** The live shot checks (Habibi's piece mounts here). */
+  /** The live shot checks (Habibi's piece mounts here); our first versions when none are given. */
   checks?: ShotCheck[];
   /** Stays open after a photo (the start screen); one photo, then closes (a guided shot). */
   multiple?: boolean;
@@ -35,6 +37,7 @@ export function CameraScreen({ title, view, checks = [], multiple = false, onPho
   onClose: () => void;
 }) {
   const test = useMemo(() => readCamTest(), []);
+  const checks = useMemo(() => given ?? shotChecks(), [given]);
   const video = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<"starting" | "live" | "none">("starting");
   const [size, setSize] = useState<{ width: number; height: number }>();
@@ -112,22 +115,38 @@ export function CameraScreen({ title, view, checks = [], multiple = false, onPho
     if (state !== "live" || checks.length === 0) return;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    const timer = setInterval(() => {
+    // The rate adapts: when the checks average over SLOW_MS a frame, 5 a second, so a slow phone's preview stays smooth
+    const pace = { avg: 0, every: CHECK_MS };
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
       const v = video.current;
-      if (!v || !ctx || !v.videoWidth || document.hidden) return;
-      const k = CHECK_PX / Math.max(v.videoWidth, v.videoHeight);
-      canvas.width = Math.round(v.videoWidth * k);
-      canvas.height = Math.round(v.videoHeight * k);
-      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
-    }, CHECK_MS);
-    return () => clearInterval(timer);
+      if (v && ctx && v.videoWidth && !document.hidden) {
+        const t0 = performance.now();
+        const k = CHECK_PX / Math.max(v.videoWidth, v.videoHeight);
+        canvas.width = Math.round(v.videoWidth * k);
+        canvas.height = Math.round(v.videoHeight * k);
+        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
+        pace.every = nextPace(pace, performance.now() - t0);
+      }
+      timer = setTimeout(tick, pace.every);
+    };
+    timer = setTimeout(tick, pace.every);
+    return () => clearTimeout(timer);
   }, [state, checks, test.state]);
 
   const all: CheckAnswer[] = [...answers];
   if (level) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
-  const { tip, ready: right } = pickTip(all);
+  const { tip, loud, ready: right } = pickTip(all);
+  // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
+  const [faded, setFaded] = useState<string>();
+  useEffect(() => {
+    if (!tip || loud) return;
+    const t = setTimeout(() => setFaded(tip), QUIET_MS);
+    return () => clearTimeout(t);
+  }, [tip, loud]);
+  const showTip = tip && (loud || faded !== tip);
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -163,59 +182,73 @@ export function CameraScreen({ title, view, checks = [], multiple = false, onPho
   return createPortal(
     <div className="cam-layer">
     {/* A phone: the whole screen. A computer: a large window over the page */}
-    <div aria-hidden="true" className="fixed inset-0 hidden lg:block bg-paper/80" onClick={onClose} />
+    <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom lg:inset-x-[max(2rem,calc((100vw-64rem)/2))] lg:inset-y-8 lg:rounded-2xl lg:border lg:border-line lg:bg-panel lg:shadow-2xl">
-      <div className="flex items-center gap-3 px-3 py-2">
+      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]">
+      {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
+      <div className="flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5">
         <IconButton icon="close" label="Close camera" onClick={onClose} />
         <div className="min-w-0 flex-1">
           {title && <p className="truncate font-semibold">{title}</p>}
           {view && <p className="truncate text-sm text-muted">{VIEW_NAME[view]}</p>}
         </div>
-        {multiple && taken > 0 && <p role="status" className="text-sm text-muted">{taken === 1 ? "1 photo" : `${taken} photos`}</p>}
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          {/* The level's numbers, here so they never cover the picture or its box; the arrow says which way to go */}
+          {state === "live" && level && (
+            <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
+              className={`whitespace-nowrap rounded-full bg-raised px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
+              {turnArrow(level, view) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level, view)}</span>}
+              {view !== "top" && <>Level {Math.abs(Math.round(level.tilt.roll))}° · </>}Angle {Math.round(level.tilt.pitch)}°
+            </p>
+          )}
+          {multiple && taken > 0 && <p role="status" className="text-sm text-muted">{taken === 1 ? "1 photo" : `${taken} photos`}</p>}
+        </div>
       </div>
 
-      <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black">
+      <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black land:col-start-1 land:row-start-2">
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div data-camera-picture className="relative" style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
           {state === "live" && <Overlay level={level} ready={ready} />}
           {flash && <div aria-hidden="true" className="absolute inset-0 bg-ink/70" />}
-          {state === "live" && tip && (
-            <p role="status" aria-live="polite" key={tip} className="cam-tip absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] rounded-full bg-toast/85 px-4 py-2 text-center text-[15px] font-semibold">{tip}</p>
-          )}
-          {state === "live" && level && (
-            <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
-              className={`absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-toast/85 px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
-              {view !== "top" && <>Level {Math.abs(Math.round(level.tilt.roll))}° · </>}Angle {Math.round(level.tilt.pitch)}°
-            </p>
+          {state === "live" && showTip && (
+            // Quiet hints: one line at the very top, over the edge of the picture rather than the item
+            <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
           {state === "starting" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Starting the camera…</p>}
           {state === "none" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center">
               <p>The camera isn't available here, or it wasn't allowed.</p>
               <Button kind="primary" icon="camera" className="min-h-13" onClick={() => { onFallback(); onClose(); }}>Use your phone's camera or a photo</Button>
+              <Button className="min-h-11" onClick={() => { onPick(); onClose(); }}>Pick a photo</Button>
             </div>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 py-4">
-        <div className="justify-self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
-        <div className="flex items-center gap-3">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2">
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
+        <div className="relative flex items-center gap-3">
           <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live"} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
-          <p aria-hidden="true" className={`w-24 text-sm ${ready ? "font-semibold text-accent" : "text-muted"} ${ready ? "" : "pointer-coarse:invisible"}`}>
+          <p aria-hidden="true" className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${ready ? "font-semibold text-accent" : "text-muted pointer-coarse:invisible"}`}>
             {ready ? "Ready" : <>Take photo<span className="block text-xs">Space</span></>}
           </p>
         </div>
-        <div className="justify-self-start">{state === "live" && <Button className="min-h-11" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
+        <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
       </div>
     </div>
     </div>,
     document.body,
   );
+}
+
+/** Which way to move: aim (↑ ↓) before the horizon (↺ ↻), as the tip says; none when both are right. */
+export function turnArrow(level: Level, view?: View): string | undefined {
+  if (!level.atAngle && view) return view === "top" ? "↓" : level.tilt.pitch - PITCH[view] > 0 ? "↑" : "↓";
+  if (!level.straight) return level.tilt.roll > 0 ? "↺" : "↻";
+  return undefined;
 }
 
 /** The largest box of the picture's shape inside the room (object-fit: contain). */
