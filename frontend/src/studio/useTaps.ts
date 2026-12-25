@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
+import type { History } from "../lib/history";
 import { ApiError } from "../lib/http";
 import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { applyTapResult, isThin, keepOutcome, takeBackTap, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS } from "./tap";
+import { applyTapResult, isThin, keepOutcome, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS, withOtherSize, withoutTap } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
 export interface Mark {
@@ -168,7 +169,7 @@ function noteFor(err: unknown): TapNote {
  * Tap to choose on one photo, and the check around the item (smart camera, stage 1). The UX design is
  * "Fix cutout: tap to choose" and "Smart camera", 21 December 2026.
  */
-export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, active }: {
+export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHistory, active }: {
   photoKey: string;
   imageId?: string;
   state: EditState;
@@ -176,6 +177,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
   onEnd: () => void;
   /** The editor's own Undo: a tap is one step there. */
   onUndo: () => void;
+  /** Less and More change the tap's own step, wherever it is by now: they drop its cutout from the server. */
+  onHistory: (update: (h: History<EditState>) => History<EditState>) => void;
   /** Fix cutout is open in Tap mode. */
   active: boolean;
 }) {
@@ -197,14 +200,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
     flowRef.current = next;
     setFlowState(next);
   };
-  const latest = useRef({ state, onEdit, onEnd, onUndo });
-  latest.current = { state, onEdit, onEnd, onUndo };
-  /** The edit right after the last applied tap. While it's still the current one, the newest undo step is the tap's. */
-  const tapped = useRef<{ revision: number; state?: EditState }>(undefined);
-  useEffect(() => {
-    const t = tapped.current;
-    if (t && !t.state && t.revision === state.source.cutoutRevision) t.state = state;
-  }, [state]);
+  const latest = useRef({ state, onEdit, onEnd, onUndo, onHistory });
+  latest.current = { state, onEdit, onEnd, onUndo, onHistory };
 
   // The check around the item
   const [confirming, setConfirming] = useState(false);
@@ -317,17 +314,9 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, activ
       instead_of: chosen.revision ?? null,
     });
     const applied: Chosen = { ...chosen, index, revision, added, group, at: Date.now() };
-    const { edit } = keepOutcome(added, chosen.revision !== undefined);
-    if (edit === "take") {
-      tapped.current = { revision };
-      latest.current.onEdit(applyTapResult(latest.current.state, revision, chosen.before.brush), group);
-    }
-    if (edit === "undo") {
-      latest.current.onEnd();
-      if (tapped.current?.state === latest.current.state) latest.current.onUndo();
-      else latest.current.onEdit(takeBackTap(latest.current.state, chosen.before)); // edited since: a step of its own
-      latest.current.onEnd();
-    }
+    const was = chosen.revision, { edit } = keepOutcome(added, was !== undefined);
+    if (was !== undefined) latest.current.onHistory((h) => (edit === "undo" ? withoutTap(h, was, chosen.before) : withOtherSize(h, was, revision)));
+    else if (edit === "take") latest.current.onEdit(applyTapResult(latest.current.state, revision, chosen.before.brush), group);
     return applied;
   };
 

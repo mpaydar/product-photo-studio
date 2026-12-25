@@ -459,7 +459,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   }, []);
 
   const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
-  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), onHistory: setHistory, active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
   const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
     // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them

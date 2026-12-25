@@ -109,6 +109,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await ev("window.addsNothing=true");await click("Less");
  ok("Less that leaves nothing added: it says so, never Brought back",await has("Nothing to add here with a tap.",8000)&&!(await text()).includes("Brought back."));
  ok("Less that leaves nothing added: back on the cutout from before the tap",await until4(r=>r===rev3));
+ ok("Less that leaves nothing added: no Redo to a cutout that may be gone",await ev("![...document.querySelectorAll('button')].some(b=>b.ariaLabel?.startsWith('Redo')&&b.offsetParent&&!b.disabled)"));
  await top("Undo");ok("and the next Undo is the one before it, not an empty one",await until4(r=>r!==rev3));await top("Redo");await until4(r=>r===rev3);
  // The same after a stroke drawn since the tap: the tap goes, the stroke stays
  const strokes=async()=>(await api("/api/images/"+iid+"/edit"))?.state?.brush?.length??0;
@@ -118,7 +119,8 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("a stroke after the tap",more===drawn+1);ok("its message is still there",(await text()).includes("Brought back."));
  await ev("window.addsNothing=true");await click("Less");ok("Less after a stroke: it says so",await has("Nothing to add here with a tap.",8000));
  ok("Less after a stroke: the tap is taken back, the stroke stays",await until4(r=>r===rev3)&&(await strokes())===more);
- await top("Undo");await sleep(1500);await top("Undo");await sleep(1500);
+ await top("Undo");let left=more;for(let i=0;i<40&&(left=await strokes())===more;i++)await sleep(250);
+ ok("then Undo takes back the stroke, on the same cutout",left===drawn&&(await rev())===rev3);
  // 5. Brush tap fix (#44): a single Erase tap still changes the picture
  await click("Erase");await sleep(400);
  const before=await stagePixels();
