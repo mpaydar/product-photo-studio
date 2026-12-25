@@ -240,7 +240,8 @@ final class DeviceCamera: NSObject, CameraEngine {
         queue.async {
             guard self.session.isRunning, let device = self.input?.device else { return done(CameraDistance()) }
             done(CameraDistance(available: Self.kind(device) == "wide" && Self.lidar != nil, on: self.measuring,
-                                failed: self.failedBefore, metres: self.measured(), zoom: Double(device.videoZoomFactor)))
+                                failed: self.failedBefore, metres: self.measured(), zoom: Double(device.videoZoomFactor),
+                                minFocusM: Self.minFocusM(device)))
         }
     }
 

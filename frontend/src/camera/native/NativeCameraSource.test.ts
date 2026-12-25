@@ -185,3 +185,13 @@ it("the iPhone app's camera counts as one where the browser hides its own (plain
   vi.stubGlobal("Capacitor", { isNativePlatform: () => true, Plugins: { StudioCamera: fakePlugin().plugin } });
   expect(canUseCamera()).toBe(true);
 });
+
+it("the distance comes with the running camera's closest focus, and without one when the phone doesn't say", async () => {
+  const answers = [{ available: true, on: true, failed: false, metres: 0.12, zoom: 2, minFocusM: 0.2 }, { available: false, on: false, failed: false, zoom: 1 }];
+  const { plugin } = fakePlugin({ distance: async () => answers.shift() });
+  const src = new NativeCameraSource(plugin);
+  expect(await src.distance()).toBeUndefined(); // not running yet
+  await src.start();
+  expect(await src.distance()).toMatchObject({ metres: 0.12, minFocusM: 0.2 });
+  expect((await src.distance())?.minFocusM).toBeUndefined();
+});

@@ -87,6 +87,8 @@ strip() { # WHAT IT SAYS
 }
 press() { js "[...document.querySelectorAll('[data-distance] button')].find((b) => b.getAttribute('aria-label').includes('$1')).click(); await new Promise((r) => setTimeout(r, 700)); return 'pressed $1'"; }
 lidar 1; strip "distance not measured at 1x v 1x 2x"
+js 'const P = Capacitor.Plugins.StudioCamera, d = await P.distance(); if (d.minFocusM !== 0.2 || "metres" in d) throw new Error(JSON.stringify(d)); return "closest focus known"' | tee "$out/closest"
+grep -q "closest focus known" "$out/closest" || { echo "  WRONG no closest focus with the distance"; bad=1; }
 lidar 320; strip "32 cm measured at 1x v LiDAR"
 xcrun simctl io "$id" screenshot "$out/distance.png" > /dev/null 2>&1
 lidar 0; strip "distance not measured at 1x v LiDAR"

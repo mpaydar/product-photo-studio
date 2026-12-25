@@ -42,6 +42,8 @@ struct CameraDistance {
     var failed = false
     var metres: Double?
     var zoom: Double?
+    /// The running camera's own, with LiDAR on the LiDAR camera's; nil when iOS doesn't say.
+    var minFocusM: Double?
 }
 
 struct CameraFrame {

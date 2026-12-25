@@ -93,7 +93,8 @@ final class SimulatedCamera: CameraEngine {
     func distance(done: @escaping (CameraDistance) -> Void) {
         DispatchQueue.main.async {
             guard self.running else { return done(CameraDistance()) }
-            done(CameraDistance(available: self.lidar != nil && self.lens.kind == "wide", on: self.measuring, metres: self.metres, zoom: self.zoom))
+            done(CameraDistance(available: self.lidar != nil && self.lens.kind == "wide", on: self.measuring, metres: self.metres, zoom: self.zoom,
+                                minFocusM: self.lens.minFocusM))
         }
     }
 

@@ -232,6 +232,7 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             var answer: [String: Any] = ["available": d.available, "on": d.on, "failed": d.failed]
             answer["metres"] = d.metres
             answer["zoom"] = d.zoom
+            answer["minFocusM"] = d.minFocusM
             call.resolve(answer)
         }
     }
