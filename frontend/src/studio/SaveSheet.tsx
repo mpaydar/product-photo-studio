@@ -1,3 +1,4 @@
+import { CANT_SAVE, inApp } from "../lib/inApp";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { edit, type EditState } from "../editor/editState";
@@ -175,7 +176,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
       markSaved(key);
       setUnaskedSaved(unasked.current);
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem("Sharing didn't work. Please download the photo instead.");
+      if (!(err instanceof DOMException && err.name === "AbortError")) setProblem(inApp() ? "Sharing didn't work. Please try again." : "Sharing didn't work. Please download the photo instead.");
     }
   };
 
@@ -227,12 +228,12 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             <div className="sticky bottom-0 z-10 -mx-4 px-4 pt-2 pb-1 bg-panel space-y-2">
             <div className={`flex gap-2 ${shareFirst ? "flex-col" : "flex-col-reverse"}`}>
               {shareable && !holding && <Button kind={shareFirst ? "primary" : "plain"} icon="share" className="min-h-13" onClick={() => void unlessHidden(() => void share())}>{shareFirst ? "Share or save to Photos" : "Share"}</Button>}
-              {holding && !held ? (
+              {holding && !held && !inApp() ? (
                 <Button kind="primary" icon="download" className="min-h-13" disabled={waiting} onClick={() => setWaiting(true)}>
                   {waiting ? "Saving when the check is done…" : "Download when checked"}
                 </Button>
               ) : null}
-              {finished ? (
+              {finished && inApp() ? (!shareable && !holding && <p role="alert" className="text-center">{CANT_SAVE}</p>) : finished ? (
                 <a ref={downloadLink} hidden={holding} style={holding ? { display: "none" } : undefined} href={finished.url} download={finished.file.name} onClick={(e) => {
                   if (!knows.current) {
                     e.preventDefault();
@@ -248,7 +249,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                   {downloaded ? "Download again" : broken.length > 0 ? "Save as it is" : "Download"}
                 </a>
               ) : holding ? null : (
-                <Button kind="primary" icon="download" className="min-h-13" disabled>Download</Button>
+                <Button kind="primary" icon="download" className="min-h-13" disabled>{inApp() ? "Preparing…" : "Download"}</Button>
               )}
             </div>
             {holding && tooMany && !checking && (
@@ -263,7 +264,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
                 <button type="button" className="min-h-11 underline underline-offset-2 font-semibold text-ink rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => { setWaiting(false); setSkipCheck(true); }}>Save without checking</button>
               </p>
             )}
-            {broken.length > 0 && <Button className="min-h-13 w-full" onClick={() => void unlessHidden(() => void saveSafe())}>Make an eBay-safe copy</Button>}
+            {broken.length > 0 && !inApp() && <Button className="min-h-13 w-full" onClick={() => void unlessHidden(() => void saveSafe())}>Make an eBay-safe copy</Button>}
             </div>
             {safeSaved && <p role="status" className="text-sm text-center">Saved a copy without the text. Text that is part of the photo stays.</p>}
             {downloaded && <p role="status" className="text-sm text-center">Saved to your downloads.</p>}
@@ -271,7 +272,7 @@ export function SaveSheet({ photo, state, removing, checking = false, checkingWa
             {isSaved && next && (
               <a href={`#/photo/${next.key}`} className={`${buttonClass("quiet")} w-full text-accent`}>Next photo</a>
             )}
-            {finished && !shareable && (
+            {finished && !shareable && !inApp() && (
               <p className="text-sm text-muted text-center hidden pointer-coarse:block">To add it to your Photos app, touch and hold the picture above, then choose to save it.</p>
             )}
           </div>
