@@ -1,4 +1,4 @@
-import type { Level } from "./level";
+import { PITCH, type Level } from "./level";
 
 /** The box the item should fill: about 60% of the picture, with room on every side. */
 export const FILL = 0.78;
@@ -18,6 +18,8 @@ export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
   const tone = ready ? "stroke-accent" : "stroke-ink";
   const straight = level && level.straight && level.atAngle;
   const bubble = level?.bubble;
+  // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
+  const centred = level?.target === undefined ? !!level && level.tilt.pitch >= PITCH.top - 2 : straight;
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full" fill="none">
@@ -37,7 +39,7 @@ export function Overlay({ level, ready }: { level?: Level; ready: boolean }) {
         // Straight down: a bubble that sits in the ring when flat, and moves to the side that's too high
         <>
           <div className={`absolute top-1/2 left-1/2 size-12 -mt-6 -ml-6 rounded-full border border-ink/70 ${EDGE}`} />
-          <div data-bubble="" className={`absolute top-1/2 left-1/2 size-5 -mt-2.5 -ml-2.5 rounded-full transition-colors duration-150 ${EDGE} ${straight ? "bg-accent" : "bg-ink"}`}
+          <div data-bubble="" className={`absolute top-1/2 left-1/2 size-5 -mt-2.5 -ml-2.5 rounded-full transition-colors duration-150 ${EDGE} ${centred ? "bg-accent" : "bg-ink"}`}
             style={{ transform: `translate(${bubble.x * 4}px, ${bubble.y * 4}px)` }} />
         </>
       )}
