@@ -215,7 +215,7 @@ export function SplitScreen({ api, imageId, url, size, demo }: { api: SplitApi; 
   const handle = px(TARGET);
   const lowSel = review.boxes.find((b) => sel.length === 1 && b.id === sel[0] && isLow(b));
   return (
-    <div className="min-h-dvh safe-top safe-bottom bg-paper flex flex-col lg:flex-row outline-none" >
+    <div className="min-h-dvh bg-paper flex flex-col lg:flex-row outline-none" >
       <div className="flex-1 min-h-0 p-3 grid place-items-center">
         <svg
           ref={svg}
