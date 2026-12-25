@@ -18,9 +18,13 @@ import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
 import { BigTip, CheckLabels } from "./iphone/AppGuide";
 import { AppTop } from "./iphone/AppTop";
-import { appTip, labelsOf } from "./iphone/appTip";
+import { bigLine, labelsOf, type SaidOfPhoto } from "./iphone/appTip";
+import { ShotLanding, ShotPreview, ShotView, type ShotShown } from "./iphone/ShotPreview";
+import { afterSaving, shotResult, shownShot, takenWith, type TakenWith } from "./iphone/shotResult";
+import { smallCopy } from "./iphone/smallCopy";
+import { usePhotos, type StudioPhoto } from "../studio/photos";
 import { DistanceStrip } from "./native/DistanceStrip";
-import { loadShots, noteShot, pickedByHand, shotOf, useShots } from "./native/shots";
+import { loadShots, noteShot, shotOf, takeByHand, useShots } from "./native/shots";
 import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
@@ -46,6 +50,10 @@ export const STUCK_MS = 3000;
 const PICK_MS = 1000;
 /** How long the "Focus on a part?" link stays after a tap. */
 const LINK_MS = 8000;
+/** The iPhone app's big line after a photo: how long "Photo taken" and then the result stay over a tip. */
+const TAKEN_MS = 1200;
+const RESULT_MS = 2500;
+const NO_PHOTOS: StudioPhoto[] = [];
 /** One finger on the picture, from down to up. */
 interface Press { x: number; y: number; t: number; mode: "down" | "press" | "drag" | "none"; ev0: number; timer?: ReturnType<typeof setTimeout> }
 /** How long "Couldn't save that photo" stays up. */
@@ -58,7 +66,7 @@ const NOTICE_MS = 4000;
  */
 type CamState = "starting" | "live" | "paused" | "tap" | "slow" | "none";
 
-export function CameraScreen({ title, view, free = false, item, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
+export function CameraScreen({ title, view, free = false, item, checks: given, multiple = false, onPhoto, onOpen, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
   /** The item the photos are for: its first photo's exposure and white balance are kept for the rest (itemLook). */
@@ -71,7 +79,10 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   checks?: ShotCheck[];
   /** Stays open after a photo (the start screen); one photo, then closes (a guided shot). */
   multiple?: boolean;
-  onPhoto: (file: File) => void;
+  /** Returns the photo's key where its progress can be followed: the iPhone app then shows it beside the shutter. */
+  onPhoto: (file: File) => string | void;
+  /** Opens one of the photos just taken, leaving the camera. */
+  onOpen?: (key: string) => void;
   /** Opens the file picker or the phone's own camera; called from a tap, so the browser allows it. */
   onFallback: () => void;
   /** Opens the photo library (no camera): the camera's own Pick a photo. */
@@ -104,6 +115,35 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   const [taken, setTaken] = useState(0);
   // Many photos: one "Take it anyway" and the shutter stops waiting until the camera closes (the tips stay)
   const [waived, setWaived] = useState(false);
+
+  // The iPhone app: the photos of this opening, followed until their cutouts are there
+  const [shots, setShots] = useState<{ key: string; small?: string; taken: TakenWith }[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [landing, setLanding] = useState<{ src: string; from: DOMRect; to: DOMRect }>();
+  const [viewing, setViewing] = useState<string>();
+  const [said, setSaid] = useState<SaidOfPhoto & { ms: number; inPicture?: boolean }>();
+  const previewBox = useRef<HTMLDivElement>(null);
+  const smalls = useRef<string[]>([]);
+  const closed = useRef(false);
+  const presses = useRef(0);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      smalls.current.forEach((u) => URL.revokeObjectURL(u));
+      smalls.current = [];
+    };
+  }, []);
+  const photos = usePhotos((s) => (behind && multiple ? s.photos : NO_PHOTOS));
+  const followed: ShotShown[] = shots.flatMap((s) => {
+    const photo = photos.find((p) => p.key === s.key);
+    const known = test.blind ? undefined : s.taken; // a blind round never says what the checks found
+    return photo ? [{ ...s, taken: known, photo, result: shotResult(photo, known) }] : [];
+  });
+  const preview = shownShot(followed);
+  // The big line speaks for the newest photo only; an earlier one that failed keeps its cross on the preview
+  const newest = followed.at(-1);
+  const earlierFailed = preview === newest ? 0 : followed.filter((s) => s.result.sign === "failed").length;
 
   // The camera. A phone can end it under us: iOS stops it when the tab goes to the background, the screen locks or
   // another app takes the camera; then it starts again (at once if the page shows, else when it shows again), so the
@@ -423,7 +463,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     };
   }, [state, checks, test.state, source]);
 
-  const all: CheckAnswer[] = [...answers];
+  const [near, setNear] = useState<CheckAnswer>(); // LiDAR's, from DistanceStrip
+  const all: CheckAnswer[] = near ? [near, ...answers] : [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
   const gate = shutterGate(shutterModeFor(test.shutter ?? SHUTTER_MODE, { free, blind: !!test.blind, waived }), level);
   if (level && gate.levelTips) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
@@ -464,9 +505,26 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   // What the seller sees: nothing of it in a blind round
   const seen = ready && !blind;
   // The iPhone app: four labels and one big tip, both from the checks alone
-  const big = behind && state === "live" ? appTip({ tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
+  const working = newest?.result.sign === "working" ? { text: newest.result.text, tone: "hint" as const } : undefined;
+  const big = behind && state === "live" ? bigLine({ said: notice ? undefined : said, working: notice ? undefined : working, tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
   const beside = behind ? "px-3! text-[14px]!" : ""; // one each side of the shutter, on the narrowest iPhone too
   const labels = behind && !blind ? labelsOf(state === "live" ? all : []) : undefined;
+
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(undefined), said.ms);
+    return () => clearTimeout(t);
+  }, [said]);
+  // The newest photo's result, once: the cutout is there, or it failed. Without words in a blind round
+  const outcome = newest && ["good", "look", "failed"].includes(newest.result.sign) ? newest : undefined;
+  const told = useRef<string>(undefined);
+  useEffect(() => {
+    if (!outcome) return void (told.current = undefined);
+    const now = `${outcome.key} ${outcome.result.sign} ${outcome.result.text}`;
+    if (told.current === now || blind) return;
+    told.current = now;
+    setSaid({ text: outcome.result.text, more: outcome.result.more, tone: outcome.result.sign === "good" ? "ready" : "fix", ms: RESULT_MS, late: true });
+  }, [outcome?.key, outcome?.result.sign, outcome?.result.text, blind]);
 
   // "hold": the shutter waits for the level; after a while the seller may take it anyway
   const [anyway, setAnyway] = useState(false);
@@ -486,11 +544,16 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live" || held || !guard.current.press(performance.now())) return;
+    if (!source.size() || state !== "live" || held || viewing || !guard.current.press(performance.now())) return;
     setFlash(true);
+    setLanding(undefined);
+    setSaid(undefined);
+    const follow = behind && multiple, press = ++presses.current;
+    if (follow) setSaving(true);
+    const answered = all;
     setTimeout(() => setFlash(false), 150);
     const at = new Date();
-    const byHand = pickedByHand();
+    const byHand = takeByHand();
     // A blind round: what would have shown, kept for the photo's name
     const label = blind ? blindLabel(all, ready) : undefined;
     // Motion not allowed is a note in the log, not a fault (it never stops Ready)
@@ -501,6 +564,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     void source.capture().catch(() => undefined).then(async (got) => {
       if (got && got.meta.source === "web") got = { ...got, blob: await withTakenAt(got.blob, at) };
       guard.current.done(performance.now());
+      setSaving(false);
       if (!got) return setNotice(SAVE_TIP);
       // The item's first photo: its look is kept (and set now, for the next shots in this opening)
       if (item && !lookFor(item)) {
@@ -510,10 +574,32 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf(got, byHand, at));
+      if (trial) noteShot(name, shotOf(got, byHand.cm, at));
+      byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
-      onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
+      const key = onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
+      if (follow && key) {
+        const { meta, blob, width, height } = got;
+        const first = takenWith(answered, meta);
+        setShots((s) => [...s, { key, taken: first }]);
+        if (!blind) setSaid(first.fault ? { text: first.fault.text, tone: "fix", ms: RESULT_MS }
+          // The picture itself says it; the line only where nothing moves over the picture. VoiceOver hears it either way
+          : { text: "Photo taken", tone: "ready", ms: TAKEN_MS, inPicture: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
+        // Made after the photo is on its way, so neither the upload nor the next photo waits for it
+        void smallCopy(blob, width, height, () => !closed.current).then((copy) => {
+          if (closed.current) return copy && URL.revokeObjectURL(copy.url);
+          const now = takenWith(afterSaving(answered, copy?.blur), meta, copy?.blur ? "read" : "unread");
+          setShots((s) => s.map((x) => (x.key === key ? { ...x, small: copy?.url, taken: now } : x)));
+          const latest = presses.current === press; // not once the next photo has begun: its own picture and words come
+          // The saved photo is softer than the live view said: said now, while the item is still in hand
+          if (latest && !blind && now.fault && now.fault.text !== first.fault?.text) setSaid({ text: now.fault.text, tone: "fix", ms: RESULT_MS });
+          if (!copy) return setSaid((was) => was && { ...was, inPicture: false });
+          smalls.current.push(copy.url);
+          const from = picture.current?.getBoundingClientRect(), to = previewBox.current?.getBoundingClientRect();
+          if (from && to && latest) setLanding({ src: copy.url, from, to });
+        });
+      }
       if (!multiple) {
         // The finger may still be tapping: those taps land on nothing, not on what's under the shutter
         swallowTaps();
@@ -522,7 +608,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     });
   };
 
-  useEffect(() => { keys.current = { take, onClose }; });
+  useEffect(() => { keys.current = { take, onClose: viewing ? () => setViewing(undefined) : onClose }; });
 
   // Above everything else on the page (toasts, sheets, notes), at the end of the page so nothing later covers it
   return createPortal(
@@ -531,6 +617,8 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
       className={`fixed inset-0 flex flex-col ${behind ? "bg-transparent land:grid-cols-[auto_minmax(0,1fr)_auto] land:grid-rows-[minmax(0,1fr)_auto]" : "bg-paper safe-top safe-bottom safe-x land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]"} text-ink desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid`}>
+      {/* While a photo is open large, nothing behind it can be reached or read out */}
+      <div className="contents" inert={!!viewing}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
       {behind ? <AppTop title={title} level={state === "live" && !blind ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}>
         {labels && !upright && <CheckLabels labels={labels} column />}
@@ -611,7 +699,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
               <pre data-camera-caps className="select-text whitespace-pre-wrap text-[12px] leading-snug text-ink">{caps.join("\n")}</pre>
             </div>
           )}
-          {big && !upright && <div className="pointer-events-none absolute inset-x-3 top-3 flex justify-center"><BigTip tip={big} over /></div>}
+          {big && !upright && <div className="pointer-events-none absolute inset-x-3 top-3 flex justify-center"><BigTip tip={big} over unseen={!!said?.inPicture} /></div>}
           {state === "live" && !behind && showTip && !tipInStrip && (
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
@@ -644,11 +732,11 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         // Room for two lines, so a longer tip never moves the picture
         <div className="shrink-0 bg-paper px-3 pt-2">
           {labels && <CheckLabels labels={labels} />}
-          <div className="mt-1 flex h-12 items-center justify-center"><BigTip tip={big} /></div>
+          <div className="mt-1 flex h-12 items-center justify-center"><BigTip tip={big} unseen={!!said?.inPicture} /></div>
         </div>
       )}
       {trial && !blind && (
-        <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }}
+        <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }} onNear={setNear}
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>
@@ -662,8 +750,18 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
             {seen ? "Ready" : held && level && state === "live" ? heldReason(level) : <>Take photo<span className="block text-xs">Space</span></>}
           </p>}
         </div>
-        <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
+        {behind ? (
+          // Its size is kept from the start: the preview's place, then Pick a photo as an icon. The caption has its own line.
+          // Sideways the column is as wide as "Take it anyway" from the start, so the picture stays put when that comes
+          <div className="flex items-center gap-2 justify-self-start pb-5 land:min-w-33 land:justify-center land:justify-self-center land:self-start land:pt-6">
+            {multiple && <ShotPreview shot={preview} earlierFailed={earlierFailed} count={followed.length} saving={saving} boxRef={previewBox} onOpen={() => { if (preview) { setLanding(undefined); setViewing(preview.key); } }} />}
+            {state === "live" && <IconButton icon="photos" label="Pick a photo" className="bg-raised" onClick={() => { onPick(); if (!multiple) onClose(); }} />}
+          </div>
+        ) : <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>}
       </div>
+      </div>
+      {landing && <ShotLanding {...landing} onDone={() => setLanding(undefined)} />}
+      {viewing && <ShotView shots={followed} at={viewing} onAt={setViewing} onRetry={(key) => usePhotos.getState().retry(key)} onEdit={onOpen} onClose={() => setViewing(undefined)} />}
     </div>
     </div>,
     document.body,

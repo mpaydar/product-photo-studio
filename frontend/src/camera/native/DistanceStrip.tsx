@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CameraSource, Distance } from "../source";
-import { BY_HAND, pickByHand, pickedByHand, shotText } from "./shots";
+import { NEAR_TIP, nearAfter, type CheckAnswer, type NearState } from "../checks";
+import { BY_HAND, distanceOf, pickByHand, shotText, useByHand } from "./shots";
 
 const POLL_MS = 250;
 const LIDAR = "studio.lidar";
@@ -15,14 +16,23 @@ const Small = ({ on, label, onClick, children }: { on: boolean; label: string; o
 /**
  * The iPhone trial's distance test: how far the item is, measured by LiDAR or picked by hand, and 1x or 2x. A row of its
  * own beside the picture, never over it. It decides nothing about the shutter. `onFree`: switching LiDAR let go of a held focus.
+ * `onNear`: whether the item is far enough for the lens, as measured; undefined without a measurement.
  */
-export function DistanceStrip({ source, running, onFree, className }: { source: CameraSource; running: number | undefined; onFree: () => void; className: string }) {
+export function DistanceStrip({ source, running, onFree, onNear, className }: { source: CameraSource; running: number | undefined; onFree: () => void; onNear: (near: CheckAnswer | undefined) => void; className: string }) {
   const [now, setNow] = useState<Distance>();
-  const [hand, setHand] = useState(pickedByHand);
+  const hand = useByHand((s) => s.cm);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const free = useRef(onFree);
-  useEffect(() => { free.current = onFree; });
+  const free = useRef(onFree), tell = useRef(onNear), nearState = useRef<NearState>(undefined);
+  useEffect(() => { free.current = onFree; tell.current = onNear; });
+  // Told only when it changes: undefined, near or far enough
+  const [near, setNear] = useState<boolean>();
+  useEffect(() => {
+    nearState.current = nearAfter(nearState.current, now, performance.now());
+    setNear(nearState.current?.near);
+  }, [now]);
+  useEffect(() => tell.current(near === undefined ? undefined : near ? { id: "near", ok: false, tip: NEAR_TIP } : { id: "near", ok: true }), [near]);
+  useEffect(() => () => tell.current(undefined), []);
 
   useEffect(() => {
     let over = false, timer: ReturnType<typeof setTimeout>, asked = false;
@@ -57,12 +67,11 @@ export function DistanceStrip({ source, running, onFree, className }: { source: 
   };
   const pick = (cm: number | undefined) => {
     pickByHand(cm);
-    setHand(cm);
     setOpen(false);
   };
   if (!now) return <div className={`h-13 shrink-0 ${className}`} />;
   const measured = now.metres === undefined ? null : now.metres * 100;
-  const text = shotText({ source: hand !== undefined ? "manual" : measured !== null ? "measured" : "none", distance_cm: hand ?? measured, zoom: now.zoom ?? null });
+  const text = shotText({ ...distanceOf(measured, hand ?? null), zoom: now.zoom ?? null });
   return (
     <div data-distance className={`flex h-13 shrink-0 items-center justify-center gap-1.5 px-2 ${className}`}>
       {open ? (

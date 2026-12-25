@@ -282,3 +282,32 @@ input[type="range"].slider:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .cam-tip, .cam-ready::after { animation: none; }
 }
+/* The photo just taken, beside the shutter (iphone/ShotPreview.tsx): a light passes over it and a ring runs round it
+   while its background is removed; then the cutout and its mark come up. Still with reduced motion */
+.shot-sweep {
+  background: linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--color-accent) 55%, transparent) 50%, transparent 70%);
+  animation: var(--animate-sweep);
+}
+.shot-ring {
+  animation: shot-ring 1.2s linear infinite;
+}
+@keyframes shot-ring {
+  to { stroke-dashoffset: -100; }
+}
+.shot-reveal {
+  animation: shot-reveal 450ms var(--ease-out);
+}
+@keyframes shot-reveal {
+  from { opacity: 0; transform: scale(0.8); }
+}
+.shot-pop {
+  animation: shot-pop 350ms var(--ease-out);
+}
+@keyframes shot-pop {
+  from { opacity: 0; transform: scale(0.4); }
+  60% { transform: scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shot-sweep { display: none; }
+  .shot-ring, .shot-reveal, .shot-pop { animation: none; }
+}

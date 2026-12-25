@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { uploadShot } from "../../items/api";
 import type { CaptureMeta } from "../source";
-import { loadShots, noteContact, noteSharp, noteShot, shotArrived, shotBack, shotOf, shotReplaced, shotText, useShots } from "./shots";
+import { loadShots, noteContact, noteSharp, noteShot, pickByHand, shotArrived, shotBack, shotOf, shotReplaced, shotText, takeByHand, useByHand, useShots } from "./shots";
 
 const meta: CaptureMeta = { source: "native", lensKind: "wide", zoom: 2, zoomNative: true, focusPosition: 0.3149, minFocusM: 0.2, focusing: false, lidar: true, distanceM: 0.3342 };
 const at = new Date("2026-12-25T20:15:03.120Z");
@@ -16,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("keeps the hand-picked and the measured distance apart, and says which one counts", () => {
   expect(shot(meta, 30)).toEqual({
-    taken_at: "2026-12-25T20:15:03.120Z", source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: 33.4, lidar_on: true, zoom: 2, zoom_native: true,
+    taken_at: "2026-12-25T20:15:03.120Z", source: "measured", distance_cm: 33.4, manual_cm: 30, measured_cm: 33.4, lidar_on: true, zoom: 2, zoom_native: true,
     lens: "wide", focus_position: 0.315, focusing: false, closest_focus_cm: 20, width: 3024, height: 4032, iso: null, exposure_ms: null, exposure_bias: null,
     exposure_offset: null, meter_x: null, meter_y: null,
     light_on: null, white_red: null, white_green: null, white_blue: null,
@@ -24,13 +24,34 @@ it("keeps the hand-picked and the measured distance apart, and says which one co
   });
   expect(shot({ ...meta, iso: 64, exposureTime: 8.33333, exposureBias: -0.7, torch: false, whiteGains: [2.01234, 1, 1.5], exposureOffset: -0.254, meterPoint: { x: 0.5, y: 0.25 } })).toMatchObject({ exposure_offset: -0.25, meter_x: 0.5, meter_y: 0.25, iso: 64, exposure_ms: 8.333, exposure_bias: -0.7, light_on: false, white_red: 2.012, white_green: 1, white_blue: 1.5 });
   expect(shot(meta)).toMatchObject({ source: "measured", distance_cm: 33.4, manual_cm: null });
+  expect(shot({ ...meta, distanceM: undefined }, 30)).toMatchObject({ source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: null });
   expect(shot({ ...meta, distanceM: undefined })).toMatchObject({ source: "none", distance_cm: null, manual_cm: null, measured_cm: null, lidar_on: true });
 });
 
 it("never lets a number look measured when it isn't", () => {
   expect(shotText(shot(meta))).toBe("33 cm measured · 2x");
-  expect(shotText(shot(meta, 30))).toBe("30 cm by hand · 2x");
+  expect(shotText(shot(meta, 30))).toBe("33 cm measured · 2x");
+  expect(shotText(shot({ ...meta, distanceM: undefined }, 30))).toBe("30 cm by hand · 2x");
   expect(shotText(shot({ ...meta, distanceM: undefined, zoom: 1 }))).toBe("distance not measured · 1x");
+});
+
+it("a distance picked by hand is for one photo: that photo keeps it, the next has none", () => {
+  const none = { ...meta, distanceM: undefined };
+  pickByHand(15);
+  const failed = takeByHand();
+  expect(failed.cm).toBe(15); // no photo came: still picked
+  expect(useByHand.getState().cm).toBe(15);
+  const byHand = takeByHand(), first = shot(none, byHand.cm);
+  byHand.used();
+  expect(useByHand.getState().cm).toBeUndefined();
+  pickByHand(20);
+  const slow = takeByHand();
+  pickByHand(40);
+  slow.used(); // picked while the photo was still being saved: for the next one
+  expect(useByHand.getState().cm).toBe(40);
+  pickByHand(undefined);
+  expect(first).toMatchObject({ source: "manual", distance_cm: 15 });
+  expect(shot(none, takeByHand().cm)).toMatchObject({ source: "none", distance_cm: null, manual_cm: null });
 });
 
 it("sends a guided shot's record too", async () => {

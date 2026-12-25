@@ -2,11 +2,12 @@ import type { AppTip, Label, Mark } from "./appTip";
 
 const TONE = { ready: "text-accent", fix: "text-warn", hint: "text-ink" } as const;
 
-/** The one tip, large enough to read at arm's length: two lines at most. `over`: on the picture (sideways). */
-export function BigTip({ tip, over = false }: { tip?: AppTip; over?: boolean }) {
+/** The one tip, large enough to read at arm's length: two lines at most. `over`: on the picture (sideways). `unseen`: only read out. */
+export function BigTip({ tip, over = false, unseen = false }: { tip?: AppTip; over?: boolean; unseen?: boolean }) {
   return (
-    <p role="status" aria-live="polite" data-camera-tip className={`line-clamp-2 text-balance text-center text-[20px] leading-6 font-semibold ${tip ? TONE[tip.tone] : ""} ${over && tip ? "rounded-3xl bg-toast/85 px-4 py-2" : ""}`}>
+    <p role="status" aria-live="polite" data-camera-tip className={`${tip?.more ? "" : "line-clamp-2"} ${unseen ? "opacity-0" : ""} text-balance text-center text-[20px] leading-6 font-semibold ${tip ? TONE[tip.tone] : ""} ${over && tip ? "rounded-3xl bg-toast/85 px-4 py-2" : ""}`}>
       {tip?.text}
+      {tip?.more && <span className={`block text-sm leading-5 font-normal ${over ? "text-ink" : "text-muted"}`}>{tip.more}</span>}
     </p>
   );
 }
