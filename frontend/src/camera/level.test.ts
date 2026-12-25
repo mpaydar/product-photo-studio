@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { levelOf, tiltOf } from "./level";
+import { levelOf, screenAngle, tiltOf } from "./level";
 
 it("reads pitch and roll from the phone's orientation", () => {
   expect(tiltOf(90, 0)).toEqual({ pitch: 0, roll: 0 }); // upright, straight ahead
@@ -38,4 +38,14 @@ it("once green, it stays green a little further out (no flicker)", () => {
   expect(levelOf({ pitch: 0, roll: 2.6 }, "front").straight).toBe(false);
   expect(levelOf({ pitch: 0, roll: 3.5 }, "front", green).straight).toBe(false);
   expect(levelOf({ pitch: 51, roll: 0 }, "three-quarter", levelOf({ pitch: 45, roll: 0 }, "three-quarter")).atAngle).toBe(true);
+});
+
+it("the screen's turn: screen.orientation, else the older window.orientation (iOS before 16.4)", () => {
+  expect(screenAngle({ orientation: { angle: 90 } }, { orientation: 0 })).toBe(90);
+  expect(screenAngle({}, { orientation: 90 })).toBe(90);
+  expect(screenAngle({}, { orientation: -90 })).toBe(-90);
+  expect(screenAngle(undefined, undefined)).toBe(0);
+  expect(screenAngle({}, {})).toBe(0);
+  // -90 and 270 are the same turn: held sideways the other way, the roll comes out the same
+  expect(tiltOf(90, 0, -90).roll).toBe(tiltOf(90, 0, 270).roll);
 });

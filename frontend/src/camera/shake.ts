@@ -8,7 +8,7 @@ import type { CheckAnswer } from "./checks";
  * At 1/60 s and a phone camera's ~70° view, 25°/s smears about 10 px at 1280 px, where Accuracy saw cutouts
  * start to suffer; on and off limits apart, so a hand near the line doesn't flicker the tip.
  */
-export const SHAKE = { windowMs: 300, on: 25, off: 12 };
+export const SHAKE = { windowMs: 300, on: 25, off: 12, silentMs: 500 };
 
 export interface Turn { at: number; rate: number }
 
@@ -29,7 +29,8 @@ export function rateOf(r: { alpha: number | null; beta: number | null; gamma: nu
 /**
  * Live: true while the phone shakes, false while it's steady, undefined with no gyroscope (a computer). It listens
  * at once; on an iPhone the readings start after the level's tap allows motion (useLevel asks for both). A test's
- * camshake wins.
+ * camshake wins. When the readings stop (the tab hidden, the sensor gone) for SHAKE.silentMs, or the tab is hidden or
+ * shown again, it starts afresh as steady, so an old shake never leaves "Hold still" up.
  */
 export function useShake(test: CamTest): { shaking?: boolean; atShutter: () => Shutter | undefined } {
   const [shaking, setShaking] = useState<boolean | undefined>(test.shake);
@@ -37,6 +38,13 @@ export function useShake(test: CamTest): { shaking?: boolean; atShutter: () => S
   useEffect(() => {
     if (test.shake !== undefined || typeof window === "undefined") return;
     let was = false;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const reset = () => {
+      clearTimeout(quiet);
+      kept.current = [];
+      was = false;
+      setShaking((s) => (s === undefined ? s : false));
+    };
     const on = (e: DeviceMotionEvent) => {
       const rate = rateOf(e.rotationRate);
       if (rate === undefined) return;
@@ -47,9 +55,16 @@ export function useShake(test: CamTest): { shaking?: boolean; atShutter: () => S
       const turns = kept.current.filter((t) => now - t.at <= SHAKE.windowMs);
       was = shakingOf(turns, now, was);
       setShaking((s) => (s === was ? s : was));
+      clearTimeout(quiet);
+      quiet = setTimeout(reset, SHAKE.silentMs);
     };
     window.addEventListener("devicemotion", on);
-    return () => window.removeEventListener("devicemotion", on);
+    document.addEventListener("visibilitychange", reset);
+    return () => {
+      clearTimeout(quiet);
+      window.removeEventListener("devicemotion", on);
+      document.removeEventListener("visibilitychange", reset);
+    };
   }, [test.shake]);
   const atShutter = () => shutterOf(kept.current, performance.now());
   return { shaking: test.shake ?? shaking, atShutter };
