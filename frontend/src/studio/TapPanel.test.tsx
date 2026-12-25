@@ -21,6 +21,21 @@ describe("a tap that added nothing", () => {
   });
 });
 
+describe("what the colours on the photo mean", () => {
+  const words = (note: Taps["note"]) => shown(note).replace(/<[^>]+>/g, "");
+  it("adding: blue is what was found, and only the missing part that was tapped is added", () => {
+    for (const parts of [1, 2]) {
+      const said = words({ kind: "ask-add", parts, more: false, less: true });
+      expect(said).toContain("Blue is what the tap found. Only the missing part you tapped is added. Tap another to add it too.");
+      expect(said).not.toContain("Blue will be added");
+      expect(said).toContain(parts > 1 ? "Add 2 parts?" : "Add this?");
+    }
+  });
+  it("removing: all of the red goes", () => {
+    expect(words({ kind: "ask-remove", parts: 1, more: false, less: false })).toContain("Red will be removed. Tap more to add to it.");
+  });
+});
+
 describe("applyArea", () => {
   afterEach(() => vi.unstubAllGlobals());
   it("passes on what the server says was added, and nothing for an older server", async () => {

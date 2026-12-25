@@ -167,8 +167,10 @@ export function TapMessage({ taps, onUseErase, onBringBack, onPaintEdge }: { tap
         </Line>
       );
     case "ask-add":
+      // The area found often covers the whole item; the server adds only what's missing at each tap. "Missing": a tap on
+      // blue where the item already shows asks to remove it instead. Two lines at 375 px
       return (
-        <Line legend={<><Blue />Blue will be added. Tap more to add to it.</>}>
+        <Line legend={<><Blue />Blue is what the tap found. Only the missing part you tapped is added. Tap another to add it too.</>}>
           <Text>{note.parts > 1 ? `Add ${note.parts} parts?` : "Add this?"}</Text>
           <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Add</Button>
           {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}

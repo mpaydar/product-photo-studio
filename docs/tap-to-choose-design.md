@@ -42,7 +42,8 @@ All three also exist under `/api/batches/{id}/photos/{pid}/`.
 
 - The app chooses the action, because it knows what the user sees: visible means `remove`, faint
   means `keep`. Removing shows the area for 0.8 s and happens by itself, so `apply` can be sent at
-  the start of that time. Bringing back always asks first ("Add 2 parts?").
+  the start of that time. Bringing back always asks first ("Add 2 parts?"). The blue
+  shows the whole area found, though only the missing part at each tap is added, so the question says that.
 - **`points` is a list for every action.** The areas cover all points together, also when they are
   on separate parts, as with several parts to bring back.
 - **`suggested`, the accuracy work's rule.** First drop areas covering 15% or more of the photo's border
