@@ -171,10 +171,11 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   return createPortal(
     <div className="cam-layer">
     {/* A phone: the whole screen. A computer: a large window over the page */}
-    <div aria-hidden="true" className="fixed inset-0 hidden lg:block bg-paper/80" onClick={onClose} />
+    <div aria-hidden="true" className="fixed inset-0 hidden desk:block bg-paper/80" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label={title ? `Camera: ${title}` : "Camera"}
-      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom lg:inset-x-[max(2rem,calc((100vw-64rem)/2))] lg:inset-y-8 lg:rounded-2xl lg:border lg:border-line lg:bg-panel lg:shadow-2xl">
-      <div className="flex items-center gap-3 px-3 py-2">
+      className="fixed inset-0 flex flex-col bg-paper text-ink safe-top safe-bottom desk:inset-x-[max(2rem,calc((100vw-64rem)/2))] desk:inset-y-8 desk:rounded-2xl desk:border desk:border-line desk:bg-panel desk:shadow-2xl land:grid land:grid-cols-[1fr_auto] land:grid-rows-[auto_1fr]">
+      {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
+      <div className="flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5">
         <IconButton icon="close" label="Close camera" onClick={onClose} />
         <div className="min-w-0 flex-1">
           {title && <p className="truncate font-semibold">{title}</p>}
@@ -193,7 +194,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         </div>
       </div>
 
-      <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black">
+      <div ref={stage} className="relative flex-1 min-h-0 flex items-center justify-center bg-black land:col-start-1 land:row-start-2">
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div data-camera-picture className="relative" style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className="absolute inset-0 size-full object-contain" />
@@ -213,8 +214,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8">
-        <div className="justify-self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2">
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}</div>
         <div className="relative flex items-center gap-3">
           <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live"} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
@@ -223,7 +224,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
             {ready ? "Ready" : <>Take photo<span className="block text-xs">Space</span></>}
           </p>
         </div>
-        <div className="justify-self-start">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
+        <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
       </div>
     </div>
     </div>,

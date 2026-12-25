@@ -50,6 +50,8 @@ for (const size of sizes) {
   ok("the camera starts", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()")));
   const box = await ev("JSON.stringify((()=>{const d=document.querySelector('[role=dialog]').getBoundingClientRect(),v=document.querySelector('[role=dialog] video').getBoundingClientRect();return{d:[d.width,d.height],v:[Math.round(v.width),Math.round(v.height)]}})())").then(JSON.parse);
   ok(touch ? "full screen on a phone" : "a window on a computer", touch ? box.d[0] === W && box.d[1] === H : box.d[0] < W && box.d[0] >= 900, JSON.stringify(box));
+  // Held sideways, the picture still gets most of the height (the shutter moves to the side)
+  if (H < 500) ok("sideways: the picture keeps the height", box.v[1] >= H * 0.75, JSON.stringify(box));
   ok("the guides show", await ev("!!document.querySelector('[role=dialog] svg path')"));
   // The guides sit on the picture as shown (the fake camera is 640x480, landscape: bars on a portrait phone)
   const fit = await ev(`JSON.stringify((()=>{const v=document.querySelector('[role=dialog] video'),p=document.querySelector('[data-camera-picture]').getBoundingClientRect(),g=document.querySelector('[data-camera-picture] svg').getBoundingClientRect();return{ratio:v.videoWidth/v.videoHeight,box:p.width/p.height,p:[p.x,p.y,p.width,p.height].map(Math.round),g:[g.x,g.y,g.width,g.height].map(Math.round)}})())`).then(JSON.parse);
