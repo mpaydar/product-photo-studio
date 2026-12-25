@@ -65,9 +65,10 @@ async def check(image_id: str, req: Check, owner: Owner, taps: Store):
 
 @router.post("/images/{image_id}/select/apply")
 async def apply(image_id: str, req: Apply, owner: Owner, taps: Store):
-    revision = await worker.images.run(taps.apply, owner, image_id, req.selection_id, req.area, req.brush,
-                                       req.instead_of)
-    return edit_response(taps.lib, owner, image_id, "nobg", revision)
+    revision, added = await worker.images.run(taps.apply, owner, image_id, req.selection_id, req.area, req.brush,
+                                              req.instead_of)
+    # added: false when a tap to keep found nothing big enough to add; null for the other actions
+    return {**edit_response(taps.lib, owner, image_id, "nobg", revision), "added": added}
 
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select/prepare", status_code=202)
@@ -93,6 +94,6 @@ async def check_in_batch(batch_id: str, photo_id: str, req: Check, owner: Owner,
 
 @router.post("/batches/{batch_id}/photos/{photo_id}/select/apply")
 async def apply_in_batch(batch_id: str, photo_id: str, req: Apply, owner: Owner, taps: Store):
-    revision = await worker.images.run(taps.apply, owner, photo_id, req.selection_id, req.area, req.brush,
-                                       req.instead_of, batch_id)
-    return {"revision": revision}
+    revision, added = await worker.images.run(taps.apply, owner, photo_id, req.selection_id, req.area, req.brush,
+                                              req.instead_of, batch_id)
+    return {"revision": revision, "added": added}

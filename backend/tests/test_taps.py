@@ -65,6 +65,7 @@ def test_prepare_once_then_tap_to_bring_back(client, photo):
     assert body["note"] is None and body["suggested"] is not None
     res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0})
     assert res.status_code == 200 and res.json()["revision"] > revision
+    assert res.json()["added"] is True
     after = alpha(client, photo)
     assert after[30, 30] == 255 and after[100, 100] == 255 and after[2, 198] == 0
     colour = Image.open(io.BytesIO(client.get(f"{url}", params={"version": "nobg"}).content)).getpixel((30, 30))

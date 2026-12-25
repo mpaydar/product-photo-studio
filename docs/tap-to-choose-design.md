@@ -167,7 +167,9 @@ after 40 s). UX's smart camera spec, stage 1.
 - **Edges (built, from the accuracy work's combine step):** near the tapped area's outline, the cutout's
   own edge is used where it has one; elsewhere the coarse outline is snapped to the photo's edges with a
   guided filter. Only in a box around the area. Where a tap changed a soft edge, alpha 64..191 is stretched
-  to 0..255, which removes a faint halo. `STUDIO_TAP_EDGES=0` turns it off. The second, finer pass
+  to 0..255, which removes a faint halo. A tap to keep only adds: where its area
+  reaches less than two margins past the cutout, the edge stays exactly as it was, as the area's outline is
+  no more exact than that. `added: false` in the answer says nothing big enough was missing. `STUDIO_TAP_EDGES=0` turns it off. The second, finer pass
   on a crop (about 13 s more per selection) is not built.
 - **Speed.** `select` returns only small masks, so it should fit the 1 to 2 s the design needs if the
   model does. `apply` reads and writes the full cutout, about 2 to 3 s at 20 MP here. The app can

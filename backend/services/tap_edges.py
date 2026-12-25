@@ -51,6 +51,41 @@ def combine(tap: np.ndarray, cutout: Optional[np.ndarray], slack: int, gray: np.
     return out.clip(0, 255).astype(np.uint8)
 
 
+# How far, in slacks, a tapped area must reach past the cutout before the difference is a missing part. Below that it
+# is as likely the coarse outline's own error beside an edge the cutout already has.
+MISSING = 2
+HALO_LOW, HALO_HIGH = 64, 191  # a snapped edge is a little too soft: below 64 becomes clear, above 191 solid
+
+
+def steepen(alpha: np.ndarray) -> np.ndarray:
+    return np.clip((alpha - HALO_LOW) * 255 / (HALO_HIGH - HALO_LOW), 0, 255)
+
+
+def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],
+                slack: int) -> np.ndarray:
+    """The cutout's alpha with the tapped area's missing parts added (float32 0-255). It is never lowered, and stays
+    exactly as it is away from those parts."""
+    result = cutout.astype(np.float32)
+    h, w = tap.shape
+    ys, xs = np.nonzero(tap)
+    if not len(xs):
+        return result
+    pad = 4 * slack
+    top, bottom = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad + 1)
+    left, right = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad + 1)
+    box = np.s_[top:bottom, left:right]
+    beyond = cv2.distanceTransform((cutout[box] <= 127).astype(np.uint8), cv2.DIST_L2, 5) > MISSING * slack
+    missing = (tap[box] & beyond).astype(np.uint8)
+    if not missing.any():
+        return result
+    # Back to the item, over the soft edge where the part was cut off, and fading out along the edges beside it
+    near = cv2.dilate(missing, _disc((MISSING + 2) * slack)).astype(np.float32)
+    near = cv2.GaussianBlur(near, (0, 0), slack / 2)
+    own = steepen(combine(tap[box], None, slack, gray_of((left, top, right, bottom))).astype(np.float32))
+    result[box] += near * np.maximum(own - result[box], 0)
+    return result
+
+
 def area_alpha(tap: np.ndarray, cutout: Optional[np.ndarray], gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],
                slack: int) -> np.ndarray:
     """combine() on the box around the area only. gray_of(box) gives the photo's grey crop for a box."""

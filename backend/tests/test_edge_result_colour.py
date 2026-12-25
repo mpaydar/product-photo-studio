@@ -8,6 +8,7 @@ from PIL import Image
 
 pytest.importorskip("pymatting")
 from backend.services import bg_removal, edge_jobs, taps  # noqa: E402
+from backend.services.edge_colour import SOLID  # noqa: E402
 
 RIM = 200  # the item is left of this column
 BACKGROUND = 235
@@ -80,16 +81,16 @@ def test_no_light_fringe_comes_back_at_a_dark_rim():
     assert too_light.max() < 20
 
 
-def test_a_tap_that_makes_a_soft_rim_solid_gets_the_photos_own_detail_back(tmp_path):
+def test_a_part_a_tap_brings_back_joins_the_item_in_the_photos_own_colour(tmp_path):
     photo, _ = rim_photo()
-    first = ramp(RIM - 8, 24)
+    first = ramp(RIM - 60, 12)  # the cutout ends inside the item, softly
     Image.fromarray(photo).save(tmp_path / "photo.png")
     cutout(photo, first).save(tmp_path / "cutout.png")
     item = np.zeros((1, 300, 400), np.uint8)
     item[0, :, :RIM] = 1
     chosen = taps.Selection("owner", "photo", None, 1, "keep", item, 0)
-    data, _ = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [])
+    data, *_ = taps.Taps._draw(None, tmp_path / "photo.png", tmp_path / "cutout.png", chosen, 0, [])
     out = np.asarray(Image.open(io.BytesIO(data)))
-    solid = np.s_[:, RIM - 18 : RIM - 4]
-    assert (out[solid][..., 3] == 255).all() and (first[solid] < 250).any()
-    assert np.array_equal(out[solid][..., :3], photo[solid])
+    seam = np.s_[:, RIM - 75 : RIM - 45]
+    assert (out[seam][..., 3] >= SOLID).all() and (first[seam] < SOLID).any()
+    assert np.array_equal(out[seam][..., :3], photo[seam])
