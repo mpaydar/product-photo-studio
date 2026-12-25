@@ -2,17 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
+import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
 import { Overlay } from "./Overlay";
+import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 import { describeControls } from "./capabilities";
 import { canLock, evAfterDrag, gestureOf, GESTURE, pointOf, type Point } from "./controls";
 import { useControls } from "./useControls";
-import { HOLD_MS, SHUTTER_MODE, shutterGate } from "./shutter";
+import { heldReason, HOLD_MS, SHUTTER_MODE, shutterGate, shutterModeFor } from "./shutter";
+import { withTakenAt } from "./exifWrite";
+import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
+import { ShutterGuard, swallowTaps } from "./shutterGuard";
 import { shakeCounts, useShake } from "./shake";
 
 // The checks' frame: CHECK_PX (320) on its long side, where the thresholds hold; the rate in nextPace
@@ -31,6 +35,10 @@ const START_MS = 8000;
 /** A camera that keeps ending: at most this many restarts in RESTART_MS, then the seller gets the other ways in. */
 const RESTARTS = 3;
 const RESTART_MS = 10000;
+/** A live picture that hasn't moved this long, or whose camera has ended without saying so, starts again. */
+export const STUCK_MS = 3000;
+/** While the camera starts (or the browser asks to allow it), Pick a photo is offered after this. */
+const PICK_MS = 1000;
 /** How long the "Focus on a part?" link stays after a tap. */
 const LINK_MS = 8000;
 /** One finger on the picture, from down to up. */
@@ -45,11 +53,15 @@ const NOTICE_MS = 4000;
  */
 type CamState = "starting" | "live" | "paused" | "tap" | "slow" | "none";
 
-export function CameraScreen({ title, view, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
+export function CameraScreen({ title, view, free = false, item, checks: given, multiple = false, onPhoto, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
+  /** The item the photos are for: its first photo's exposure and white balance are kept for the rest (itemLook). */
+  item?: string;
   /** The angle the shot asks for; none for a close-up. */
   view?: View;
+  /** A shot whose angle the phone can't judge (under, a close-up, items together): the shutter never waits for the level. */
+  free?: boolean;
   /** The live shot checks (Habibi's piece mounts here); our first versions when none are given. */
   checks?: ShotCheck[];
   /** Stays open after a photo (the start screen); one photo, then closes (a guided shot). */
@@ -82,6 +94,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [flash, setFlash] = useState(false);
   const [taken, setTaken] = useState(0);
+  // Many photos: one "Take it anyway" and the shutter stops waiting until the camera closes (the tips stay)
+  const [waived, setWaived] = useState(false);
 
   // The camera. A phone can end it under us: iOS stops it when the tab goes to the background, the screen locks or
   // another app takes the camera; then it starts again (at once if the page shows, else when it shows again), so the
@@ -105,10 +119,23 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     // Some phones never answer while another app holds the camera: offer the other ways in, still listening
     const slow = setTimeout(() => !over && !started && setState("slow"), START_MS);
     const pinned = lens.current.id;
+    // Watched once a second while live: an ended track or a picture that stopped moving (track.stop() sends no
+    // "ended") restarts it, so the picture never sits frozen saying Ready. Not while paused by the phone (a call)
+    let muted = false;
+    let seen: { at: number; p: number } | undefined;
+    const watch = setInterval(() => {
+      if (over || !started || muted || document.hidden) return void (seen = undefined);
+      if (!source.alive()) return again();
+      const p = source.progress?.();
+      if (p === undefined) return void (seen = undefined);
+      const now = Date.now();
+      if (!seen || p !== seen.p) seen = { at: now, p };
+      else if (now - seen.at >= STUCK_MS) again();
+    }, 1000);
     const offs = [
       source.on("ended", () => { if (!over && !document.hidden) again(); }),
-      source.on("mute", () => { if (!over) setState((st) => (st === "live" ? "paused" : st)); }),
-      source.on("unmute", () => { if (!over) setState((st) => (st === "paused" ? "live" : st)); }),
+      source.on("mute", () => { muted = true; if (!over) setState((st) => (st === "live" ? "paused" : st)); }),
+      source.on("unmute", () => { muted = false; seen = undefined; if (!over) setState((st) => (st === "paused" ? "live" : st)); }),
       // The phone turned: the picture's shape changed
       source.on("size", () => { const z = source.size(); if (!over && z) setSize(z); }),
     ];
@@ -154,11 +181,18 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     return () => {
       over = true;
       clearTimeout(slow);
+      clearInterval(watch);
       offs.forEach((off) => off());
       document.removeEventListener("visibilitychange", shown);
       source.stop();
     };
   }, [attempt, source]);
+  const [pickNow, setPickNow] = useState(false);
+  useEffect(() => {
+    if (state !== "starting") return setPickNow(false);
+    const t = setTimeout(() => setPickNow(true), PICK_MS);
+    return () => clearTimeout(t);
+  }, [state]);
   const tryAgain = () => {
     restarts.current = [];
     setAttempt((n) => n + 1);
@@ -242,6 +276,22 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     clearTimeout(press.current?.timer);
     press.current = undefined;
   };
+  // One look per item: set again when the camera opens for it, kept after its first photo; the seller can let go
+  const [lookKept, setLookKept] = useState(false);
+  useEffect(() => {
+    setLookKept(false);
+    const look = item ? lookFor(item) : undefined;
+    if (!look || !cam.controls) return;
+    let over = false;
+    void applyLook(source, cam.controls, look).then((done) => { if (!over && done) setLookKept(true); });
+    return () => { over = true; };
+  }, [item, cam.controls, source]);
+  const releaseItemLook = () => {
+    if (!item) return;
+    releaseLook(item);
+    setLookKept(false);
+    void freeLook(source);
+  };
   const coarse = useMatch("(pointer: coarse)");
   const ios = isIOS();
 
@@ -258,6 +308,10 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     });
     return () => { over = true; };
   }, [test.caps, running, source]);
+  // ?camblindlog=1: the blind rounds' log, in the same readout
+  useEffect(() => {
+    if (test.blindLog && running !== undefined) setCaps(blindLines(blindEntries()));
+  }, [test.blindLog, running]);
 
   // The browser wanted a tap before it plays the picture
   const startTapped = () => {
@@ -331,7 +385,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   const desk = useMatch("(min-width: 1024px) and (min-height: 500px)"), land = useMatch("(min-width: 640px) and (max-height: 499.98px)");
   const upright = !desk && !land;
   const lastLevel = useRef<Level>(undefined);
-  const level = tilt ? levelOf(tilt, view, lastLevel.current) : undefined;
+  const level = tilt ? levelOf(tilt, view ?? (multiple ? "free" : undefined), lastLevel.current) : undefined;
   useEffect(() => { lastLevel.current = level; });
 
   // The live checks, on a small copy of the frame
@@ -364,7 +418,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 
   const all: CheckAnswer[] = [...answers];
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
-  const gate = shutterGate(test.shutter ?? SHUTTER_MODE, level);
+  const gate = shutterGate(shutterModeFor(test.shutter ?? SHUTTER_MODE, { free, blind: !!test.blind, waived }), level);
   if (level && gate.levelTips) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
   if (denied) all.push({ id: "motion", ok: false, tip: MOTION_TIP });
   const picked = pickTip(all);
@@ -385,7 +439,9 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     const t = setTimeout(() => setFaded(tip), QUIET_MS);
     return () => clearTimeout(t);
   }, [tip, loud]);
-  const showTip = tip && (loud || faded !== tip);
+  // A blind round shows no tips (a photo that couldn't be saved still says so)
+  const blind = test.blind;
+  const showTip = blind ? !!notice : tip && (loud || faded !== tip);
   const tipInStrip = upright && !loud;
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
@@ -393,10 +449,12 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
     if (!right) return setReady(false);
     const t = setTimeout(() => {
       setReady(true);
-      navigator.vibrate?.(30);
+      if (!blind) navigator.vibrate?.(30);
     }, READY_MS);
     return () => clearTimeout(t);
-  }, [right]);
+  }, [right, blind]);
+  // What the seller sees: nothing of it in a blind round
+  const seen = ready && !blind;
 
   // "hold": the shutter waits for the level; after a while the seller may take it anyway
   const [anyway, setAnyway] = useState(false);
@@ -407,26 +465,42 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
   }, [gate.held]);
   const held = gate.held && !anyway;
 
-  // One photo at a time: a second tap while the first is being saved does nothing
-  const saving = useRef(false);
+  // One photo per press: taps while it's saved, and just after, do nothing (shutterGuard.ts)
+  const guard = useRef(new ShutterGuard());
   const take = () => {
-    if (saving.current) return;
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live" || held) return;
-    saving.current = true;
+    if (!source.size() || state !== "live" || held || !guard.current.press(performance.now())) return;
     setFlash(true);
     setTimeout(() => setFlash(false), 150);
-    // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so
-    void source.capture().catch(() => undefined).then((got) => {
-      saving.current = false;
+    const at = new Date();
+    // A blind round: what would have shown, kept for the photo's name
+    const label = blind ? blindLabel(all, ready) : undefined;
+    const off = offInOrder(all);
+    const tilted = level?.tilt;
+    // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
+    // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
+    void source.capture().catch(() => undefined).then(async (got) => {
+      if (got && got.meta.source === "web") got = { ...got, blob: await withTakenAt(got.blob, at) };
+      guard.current.done(performance.now());
       if (!got) return setNotice(SAVE_TIP);
+      // The item's first photo: its look is kept (and set now, for the next shots in this opening)
+      if (item && !lookFor(item)) {
+        const look = keepLook(item, got.meta);
+        if (look && cam.controls) void applyLook(source, cam.controls, look).then((done) => { if (done) setLookKept(true); });
+      }
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      onPhoto(new File([got.blob], `camera-${stamp}.jpg`, { type: got.blob.type || "image/jpeg" }));
+      const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
+      if (blind) addBlind({ at: at.toISOString(), round: blind, name, tips: off, ready, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
+      onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
       setTaken((n) => n + 1);
-      if (!multiple) onClose();
+      if (!multiple) {
+        // The finger may still be tapping: those taps land on nothing, not on what's under the shutter
+        swallowTaps();
+        onClose();
+      }
     });
   };
 
@@ -448,10 +522,10 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5">
           {/* The level's numbers, here so they never cover the picture or its box; the arrow says which way to go */}
-          {state === "live" && level && (
+          {state === "live" && level && !blind && (
             <p aria-label={`Tilt ${Math.round(level.tilt.roll)} degrees, angle ${Math.round(level.tilt.pitch)} degrees`}
               className={`whitespace-nowrap rounded-full bg-raised px-3 py-1 text-sm tabular-nums ${level.straight && level.atAngle ? "text-accent" : "text-ink"}`}>
-              {turnArrow(level, view) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level, view)}</span>}
+              {turnArrow(level) && <span aria-hidden="true" className="mr-1 font-semibold">{turnArrow(level)}</span>}
               {view !== "top" && <>Level {Math.abs(Math.round(level.tilt.roll))}° · </>}Angle {Math.round(level.tilt.pitch)}°
             </p>
           )}
@@ -470,7 +544,7 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && <Overlay level={level} ready={ready} />}
+          {state === "live" && !blind && <Overlay level={level} ready={seen} />}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -479,7 +553,13 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
               )}
             </div>
           )}
-          {state === "live" && cam.locked && <p role="status" className="absolute left-3 top-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
+          {state === "live" && lookKept && (
+            <button type="button" onClick={releaseItemLook}
+              className="absolute right-3 top-3 min-h-11 whitespace-nowrap rounded-full bg-toast/85 px-3 py-1 text-sm text-ink">
+              Same look as this item · <span className="font-semibold text-accent">Unlock</span>
+            </button>
+          )}
+          {state === "live" && cam.locked && <p role="status" className="absolute left-3 bottom-3 rounded-full bg-accent px-3 py-1 text-sm font-semibold text-accent-ink">AE/AF lock</p>}
           {/* No live focus on a point (an iPhone): the phone's own camera can, one tap away */}
           {state === "live" && point && linkShown && coarse && cam.controls && !cam.controls.focus.tap && !guide && (
             <button type="button" onClick={() => setGuide(true)}
@@ -513,7 +593,13 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
             // Quiet hints: one line at the very top, over the edge of the picture rather than the item
             <p role="status" aria-live="polite" key={tip} className={`cam-tip absolute left-1/2 -translate-x-1/2 max-w-[94%] rounded-full text-center ${loud ? "top-3 bg-toast/95 px-4 py-2 text-[16px] font-semibold text-warn ring-1 ring-warn/60" : "top-2 truncate whitespace-nowrap bg-toast/75 px-3 py-1 text-sm text-ink"}`}>{tip}</p>
           )}
-          {state === "starting" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Starting the camera…</p>}
+          {state === "starting" && (
+            // The browser may be asking to allow the camera: a photo can come in another way meanwhile
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center">
+              <p role="status" className="text-muted">Starting the camera…</p>
+              {pickNow && <Button className="min-h-11" onClick={() => { onPick(); onClose(); }}>Pick a photo</Button>}
+            </div>
+          )}
           {state === "paused" && <p role="status" className="absolute inset-0 flex items-center justify-center text-muted">Camera paused</p>}
           {state === "tap" && (
             <div className="absolute inset-0 flex items-center justify-center p-6">
@@ -532,14 +618,14 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
       </div>
 
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pt-4 pb-4 pointer-coarse:gap-3 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 land:py-2 ${bar}`}>
-        <div className="justify-self-end land:justify-self-center land:self-end">{ask && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
-          {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={take}>Take it anyway</Button>}</div>
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className="min-h-11" onClick={ask}>Show the level</Button>}
+          {gate.held && anyway && state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
-          <button type="button" aria-label={ready ? "Take photo, ready" : "Take photo"} disabled={state !== "live" || held} onClick={take}
-            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${ready ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
+          <button type="button" aria-label={seen ? "Take photo, ready" : held && level ? `Take photo, waiting: ${heldReason(level, view)}` : "Take photo"} disabled={state !== "live" || held} onClick={take}
+            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
-          <p aria-hidden="true" className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${ready ? "font-semibold text-accent" : "text-muted pointer-coarse:invisible"}`}>
-            {ready ? "Ready" : <>Take photo<span className="block text-xs">Space</span></>}
+          <p aria-hidden="true" data-camera-word className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : held && level && state === "live" ? "font-semibold text-ink" : "text-muted pointer-coarse:invisible"}`}>
+            {seen ? "Ready" : held && level && state === "live" ? heldReason(level, view) : <>Take photo<span className="block text-xs">Space</span></>}
           </p>
         </div>
         <div className="justify-self-start land:justify-self-center land:self-start land:pt-6">{state === "live" && <Button className="min-h-11 whitespace-nowrap" onClick={() => { onPick(); if (!multiple) onClose(); }}>Pick a photo</Button>}</div>
@@ -551,8 +637,8 @@ export function CameraScreen({ title, view, checks: given, multiple = false, onP
 }
 
 /** Which way to move: aim (↑ ↓) before the horizon (↺ ↻), as the tip says; none when both are right. */
-export function turnArrow(level: Level, view?: View): string | undefined {
-  if (!level.atAngle && view) return level.target === PITCH.top ? "↓" : level.tilt.pitch > (level.target ?? PITCH[view]) ? "↑" : "↓";
+export function turnArrow(level: Level): string | undefined {
+  if (!level.atAngle && level.target !== undefined) return level.target === PITCH.top ? "↓" : level.tilt.pitch > level.target ? "↑" : "↓";
   if (!level.straight) return level.tilt.roll > 0 ? "↺" : "↻";
   return undefined;
 }

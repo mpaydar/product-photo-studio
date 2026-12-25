@@ -2,6 +2,7 @@
 // pattern, no photos of anyone), the guides, the level from a set tilt, one tip at a time, Ready, capture and upload
 import fs from "node:fs"; import { spawn } from "node:child_process";
 const [U, ...sizes] = process.argv.slice(2), D = process.env.OUT || (process.env.TMPDIR || "/tmp") + "/checks", sleep = (t) => new Promise((r) => setTimeout(r, t));
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
 fs.mkdirSync(D, { recursive: true }); fs.rmSync(D + "/prof-cam", { recursive: true, force: true });
 const CDP = process.env.CDP || "9351";
 const ch = spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--remote-debugging-port=" + CDP, "--user-data-dir=" + D + "/prof-cam", "--no-first-run", "--disable-component-update",
@@ -14,18 +15,21 @@ setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 480
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 const open = async () => {
   const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: "PUT" })).json(); const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r)); let k = 0; const Q = {}, bad = [];
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) Q[m.id]?.(m.result ?? m); else if (m.method == "Runtime.exceptionThrown") bad.push("JS " + m.params.exceptionDetails.exception?.description); else if (m.method == "Runtime.consoleAPICalled" && m.params.type == "error") bad.push("console " + m.params.args.map((a) => a.value ?? a.description).join(" ")); };
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) Q[m.id]?.(m.result ?? m); else if (m.method == "Runtime.exceptionThrown") bad.push("JS " + m.params.exceptionDetails.exception?.description); else if (m.method == "Runtime.consoleAPICalled" && String(m.params.args[0]?.value ?? "").startsWith("[gum]")) console.log("  page:", m.params.args.map((a) => a.value ?? a.description).join(" ")); else if (m.method == "Runtime.consoleAPICalled" && m.params.type == "error") bad.push("console " + m.params.args.map((a) => a.value ?? a.description).join(" ")); };
   const c = (method, params = {}) => new Promise((r) => { Q[++k] = r; ws.send(JSON.stringify({ id: k, method, params })); });
   const ev = async (x) => { const r = await c("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true, userGesture: true }); return r.exceptionDetails ? "ERR " + r.exceptionDetails.exception?.description : r.result?.value; };
   return { c, ev, bad };
 };
 const until = async (f, ms = 8000) => { for (let t = 0; t < ms; t += 200) { if (await f()) return true; await sleep(200); } return false; };
 let failed = [];
+const start = await (await import("./guard.mjs")).imagesNow(U);
 for (const size of sizes) {
   const [W, H] = size.split("x").map(Number), touch = W < 1024, problems = [];
   const ok = (name, x, more = "") => { if (!x) problems.push(name); console.log(W, x ? "ok  " : "FAIL", name, more); };
   const { c, ev, bad } = await open();
   for (const d of ["Page", "Runtime"]) await c(d + ".enable");
+  // Every camera request that fails says so in this log (Akil: a camera stopped starting once, with nothing recorded)
+  await c("Page.addScriptToEvaluateOnNewDocument", { source: `(()=>{const M=MediaDevices.prototype,g=M.getUserMedia;M.getUserMedia=function(...a){const t0=performance.now();return g.apply(this,a).catch(e=>{console.info('[gum] failed after '+Math.round(performance.now()-t0)+' ms:',e&&e.name,e&&e.message,JSON.stringify(a[0]));throw e})}})()` });
   await c("Page.setInterceptFileChooserDialog", { enabled: true }); // a picker opened by a fallback stays shut
   await c("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: touch ? 2 : 1, mobile: touch });
   if (touch) await c("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -36,9 +40,10 @@ for (const size of sizes) {
   const click = async (s) => { const n = await ev(`(()=>{const b=[...document.querySelectorAll('button')].filter(b=>(b.ariaLabel||b.textContent.trim())===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`); ok("button " + s, n > 0); await sleep(300); };
   // The start screen says "Take photos" before any photo, "Take photo" after
   const openCam = async () => { const n = await ev(`(()=>{const b=[...document.querySelectorAll('button')].filter(b=>/^Take photos?$/.test(b.textContent.trim())&&b.offsetParent);b[0]?.click();return b.length})()`); ok("a Take photo button", n > 0); await sleep(300); };
-  const images = async () => ((await (await fetch(U + "/api/images")).json()).images ?? []).length;
+  // Only this check's own images count, and only they are deleted
+  const { imagesNow } = await import("./guard.mjs"), had = await imagesNow(U);
+  const images = async () => [...(await imagesNow(U))].filter((id) => !had.has(id)).length;
   // A clean start; stand-in uploads are only the fake camera's pattern
-  for (const x of (await (await fetch(U + "/api/images")).json()).images ?? []) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
   await c("Page.navigate", { url: U + "/" }); await sleep(400); await ev("localStorage.clear()");
   // The live checks look at the picture; the fake camera's test pattern isn't a product shot, so they're forced ok
   // here and the level is what moves Ready (camtilt not set: the tilt comes from the orientation override)
@@ -76,7 +81,11 @@ for (const size of sizes) {
   for (const [name, b, g, want] of [["flat", 0, 0, "[0,0]"], ["top raised", 10, 0, "[0,-40]"], ["top lowered", -10, 0, "[0,40]"], ["left raised", 0, 10, "[-40,0]"], ["right raised", 0, -10, "[40,0]"]]) {
     await tilt(b, g);
     ok("bubble: " + name, await until(async () => (await bubble()) === want, 3000), String(await bubble()));
-    if (name === "top raised") await shot("2b-bubble");
+    if (name === "top raised") {
+      // From the start page the angle follows how the phone is held: 10° off straight down is not Ready
+      ok("off straight down: a tip, not Ready", await until(async () => (await text()).includes("Hold the phone flat") && !(await ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")), 3000), await text());
+      await shot("2b-bubble");
+    }
   }
   // On its side with the screen turned along: level, not 180
   if (touch) {
@@ -90,8 +99,9 @@ for (const size of sizes) {
   // The camera's Pick a photo opens the library: no capture on the input it opens
   const picked = await ev(`(()=>{let got;const o=HTMLInputElement.prototype.click;HTMLInputElement.prototype.click=function(){got=this;};[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Pick a photo')?.click();HTMLInputElement.prototype.click=o;return got?JSON.stringify({capture:got.getAttribute('capture'),type:got.type}):''})()`);
   ok("Pick a photo opens the library (no capture)", picked && JSON.parse(picked).capture === null, picked);
-  // Capture never waits for Ready
-  await click("Take photo");
+  // Capture never waits for Ready (the hold waits for the level only: level again, and at once, before Ready)
+  await tilt(90, 0); await sleep(250);
+  ok("level, Ready or not: the shutter works", await ev("(()=>{const b=document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]:not([disabled])');b?.click();return !!b})()"), await text());
   ok("1 photo taken", await until(() => text().then((t) => t.includes("1 photo"))), await text());
   await tilt(90, 0); await sleep(600);
   if (touch) await click("Take photo, ready");
@@ -238,7 +248,10 @@ for (const size of sizes) {
   ok("the shutter still works", await live());
   await click("Close camera");
   await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: pd });
-  // A camera that can't be pointed (as an iPhone): the tap shows the square, and a phone gets the link to its own camera
+  // A camera that can't be pointed (as an iPhone): the tap shows the square, and a phone gets the link to its own camera.
+  // Chrome's fake camera says it can focus on a point now, so it's told it can't, as an iPhone's browser does
+  const { identifier: nofocus } = await c("Page.addScriptToEvaluateOnNewDocument", { source: `(()=>{const T=MediaStreamTrack.prototype,g=T.getCapabilities;T.getCapabilities=function(){const c={...g.call(this)};for(const k of ['focusMode','focusDistance','pointsOfInterest','exposureMode','exposureCompensation','exposureTime','iso'])delete c[k];return c};
+    const s=MediaDevices.prototype.getSupportedConstraints;MediaDevices.prototype.getSupportedConstraints=function(){const c={...s.call(this)};delete c.pointsOfInterest;delete c.focusMode;return c}})()` });
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await c("Page.reload"); await sleep(1500);
   await openCam();
   await live();
@@ -253,22 +266,92 @@ for (const size of sizes) {
     ok("…and back", !(await text()).includes("Press and hold to lock"));
   } else ok("a computer: no link", !(await text()).includes("Focus on a part?"));
   await click("Close camera");
-  // The shutter setting (open with the user; "tip" stays the default): hold waits for the level, then "Take it anyway"
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=hold#/" }); await sleep(1500);
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: nofocus });
+  // A camera stopped without an "ended" event (track.stop()): the picture freezes, and the camera starts again by itself
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  await live();
+  await ev("window.__was=document.querySelector('[role=dialog] video').srcObject;window.__was.getVideoTracks()[0].stop()");
+  ok("stopped silently: the camera starts again", await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&!!v.srcObject&&v.srcObject!==window.__was&&v.srcObject.getVideoTracks()[0]?.readyState==='live'})()"), 8000), await text());
+  await click("Close camera");
+  // While the camera starts (or the browser asks), Pick a photo after a second, not 8
+  const { identifier: hang } = await c("Page.addScriptToEvaluateOnNewDocument", { source: "MediaDevices.prototype.getUserMedia=function(){return new Promise(()=>{})}" });
+  await c("Page.navigate", { url: U + "/?camtest=ok#/" }); await c("Page.reload"); await sleep(1500);
+  await openCam();
+  ok("starting: Pick a photo within 2 s", await until(() => text().then((t) => t.includes("Starting the camera") && t.includes("Pick a photo")), 2000), await text());
+  await click("Close camera");
+  await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: hang });
+  // The shutter holds by default (the user's choice): tilted, it waits and says why; "Take it anyway" after ~3 s
+  const shutterOn = "document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')";
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10#/" }); await sleep(1500);
   await openCam();
   await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
-  ok("hold, not level: the shutter waits", await until(() => ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]')?.disabled === true")), await text());
-  ok("…then Take it anyway", await until(() => text().then((t) => t.includes("Take it anyway")), 5000), await text());
+  const t0 = Date.now();
+  ok("hold, tilted: the shutter waits, dimmed", await until(() => ev(shutterOn + "?.disabled === true")), await text());
+  ok("…saying why", await until(() => ev("document.querySelector('[data-camera-word]')?.textContent === 'Level the phone'") ), await ev(shutterOn + "?.ariaLabel"));
+  ok("…not Take it anyway at once", !(await text()).includes("Take it anyway"), await text());
+  const appeared = await until(() => text().then((t) => t.includes("Take it anyway")), 5000), after = Date.now() - t0;
+  ok("…then Take it anyway, after about 3 s", appeared && after >= 2500 && after <= 5500, String(after) + " ms");
   await click("Take it anyway");
   ok("…which takes it", await until(() => text().then((t) => t.includes("1 photo"))), await text());
+  // Many photos: once taken anyway, the shutter doesn't wait again until the camera closes; the tip stays
+  await sleep(500);
+  ok("multi, once taken anyway: tilted, the shutter works at once", await until(() => ev(shutterOn + "?.disabled === false"), 1500) && !(await text()).includes("Take it anyway"), await text());
+  ok("…and the tip stays", (await text()).includes("to level it"), await text());
   await click("Close camera");
-  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camshutter=hold#/" }); await sleep(1500);
   await openCam();
-  ok("hold, level: the shutter works, Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]:not([disabled])')")));
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0})()"));
+  ok("opened again: it waits again", await until(() => ev(shutterOn + "?.disabled === true")), await text());
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  ok("hold, level: the shutter works at once", await ev(shutterOn + "?.disabled === false"), await text());
+  ok("…and Ready", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]:not([disabled])')")));
+  await click("Close camera");
+  // A blind round never holds: round 1 mustn't give itself away
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camblind=1#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  await sleep(500);
+  ok("blind, tilted: never held", await ev(shutterOn + "?.disabled === false") && !(await text()).includes("Level the phone"), await text());
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=tip#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  ok("tip (a switch now): tilted, the shutter works", await until(() => ev(shutterOn + "?.disabled === false")), await text());
   await click("Close camera");
   await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,10&camshutter=off#/" }); await sleep(1500);
   await openCam();
   ok("off: no level tip, Ready even tilted", await until(() => ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")) && !(await text()).includes("to level it"), await text());
+  await click("Close camera");
+  // A blind round (the user's phone test): nothing shown, but each photo's name says what would have been
+  await c("Page.navigate", { url: U + "/?camtest=blur&camtilt=0,0&camblind=1#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  await sleep(800);
+  ok("blind: no tip shown", !(await text()).includes("Hold still") && !(await ev("!!document.querySelector('[role=dialog] .cam-tip')")), await text());
+  ok("blind: no level readout", !(await text()).includes("Angle"), await text());
+  ok("blind: no guides (grid, corners, horizon) and no Show the level", !(await ev("!!document.querySelector('[data-camera-picture] svg')")) && !(await text()).includes("Show the level"), await text());
+  await ev("window.__names=[];const F=window.File;window.File=class extends F{constructor(b,n,o){super(b,n,o);window.__names.push(n)}}");
+  await click("Take photo");
+  ok("blind: the photo's name says blur", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-blur\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
+  await click("Close camera");
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblind=1#/" }); await sleep(1500);
+  await openCam();
+  await until(() => ev("(()=>{const v=document.querySelector('[role=dialog] video');return !!v&&v.videoWidth>0&&!v.paused})()"));
+  await sleep(800);
+  ok("blind, all right: no Ready shown", !(await ev("!!document.querySelector('button[aria-label=\"Take photo, ready\"]')")) && !(await text()).includes("Ready"), await text());
+  await ev("window.__names=[];const F=window.File;window.File=class extends F{constructor(b,n,o){super(b,n,o);window.__names.push(n)}}");
+  await click("Take photo");
+  ok("blind: the photo's name says ready", await until(() => ev("window.__names.some(n=>/^camera-.*-r1-ready\\.jpg$/.test(n))")), await ev("JSON.stringify(window.__names)"));
+  await click("Close camera");
+  // The log: both photos, on the phone only, shown with ?camblindlog=1
+  const log = await ev("JSON.parse(localStorage['studio.camblind']||'[]').map(e=>e.name.replace(/^camera-.*-r/,'r')+':'+e.ready+':'+e.tips.join(','))");
+  ok("blind: the log has both photos", Array.isArray(log) && log.length === 2 && log[0].startsWith("r1-blur.jpg:false:blur") && log[1] === "r1-ready.jpg:true:", JSON.stringify(log));
+  await c("Page.navigate", { url: U + "/?camtest=ok&camtilt=0,0&camblindlog=1#/" }); await sleep(1500);
+  await openCam();
+  ok("blind log: shown to copy", await until(() => ev("(document.querySelector('[data-camera-caps]')?.textContent??'').startsWith('blind rounds: 2 photos')")), await text());
   await click("Close camera");
   // A camera that never answers, and a picture the browser won't play until a tap
   const wl = "window.__wl=[];if(navigator.wakeLock)navigator.wakeLock.request=()=>{const s={released:false,release(){s.released=true;return Promise.resolve()}};window.__wl.push(s);return Promise.resolve(s)};";
@@ -304,6 +387,18 @@ for (const size of sizes) {
     await c("Page.removeScriptToEvaluateOnNewDocument", { identifier: jd });
     await tilt(90, 0);
   }
+  // The check frame's downscale (Habibi): one drawImage step vs halving, from a 4K source with fine grain over a
+  // soft picture. Cost per frame, and how much the grain survives (Laplacian variance at 320: lower = less fooled)
+  const down = await ev(`(()=>{const W=3840,H=2160,src=document.createElement('canvas');src.width=W;src.height=H;const g=src.getContext('2d');
+    const grad=g.createLinearGradient(0,0,W,H);grad.addColorStop(0,'#555');grad.addColorStop(1,'#999');g.fillStyle=grad;g.fillRect(0,0,W,H);
+    const d=g.getImageData(0,0,W,H),p=d.data;let s=7;for(let i=0;i<p.length;i+=4){s=(s*1103515245+12345)&0x7fffffff;const n=(s%41)-20;p[i]+=n;p[i+1]+=n;p[i+2]+=n;}g.putImageData(d,0,0);
+    const out=document.createElement('canvas');out.width=320;out.height=180;const o=out.getContext('2d',{willReadFrequently:true});
+    const keep=[];const halve=()=>{let f=src,fw=W,fh=H,i=0;while(fw>640&&fh>360){const c=keep[i]??=document.createElement('canvas');const nw=Math.ceil(fw/2),nh=Math.ceil(fh/2);if(c.width!==nw){c.width=nw;c.height=nh;}const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(f,0,0,nw,nh);f=c;fw=nw;fh=nh;i++;}return f;};
+    const lap=(im)=>{const q=im.data,w=320,h=180;let m=0,m2=0,n=0;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const c=(y*w+x)*4,v=4*q[c]-q[c-4]-q[c+4]-q[c-w*4]-q[c+w*4];m+=v;m2+=v*v;n++;}return m2/n-(m/n)**2;};
+    const run=(two)=>{o.imageSmoothingQuality=two?'high':'low';const t0=performance.now();let im;for(let k=0;k<30;k++){o.drawImage(two?halve():src,0,0,320,180);im=o.getImageData(0,0,320,180);}return {ms:+((performance.now()-t0)/30).toFixed(2),lap:Math.round(lap(im))};};
+    run(false);run(true);return JSON.stringify({one:run(false),halving:run(true)});})()`).then(JSON.parse).catch((e) => ({ err: String(e) }));
+  console.log(W, "downscale", JSON.stringify(down));
+  ok("halving downscale: under 15 ms a frame here", down.halving && down.halving.ms < 15, JSON.stringify(down));
   // Own photos can always come in: the camera refused, and a computer with no camera at all
   const uploads = () => ev("[...document.querySelectorAll('main button')].filter(b=>b.offsetParent).map(b=>b.textContent.trim()).join('|')");
   let id = await fresh("navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('denied','NotAllowedError'))");
@@ -326,6 +421,6 @@ for (const size of sizes) {
   console.log(W, "names", names);
   if (problems.length) { console.log(W, problems.length, "FAILED"); failed.push(size); } else console.log(W, "all ok");
 }
-for (const x of (await (await fetch(U + "/api/images")).json()).images ?? []) await fetch(U + "/api/images/" + x.image_id, { method: "DELETE" });
+await (await import("./guard.mjs")).deleteOwn(U, start);
 if (failed.length) console.log("FAILED at", failed.join(", "));
 end(failed.length ? 1 : 0);

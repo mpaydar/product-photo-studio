@@ -20,6 +20,21 @@ it("reads pitch and roll from the phone's orientation", () => {
   expect(tiltFrom({ x: -1, y: 0, z: 0 }, 90)).toEqual({ pitch: 0, roll: 0 });
   expect(tiltFrom({ x: 1, y: 0, z: 0 }, 270)).toEqual({ pitch: 0, roll: 0 });
   expect(tiltFrom({ x: 1, y: 0, z: 0 }, -90)).toEqual({ pitch: 0, roll: 0 });
+  // The screen's turn counts: held level in each of the four turns reads level (gravity along the phone's -y, -x,
+  // +y, +x), and a lean past each turn reads the same size and the same way
+  expect(tiltOf(90, 0, 0).roll).toBe(0);
+  expect(tiltOf(0, -90, 90).roll).toBe(0); // turned left, counter-clockwise
+  expect(tiltOf(-90, 0, 180).roll).toBe(0); // upside down
+  expect(tiltOf(0, 90, 270).roll).toBe(0); // turned right
+  expect(tiltOf(0, 90, -90).roll).toBe(0); // the older window.orientation's -90
+  const lean = (angle: number) => {
+    // turned `angle` and then 10° clockwise: gravity in the phone's frame at -(angle + 10)° from its -y
+    const a = ((angle + 10) * Math.PI) / 180, x = -Math.sin(a), y = -Math.cos(a);
+    const beta = Math.asin(-y), gamma = Math.asin(Math.max(-1, Math.min(1, x / Math.cos(beta))));
+    return tiltOf(beta * (180 / Math.PI), gamma * (180 / Math.PI) * (Math.cos(beta) < 0.01 ? 0 : 1), angle).roll;
+  };
+  for (const angle of [0, 90, 180, 270]) expect(Math.abs(lean(angle)), `turned ${angle}`).toBeCloseTo(10, 0);
+  expect(new Set([0, 90, 180, 270].map((a) => Math.sign(lean(a)))).size).toBe(1);
 });
 
 it("says one tip: the angle first, then the horizon", () => {
@@ -66,9 +81,9 @@ it("switches between upright and looking down without going back and forth", () 
   expect(levelOf({ pitch: -80, roll: 0 }).bubble).toBeUndefined(); // the camera points at the ceiling
 });
 
-it("green within 2 degrees straight on and straight down, 5 at 45", () => {
+it("green within 3 degrees straight on and straight down, 5 at 45", () => {
   const green = (pitch: number, view: "front" | "top" | "three-quarter") => levelOf({ pitch, roll: 0 }, view).atAngle;
-  expect([green(2, "front"), green(2.1, "front"), green(88, "top"), green(87.9, "top")]).toEqual([true, false, true, false]);
+  expect([green(3, "front"), green(3.1, "front"), green(87, "top"), green(86.9, "top")]).toEqual([true, false, true, false]);
   expect([green(40, "three-quarter"), green(50, "three-quarter"), green(39, "three-quarter"), green(51, "three-quarter")]).toEqual([true, true, false, false]);
 });
 
@@ -78,7 +93,7 @@ it("a front photo is straight on, ahead or straight down at an item that lies fl
   expect(levelOf({ pitch: 80, roll: 0 }, "front").tip).toBe("Hold the phone flat, camera straight down");
   // Being green at one doesn't widen the other
   const ahead = levelOf({ pitch: 0, roll: 0 }, "front");
-  expect(levelOf({ pitch: 87.5, roll: 0 }, "front", ahead).atAngle).toBe(false);
+  expect(levelOf({ pitch: 86.5, roll: 0 }, "front", ahead).atAngle).toBe(false);
 });
 
 it("the bubble goes to the side that's too high, in every direction", () => {
@@ -119,4 +134,19 @@ it("the screen's turn: screen.orientation, else the older window.orientation (iO
   expect(screenAngle({}, {})).toBe(0);
   // -90 and 270 are the same turn: held sideways the other way, the roll comes out the same
   expect(tiltOf(90, 0, -90).roll).toBe(tiltOf(90, 0, 270).roll);
+});
+
+it("a photo from the start page is judged by how the phone is held", () => {
+  const free = (pitch: number, was?: ReturnType<typeof levelOf>) => levelOf({ pitch, roll: 0 }, "free", was);
+  expect([0, 15, 30, 68, 85].map((p) => [free(p).target, free(p).atAngle])).toEqual([[0, true], [0, false], [undefined, true], [undefined, true], [90, false]]);
+  expect(free(15).tip).toBe("Aim a little higher");
+  expect(free(85).tip).toBe("Hold the phone flat, camera straight down");
+  expect(free(88)).toMatchObject({ target: 90, atAngle: true });
+  // The bands: once straight down, until 65; once straight on, until 25
+  expect([free(68, free(85)).target, free(64, free(85)).target]).toEqual([90, undefined]);
+  expect([free(24, free(15)).target, free(26, free(15)).target, free(24).target]).toEqual([0, undefined, undefined]);
+});
+
+it("a close-up or a lit screen still has no target, however the phone is held", () => {
+  expect([0, 15, 85].map((pitch) => levelOf({ pitch, roll: 0 }))).toEqual([0, 15, 85].map(() => expect.objectContaining({ target: undefined, atAngle: true })));
 });

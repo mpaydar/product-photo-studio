@@ -35,6 +35,14 @@ def _slow(img):
 if not REAL:
     fake_models.background_mask = _slow
 
+# This run's token (run.sh), so a check knows it's talking to its own throwaway server before it deletes anything.
+# First in the routes: the built frontend's mount catches every path.
+from starlette.routing import Route  # noqa: E402
+from starlette.responses import JSONResponse  # noqa: E402
+
+_TOKEN = os.environ.get("CHECK_TOKEN", "")
+app.router.routes.insert(0, Route("/api/check-server", lambda _req: JSONResponse({"token": _TOKEN} if _TOKEN else {}, headers={"Cache-Control": "no-store"})))
+
 if os.environ.get("FAKE_GUESS"):
     import numpy as np
     from backend.services import guess as _guess

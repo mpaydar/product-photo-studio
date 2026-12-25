@@ -43,6 +43,9 @@ const shotName = (shot: Shot) => (isWear(shot) ? "Your close-up" : shot.title);
 
 type Card = { kind: "shot"; shot: Shot } | { kind: "wear" } | { kind: "skipped"; shots: Shot[] };
 
+/** Angles the phone can't judge, so the shutter never waits for the level there: the item turned over, a close-up, items together. */
+const FREE_ANGLES = new Set<string>(["under", "closeup", "together"]);
+
 /**
  * The walk with the phone's own camera (UX guided angles §2, §4): one shot card between photos. The photo is
  * taken with the system camera; the next card shows at once while it uploads.
@@ -459,7 +462,8 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           onPhoto={() => { setHowTo(false); shoot(); }} onScreenshot={() => { setHowTo(false); screenshot.current?.click(); }} />
       )}
       {camera && (
-        <CameraScreen title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
+        <CameraScreen item={item.id} title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
+          free={card.kind !== "shot" || FREE_ANGLES.has(card.shot.angle ?? "")}
           onPhoto={(file) => onFile(file)} onFallback={() => input.current?.click()} onPick={() => library.current?.click()} onClose={() => setCamera(false)} />
       )}
       {picking && <CategoryPicker onPick={(c) => void changeCategory(c)} onClose={() => setPicking(false)} />}

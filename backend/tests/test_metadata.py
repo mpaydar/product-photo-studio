@@ -319,3 +319,26 @@ def test_the_stored_original_keeps_no_free_text(client, upload, make, name):
     if name.endswith(".jpg"):
         assert b"\xff\xee" in stored[:stored.index(b"\xff\xda")], "Adobe's marker is kept"
         assert stored[stored.index(b"\xff\xda"):] == sent[sent.index(b"\xff\xda"):]
+
+
+# The EXIF time the camera writes on the device (frontend/src/camera/exifWrite.ts), byte for byte as its unit test
+# checks it (SEGMENT_2026_12_25_0840_PLUS0100): keep both in step
+CAMERA_EXIF_TIME = bytes.fromhex(
+    "ffe1005b4578696600004d4d002a00000008000187690004000000010000001a00000000000290030002000000140000003890110002"
+    "000000070000004c00000000323032363a31323a32352030383a34303a3132002b30313a303000"
+)
+
+
+def test_camera_exif_time_is_read():
+    """A still from the live view has no EXIF; the time the device writes in is what the server reads as taken_at."""
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (120, 130, 140)).save(buf, format="JPEG", quality=90)
+    data = buf.getvalue()
+    assert batch_work._taken_at(data) is None
+    # After the JFIF APP0, where the device puts it
+    app0_end = 4 + int.from_bytes(data[4:6], "big")
+    with_time = data[:app0_end] + CAMERA_EXIF_TIME + data[app0_end:]
+    assert batch_work._taken_at(with_time) == "2026-12-25T08:40:12+01:00"
+    with Image.open(io.BytesIO(with_time)) as img:
+        img.load()  # still a good picture
+        assert img.size == (64, 48)

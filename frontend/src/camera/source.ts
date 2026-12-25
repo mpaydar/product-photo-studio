@@ -28,6 +28,11 @@ export interface CameraSource {
   stop(): void;
   /** Whether the camera is still running (false once the phone ended it). */
   alive(): boolean;
+  /**
+   * How far the picture has played, to tell a frozen one (a track stopped without an "ended" event, as the spec has
+   * it for stop()): it moves while the picture does. Undefined when not playing, or when the source can't tell.
+   */
+  progress?(): number | undefined;
   /** Shown again after the page was hidden: "ok" (it plays on), "restart" (it ended: start afresh), "play" (wants a tap). */
   wake(): Promise<"ok" | "restart" | "play">;
   /** The picture's size, as the camera gives it; undefined before it starts. */
@@ -84,6 +89,8 @@ export interface CaptureMeta {
   iso?: number;
   exposureTime?: number;
   whiteBalance?: string;
+  /** The white balance's colour temperature, where the camera says. */
+  kelvin?: number;
   locked?: boolean;
   /** A smaller photo than the camera's full size (a phone short of memory). */
   reduced?: boolean;
@@ -193,6 +200,11 @@ export class WebCameraSource implements CameraSource {
   alive() {
     const t = this.track();
     return !!t && t.readyState !== "ended";
+  }
+
+  progress() {
+    const v = this.video();
+    return v && this.stream && !v.paused ? v.currentTime : undefined;
   }
 
   async wake(): Promise<"ok" | "restart" | "play"> {
@@ -340,11 +352,18 @@ export class WebCameraSource implements CameraSource {
     const ctx = this.scratchCtx;
     if (!ctx) return undefined;
     const k = maxSide / Math.max(v.videoWidth, v.videoHeight);
-    this.scratch.width = Math.round(v.videoWidth * k);
-    this.scratch.height = Math.round(v.videoHeight * k);
-    ctx.drawImage(v, 0, 0, this.scratch.width, this.scratch.height);
-    return ctx.getImageData(0, 0, this.scratch.width, this.scratch.height);
+    const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+    const from = downTo(v, v.videoWidth, v.videoHeight, w, h, this.steps);
+    this.scratch.width = w;
+    this.scratch.height = h;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h);
   }
+
+  /** The halving steps' canvases, kept between frames. */
+  private readonly steps: HTMLCanvasElement[] = [];
 
   capture(opts: { maxDimensions?: { width: number; height: number } } = {}): Promise<Captured | undefined> {
     const v = this.video();
@@ -353,7 +372,14 @@ export class WebCameraSource implements CameraSource {
     const cap = opts.maxDimensions;
     const k = cap ? Math.min(1, cap.width / v.videoWidth, cap.height / v.videoHeight) : 1;
     const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
-    const meta: CaptureMeta = { source: "web", lens: this.label(), exposureBias: this.ev, locked: this.locks.size > 0 || undefined };
+    // What the camera says it's using now (exposureTime in 100 µs units), for keeping one item's look
+    const set = (this.track()?.getSettings() ?? {}) as unknown as Record<string, unknown>;
+    const num = (k: string) => (typeof set[k] === "number" ? (set[k] as number) : undefined);
+    const time = num("exposureTime");
+    const meta: CaptureMeta = {
+      source: "web", lens: this.label(), exposureBias: this.ev, locked: this.locks.size > 0 || undefined,
+      iso: num("iso"), exposureTime: time === undefined ? undefined : time / 10, kelvin: num("colorTemperature"),
+    };
     // Short of memory, a phone may give no photo at full size: once more at half the size
     return new Promise((done) => {
       toJpeg(grab(v, w, h), (blob) => {
@@ -363,6 +389,33 @@ export class WebCameraSource implements CameraSource {
       });
     });
   }
+}
+
+/**
+ * The picture halved step by step until it's within twice the check frame's size (Habibi: one big drawImage step
+ * samples only some pixels, so dim-light grain reads as detail and hides blur; halving averages them, as the
+ * stills the limits were tuned on were). 4K to 320: four GPU draws, then the one readback as before.
+ */
+export function downTo(source: CanvasImageSource, sw: number, sh: number, w: number, h: number, keep: HTMLCanvasElement[]): CanvasImageSource {
+  let from = source, fw = sw, fh = sh, i = 0;
+  while (fw > w * 2 && fh > h * 2 && typeof document !== "undefined") {
+    const c = (keep[i] ??= document.createElement("canvas"));
+    const nw = Math.ceil(fw / 2), nh = Math.ceil(fh / 2);
+    if (c.width !== nw || c.height !== nh) {
+      c.width = nw;
+      c.height = nh;
+    }
+    const ctx = c.getContext("2d");
+    if (!ctx) break;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, nw, nh);
+    from = c;
+    fw = nw;
+    fh = nh;
+    i++;
+  }
+  return from;
 }
 
 /** A canvas of the picture as it is now, `width` by `height`; undefined when the phone can't make one that big. */

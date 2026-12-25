@@ -59,3 +59,22 @@ export function pickTip(answers: CheckAnswer[]): { tip?: string; loud: boolean; 
   const bad = answers.filter((a) => !a.ok).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
   return { tip: bad[0]?.tip, loud: !!bad[0] && !QUIET.has(bad[0].id), ready: answers.length > 0 && bad.every((a) => QUIET.has(a.id)) };
 }
+
+/** The worst thing wrong now, by ORDER: a loud one first, else a quiet one; undefined when nothing is. */
+export function worstOf(answers: CheckAnswer[]): CheckAnswer["id"] | undefined {
+  return offInOrder(answers)[0];
+}
+
+/** The checks that are off, worst first: loud ones by ORDER, then quiet ones. */
+export function offInOrder(answers: CheckAnswer[]): CheckAnswer["id"][] {
+  const bad = answers.filter((a) => !a.ok).sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  return [...bad.filter((a) => !QUIET.has(a.id)), ...bad.filter((a) => QUIET.has(a.id))].map((a) => a.id);
+}
+
+/**
+ * A blind round (?camblind=N, the user's real-phone test): nothing is shown, but what would have been is put in
+ * the photo's name, camera-<time>-r<N>-<ready | the worst check>.jpg, to judge against afterwards.
+ */
+export function blindLabel(answers: CheckAnswer[], ready: boolean): string {
+  return ready ? "ready" : worstOf(answers) ?? "waiting";
+}
