@@ -1034,3 +1034,38 @@ describe("photos with the same name, as iPhones make them", () => {
     expect(after.store.getState().unfinished.map((p) => p.name)).toEqual(["image.jpg"]);
   });
 });
+
+describe("the camera's box", () => {
+  const box = { x: 0.11, y: 0.11, w: 0.78, h: 0.78 };
+  const sent = () => api.uploadFiles.mock.calls.map((c) => c[1].box);
+  it("goes with its photo, and no other photo has one", async () => {
+    const { store } = await openApp();
+    store.getState().add([file("camera.jpg")], { group: "camera", box });
+    store.getState().add([file("library.jpg")]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(Object.fromEntries(api.uploadFiles.mock.calls.map(([[f], o]) => [f.name, o.box]))).toEqual({ "camera.jpg": box, "library.jpg": undefined });
+  });
+  it("still has its box when the page was reloaded before it was sent", async () => {
+    const before = await openApp();
+    api.uploadFiles.mockImplementation(() => new Promise(() => {}));
+    before.store.getState().add([file("camera.jpg")], { group: "camera", box });
+    await vi.advanceTimersByTimeAsync(5000);
+    api.uploadFiles.mockReset().mockResolvedValue({ images: [image("id1")] });
+    const { store } = await openApp();
+    api.listImages.mockResolvedValue([]);
+    await store.getState().load();
+    await vi.advanceTimersByTimeAsync(5000);
+    store.getState().addUnfinished();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([box]);
+  });
+  it("refused by the server: the photo goes again without it, never lost", async () => {
+    const { store } = await openApp();
+    api.listImages.mockResolvedValue([]);
+    api.uploadFiles.mockRejectedValueOnce(new ApiError("Bad box", 422, { code: "invalid_box" }));
+    store.getState().add([file("camera.jpg")], { group: "camera", box });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent()).toEqual([box, undefined]);
+    expect(store.getState().photos[0].imageId).toBeTruthy();
+  });
+});

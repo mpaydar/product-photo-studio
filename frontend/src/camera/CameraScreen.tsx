@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type ShotCheck } from "./checks";
+import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
+import { CAMERA_BOX, type Box } from "./box";
 import { Overlay } from "./Overlay";
 import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
@@ -21,6 +22,7 @@ import { AppTop } from "./iphone/AppTop";
 import { bigLine, labelsOf, type SaidOfPhoto } from "./iphone/appTip";
 import { ShotLanding, ShotPreview, ShotView, type ShotShown } from "./iphone/ShotPreview";
 import { afterSaving, shotResult, shownShot, takenWith, type TakenWith } from "./iphone/shotResult";
+import { frameFit } from "./iphone/frameFit";
 import { smallCopy } from "./iphone/smallCopy";
 import { usePhotos, type StudioPhoto } from "../studio/photos";
 import { DistanceStrip } from "./native/DistanceStrip";
@@ -66,7 +68,7 @@ const NOTICE_MS = 4000;
  */
 type CamState = "starting" | "live" | "paused" | "tap" | "slow" | "none";
 
-export function CameraScreen({ title, view, free = false, item, checks: given, multiple = false, onPhoto, onOpen, onFallback, onPick, onClose }: {
+export function CameraScreen({ title, view, free = false, keepsBackground = false, item, checks: given, multiple = false, onPhoto, onOpen, onFallback, onPick, onClose }: {
   /** What the shot is, e.g. "Front". */
   title?: string;
   /** The item the photos are for: its first photo's exposure and white balance are kept for the rest (itemLook). */
@@ -75,12 +77,14 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   view?: View;
   /** A shot whose angle the phone can't judge (under, a close-up, items together): the shutter never waits for the level. */
   free?: boolean;
+  /** A shot that keeps its real background: nothing is cut out, so there is no box. */
+  keepsBackground?: boolean;
   /** The live shot checks (Habibi's piece mounts here); our first versions when none are given. */
   checks?: ShotCheck[];
   /** Stays open after a photo (the start screen); one photo, then closes (a guided shot). */
   multiple?: boolean;
-  /** Returns the photo's key where its progress can be followed: the iPhone app then shows it beside the shutter. */
-  onPhoto: (file: File) => string | void;
+  /** `box`: where in the photo the item is; none for the whole photo. Returns the photo's key where its progress can be followed: the iPhone app then shows it beside the shutter. */
+  onPhoto: (file: File, box?: Box) => string | void;
   /** Opens one of the photos just taken, leaving the camera. */
   onOpen?: (key: string) => void;
   /** Opens the file picker or the phone's own camera; called from a tap, so the browser allows it. */
@@ -90,12 +94,18 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
   onClose: () => void;
 }) {
   const test = useMemo(() => readCamTest(), []);
-  const checks = useMemo(() => given ?? shotChecks(), [given]);
   const video = useRef<HTMLVideoElement>(null);
   // Where the picture comes from: the browser's camera today; the phone's own through the app shell later
   const source = useMemo<CameraSource>(() => cameraSource(() => video.current), []);
   // The phone's own camera draws under the page: the page goes see-through while the camera is open (native only)
   const behind = !!source.behind;
+  // The frame is the box: it chooses the item. In the iPhone app; back on at each opening
+  const [whole, setWhole] = useState(false);
+  const boxed = behind && !keepsBackground && !test.blind; // a blind round shows no box, so it has none
+  const box = boxed && !whole ? CAMERA_BOX : undefined;
+  const boxNow = useRef(box);
+  useEffect(() => { boxNow.current = box; });
+  const checks = useMemo(() => given ?? shotChecks(undefined, boxed ? () => boxNow.current : undefined), [given, boxed]);
   useEffect(() => {
     if (!behind) return;
     document.documentElement.classList.add("camera-behind");
@@ -437,6 +447,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
 
   // The live checks, on a small copy of the frame
   const [answers, setAnswers] = useState<CheckAnswer[]>([]);
+  const lastFrame = useRef<Frame>(undefined);
   useEffect(() => {
     if (test.state) return setAnswers(test.state === "ok" ? forcedAnswers("blur").map((a) => ({ id: a.id, ok: true })) : forcedAnswers(test.state));
     if (state !== "live" || checks.length === 0) return;
@@ -450,6 +461,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         const frame = await source.previewFrame(CHECK_PX).catch(() => undefined);
         if (over) return;
         if (frame) {
+          lastFrame.current = frame;
           setAnswers(checks.map((c) => { try { return c.run(frame); } catch { return { id: c.id, ok: true }; } }));
           pace.every = nextPace(pace, performance.now() - t0);
         }
@@ -550,7 +562,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
     setSaid(undefined);
     const follow = behind && multiple, press = ++presses.current;
     if (follow) setSaving(true);
-    const answered = all;
+    const answered = all, within = box, showed = lastFrame.current; // as they were at the shutter
     setTimeout(() => setFlash(false), 150);
     const at = new Date();
     const byHand = takeByHand();
@@ -577,7 +589,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
       if (trial) noteShot(name, shotOf(got, byHand.cm, at));
       byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
-      const key = onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }));
+      const key = onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }), within);
       setTaken((n) => n + 1);
       if (follow && key) {
         const { meta, blob, width, height } = got;
@@ -589,7 +601,7 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         // Made after the photo is on its way, so neither the upload nor the next photo waits for it
         void smallCopy(blob, width, height, () => !closed.current).then((copy) => {
           // Into the record even if the camera has been closed since
-          if (trial && copy?.read && copy.blur) void noteSharp(name, { soft: !copy.blur.ok, norm: copy.read.norm, dir: copy.read.dir, luma: copy.read.luma });
+          if (trial && copy?.read && copy.blur) void noteSharp(name, { soft: !copy.blur.ok, norm: copy.read.norm, dir: copy.read.dir, luma: copy.read.luma }, showed && copy.frame && frameFit(showed, copy.frame));
           if (closed.current) return copy && URL.revokeObjectURL(copy.url);
           const now = takenWith(afterSaving(answered, copy?.blur), meta, copy?.blur ? "read" : "unread");
           setShots((s) => s.map((x) => (x.key === key ? { ...x, small: copy?.url, taken: now } : x)));
@@ -656,7 +668,14 @@ export function CameraScreen({ title, view, free = false, item, checks: given, m
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} />}
+          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} only={!!box} />}
+          {state === "live" && boxed && (
+            // In the strip under the frame, so it never covers the item
+            <button type="button" aria-pressed={whole} onClick={() => setWhole(!whole)}
+              className={`absolute right-2 bottom-0 min-h-11 px-2 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${whole ? "text-accent" : "text-ink"}`}>
+              <span className="rounded-full bg-toast/85 px-3 py-1.5">Whole photo</span>
+            </button>
+          )}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>

@@ -1,3 +1,4 @@
+import type { BoxResult } from "../camera/box";
 import type { EdgeCheck } from "./edge";
 import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
@@ -18,6 +19,7 @@ export interface ServerPhoto extends ImageEntry {
   edge_check?: EdgeCheck | null;
   /** How much of one side of the picture the first cutout touches, 0 to 1: the largest of the four sides. Servers that measure it only. */
   edge_contact?: number | null;
+  box_result?: BoxResult | null;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */

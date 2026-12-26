@@ -348,7 +348,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
           </div>
           {input(camera, { capture: "environment" })}
           {inCamera && (
-            <CameraScreen multiple onPhoto={(file) => { const [key] = add([file], { group: "camera" }); shot.current.push(key); setWaited(false); return key; }}
+            <CameraScreen multiple onPhoto={(file, box) => { const [key] = add([file], { group: "camera", box }); shot.current.push(key); setWaited(false); return key; }}
               onOpen={(key) => { setInCamera(false); window.location.hash = `/photo/${key}`; }}
               onFallback={() => camera.current?.click()}
               onPick={() => library.current?.click()}

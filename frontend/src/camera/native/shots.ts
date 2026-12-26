@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { inApp } from "../../lib/inApp";
+import type { FrameFit } from "../iphone/frameFit";
 import type { Captured } from "../source";
 
 /**
@@ -46,6 +47,11 @@ export interface Shot {
   sharp_light: number | null;
   /** The server's, from the first cutout: how much of one side of the photo the item touches, 0 to 1. */
   edge_contact: number | null;
+  /** Where the preview was in the saved photo (frameFit.ts), so whether the box on the screen is the box in the photo. */
+  frame_dx: number | null;
+  frame_dy: number | null;
+  frame_scale: number | null;
+  frame_match: number | null;
 }
 
 /** What the blur check read on the saved photo; `soft` is its own answer. */
@@ -70,6 +76,7 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     exposure_offset: round(meta.exposureOffset, 2), meter_x: round(meta.meterPoint?.x, 3), meter_y: round(meta.meterPoint?.y, 3),
     light_on: meta.torch ?? null, white_red: round(meta.whiteGains?.[0], 3), white_green: round(meta.whiteGains?.[1], 3), white_blue: round(meta.whiteGains?.[2], 3),
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
+    frame_dx: null, frame_dy: null, frame_scale: null, frame_match: null,
   };
 }
 
@@ -116,11 +123,12 @@ export const noteShot = (name: string, shot: Shot) => keep({ ...waiting(), [name
 /** The ids of photos that have arrived, while the app is open: how sharp one is may be known only after its record went. */
 const arrived = new Map<string, string>();
 
-/** How sharp the saved photo is, into its record: before the photo has arrived or after. */
-export function noteSharp(name: string, s: Sharpness): Promise<void> {
+/** How sharp the saved photo is, and how it fits what the screen showed, into its record: before the photo has arrived or after. */
+export function noteSharp(name: string, s: Sharpness, fit?: FrameFit): Promise<void> {
   const w = waiting(), id = w[name]?.id ?? arrived.get(name), shot = (id ? useShots.getState().shots[id] : undefined) ?? w[name]?.shot;
   if (!shot) return Promise.resolve();
-  const more: Shot = { ...shot, soft: s.soft, sharp_norm: round(s.norm, 4), sharp_dir: round(s.dir, 4), sharp_light: round(s.luma, 1) };
+  const more: Shot = { ...shot, soft: s.soft, sharp_norm: round(s.norm, 4), sharp_dir: round(s.dir, 4), sharp_light: round(s.luma, 1),
+    frame_dx: round(fit?.dx, 4), frame_dy: round(fit?.dy, 4), frame_scale: round(fit?.scale, 4), frame_match: round(fit?.match, 3) };
   keep({ ...w, [name]: { shot: more, id } });
   if (!id) return Promise.resolve();
   know({ [id]: more });

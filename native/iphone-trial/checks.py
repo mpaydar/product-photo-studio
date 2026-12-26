@@ -55,7 +55,7 @@ def for_the_app(app, only=()):
 
 
 NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height", "sharp_norm", "sharp_dir", "sharp_light", "iso", "exposure_ms",
-           "white_red", "white_green", "white_blue", "edge_contact", "meter_x", "meter_y")
+           "white_red", "white_green", "white_blue", "edge_contact", "meter_x", "meter_y", "frame_scale")
 
 
 def record(sent):
@@ -63,7 +63,7 @@ def record(sent):
     kept = {k: sent.get(k) for k in NUMBERS}
     if any(v is not None and (type(v) not in (int, float) or not 0 <= v < 100_000) for v in kept.values()):
         raise ValueError
-    ev = {k: sent.get(k) for k in ("exposure_bias", "exposure_offset")}
+    ev = {k: sent.get(k) for k in ("exposure_bias", "exposure_offset", "frame_dx", "frame_dy", "frame_match")}
     if any(v is not None and (type(v) not in (int, float) or not -20 <= v <= 20) for v in ev.values()):
         raise ValueError
     named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None), "light_on": (True, False, None)}

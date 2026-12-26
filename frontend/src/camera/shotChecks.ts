@@ -1,3 +1,4 @@
+import type { Box } from "./box";
 import { TIPS, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 
 /**
@@ -47,6 +48,8 @@ export interface Look {
   edges: [number, number, number, number];
   /** The blob's mean distance from the background in each edge strip: shadows and table edges read low. */
   edgeE: [number, number, number, number];
+  /** As edges and edgeE, along the camera's box: a strip on each of its lines. None without a box. */
+  box?: { edges: Look["edges"]; edgeE: Look["edgeE"] };
   /** The blob's mean colour distance from the background: how clearly it stands out. */
   distinct: number;
   /** How solid the blob is: its share of its own bounding box (scattered specks are low). */
@@ -106,7 +109,7 @@ function pct(a: ArrayLike<number>, p: number, lo = -128, hi = 128): number {
 }
 const median = (a: ArrayLike<number>, lo?: number, hi?: number) => (a.length ? pct(a, 0.5, lo, hi) : 0);
 
-export function look(f: Frame): Look {
+export function look(f: Frame, box?: Box): Look {
   const { data: d, width: w, height: h } = f;
   const n = w * h;
   const Y = new Float32Array(n), L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
@@ -208,6 +211,13 @@ export function look(f: Frame): Look {
     return [all ? hit / all : 0, hit ? sum / hit : 0];
   };
   const strips = [strip(0, h, 0, e), strip(0, e, 0, w), strip(0, h, w - e, w), strip(h - e, h, 0, w)];
+  const onBox = () => {
+    if (!box) return undefined;
+    const l = Math.round(box.x * w), t = Math.round(box.y * h), r = Math.round((box.x + box.w) * w), b = Math.round((box.y + box.h) * h);
+    // Just inside each line, so an item that only touches it counts too
+    const lines = [strip(t, b, l, l + e), strip(t, t + e, l, r), strip(t, b, r - e, r), strip(b - e, b, l, r)];
+    return { edges: lines.map((x) => x[0]) as Look["edges"], edgeE: lines.map((x) => x[1]) as Look["edgeE"] };
+  };
   return {
     sharp,
     norm: sharp / (yVar + 25),
@@ -220,6 +230,7 @@ export function look(f: Frame): Look {
     size: blobN / n,
     edges: strips.map((x) => x[0]) as Look["edges"],
     edgeE: strips.map((x) => x[1]) as Look["edgeE"],
+    box: onBox(),
     distinct: blobN ? blobE / blobN : 0,
     solid: blobN ? blobN / ((x1 - x0 + 1) * (y1 - y0 + 1)) : 0,
     thin: blobN ? blobEdge / blobN : 0,
@@ -264,15 +275,21 @@ const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found &&
 /** Blends in: a busy ring, or (in enough light) the core close to the background or the item only faintly different. */
 const blends = (l: Look) => !blownOut(l) && (l.size >= LIMITS.found ? l.distinct < LIMITS.faint : l.contrast < LIMITS.faintGone);
 /** Cut off: the item itself (standing out, not a shadow or a table edge) running into an edge. */
-const cutOff = (l: Look) => !busy(l) && l.edges.some((share, i) => share > LIMITS.edge && l.edgeE[i] >= LIMITS.edgeE);
+const reaches = (s: Pick<Look, "edges" | "edgeE">) => s.edges.some((share, i) => share > LIMITS.edge && s.edgeE[i] >= LIMITS.edgeE);
+const cutOff = (l: Look) => !busy(l) && reaches(l);
+/** On the box's lines, by the same limits: a quiet hint, the item stays whole. */
+const onBoxLine = (l: Look) => !busy(l) && !!l.box && reaches(l.box);
 /** Clearly sharp: twice the blur limits or more, in enough light to tell (the gyroscope's shake is ignored then). */
 const crisp = (l: Look) => l.luma >= LIMITS.sharpLight && l.norm >= 2 * LIMITS.norm && l.dir >= 2 * LIMITS.dir;
 const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): CheckAnswer => (bad ? { id, ok: false, tip } : { id, ok: true });
 
-/** The checks, sharing one look a frame (the screen runs them on the same frame, one after another). */
-export function shotChecks(now: () => number = () => performance.now()): ShotCheck[] {
+/**
+ * The checks, sharing one look a frame (the screen runs them on the same frame, one after another). `box`: the camera's
+ * box now, none for the whole photo; only a camera with a box has its check.
+ */
+export function shotChecks(now: () => number = () => performance.now(), box?: () => Box | undefined): ShotCheck[] {
   let last: { frame: Frame; look: Look } | undefined;
-  const at = (f: Frame) => (last?.frame === f ? last.look : (last = { frame: f, look: look(f) }).look);
+  const at = (f: Frame) => (last?.frame === f ? last.look : (last = { frame: f, look: look(f, box?.()) }).look);
   let best: { sharp: number; thin: number; grid: Float32Array; at: number }[] = [];
   const blurry = (l: Look) => {
     // Too dark to tell: the light hint says what to do
@@ -291,6 +308,7 @@ export function shotChecks(now: () => number = () => performance.now()): ShotChe
     { id: "blur", run: (f) => { const l = at(f), bad = blurry(l); return bad ? answer("blur", true) : { id: "blur", ok: true, crisp: crisp(l) }; } },
     // The item reaching an edge, not any pixel unlike the ring; a busy room can't be judged
     { id: "cut-off", run: (f) => answer("cut-off", cutOff(at(f))) },
+    ...(box ? [{ id: "box" as const, run: (f: Frame) => answer("box", onBoxLine(at(f))) }] : []),
     { id: "small", run: (f) => answer("small", small(at(f))) },
     { id: "low-contrast", run: (f) => answer("low-contrast", blends(at(f))) },
     { id: "glare", run: (f) => { const l = at(f); return answer("glare", l.luma <= LIMITS.bright && l.glare > LIMITS.glare); } },

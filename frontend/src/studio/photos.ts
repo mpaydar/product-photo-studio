@@ -1,3 +1,4 @@
+import { badBox, type Box, type BoxResult } from "../camera/box";
 import type { EdgeCheck } from "./edge";
 import { create } from "zustand";
 import { forgetRicher } from "./richerAuto";
@@ -71,6 +72,8 @@ export interface StudioPhoto {
   edgeCheck?: EdgeCheck;
   /** How much of one side of the picture the first cutout touches, 0 to 1, where the server measured it. */
   edgeContact?: number;
+  /** What the server found at the camera's box, for the cutout it names. */
+  boxResult?: BoxResult;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -89,6 +92,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (!Number.isNaN(expires)) out.expiresAt = expires;
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
   if (image.edge_contact !== undefined) out.edgeContact = image.edge_contact ?? undefined;
+  if (image.box_result !== undefined) out.boxResult = image.box_result ?? undefined;
   noteContact(image.image_id, image.edge_contact);
   return out;
 };
@@ -339,7 +343,7 @@ interface PhotosState {
   /** Shows the photos at once and uploads them in the background. Returns their keys. */
   /** With cutout false, as for a collage's Layout, the photo is sent to the AI only once asked with retry. */
   /** group: Home's camera ("camera") or pick, drop and paste ("pick"): photos taken back to back go in one item. */
-  add: (files: File[], options?: { cutout?: boolean; group?: "camera" | "pick" }) => string[];
+  add: (files: File[], options?: { cutout?: boolean; group?: "camera" | "pick"; box?: Box }) => string[];
   /** Uploads again every photo that couldn't be uploaded. */
   retryUploads: () => void;
   /** Photos picked before the page was reloaded or left, and not uploaded. */
@@ -678,6 +682,10 @@ export const usePhotos = create<PhotosState>((set, get) => {
           newIdFor(key);
           continue;
         }
+        if (badBox(err) && options?.box) {
+          options = { ...options, box: undefined };
+          continue;
+        }
         // The item it was to join is gone: on its own instead
         if (err instanceof ApiError && err.code === "not_found" && options?.itemId) {
           options = { ...options, itemId: undefined };
@@ -737,7 +745,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       };
       const itemId = await itemIdFor(key, arrival, listItems);
       if (!find(key)) return;
-      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, onProgress, itemId });
+      const answer: Awaited<ReturnType<typeof uploadFiles>> | undefined = await sendFile(key, file, { removeBackground: wanted && serverQueue !== false, onProgress, itemId, box: boxes.get(key) });
       if (!answer) return;
       const { images, problem } = answer;
       donePending(key);
@@ -751,6 +759,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       void shotArrived(file.name, image.image_id);
       // It had arrived before, and the server's list has shown it since: one tile is enough
       if (get().photos.some((p) => p.key !== key && p.imageId === image.image_id)) return set({ photos: get().photos.filter((p) => p.key !== key) });
+      boxes.delete(key);
       patch(key, { imageId: image.image_id, width: image.width, height: image.height, sent: undefined, size: undefined, ...extras(image) });
       if (!wanted) {
         keepWhole.delete(key);
@@ -792,6 +801,8 @@ export const usePhotos = create<PhotosState>((set, get) => {
 
   /** Photos uploaded without asking for a cutout. */
   const keepWhole = new Set<string>();
+  /** The camera's box of photos not on the server yet, by key. */
+  const boxes = new Map<string, Box>();
 
   let loading: Promise<void> | undefined;
   return {
@@ -861,16 +872,17 @@ export const usePhotos = create<PhotosState>((set, get) => {
       for (const photo of fresh) if (photo.status === "waiting") startRemoval(photo.key);
     },
 
-    add: (files, { cutout = true, group: grouping } = {}) => {
+    add: (files, { cutout = true, group: grouping, box } = {}) => {
       const addedAt = Date.now();
       const group = files.length > 1 ? `g-${addedAt}` : undefined;
       const added = files.map(
         (file): StudioPhoto => ({ key: randomId(), name: file.name, file, status: "uploading", addedAt, group }),
       );
       if (!cutout) for (const { key } of added) keepWhole.add(key);
+      if (box) for (const { key } of added) boxes.set(key, box);
       if (grouping) planGroups(added.map(({ key, name, file }) => ({ key, name, file: file! })), grouping);
       set({ photos: [...added, ...get().photos], problem: undefined });
-      void keepPending(added.map(({ key, name, file }) => ({ key, name, addedAt, group, whole: !cutout, file: file! })));
+      void keepPending(added.map(({ key, name, file }) => ({ key, name, addedAt, group, whole: !cutout, box, file: file! })));
       void uploadAll(added.map((p) => p.key));
       return added.map((p) => p.key);
     },
@@ -884,9 +896,12 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const again = get().unfinished.filter((p): p is Unfinished & { file: File } => p.file !== undefined);
       set({ unfinished: get().unfinished.filter((p) => !p.file) });
       const photos = again.map(({ key, name, file, addedAt, group }): StudioPhoto => ({ key, name, file, addedAt, group, status: "uploading" }));
-      for (const { key, whole } of again) if (whole) keepWhole.add(key);
+      for (const { key, whole, box } of again) {
+        if (whole) keepWhole.add(key);
+        if (box) boxes.set(key, box);
+      }
       set({ photos: [...photos, ...get().photos] });
-      void keepPending(again.map(({ key, name, addedAt, group, whole, began, file }) => ({ key, name, addedAt, group, whole, began, file })));
+      void keepPending(again.map(({ key, name, addedAt, group, whole, box, began, file }) => ({ key, name, addedAt, group, whole, box, began, file })));
       void uploadAll(again.map((p) => p.key));
     },
 
@@ -920,7 +935,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, edgeContact: undefined, thumb: undefined, error: undefined,
+        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, edgeContact: undefined, boxResult: undefined, thumb: undefined, error: undefined,
         stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
       });
       // The server queued it already; asking again is harmless and starts the usual following
@@ -933,7 +948,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, edgeContact: undefined, thumb: undefined,
+        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, edgeContact: undefined, boxResult: undefined, thumb: undefined,
         error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
       });
     },

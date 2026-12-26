@@ -1,3 +1,4 @@
+import { appendBox, type Box } from "../camera/box";
 import { ApiError, postFormWithProgress, postJson, request } from "./http";
 import type { ImageEntry } from "./types";
 
@@ -24,7 +25,7 @@ export interface UploadResult {
 /** Uploads what it can. Unusable files don't stop the others. */
 export async function uploadFiles(
   files: File[],
-  options: { removeBackground?: boolean; clientId?: string; itemId?: string; onProgress?: (sent: number, total: number) => void } = {},
+  options: { removeBackground?: boolean; clientId?: string; itemId?: string; box?: Box; onProgress?: (sent: number, total: number) => void } = {},
 ): Promise<UploadResult> {
   const refused: { filename: string; message: string }[] = [];
   const form = new FormData();
@@ -39,6 +40,7 @@ export async function uploadFiles(
   if (options.clientId) form.append("client_id", options.clientId);
   // Joins that item (photos taken back to back, or the one the seller chose)
   if (options.itemId) form.append("item_id", options.itemId);
+  appendBox(form, options.box);
   let images: ImageEntry[] = [];
   if (refused.length < files.length) {
     // With onProgress the real bytes sent are reported, for the seller's progress line

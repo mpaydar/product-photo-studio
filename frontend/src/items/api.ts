@@ -1,3 +1,4 @@
+import { appendBox, badBox, type Box } from "../camera/box";
 import { shotArrived } from "../camera/native/shots";
 import { ApiError, request } from "../lib/http";
 import type { ImageEntry } from "../lib/types";
@@ -45,7 +46,7 @@ export const restoreItemPhoto = async (itemId: string, photoId: string): Promise
   (await request(`/api/items/${itemId}/photos/${photoId}/restore`, { method: "POST" })).json();
 
 /** One shot's photo, joining the item at the end; cut out unless it keeps its real background (a size shot, a screenshot). */
-export async function uploadShot(itemId: string, file: File, shot: { id?: string; index?: number; keepBackground?: boolean; screenshot?: boolean }): Promise<ImageEntry> {
+export async function uploadShot(itemId: string, file: File, shot: { id?: string; index?: number; keepBackground?: boolean; screenshot?: boolean; box?: Box }): Promise<ImageEntry> {
   const form = new FormData();
   form.append("files", file);
   form.append("item_id", itemId);
@@ -55,8 +56,17 @@ export async function uploadShot(itemId: string, file: File, shot: { id?: string
   // The server queues no cutout for either, and keeps the real background at once
   if (shot.screenshot) form.append("screenshot", "true");
   else if (shot.keepBackground) form.append("real_background", "true");
-  else form.append("remove_bg", "true");
-  const data = (await (await request("/api/upload", { method: "POST", body: form })).json()) as { images: ImageEntry[]; errors?: { message: string }[] };
+  else {
+    form.append("remove_bg", "true");
+    appendBox(form, shot.box);
+  }
+  const send = () => request("/api/upload", { method: "POST", body: form });
+  const answer = await send().catch((err: unknown) => {
+    if (!badBox(err)) throw err;
+    form.delete("box");
+    return send();
+  });
+  const data = (await answer.json()) as { images: ImageEntry[]; errors?: { message: string }[] };
   if (!data.images?.length) throw new Error(data.errors?.[0]?.message ?? "This photo couldn't be added.");
   void shotArrived(file.name, data.images[0].image_id);
   return data.images[0];

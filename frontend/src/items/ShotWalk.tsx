@@ -6,6 +6,7 @@ import { AngleDrawing } from "./AngleDrawing";
 import { CategoryPicker, categoryLabel } from "./CategoryPicker";
 import { blendOf, mayOffer, retakeText, type Blend, type EdgeCheck } from "./contrast";
 import { HowToSheet } from "./HowToSheet";
+import type { Box } from "../camera/box";
 import { CameraScreen } from "../camera/CameraScreen";
 import { canUseCamera, viewOf } from "../camera/views";
 import { askMotionForBlind } from "../camera/useLevel";
@@ -30,6 +31,8 @@ interface Photo {
   shot: Shot;
   file: File;
   asScreenshot: boolean;
+  /** The camera's box, when the photo is from our camera. */
+  box?: Box;
   /** A close-up's place among them. */
   index?: number;
   /** The photos on the shot when this one was taken: it replaces the first. */
@@ -157,12 +160,12 @@ export function ShotWalk({ item, start, onItem, onClose }: {
     askMotionForBlind(!!readCamTest().blind);
     setCamera(true);
   };
-  const onFile = (file: File, asScreenshot = false) => {
+  const onFile = (file: File, asScreenshot = false, box?: Box) => {
     const wear = card.kind === "wear";
     const shot = card.kind === "shot" ? card.shot : wearShot(item.category);
     // A new photo of a shot takes the place of the one that didn't upload
     if (!wear) setUnsent((u) => u.filter((x) => x.shot.id !== shot.id));
-    void send({ shot, file, asScreenshot, index: wear ? nextWearIndex.current++ : undefined, before: wear ? [] : onShot(item, shot.id) });
+    void send({ shot, file, asScreenshot, box, index: wear ? nextWearIndex.current++ : undefined, before: wear ? [] : onShot(item, shot.id) });
     if (!wear) advance(new Set([shot.id]), skipped);
   };
   const sendAgain = (photo: Unsent) => {
@@ -185,7 +188,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
           onItem(now);
           image = onShot(now, shot.id).find((id) => (wear ? now.shots[id].shot_index === index : !photo.before.includes(id)));
         }
-        image ??= (await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot })).image_id;
+        image ??= (await uploadShot(item.id, file, { id: shot.id, index, keepBackground: shot.keep_background, screenshot: asScreenshot, box: photo.box })).image_id;
       } catch (err) {
         if (wear) setCloseUps((n) => n - 1);
         if (canSendAgain(err)) setUnsent((u) => [...u, { ...photo, why: whyNot(err), told: false }]);
@@ -469,8 +472,8 @@ export function ShotWalk({ item, start, onItem, onClose }: {
       )}
       {camera && (
         <CameraScreen item={item.id} title={card.kind === "shot" ? card.shot.title : "Close-up"} view={card.kind === "shot" ? viewOf(card.shot.angle, card.shot.id) : undefined}
-          free={card.kind !== "shot" || FREE_ANGLES.has(card.shot.angle ?? "")}
-          onPhoto={(file) => onFile(file)} onFallback={() => input.current?.click()} onPick={() => library.current?.click()} onClose={() => setCamera(false)} />
+          keepsBackground={card.kind === "shot" && !!card.shot.keep_background} free={card.kind !== "shot" || FREE_ANGLES.has(card.shot.angle ?? "")}
+          onPhoto={(file, box) => onFile(file, false, box)} onFallback={() => input.current?.click()} onPick={() => library.current?.click()} onClose={() => setCamera(false)} />
       )}
       {picking && <CategoryPicker onPick={(c) => void changeCategory(c)} onClose={() => setPicking(false)} />}
     </div>

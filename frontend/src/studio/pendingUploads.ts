@@ -1,3 +1,4 @@
+import type { Box } from "../camera/box";
 import { dropFile, getFile, putFile } from "./keptFiles";
 
 /**
@@ -14,6 +15,8 @@ export interface PendingUpload {
   group?: string;
   /** Added without asking for a cutout. */
   whole?: boolean;
+  /** The camera's box: only what's inside is the item. */
+  box?: Box;
   /** When its upload first began: only then can it be on the server already. */
   began?: number;
   /** The page that is uploading it. */

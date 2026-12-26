@@ -18,6 +18,8 @@ export interface TakenWith {
 
 // Each names the photo: the labels above the line are about the live picture, which may be fine again
 const CUT_OFF = { short: "Cut off?", text: "Part of the item may be cut off: step back and take it again" };
+const OUT_OF_BOX = { short: "Look at edges", text: "The item reaches past the frame, so it was kept whole: take a look" };
+const NOTHING = { short: "Not in frame", text: "Nothing found inside the frame" };
 const EDGES = { short: "Look at edges", text: "Edges may be wrong: take a look" };
 const SOFT = { short: "Maybe soft", text: "Photo may be soft: retake?" };
 const FAULTS: Partial<Record<CheckAnswer["id"], { short: string; text: string }>> = {
@@ -33,7 +35,9 @@ const TOO_CLOSE = { short: "Too close", text: "Photo was too close to be sharp: 
 export function takenWith(answers: CheckAnswer[], near: { distanceM?: number; minFocusM?: number } = {}, saved: TakenWith["saved"] = "reading"): TakenWith {
   // The photo's own numbers have the last word on too close; without them, the live check's. Never "Move closer" with it
   const close = (nearCheck(near.distanceM, near.minFocusM) ?? answers.find((a) => a.id === "near"))?.ok === false;
-  const off = offInOrder(answers).filter((id) => id !== "near" && !(close && id === "small"));
+  const all = offInOrder(answers), tooBig = all.includes("cut-off") || all.includes("box");
+  // One thing to do: an item past the photo's edge is past the box too, and one too big for either never gets "Move closer"
+  const off = all.filter((id) => id !== "near" && !((close || tooBig) && id === "small") && !(id === "box" && all.includes("cut-off")));
   const worst = off.find((id) => !QUIET.has(id));
   const tips = off.filter((id) => id !== "motion").map((id) => FAULTS[id]?.text ?? answers.find((a) => a.id === id && !a.ok)?.tip);
   const notes = [...new Set([close ? TOO_CLOSE.text : undefined, ...tips].filter((t): t is string => !!t))];
@@ -47,6 +51,9 @@ export function takenWith(answers: CheckAnswer[], near: { distanceM?: number; mi
 export const CONTACT = 0.15;
 const cutOff = (photo: StudioPhoto) => photo.status === "ready" && !photo.stopped && !!photo.cutoutRevision && (photo.edgeContact ?? 0) >= CONTACT;
 
+/** What the server found at the box, for the cutout that shows. */
+const boxed = (photo: StudioPhoto) => (photo.boxResult?.revision === photo.cutoutRevision ? photo.boxResult : undefined);
+
 const edgesInDoubt = (photo: StudioPhoto) => !!photo.edgeCheck?.check && photo.edgeCheck.revision === photo.cutoutRevision;
 
 /**
@@ -55,7 +62,7 @@ const edgesInDoubt = (photo: StudioPhoto) => !!photo.edgeCheck?.check && photo.e
  */
 export function notesOf(photo: StudioPhoto, taken: TakenWith | undefined, text: string): string[] {
   const said = taken?.notes ?? [];
-  const tooBig = text === CUT_OFF.text || said.includes(CUT_OFF.text) || cutOff(photo);
+  const tooBig = text === CUT_OFF.text || text === OUT_OF_BOX.text || said.includes(TIPS.box) || said.includes(CUT_OFF.text) || cutOff(photo);
   const notes = said.filter((n) => n !== text && !(n === TIPS.small && tooBig));
   return cutOff(photo) && edgesInDoubt(photo) ? [EDGES.text, ...notes] : notes;
 }
@@ -99,11 +106,13 @@ export function shotResult(photo: StudioPhoto, taken?: TakenWith): ShotResult {
     case "ready":
       if (photo.stopped || !photo.cutoutRevision) return say("plain", "Photo kept", "Background kept");
       // Before the edges: stepping back is what helps, and a cut-off item often has doubtful edges too
+      if (boxed(photo)?.empty) return { ...say("look", NOTHING.short, NOTHING.text), more: "Take it again with the item in the frame, or use Whole photo" };
       if (cutOff(photo)) return say("look", CUT_OFF.short, CUT_OFF.text);
       if (edgesInDoubt(photo)) return say("look", EDGES.short, EDGES.text);
       // The live check's own "cut off" stands even if the server measured little contact: a cutout that lost the part
       // at the edge touches it less too, so a low figure doesn't prove the item fits
       if (taken?.fault) return say("look", taken.fault.short, taken.fault.text);
+      if (boxed(photo)?.touches.length) return say("look", OUT_OF_BOX.short, OUT_OF_BOX.text);
       if (taken?.saved === "reading") return say("working", "Checking", "Checking the photo…");
       // The edge check misses some bad cutouts, so even a tick asks for a look
       return { ...say(taken?.saved === "unread" ? "plain" : "good", "Cutout ready", "Background removed"), more: "Take a quick look at the edges before you post" };

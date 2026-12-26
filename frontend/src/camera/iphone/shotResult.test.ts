@@ -200,3 +200,17 @@ it("a cut-off the camera saw itself never comes with Move closer, whatever the s
     for (const answers of [live, [off("shake"), ...live]])
       expect(notesOf(photo({ cutoutRevision: 1, edgeContact }), takenWith(answers, {}, "read"), "")).not.toContain(TIPS.small);
 });
+
+it("an item on the box's line is a hint that never says Move closer, and the photo's own edge comes first", () => {
+  const box = off("box", TIPS.box), small = off("small", TIPS.small), cut = off("cut-off", TIPS["cut-off"]);
+  expect(takenWith([box, small])).toMatchObject({ fault: undefined, notes: [TIPS.box] });
+  expect(takenWith([box, cut]).notes).toEqual([CUT_OFF]);
+});
+
+it("the server's word on the box: reached is a look, empty says so, and only for the cutout that shows", () => {
+  const at = (revision: number, more = {}) => photo({ cutoutRevision: 2, boxResult: { revision, touches: [], empty: false, ...more } });
+  expect(shotResult(at(2, { touches: ["left"] }))).toMatchObject({ sign: "look", text: "The item reaches past the frame, so it was kept whole: take a look" });
+  expect(shotResult(at(2, { empty: true }))).toMatchObject({ sign: "look", text: "Nothing found inside the frame" });
+  expect(shotResult(at(2)).sign).toBe("good");
+  expect(shotResult(at(1, { touches: ["left"] })).sign).toBe("good");
+});

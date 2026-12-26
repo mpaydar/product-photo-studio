@@ -2,7 +2,7 @@
  * The shot checks' shared shape (the live checks themselves come in a later slice, from Habibi's piece): each looks
  * at a small frame and says ok, or gives one tip. The screen shows one tip at a time, the most important first.
  */
-export const CHECK_IDS = ["blur", "dark", "bright", "glare", "low-contrast", "small", "cut-off"] as const;
+export const CHECK_IDS = ["blur", "dark", "bright", "glare", "low-contrast", "small", "cut-off", "box"] as const;
 export type CheckId = (typeof CHECK_IDS)[number];
 
 export interface CheckAnswer {
@@ -28,7 +28,7 @@ export interface ShotCheck {
  * edges; light barely changes the cutout, so its tips come last and stay gentle. Too close comes before all: it causes
  * the blur, and moving back would read as shaking.
  */
-const ORDER: CheckAnswer["id"][] = ["near", "shake", "blur", "cut-off", "angle", "level", "dark", "bright", "low-contrast", "glare", "small", "motion"];
+const ORDER: CheckAnswer["id"][] = ["near", "shake", "blur", "cut-off", "box", "angle", "level", "dark", "bright", "low-contrast", "glare", "small", "motion"];
 
 /** The gyroscope's tip: the phone is moving too fast for a sharp photo. */
 export const SHAKE_TIP = "Hold still";
@@ -71,15 +71,16 @@ export const TIPS: Record<CheckId, string> = {
   bright: "Softer light will look better",
   glare: "Glare on the item: tilt it a little",
   "low-contrast": "Try a plainer background",
-  small: "Move closer: fill the box",
+  small: "Move closer, with room around the item",
   "cut-off": "Step back: part of the item is cut off",
+  box: "Move back a little: leave room inside the frame",
 };
 
 /**
  * Quiet hints: about how the listing looks, never holding back Ready (Accuracy: small, light and contrast barely
- * change the cutout). Blur and a cut-off item are loud; the level and angle stay as built (no tilt data yet).
+ * change the cutout), or an item on the box's line, which stays whole anyway. Blur and a cut-off item are loud; the level and angle stay as built (no tilt data yet).
  */
-export const QUIET: ReadonlySet<CheckAnswer["id"]> = new Set(["small", "low-contrast", "glare", "dark", "bright", "motion"]);
+export const QUIET: ReadonlySet<CheckAnswer["id"]> = new Set(["small", "box", "low-contrast", "glare", "dark", "bright", "motion"]);
 
 /** The one tip to show, whether it's loud, and whether everything that matters is right (Ready). */
 export function pickTip(answers: CheckAnswer[]): { tip?: string; loud: boolean; ready: boolean } {

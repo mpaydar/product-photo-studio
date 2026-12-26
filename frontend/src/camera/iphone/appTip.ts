@@ -41,7 +41,7 @@ export interface Label {
 const LABELS: { name: Label["name"]; ids: CheckAnswer["id"][]; needs: CheckAnswer["id"][] }[] = [
   { name: "Level", ids: ["angle", "level"], needs: ["angle", "level"] },
   // "near" needs LiDAR, so it only adds to Distance: without it the tick is about the frame alone
-  { name: "Distance", ids: ["near", "small", "cut-off"], needs: ["small", "cut-off"] },
+  { name: "Distance", ids: ["near", "small", "cut-off", "box"], needs: ["small", "cut-off"] },
   { name: "Light", ids: ["dark", "bright", "glare"], needs: ["dark", "bright", "glare"] },
   // The gyroscope only adds to it: the picture alone can say sharp
   { name: "Sharp", ids: ["blur", "shake"], needs: ["blur"] },
