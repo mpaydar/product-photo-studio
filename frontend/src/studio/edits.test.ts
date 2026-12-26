@@ -730,3 +730,56 @@ describe("retaken on another device: its edit has no cutout yet", () => {
     expect(meetSince(retaken, tapped, edit(retaken, { orient: turned }))?.state.source.cutoutRevision).toBe(2);
   });
 });
+
+describe("the server corrected the cutout: retaken on another device", async () => {
+  const { onOtherOriginal } = await import("./edits");
+  const on = (cutout: number, brightness = 0) => edit(newEditState(cutout), { adjust: { ...newEditState(cutout).adjust, brightness } });
+  const told = vi.fn();
+  beforeEach(() => {
+    told.mockReset();
+    onOtherOriginal(told);
+  });
+
+  it("takes the right number and revision, says nothing and doesn't send again", async () => {
+    server.putEdit.mockResolvedValueOnce({ revision: 8, cutoutRevision: 4 });
+    saver().save(on(1, 0.3));
+    await settle();
+    expect(localEdit("k")).toEqual({ state: on(4, 0.3), base: 8, unsent: false });
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledExactlyOnceWith("k");
+    expect(problems).toEqual([]);
+  });
+  it("the editor still on the old cutout keeps its changes, never the old number", async () => {
+    server.putEdit.mockResolvedValueOnce({ revision: 8, cutoutRevision: 4 }).mockResolvedValue(9);
+    const s = saver();
+    s.save(on(1, 0.3));
+    await settle();
+    s.save(on(1, 0.3));
+    await settle();
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+    s.save(on(1, 0.5));
+    await settle();
+    expect(server.putEdit).toHaveBeenLastCalledWith("id", on(4, 0.5), 8);
+    expect(localEdit("k")).toEqual({ state: on(4, 0.5), base: 9, unsent: false });
+  });
+  it("a change made while it was on its way goes with the right number", async () => {
+    let answer = (_a: unknown) => {};
+    server.putEdit.mockImplementationOnce(() => new Promise((r) => (answer = r))).mockResolvedValue(9);
+    const s = saver();
+    s.save(on(1, 0.3));
+    s.save(on(1, 0.6));
+    answer({ revision: 8, cutoutRevision: 4 });
+    await settle();
+    expect(server.putEdit).toHaveBeenLastCalledWith("id", on(4, 0.6), 8);
+  });
+  it("no cutout yet: none is kept", async () => {
+    server.putEdit.mockResolvedValueOnce({ revision: 8, cutoutRevision: null });
+    expect(await saverWith(on(1, 0.3)).flush()).toBe(8);
+    expect(localEdit("k")?.state.source.cutoutRevision).toBeNull();
+    expect(told).toHaveBeenCalledOnce();
+  });
+  function saverWith(state: EditState) {
+    localStorage.setItem("studio.edit.k", JSON.stringify({ state, base: 7, unsent: true }));
+    return saver();
+  }
+});

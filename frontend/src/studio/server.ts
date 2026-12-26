@@ -83,13 +83,20 @@ export interface SavedEdit {
 
 export const getEdit = async (imageId: string): Promise<SavedEdit> => (await request(`/api/images/${imageId}/edit`)).json();
 
-export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<number> {
+/**
+ * The saved edit's revision. When its cutout belonged to another original (retaken on another device), the server put
+ * in the photo's own, or none yet: then that number too.
+ */
+export type Saved = number | { revision: number; cutoutRevision: number | null };
+
+export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<Saved> {
   const res = await request(`/api/images/${imageId}/edit`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ state, base_revision: baseRevision }),
   });
-  return ((await res.json()) as { revision: number }).revision;
+  const { revision, cutout_corrected: corrected } = (await res.json()) as { revision: number; cutout_corrected?: { revision: number; cutoutRevision: number | null } };
+  return corrected ? { revision: corrected.revision, cutoutRevision: corrected.cutoutRevision } : revision;
 }
 
 /** Draws the finished file on the server, for sizes this device can't draw. */

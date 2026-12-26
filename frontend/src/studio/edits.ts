@@ -2,7 +2,7 @@ import { edit, newEditState, readEditState, type EditState } from "../editor/edi
 import { lastSize, withSize } from "./saving";
 import { ApiError } from "../lib/http";
 import { setSave } from "./saves";
-import { getEdit, putEdit } from "./server";
+import { getEdit, putEdit, type Saved } from "./server";
 import { pause } from "./wake";
 import { mergeCovers } from "./mergeCovers";
 
@@ -219,6 +219,10 @@ export function sendUnsent(photos: { key: string; imageId?: string }[]) {
   }
 }
 
+let otherOriginal: (key: string) => void = () => {};
+/** Who is told when a save shows that the photo here is another original than the server's. */
+export const onOtherOriginal = (tell: (key: string) => void) => void (otherOriginal = tell);
+
 /** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
 export class EditSaver {
   private blocked = false;
@@ -330,12 +334,29 @@ export class EditSaver {
     if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
     if (local?.unsent) {
-      const base = await putEdit(this.imageId, local.state, local.base);
-      const now = readLocal(this.key);
-      if (now) writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== JSON.stringify(local.state) });
-      return base;
+      return this.saved(local.state, await putEdit(this.imageId, local.state, local.base));
     }
     return local?.base ?? 0;
+  }
+
+  /** Cutouts of another original, with what the server put in their place: the editor may still show them. */
+  private readonly corrected = new Map<number, number | null>();
+  private right(state: EditState): EditState {
+    const cut = state.source.cutoutRevision, own = cut === null ? undefined : this.corrected.get(cut);
+    return own === undefined ? state : { ...state, source: { ...state.source, cutoutRevision: own } };
+  }
+  /** Notes what the server answered for `sent`. Gives the new revision. */
+  private saved(sent: EditState, answer: Saved): number {
+    const other = typeof answer !== "number", base = other ? answer.revision : answer;
+    if (other && sent.source.cutoutRevision !== null) this.corrected.set(sent.source.cutoutRevision, answer.cutoutRevision);
+    const now = readLocal(this.key);
+    if (now) {
+      const state = this.right(now.state);
+      if (this.seen && same(this.seen, now.state)) this.seen = state;
+      writeLocal(this.key, { state, base, unsent: !same(state, this.right(sent)) });
+    }
+    if (other) otherOriginal(this.key);
+    return base;
   }
 
   private retired = false;
@@ -358,7 +379,7 @@ export class EditSaver {
     if (this.retired || this.blocked) return;
     const local = readLocal(this.key);
     // What was already here (and so on the server, or about to be) sets the lowest version this save may have
-    const state = local ? atLeast(shown, local.state.version) : shown;
+    const state = this.right(local ? atLeast(shown, local.state.version) : shown);
     if (local && same(local.state, state)) {
       this.seen = local.state;
       return;
@@ -399,13 +420,11 @@ export class EditSaver {
     if (!this.failed) setSave(this.key, "saving");
     try {
       for (let local = readLocal(this.key); local?.unsent; local = readLocal(this.key)) {
-        const sent = JSON.stringify(local.state);
-        const base = await putEdit(this.imageId, local.state, local.base);
+        const answer = await putEdit(this.imageId, local.state, local.base);
         // Retaken meanwhile: the new photo's copy is the retake's, never touched from here
         if (this.retired) return;
-        const now = readLocal(this.key);
-        if (!now) return; // Deleted meanwhile
-        writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== sent });
+        if (!readLocal(this.key)) return; // Deleted meanwhile
+        this.saved(local.state, answer);
       }
       this.failed = false;
       this.conflicts = 0;
