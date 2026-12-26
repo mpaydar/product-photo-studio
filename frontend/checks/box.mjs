@@ -10,7 +10,7 @@ const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
-setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
+setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||240000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
 const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
@@ -108,6 +108,31 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("the whole photo: a new version without a box",whole!==after&&(await boxes())?.[whole]===null);
  ok("the full photo is kept",(await ev(`fetch('/api/images/${iid}').then(r=>r.status)`))===200);
  await shot("4-whole");
+ // Changed somewhere else meanwhile: the newest cutout comes on the screen, the drawn box stays, and nothing is lost
+ const theirs=await ev(`fetch('/api/images/${iid}/box',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({box:{x:.2,y:.2,w:.6,h:.6},revision:${whole},newest_revision:${whole}})}).then(r=>r.json()).then(b=>b.revision)`);
+ ok("another window made a version "+theirs,theirs>whole);
+ await click("Put a box around your item");await sleep(400);f=await frame();
+ await drag(line([f.r-4,f.b-4],[f.r-4-f.pw*.15,f.b-4-f.ph*.05]));await sleep(250);
+ const mine=await frame();await click("Use this box");
+ ok("says that it was changed somewhere else",await has("This cutout was changed somewhere else, so you see the newest one now. Your change isn't in it yet. Please try again.",8000));
+ for(let i=0;i<40&&(await rev())!==theirs;i++)await sleep(250);
+ ok("the newest cutout is on the screen",(await rev())===theirs);
+ const still=await frame();ok("the drawn box is still there "+JSON.stringify([mine,still]),still&&["x","y","w","h"].every(k=>near(still[k],mine[k],.01)));
+ await shot("5-changed");
+ await click("Use this box");let own=theirs;for(let i=0;i<60&&own===theirs;i++){await sleep(250);own=await rev()??theirs}
+ const got=(await boxes())?.[own];ok("sent again, it's used",own!==theirs&&got&&near(got.box.w,mine.w,.01)&&near(got.box.h,mine.h,.01));
+ await click("Undo");for(let i=0;i<40&&(await rev())!==theirs;i++)await sleep(250);ok("Undo: the other window's cutout",(await rev())===theirs);
+ await click("Undo");for(let i=0;i<40&&(await rev())!==whole;i++)await sleep(250);ok("Undo again: the seller's own from before",(await rev())===whole);
+ // After an Undo the version on the screen is an older one: the box can still be changed
+ await click("Put a box around your item");await sleep(400);f=await frame();await drag(line([f.l+4,f.t+4],[f.l+4+f.pw*.05,f.t+4+f.ph*.05]));await sleep(200);
+ // The server's word that the box couldn't be used is made up here, on its real answer
+ await ev(`(()=>{const real=window.fetch;window.fetch=async(u,o)=>{const r=await real(u,o);if(o?.method!=="PUT"||!String(u).endsWith("/box"))return r;window.fetch=real;const b=await r.json();if(b.cutout_boxes?.[b.revision])b.cutout_boxes[b.revision].error={code:"box_failed",message:"x"};return new Response(JSON.stringify(b),{status:r.status,headers:{"Content-Type":"application/json"}})}})()`);
+ await click("Use this box");
+ ok("a box that couldn't be used is told calmly",await has("We couldn't use the box this time. Your photo is fine.",8000));
+ ok("after an Undo it was still accepted",(await rev())!==theirs&&!(await text()).includes("changed somewhere else"));
+ await shot("6-failed");
+ await click("Try again");let gone=false;for(let i=0;i<40&&!gone;i++){await sleep(250);gone=!(await text()).includes("We couldn't use the box this time.")}
+ ok("Try again: used, and the message goes",gone);
  console.log(W,"page errors:",JSON.stringify(bad));if(bad.length)problems.push("page errors");
  console.log(`${W}x${H}:`,problems.length?"PROBLEMS "+JSON.stringify(problems):"all ok");close();return problems.length;
 };

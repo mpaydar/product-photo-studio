@@ -747,6 +747,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <ItemBoxNote kind={itemBox.note} onWhole={() => {
           openFix(); // Where a failure is said
           itemBox.whole();
+        }} onAgain={() => {
+          openFix();
+          itemBox.again();
         }} onClose={itemBox.closeNote} onChange={() => {
           openFix();
           itemBox.open();
