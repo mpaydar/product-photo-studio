@@ -69,9 +69,12 @@ def status(client):
 
 
 @pytest.fixture
-def move(client):
-    def _move(i, box, revision, code=200):
-        res = client.put(f"/api/images/{i}/box", json={"box": box, "revision": revision})
+def move(client, status):
+    """As the page does: from the version on the screen, knowing all versions, unless newest says otherwise."""
+    def _move(i, box, revision, code=200, newest=0):
+        known = [int(n) for n in status(i)["cutout_boxes"]]
+        res = client.put(f"/api/images/{i}/box", json={
+            "box": box, "revision": revision, "newest_revision": newest or max(known, default=None)})
         assert res.status_code == code, res.text
         return res.json()
     return _move
@@ -133,8 +136,8 @@ def test_the_box_waits_for_the_cutout_then_chooses_the_item(client, library, sen
     i = before["image_id"]
     after = status(i)
     assert after["box"] == LEFT and after["version_revisions"] == {"nobg": 2}
-    assert after["box_result"] == {"revision": 2, "touches": [], "cut": [], "left_out": True, "empty": False}
-    assert after["cutout_boxes"] == {"1": None, "2": {"box": LEFT, "touches": [], "cut": [], "left_out": True, "empty": False}}
+    assert after["box_result"] == {"revision": 2, "touches": [], "cut": [], "left_out": True, "empty": False, "error": None}
+    assert after["cutout_boxes"] == {"1": None, "2": {"box": LEFT, "touches": [], "cut": [], "left_out": True, "empty": False, "error": None}}
     assert after["cutout_sources"]["2"] == {"source": "box", "based_on": 1}
     assert shown(i, 1) == [True, True] and shown(i, 2) == [True, False]
     photo = Image.open(io.BytesIO(client.get(f"/api/images/{i}").content))
@@ -146,18 +149,18 @@ def test_the_box_waits_for_the_cutout_then_chooses_the_item(client, library, sen
     json.dumps({**LEFT, "w": 0}), json.dumps({**LEFT, "w": -0.2}), json.dumps({**LEFT, "w": 0.04}),
     json.dumps({**LEFT, "w": 1.2}), json.dumps({**LEFT, "x": -0.1}), json.dumps({**LEFT, "x": 0.7}),
     json.dumps({**LEFT, "x": "0.1"}), json.dumps({**LEFT, "x": True}), json.dumps({**LEFT, "x": math.nan}),
-    json.dumps({**LEFT, "h": math.inf}), "[" * 100000])
+    json.dumps({**LEFT, "h": math.inf}), json.dumps({**LEFT, "x": 10**400}), json.dumps({**LEFT, "x": None}),
+    json.dumps({**LEFT, "x": [0.1]}), '{"x":1' + "0" * 5000 + ',"y":0,"w":0.5,"h":0.5}', "[" * 100000])
 def test_a_bad_box_never_costs_the_photo(client, send, status, move, bad):
     image = send(bad)
     assert image["box_error"]["code"] == "invalid_box" and image["box"] is None
     assert status(image["image_id"])["version_revisions"] == {"nobg": 1}
-    try:
-        value = json.loads(bad)
-        json.dumps(value, allow_nan=False)
-    except (ValueError, RecursionError):
+    if bad == "null":  # "use the whole photo" there
         return
-    if value is not None:  # null is "use the whole photo" there
-        assert move(image["image_id"], value, 1, 422)["error"]["code"] == "invalid_box"
+    res = client.put(f"/api/images/{image['image_id']}/box", headers={"Content-Type": "application/json"},
+                     content='{"revision": 1, "newest_revision": 1, "box": ' + bad + "}")
+    assert 400 <= res.status_code < 500
+    assert status(image["image_id"])["version_revisions"] == {"nobg": 1}
 
 
 def test_rounding_and_the_whole_photo(send):
@@ -230,9 +233,11 @@ def test_moved_while_the_cutout_was_being_drawn(library, send, status, move, sho
 def test_errors(client, send, move):
     i = send(LEFT)["image_id"]
     assert move(i, RIGHT, 9, 404)["error"]["code"] == "not_found"
-    assert client.put("/api/images/nope/box", json={"box": None}).status_code == 404
-    assert client.put(f"/api/images/{i}/box", json={"box": None, "revision": 0}).status_code == 422
-    assert client.put(f"/api/images/{i}/box", json={"revision": 2}).status_code == 422  # box left out: not "remove"
+    assert client.put("/api/images/nope/box", json={"box": None, "newest_revision": None}).status_code == 404
+    assert client.put(f"/api/images/{i}/box", json={"box": None, "revision": 0, "newest_revision": 2}).status_code == 422
+    for body in ({"revision": 2, "newest_revision": 2}, {"box": None, "revision": 2},
+                 {"box": None, "revision": 2, "newest_revision": None}):  # the box left out isn't "remove"
+        assert client.put(f"/api/images/{i}/box", json=body).status_code == 422
 
 
 # --- the seller's own work
@@ -341,12 +346,134 @@ def test_what_was_cut_and_left_out_is_told(send, status, move, library, monkeypa
     monkeypatch.setattr(item_box, "apply_box", lambda cutout, box: SimpleNamespace(
         image=cutout.copy(), touches=["top"], cut=["bottom"], left_out=True, empty=False))
     i = send(LEFT)["image_id"]
-    told = {"touches": ["top"], "cut": ["bottom"], "left_out": True, "empty": False}
+    told = {"touches": ["top"], "cut": ["bottom"], "left_out": True, "empty": False, "error": None}
     assert status(i)["box_result"] == {"revision": 2, **told}
     assert status(i)["cutout_boxes"]["2"] == {"box": LEFT, **told}
     paint(library, i, 2, (90, 90, 110, 110), 0)
-    after = status(i)["box_result"]  # a tap: these two are as they were
-    assert (after["cut"], after["left_out"]) == (["bottom"], True)
+
+
+def test_what_a_tap_brings_back_is_no_longer_left_out(library, send, status, move):
+    i = send(LEFT)["image_id"]
+    hole = paint(library, i, 2, (90, 90, 110, 110), 0)
+    assert status(i)["box_result"]["left_out"] is True  # another tap: still out
+    back = paint(library, i, hole, OTHER, 255)
+    assert status(i)["box_result"]["left_out"] is False
+    assert move(i, {**LEFT, "w": 0.45}, back)["box_result"]["left_out"] is False
+    assert status(i)["cutout_boxes"]["2"]["left_out"] is True  # Undo: as it was there
+
+
+def test_a_cut_cable_brought_back_is_no_longer_cut():
+    whole, shown = np.zeros((100, 200, 4), np.uint8), np.zeros((100, 200, 4), np.uint8)
+    for picture in (whole, shown):
+        picture[30:70, 20:80, 3] = 255
+    shown[49:51, 80:90, 3] = whole[49:51, 80:200, 3] = 255  # the cable, cut at the box
+    box = boxes.Box(0.05, 0.1, 0.4, 0.8)
+    made = boxes.draw(1, png(Image.fromarray(whole)), box)
+    assert (made.cut, made.left_out) == (["right"], False)
+    assert boxes._still_out(whole, shown, box, ["right"], False) == (["right"], False)
+    assert boxes._still_out(whole, whole, box, ["right"], False) == ([], False)
+    whole[80:95, 20:80, 3] = 255  # another thing, still out, beside the cable that is back
+    shown[49:51, 80:200, 3] = 255
+    assert boxes._still_out(whole, shown, box, ["right"], True) == ([], True)
+
+
+@pytest.mark.parametrize("size", [8, 40])  # a small and a large thing on the cable
+def test_a_thing_that_went_with_its_cable_stays_left_out_until_it_is_back(size):
+    whole = np.zeros((200, 400, 4), np.uint8)
+    thing = np.s_[100 - size // 2:100 + size // 2, 290:290 + size, 3]
+    whole[60:140, 140:220, 3] = whole[99:101, 220:290, 3] = whole[thing] = 255
+    whole[150:170, 150:170, 3] = 255  # something the seller brings back first, not what the box took away
+    box = boxes.Box(0.2, 0.1, 0.5, 0.8)
+    file = png(Image.fromarray(whole))
+    first = boxes.draw(1, file, box)
+    assert (first.cut, first.left_out) == (["right"], True)
+
+    work = boxes.Work.none((400, 200))
+    work.where[150:170, 150:170], work.pixels[150:170, 150:170] = boxes.BROUGHT_BACK, whole[150:170, 150:170]
+    other = boxes.draw(1, file, box, work)
+    assert (other.cut, other.left_out) == (["right"], True)
+
+    work.where[90:110, 215:240], work.pixels[90:110, 215:240] = boxes.BROUGHT_BACK, whole[90:110, 215:240]
+    some = boxes.draw(1, file, box, work)  # a part of the cable only
+    assert (some.cut, some.left_out) == (["right"], True)
+
+    work.where[70:130, 215:340], work.pixels[70:130, 215:340] = boxes.BROUGHT_BACK, whole[70:130, 215:340]
+    back = boxes.draw(1, file, box, work)
+    assert (back.cut, back.left_out) == ([], False)
+
+
+# --- space
+
+def stored(library, i):
+    """The photo's counted bytes, and what is really there."""
+    photo = library._one("SELECT * FROM photos WHERE id = ?", i)
+    files = sum(p.stat().st_size for p in library._photo_files(photo["batch_id"], photo)
+                if not p.name.endswith(("-preview.webp", "-medium.webp")))
+    work = library._one("SELECT COALESCE(SUM(LENGTH(pixels) + LENGTH(mask)), 0) n, COUNT(*) c FROM cutout_work"
+                        " WHERE photo_id = ?", i)
+    return photo["stored_bytes"], files + work["n"], work["c"]
+
+
+def test_the_sellers_work_is_counted_and_stored_once(library, send, move, monkeypatch):
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 6)
+    i = send(LEFT)["image_id"]
+    revision = paint(library, i, 2, (62, 62, 138, 138), 255)
+    for n in range(20):
+        revision = move(i, RIGHT if n % 2 == 0 else LEFT, revision)["revision"]
+        counted, there, copies = stored(library, i)
+        assert counted == there and copies == 1
+    for n in range(8):  # new work each time: what no kept version has goes
+        revision = paint(library, i, revision, (62, 62, 70 + n, 70), 0)
+    counted, there, copies = stored(library, i)
+    assert counted == there and copies <= 6
+
+
+# --- going back to the version before the box, and forward again
+
+NEW_TABLES = {"item_boxes", "cutout_boxes", "cutout_work"}
+
+
+def test_the_box_only_adds_tables(tmp_path):
+    """An older version opens the library as before: same schema number, and no change to a table it knows."""
+    assert library_module.SCHEMA_VERSION == 9
+    lib = library_module.Library(tmp_path / "library")
+    tables = {r["name"] for r in lib._all("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert NEW_TABLES <= tables
+    assert not lib._all("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+    for table in tables - NEW_TABLES:
+        assert not any("box" in c["name"] or c["name"] == "work" for c in lib._all(f"PRAGMA table_info({table})"))
+        assert not {f["table"] for f in lib._all(f"PRAGMA foreign_key_list({table})")} & NEW_TABLES
+    for table in NEW_TABLES:  # an older version deletes a photo: these go too
+        keys = [(f["table"], f["on_delete"]) for f in lib._all(f"PRAGMA foreign_key_list({table})")]
+        assert keys == [("photos", "CASCADE")]
+    lib.close()
+
+
+def as_the_older_version_saves(library, i, number):
+    """It writes no box and no work for a version it makes."""
+    for table in ("cutout_boxes", "cutout_work"):
+        library._db.execute(f"DELETE FROM {table} WHERE photo_id = ? AND number = ?", (i, number))
+
+
+def test_a_tap_made_by_the_older_version_keeps_its_box(library, send, status, move, shown):
+    i = send(LEFT)["image_id"]
+    first = paint(library, i, 2, (90, 90, 110, 110), 0)
+    old = paint(library, i, first, (60, 60, 70, 140), 0)
+    as_the_older_version_saves(library, i, old)
+    points = (IN_ITEM, (65, 100), (130, 100), IN_OTHER)
+    assert status(i)["box"] == LEFT and status(i)["box_result"]["revision"] == old
+    after = paint(library, i, old, (130, 60, 140, 80), 0)  # and a tap on top of it by this one
+    for start in (old, after):
+        whole = move(i, None, start)["revision"]
+        assert shown(i, whole, *points) == [False, False, True, True]
+
+
+def test_a_photo_retaken_by_the_older_version_does_not_get_the_old_box(library, send, status):
+    i = send(LEFT)["image_id"]
+    library._db.execute("UPDATE photos SET upload_bytes = upload_bytes + 1 WHERE id = ?", (i,))  # all it changes here
+    assert library._waiting_box(i) is None
+    library._db.execute("UPDATE photos SET upload_bytes = upload_bytes - 1 WHERE id = ?", (i,))  # and its Undo
+    assert library._waiting_box(i) == boxes.Box(**LEFT)
 
 
 def test_a_collage_gets_only_the_boxed_cutout(client, library, send):
@@ -375,6 +502,230 @@ def test_retake_takes_its_own_box_and_undo_brings_the_old_one_back(client, libra
     assert library._waiting_box(i) == boxes.Box(**LEFT) and status(i)["cutout_boxes"]["2"]["box"] == LEFT
 
 
+# --- two things at once
+
+def at_the_same_time(monkeypatch, during):
+    """during() runs once, while the next box is being drawn."""
+    draw, waiting = boxes.draw, [during]
+
+    def slow(*args):
+        if waiting:
+            waiting.pop()()
+        return draw(*args)
+
+    monkeypatch.setattr(boxes, "draw", slow)
+
+
+def test_a_change_the_page_does_not_know_is_refused(library, send, status, move):
+    i = send(LEFT)["image_id"]
+    tapped = paint(library, i, 2, (90, 90, 110, 110), 0)
+    before = status(i)
+    assert move(i, RIGHT, 2, 409, newest=2)["error"]["code"] == "cutout_changed"
+    assert status(i) == before
+    assert move(i, RIGHT, 2, newest=tapped)["revision"] == tapped + 1  # an older version on purpose, after an Undo
+
+
+def test_two_boxes_at_once(send, status, move, monkeypatch):
+    i = send(LEFT)["image_id"]
+    first = []
+    at_the_same_time(monkeypatch, lambda: first.append(move(i, None, 2)))
+    assert move(i, RIGHT, 2, 409)["error"]["code"] == "cutout_changed"
+    assert first[0]["revision"] == 3 and first[0]["box"] is None
+    now = status(i)
+    assert now["box"] is None and list(now["cutout_boxes"]) == ["1", "2", "3"]
+
+
+def test_two_requests_from_two_threads(client, send, status):
+    from concurrent.futures import ThreadPoolExecutor
+
+    i = send(LEFT)["image_id"]
+    wide = {**LEFT, "w": 0.45}
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(lambda box: client.put(f"/api/images/{i}/box", json={
+            "box": box, "revision": 2, "newest_revision": 2}), (RIGHT, wide)))
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    won = next(a.json() for a in answers if a.status_code == 200)
+    assert status(i)["box"] == won["box"] and list(status(i)["cutout_boxes"]) == ["1", "2", "3"]
+
+
+def test_a_tap_saved_while_the_box_is_drawn(library, send, status, move, shown, monkeypatch):
+    i = send(LEFT)["image_id"]
+    at_the_same_time(monkeypatch, lambda: paint(library, i, 2, (90, 90, 110, 110), 0))
+    assert move(i, None, 2, 409)["error"]["code"] == "cutout_changed"
+    assert status(i)["box"] == LEFT and shown(i, 3) == [False, False]
+
+
+@pytest.mark.parametrize("source", ["tap", "edge_brush"])
+def test_a_box_moved_while_a_tap_or_stroke_is_worked_out(library, send, status, move, shown, source):
+    i = send(LEFT)["image_id"]
+    newest = library.newest_cutout(i)
+    move(i, None, 2)
+    img = np.array(Image.open(library.image_path("local", i, revision=2)).convert("RGBA"))
+    img[90:110, 90:110] = 0
+    made = library.save_revision("local", i, "nobg", png(Image.fromarray(img)), source=source, based_on=2, newest=newest)
+    assert status(i)["box"] is None and status(i)["version_revisions"]["nobg"] == made
+    assert shown(i, made, IN_ITEM, (70, 70), IN_OTHER) == [False, True, True]  # both
+
+
+def test_a_box_moved_during_a_real_tap(client, send, status, move, shown, monkeypatch):
+    from backend.services import taps
+
+    from .test_taps import ready
+
+    i = send(LEFT)["image_id"]
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    url = f"/api/images/{i}"
+    ready(client, url)
+    body = client.post(f"{url}/select", json={"revision": 2, "points": [[0.25, 0.5]], "action": "remove"}).json()
+    draw = taps.Taps._draw
+
+    def slow(*args):
+        move(i, None, 2)
+        return draw(*args)
+
+    monkeypatch.setattr(taps.Taps, "_draw", slow)
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0}).json()
+    assert res["box"] is None and status(i)["version_revisions"]["nobg"] == res["revision"]
+    assert shown(i, res["revision"]) == [False, True]
+
+
+def test_a_box_moved_during_a_real_edge_stroke(client, library, send, status, move, monkeypatch):
+    from backend.services import edge_jobs
+
+    from .test_edge_brush import finished, grown
+
+    i = send(LEFT)["image_id"]
+
+    def slow(crop):
+        if len(status(i)["cutout_boxes"]) == 2:
+            move(i, None, 2)
+        return grown(crop)
+
+    monkeypatch.setattr(edge_jobs, "_predict", slow)
+    url = f"/api/images/{i}"
+    job = client.post(f"{url}/edge", json={"revision": 2, "strokes": [{"points": [[70, 60], [130, 60]], "width": 48}]})
+    done = finished(client, url, job.json()["job_id"])
+    assert done["state"] == "done", done
+    now = status(i)
+    assert now["box"] is None and now["version_revisions"]["nobg"] == done["revision"]
+    assert [v["source"] for v in now["cutout_sources"].values()] == ["model", "box", "box", "edge_brush", "box"]
+
+
+# --- Undo
+
+def use(client, i, revision):
+    base = client.get(f"/api/images/{i}/edit").json()["revision"]
+    res = client.put(f"/api/images/{i}/edit", json={"base_revision": base, "state": {
+        "version": 1, "source": {"removeBackground": True, "cutoutRevision": revision}}})
+    assert res.status_code == 200, res.text
+
+
+def test_after_an_undo_the_old_box_counts(client, send, status, move, shown):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    moved = move(i, RIGHT, 2)
+    assert (moved["revision"], moved["box"], moved["box_result"]["revision"]) == (3, RIGHT, 3)  # before it is saved
+    use(client, i, 3)
+    assert status(i)["box"] == RIGHT
+    use(client, i, 2)  # Undo
+    now = status(i)
+    assert now["box"] == LEFT and now["box_result"]["revision"] == 2 and now["version_revisions"]["nobg"] == 3
+    again = client.post("/api/remove-bg", json={"image_id": i}).json()  # a new model run: the box on the screen
+    assert again["box"] == LEFT and shown(i, again["revision"]) == [True, False]
+    assert move(i, None, 2)["box"] is None  # and moving on from the older version works
+
+
+# --- when the box fails
+
+FAILED = {"touches": [], "cut": [], "left_out": False, "empty": False}
+
+
+def no_room_for_the_box(monkeypatch, library):
+    from backend.errors import ApiError
+
+    check, draw = library._check_disk, boxes.draw
+    drawn = []
+
+    def full(incoming=0):
+        if drawn:
+            raise ApiError(507, "storage_full", "The disk is full.")
+        check(incoming)
+
+    monkeypatch.setattr(library, "_check_disk", full)
+    monkeypatch.setattr(boxes, "draw", lambda *a: drawn.append(1) or draw(*a))
+
+
+def broken(monkeypatch, library):
+    def fail(*args):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(boxes, "draw", fail)
+
+
+@pytest.mark.parametrize("trouble", [no_room_for_the_box, broken])
+@pytest.mark.parametrize("batch", [False, True])
+def test_a_box_that_fails_never_costs_the_cutout(client, library, send, status, move, shown, trouble, batch):
+    image = send(LEFT, cut=False)
+    i = image["image_id"]
+    folder = library._one("SELECT batch_id FROM photos WHERE id = ?", i)["batch_id"]
+    if batch:  # the same photo as one of a batch
+        library._db.execute("UPDATE batches SET kind = 'batch', marketplaces = '[\"ebay\"]' WHERE id = ?", (folder,))
+    with pytest.MonkeyPatch.context() as patch:
+        trouble(patch, library)
+        assert batch_work.process_next_photo(library)
+    photo = library._one("SELECT * FROM photos WHERE id = ?", i)
+    assert (photo["state"], photo["error"]) == ("done", None)
+    info = library.photo_box("local", folder, i, None) if batch else status(i)
+    assert info["box"] == LEFT and list(info["cutout_boxes"]) == ["1"]
+    result = info["box_result"]
+    assert result["error"]["code"] == "box_failed" and result["error"]["message"]
+    assert {k: result[k] for k in FAILED} == FAILED and info["cutout_boxes"]["1"]["error"] == result["error"]
+    counted, there, _ = stored(library, i)
+    assert counted == there and len(list((library.root / folder).glob("*.png"))) == 2  # photo and cutout, no half-written box
+    url = f"/api/batches/{folder}/photos/{i}" if batch else f"/api/images/{i}"
+    again = client.put(f"{url}/box", json={"box": LEFT, "revision": 1, "newest_revision": 1}).json()  # "Try again"
+    assert again["revision"] == 2 and again["box_result"]["error"] is None and again["box"] == LEFT
+
+
+def test_a_move_that_fails_changes_nothing(library, send, status, move, monkeypatch):
+    from backend.errors import ApiError
+
+    i = send(LEFT)["image_id"]
+    before, files = status(i), sorted(p.name for p in library.root.rglob("*"))
+    monkeypatch.setattr(library, "_make_room", lambda *a: (_ for _ in ()).throw(ApiError(409, "batch_full", "Full.")))
+    assert move(i, RIGHT, 2, 409)["error"]["code"] == "batch_full"
+    assert status(i) == before and sorted(p.name for p in library.root.rglob("*")) == files
+
+
+def test_a_full_batch_keeps_a_new_cutout_without_the_box(client, library, send, status, monkeypatch):
+    from backend.errors import ApiError
+
+    i = send(LEFT)["image_id"]
+    make_room, tries = library._make_room, []
+
+    def full_for_two(batch, photo, incoming):
+        tries.append(incoming)
+        if len(tries) == 1:
+            raise ApiError(409, "batch_full", "Full.")
+        return make_room(batch, photo, incoming)
+
+    monkeypatch.setattr(library, "_make_room", full_for_two)
+    after = client.post("/api/remove-bg", json={"image_id": i}).json()
+    assert tries[1] < tries[0] and after["revision"] == 3
+    assert after["box_result"]["error"]["code"] == "box_failed" and after["box"] == LEFT
+    counted, there, _ = stored(library, i)
+    assert counted == there
+
+
+def test_old_box_rows_go_with_their_versions(library, send, move, monkeypatch):
+    monkeypatch.setattr(library_module, "MAX_PIXEL_REVISIONS", 4)
+    i = send(LEFT)["image_id"]
+    revision = 2
+    for n in range(8):
+        revision = move(i, RIGHT if n % 2 == 0 else LEFT, revision)["revision"]
+    kept = {r["number"] for r in library._all("SELECT number FROM revisions WHERE photo_id = ?", i)}
+    assert {r["number"] for r in library._all("SELECT number FROM cutout_boxes")} <= kept
+
+
 def test_a_new_model_run_gets_the_box(client, send, status, shown):
     i = send(LEFT)["image_id"]
     res = client.post("/api/remove-bg", json={"image_id": i})
@@ -391,7 +742,7 @@ def test_in_a_batch(client, library):
     p = res.json()["id"]
     batch_work.process_next_photo(library)
     url = f"/api/batches/{b}/photos/{p}"
-    res = client.put(f"{url}/box", json={"box": LEFT, "revision": 1})
+    res = client.put(f"{url}/box", json={"box": LEFT, "revision": 1, "newest_revision": 1})
     assert res.status_code == 200 and res.json()["revision"] == 2 and res.json()["box"] == LEFT
     photo = client.get(f"/api/batches/{b}").json()["photos"][0]
     assert photo["version_revisions"] == {"nobg": 2} and photo["box_result"]["revision"] == 2
@@ -414,3 +765,17 @@ def test_a_real_tap_keeps_the_box_and_moves_with_it(client, library, send, statu
     away = move(i, RIGHT, tapped)["revision"]
     assert shown(i, away) == [False, True]
     assert shown(i, move(i, None, away)["revision"]) == [False, True]
+
+
+def test_a_box_version_always_leads_to_the_whole_model_cutout(library, send, move):
+    """How a tap to bring something back finds the model's own edge, also in the version before the box."""
+    from backend.services.taps import get_taps
+
+    i = send(LEFT)["image_id"]
+    moved = move(i, RIGHT, 2)["revision"]
+    tapped = paint(library, i, moved, (270, 70, 280, 80), 0)
+    whole = move(i, None, tapped)["revision"]
+    before = send()["image_id"]
+    later = move(before, LEFT, 1)["revision"]
+    for photo, revision in ((i, 2), (i, moved), (i, tapped), (i, whole), (before, later)):
+        assert get_taps()._untouched("local", photo, revision, None) == library.image_path("local", photo, revision=1)

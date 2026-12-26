@@ -45,7 +45,7 @@ def test_another_thing_mostly_outside_leaves_no_torn_corner():
 
 
 def test_another_thing_joined_by_a_cable_goes_too():
-    alpha, touches, _, _ = boxed(scene(ITEM, OTHER, (220, 98, 280, 101)), (0.2, 0.1, 0.55, 0.8))
+    alpha, touches, _, _ = boxed(scene(ITEM, OTHER, (220, 98, 280, 100)), (0.2, 0.1, 0.55, 0.8))
 
     assert np.array_equal(alpha[:, :220], scene(ITEM)[:, :220]) and not alpha[:, 285:].any()
     assert touches == []
@@ -179,3 +179,111 @@ def test_a_bit_of_cable_goes_without_a_message():
 
     assert np.array_equal(np.asarray(got.image.getchannel("A")), scene(ITEM))
     assert got.left_out is False
+
+
+@pytest.mark.parametrize("gap", [10, 20, 30, 40])
+def test_a_close_neighbour_leaves_no_strip(gap):
+    item, other = (1000, 1000, 2200, 2200), (2200 + gap, 1000, 3200, 2200)
+    mask, alone = (np.zeros((3000, 4000), np.uint8) for _ in range(2))
+    for left, top, right, bottom in (item, other):
+        mask[top:bottom, left:right] = 255
+    alone[1000:2200, 1000:2200] = 255
+    got = apply_box(cutout(mask), (0.2, 0.25, 0.37, 0.6))  # 800 to 2280
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), alone)
+    assert got.left_out is True
+
+
+def test_the_soft_edge_of_a_close_neighbour_goes_too():
+    mask = scene(ITEM, (225, 60, 380, 140))
+    mask[60:140, 224] = 90
+    alpha, *_ = boxed(mask, AROUND_ITEM)
+
+    assert np.array_equal(alpha, scene(ITEM))
+
+
+def test_a_loose_bit_of_the_item_close_to_it_stays():
+    mask = scene(ITEM, (221, 100, 223, 103))
+    alpha, *_ = boxed(mask, (0.2, 0.1, 0.35, 0.8))  # the box ends at 220
+
+    assert np.array_equal(alpha, mask)
+
+
+LEFT_CUP, RIGHT_CUP = (60, 90, 140, 180), (240, 90, 320, 180)
+
+
+def test_an_ear_cup_on_its_band_stays():
+    phones = scene(LEFT_CUP, RIGHT_CUP, (96, 30, 100, 90), (280, 30, 284, 90), (96, 30, 284, 34))
+    got = apply_box(cutout(phones), (0.1, 0.1, 0.55, 0.85))  # the box ends at 260: a quarter of the right cup
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), phones)
+    assert (got.cut, got.left_out) == ([], False)
+
+
+def test_a_thing_taken_off_its_thin_cable_is_reported_as_cut():
+    got = apply_box(cutout(scene(ITEM, OTHER, (220, 99, 280, 100))), (0.2, 0.1, 0.55, 0.8))
+
+    assert not np.asarray(got.image.getchannel("A"))[:, 285:].any()
+    assert (got.cut, got.left_out) == (["right"], True)
+
+
+REEL, TO_REEL, TO_MOUSE, MOUSE = (240, 92, 256, 108), (220, 99, 240, 101), (256, 99, 290, 101), (290, 80, 330, 120)
+TO_300 = (0.2, 0.1, 0.55, 0.8)
+
+
+def result(box, *things):
+    got = apply_box(cutout(scene(*things)), box)
+    return np.asarray(got.image.getchannel("A")), got
+
+
+@pytest.mark.parametrize("gap", [0, 2])  # a cable in a cutout is often broken
+def test_a_cable_goes_with_the_mouse_it_leads_to_but_only_up_to_the_reel(gap):
+    broken = (256, 99, 270, 101), (270 + gap, 99, 290 - gap, 101)
+    alpha, got = result(TO_300, ITEM, TO_REEL, REEL, *broken, MOUSE)
+
+    assert np.array_equal(alpha, scene(ITEM, TO_REEL, REEL))
+    assert (got.cut, got.left_out) == (["right"], True)
+
+
+def test_a_cord_that_ends_freely_stays():
+    alpha, got = result(TO_300, ITEM, (220, 99, 280, 101))
+
+    assert np.array_equal(alpha, scene(ITEM, (220, 99, 280, 101)))
+    assert (got.cut, got.left_out) == ([], False)
+
+
+def test_a_cord_that_leaves_the_photo_ends_at_the_box_only():
+    alpha, got = result(TO_300, ITEM, (220, 99, 400, 101), (300, 130, 340, 170))
+
+    assert np.array_equal(alpha, scene(ITEM, (220, 99, 300, 101)))
+    assert got.cut == ["right"]
+
+
+@pytest.mark.parametrize("left, stays", [(250, True), (290, False)])
+def test_a_cord_shares_the_fate_of_its_adapter(left, stays):
+    cord, adapter = (220, 99, left, 101), (left, 88, left + 40, 112)
+    alpha, got = result(TO_300, ITEM, cord, adapter)
+
+    assert np.array_equal(alpha, scene(ITEM, cord, adapter) if stays else scene(ITEM))
+    assert (got.cut, got.left_out) == (([], False) if stays else (["right"], True))
+
+
+def test_a_handle_that_touches_another_thing_stays():
+    handle = (220, 70, 262, 72), (260, 70, 262, 130), (220, 128, 262, 130)
+    alpha, _ = result((0.2, 0.1, 0.5, 0.8), ITEM, *handle, (264, 80, 340, 120))
+
+    assert np.array_equal(alpha, scene(ITEM, *handle))
+
+
+def test_an_antenna_that_only_passes_another_thing_stays():
+    antenna = (158, 10, 160, 50), (158, 10, 230, 12)
+    alpha, _ = result((0.2, 0.02, 0.4, 0.93), ITEM, *antenna, (164, 0, 200, 8))
+
+    assert np.array_equal(alpha[9:], scene(ITEM, *antenna)[9:])
+
+
+def test_a_headphone_band_stays():
+    phones = LEFT_CUP, RIGHT_CUP, (96, 30, 100, 90), (280, 30, 284, 90), (96, 30, 284, 34)
+    alpha, got = result((0.1, 0.1, 0.6, 0.85), *phones)
+
+    assert np.array_equal(alpha, scene(*phones)) and got.cut == []

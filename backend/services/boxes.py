@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -43,6 +44,8 @@ class Boxed:
     cut: list[str] = field(default_factory=list)  # sides where something thin, such as a cable, was cut off
     left_out: bool = False  # a separate piece beside the item was left out
     empty: bool = False  # nothing was found in the box: the whole cutout stays
+    work_of: Optional[int] = None  # the version this same work is stored with already
+    failed: bool = False  # the box couldn't be put on this cutout: it is shown whole, and `box` is the one wanted
 
 
 def _invalid(message: str) -> ApiError:
@@ -54,9 +57,12 @@ def read_box(value: Any) -> Optional[Box]:
     if not isinstance(value, dict) or set(value) != set(Box._fields):
         raise _invalid("The box needs x, y, w and h, and nothing else.")
     numbers = [value[k] for k in Box._fields]
-    if any(isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) for n in numbers):
+    try:
+        x, y, w, h = (math.nan if isinstance(n, (bool, str)) else float(n) for n in numbers)
+    except (OverflowError, TypeError, ValueError):  # a whole number too large for a float; null, a list
+        x = y = w = h = math.nan
+    if not all(math.isfinite(n) for n in (x, y, w, h)):
         raise _invalid("The box's x, y, w and h must be numbers.")
-    x, y, w, h = numbers
     if min(x, y) < -SLACK or x + w > 1 + SLACK or y + h > 1 + SLACK:
         raise _invalid("The box must be inside the photo: fractions from 0 to 1.")
     left, top, right, bottom = max(x, 0.0), max(y, 0.0), min(x + w, 1.0), min(y + h, 1.0)
@@ -65,8 +71,8 @@ def read_box(value: Any) -> Optional[Box]:
     if left <= SLACK and top <= SLACK and right >= 1 - SLACK and bottom >= 1 - SLACK:
         return None
     # A box well inside is kept to the digit: the app compares it with what it sent
-    return Box(float(left), float(top), float(w if left == x and right == x + w else right - left),
-               float(h if top == y and bottom == y + h else bottom - top))
+    return Box(left, top, w if left == x and right == x + w else right - left,
+               h if top == y and bottom == y + h else bottom - top)
 
 
 def read_box_text(text: Optional[str], files: int = 1) -> tuple[Optional[Box], Optional[dict]]:
@@ -141,6 +147,32 @@ class Work:
             self.where[changed & (a <= 127) & (b > 127)] = BROUGHT_BACK
 
 
+def _still_out(whole: np.ndarray, shown: np.ndarray, box: Box, cut: list[str],
+               left_out: bool) -> tuple[list[str], bool]:
+    """What the box took away, after the seller brought something back: only what is still missing is reported.
+    whole: with the seller's work. item_box says which parts the box takes away from it, and why."""
+    from backend.services import item_box
+
+    if not cut and not left_out:
+        return cut, left_out
+    parts = item_box._parts(whole[..., 3], box)
+    size = parts.item.shape[::-1]  # its small copy
+    visible = cv2.resize(shown[..., 3], size, interpolation=cv2.INTER_AREA) > 127
+    missing = (cv2.resize(whole[..., 3], size, interpolation=cv2.INTER_AREA) > 127) & ~visible
+    things = (parts.others & missing).sum() >= item_box.WORTH_SAYING * parts.item.sum()
+    left_out = left_out and bool(things or _not_back(parts.cables, missing).any())
+    sides = item_box._sides(_not_back(parts.ends, missing), box, 0)
+    return [side for side in cut if side in sides], left_out
+
+
+def _not_back(parts: np.ndarray, missing: np.ndarray) -> np.ndarray:
+    """What is missing of these parts, without the thin rim a brush can leave of one that is back."""
+    count, pieces = cv2.connectedComponents(parts.astype(np.uint8), connectivity=8)
+    gone = np.bincount(pieces[missing], minlength=count) >= 0.1 * np.bincount(pieces.ravel(), minlength=count)
+    gone[0] = False
+    return gone[pieces] & missing
+
+
 def draw(root: int, whole: Path | bytes, box: Optional[Box], work: Optional[Work] = None) -> Boxed:
     """The whole cutout with the seller's work and this box."""
     from backend.services import item_box
@@ -154,16 +186,17 @@ def draw(root: int, whole: Path | bytes, box: Optional[Box], work: Optional[Work
     if box is None:
         return Boxed(None, root, work, _png(pixels), _thumb(cutout))
     made = item_box.apply_box(cutout, box)
-    result = made.image
+    result, cut, left_out = made.image, list(made.cut), bool(made.left_out)
     if work is not None and (work.where == BROUGHT_BACK).any():
         back = work.where == BROUGHT_BACK
         shown = np.array(result)
         shown[back] = pixels[back]
         result = Image.fromarray(shown, "RGBA")
+        cut, left_out = _still_out(pixels, shown, box, cut, left_out)
     buf = io.BytesIO()
     result.save(buf, format="PNG")
-    return Boxed(box, root, work, buf.getvalue(), _thumb(result), list(made.touches), list(made.cut),
-                 bool(made.left_out), bool(made.empty))
+    return Boxed(box, root, work, buf.getvalue(), _thumb(result), list(made.touches), cut, left_out,
+                 bool(made.empty))
 
 
 def first_work(whole: Path, current: Path, by_tap: bool) -> Optional[Work]:
@@ -176,13 +209,25 @@ def first_work(whole: Path, current: Path, by_tap: bool) -> Optional[Work]:
     return work
 
 
-def after_change(root: int, before: Path, data: bytes, box: Optional[Box], cut: list[str], left_out: bool,
+def grown_work(work: Optional[Work], before: Path | bytes, after: Path | bytes, by_tap: bool,
+               removed: Optional[np.ndarray] = None) -> Work:
+    """The work, with what changed from one cutout to the next."""
+    old, new = _pixels(before), _pixels(after)
+    work = work or Work.none((new.shape[1], new.shape[0]))
+    if old.shape == new.shape:
+        work.add(old, new, by_tap, removed)
+    return work
+
+
+def after_change(root: int, whole: Path, before: Path, data: bytes, box: Optional[Box], cut: list[str], left_out: bool,
                  work: Optional[Work], by_tap: bool, removed: Optional[np.ndarray]) -> Boxed:
     """The same box around a cutout the seller changed with a tap or the edge brush."""
     from backend.services import item_box
 
-    old, new = _pixels(before), _pixels(data)
-    work = work or Work.none((new.shape[1], new.shape[0]))
-    work.add(old, new, by_tap, removed)
+    work, new = grown_work(work, before, data, by_tap, removed), _pixels(data)
     touches, empty = item_box.box_touches(Image.fromarray(new, "RGBA"), box) if box else ([], False)
+    if box and (cut or left_out):
+        everything = _pixels(whole)
+        everything[work.where > 0] = work.pixels[work.where > 0]
+        cut, left_out = _still_out(everything, new, box, cut, left_out)
     return Boxed(box, root, work, touches=list(touches), cut=cut, left_out=left_out, empty=bool(empty))
