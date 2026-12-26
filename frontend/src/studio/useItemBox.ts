@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { START_BOX, type ItemBox } from "./itemBox";
 import { boxNote, boxProblem, changedMeanwhile, fetchBoxes, newestVersion, noteKey, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
@@ -27,14 +27,17 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
   const [problem, setProblem] = useState<string>();
   const [closed, setClosed] = useState<string>();
   const latest = useRef({ state, onEdit, onEnd });
-  latest.current = { state, onEdit, onEnd };
 
   const revision = state.source.cutoutRevision;
   const boxes = first && { ...first, ...learned };
   const result = revision !== null ? boxes?.[revision] : undefined;
   // A tap's version stays known after its Undo, also before the server's list has brought it
   const highest = useRef(0);
-  highest.current = Math.max(highest.current, revision ?? 0);
+  // Before anything else can run: an answer that arrives right after a stroke must find the edit with that stroke
+  useLayoutEffect(() => {
+    latest.current = { state, onEdit, onEnd };
+    highest.current = Math.max(highest.current, revision ?? 0);
+  });
   const known = result !== undefined;
   const can = Boolean(imageId && boxes && revision !== null && state.source.removeBackground);
 
@@ -52,9 +55,11 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     setDraft(undefined);
     setProblem(undefined);
   };
-  useEffect(() => {
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
     if (!active) cancel();
-  }, [active]);
+  }
 
   /** Shows another cutout version as a step of its own, so Undo brings this one back. */
   const show = (from: number, to: number) => {
