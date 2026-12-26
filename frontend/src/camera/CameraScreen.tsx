@@ -301,7 +301,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   // Focus and exposure follow the middle of a box that was moved, as they do the picture's otherwise. A new start or
   // LiDAR's camera (`swaps`) begins in the middle again. Once the box rests; never over a lock or the item's kept look
   const [lookKept, setLookKept] = useState(false);
-  const [swaps, setSwaps] = useState(0);
+  const [swaps, setSwaps] = useState(0), [letGo, setLetGo] = useState(0);
   const aiming = useRef<ReturnType<typeof setTimeout>>(undefined), aimed = useRef(false), mayAim = useRef(true);
   useEffect(() => { mayAim.current = !cam.locked && !lookKept; });
   useEffect(() => { aimed.current = false; }, [running, swaps]);
@@ -315,7 +315,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       void source.setFocusExposurePoint({ x: aimX, y: aimY });
     }, AIM_MS);
     return () => clearTimeout(aiming.current);
-  }, [behind, cam.controls, source, swaps, aimX, aimY]);
+  }, [behind, cam.controls, source, swaps, letGo, aimX, aimY]);
   useEffect(() => { keepBox(item, set?.box, set?.shape ?? 1); }, [item, set]);
   const toggleWhole = () => {
     // Back from the whole photo it's the normal box: the way to undo a pull
@@ -411,8 +411,11 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     if (!item) return;
     releaseLook(item);
     setLookKept(false);
-    // The box may have moved while the look was held: focus and exposure go to it now
-    void freeLook(source).then(() => setSwaps((n) => n + 1));
+    // The box may have moved while the look was held: focus and exposure go to it now, also back to the middle
+    void freeLook(source).then(() => {
+      aimed.current = true;
+      setLetGo((n) => n + 1);
+    });
   };
   const coarse = useMatch("(pointer: coarse)");
   const ios = isIOS();
