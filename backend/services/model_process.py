@@ -42,11 +42,11 @@ DETECTOR_MEMORY_MB = int(os.environ.get("STUDIO_DETECTOR_MEMORY_MB") or 600)
 OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1000)
 
 # The seller's box, in the server itself, beside the loaded models. For a 25 MP photo; a smaller one needs less.
-# Measured 2026-12-25 on a Mac with a made-up cutout, on top of what the server holds: drawing it (boxes.draw) 333 MB,
-# 461 with the seller's work; working out what they changed (first_work with the drawing, after_change) up to 517
-BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 600)
-BOX_WORK_MEMORY_MB = int(os.environ.get("STUDIO_BOX_WORK_MEMORY_MB") or 700)
-BOX_WAIT_SECONDS = 20.0  # for a new cutout: the next photo is in the model meanwhile, so the queue hardly waits
+# Measured 2026-12-25: up to 184 MB on the i3-550. On a Mac, in a running process, 264 to draw it and up to 446 with
+# the seller's own work; 517 in a new one. In the queue the box comes before the next run, so there is room for more
+BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 500)
+BOX_WORK_MEMORY_MB = int(os.environ.get("STUDIO_BOX_WORK_MEMORY_MB") or 600)
+BOX_WAIT_SECONDS = 20.0  # for a new cutout; the next photo in the queue waits too
 BOX_IN_THE_WAY_SECONDS = 10.0  # for a model that has room once the box being drawn is done: up to 7.6 s on the i3-550
 BOX_MOVE_WAIT_SECONDS = 10.0  # for a box a seller moves, or their tap on a photo with one: they are watching
 

@@ -216,6 +216,8 @@ def process_next_photo(library: Library) -> bool:
         if OVERLAP:
             global _finishing
             _finishing = _finisher.submit(_finish, library, job, predicted, started)
+            if library.has_next_box(job.photo_id):
+                wait_finished()  # drawing the box needs the memory that the next photo's run would take
         else:
             _finish(library, job, predicted, started)
     except model_process.LowMemory:  # another program took the memory just now

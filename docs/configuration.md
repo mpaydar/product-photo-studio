@@ -39,8 +39,8 @@ A model waits until this much memory is free. The check reads `/proc/meminfo`, s
 | `STUDIO_TAP_MEMORY_MB` | `1500` | The same for tap to choose |
 | `STUDIO_DETECTOR_MEMORY_MB` | `600` | The same for the detector |
 | `STUDIO_OCR_MEMORY_MB` | `1000` | The same for reading text |
-| `STUDIO_BOX_MEMORY_MB` | `600` | The same for putting the seller's box on a finished cutout, for a 25 MP photo; a smaller one needs less. The model never waits for it |
-| `STUDIO_BOX_WORK_MEMORY_MB` | `700` | The same when the seller's own changes are worked out as well: a tap or edge stroke on a photo with a box, or the first box after one |
+| `STUDIO_BOX_MEMORY_MB` | `500` | The same for putting the seller's box on a finished cutout, for a 25 MP photo; a smaller one needs less. A photo never waits for it before its model run |
+| `STUDIO_BOX_WORK_MEMORY_MB` | `600` | The same when the seller's own changes are worked out as well: a tap or edge stroke on a photo with a box, or the first box after one |
 | `STUDIO_MODEL_TIMEOUT` | `600` | Seconds before a model run is stopped |
 | `STUDIO_FILES_WAIT_FOR_MODEL` | on | ZIPs and collage files wait while a model is working on a photo, to save memory. `0` turns this off |
 | `STUDIO_OCR_TURNS` | on | `0` reads text upright only: about three times faster, but it may miss sideways labels |

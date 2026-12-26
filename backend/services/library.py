@@ -1298,7 +1298,11 @@ class Library:
                                                bool(row["left_out"]), self._work(photo, based_on), source == "tap", removed)
                 if row["failed"]:  # still without the box they wanted
                     boxed.box, boxed.failed = _box_of(row), True
-            except LowMemory as exc:  # saved without a row of its own: _work() finds out later what they changed
+            except LowMemory as exc:
+                # A tap that takes nothing away, on a version with a row of its own, is saved without one: _work() finds
+                # out later what it changed. From anything else that would lose something, so nothing is saved
+                if source != "tap" or row["number"] != based_on or (removed is not None and removed.any()):
+                    raise
                 no_room = exc
         size = sum(len(content) for content in files.values())
         box = self._next_box(image_id) if name == "nobg" and source == "model" else None
@@ -1436,6 +1440,9 @@ class Library:
             return self._waiting_box(photo_id)
         row = self._box_row(photo_id, now)
         return _box_of(row) if row else None
+
+    def has_next_box(self, photo_id: str) -> bool:
+        return self._next_box(photo_id) is not None
 
     def _set_waiting_box(self, db: sqlite3.Connection, photo_id: str, box: Optional[boxes.Box]) -> None:
         if box is None:
