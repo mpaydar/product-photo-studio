@@ -303,3 +303,15 @@ def test_an_antenna_whose_tip_almost_touches_a_thing_that_goes(thick, gap, stays
 
     assert np.array_equal(np.asarray(got.image.getchannel("A")), kept)
     assert (got.cut, got.left_out) == ([] if stays else ["right"], True)
+
+
+@pytest.mark.parametrize("things", [(ITEM, OTHER), (OTHER,)])  # with an item in the box, and with nothing in it
+def test_in_place_gives_the_same_without_a_second_picture(things):
+    given = cutout(scene(*things))
+    copied = apply_box(given, AROUND_ITEM)
+    assert given.tobytes() == cutout(scene(*things)).tobytes()  # not changed unless asked
+
+    got = apply_box(given, AROUND_ITEM, in_place=True)
+
+    assert got.image is given and got.image.tobytes() == copied.image.tobytes()
+    assert got[1:] == copied[1:]
