@@ -19,6 +19,8 @@ const editors = new Map<string, OpenEditor>();
 
 /** The result is said without comparing the cutouts if the new one takes longer than this to load. */
 const COMPARE_MS = 3000;
+/** Strokes kept after the editor closed are tried again this much later, never at once: offline fails at once too. */
+const AWAY_RETRY_MS = 15_000;
 
 /** Light: a light checker, for dark rims. Dark: for light rims. Photo: the original, faint, behind. */
 export type EdgeBackdrop = "light" | "dark" | "photo";
@@ -111,6 +113,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     const revision = base?.source.cutoutRevision;
     if (running.current || strokes.length === 0 || !id || !size || !revision) return;
     running.current = true;
+    let failed = false;
     putBands([]);
     if (open.current) setSent(strokes);
     setPhase({ kind: "running", ahead: 0, since: Date.now() });
@@ -140,6 +143,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     } catch (err) {
       const offline = err instanceof ApiError && (err.status === 0 || err.status >= 500);
       // Offline or the server restarting: kept for Try again. A refused band (4xx) would only be refused again
+      failed = offline;
       if (offline) putBands([...strokes, ...pending.current]);
       const text = err instanceof ApiError && err.status === 0 ? "Connection lost. Your strokes are kept."
         : offline ? "The server couldn't refine it just now. Your strokes are kept."
@@ -151,6 +155,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
       // Painted meanwhile: next, after the same pause; right away once the editor has closed
       if (pending.current.length > 0) {
         if (open.current) schedule();
+        else if (failed) timer.current = setTimeout(() => void run(), AWAY_RETRY_MS);
         else void run();
       }
     }
