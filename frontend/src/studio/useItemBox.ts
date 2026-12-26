@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { START_BOX, type ItemBox } from "./itemBox";
-import { boxProblem, changedMeanwhile, fetchBoxes, newestVersion, noteKey, noteNow, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
+import { boxProblem, changedMeanwhile, fetchBoxes, knownReason, newestVersion, noteKey, noteNow, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
 
 export type ItemBoxTool = ReturnType<typeof useItemBox>;
 
@@ -24,7 +24,8 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
   const [learned, setLearned] = useState<CutoutBoxes>();
   const [draft, setDraft] = useState<ItemBox>();
   const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<{ says: string; box: ItemBox | null }>();
+  const [problem, setProblem] = useState<{ says: string; reason?: string; box: ItemBox | null }>();
+  const [sent, setSent] = useState<ItemBox | null>();
   const [closed, setClosed] = useState<string>();
   const latest = useRef({ state, onEdit, onEnd });
 
@@ -82,6 +83,8 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     if (!imageId || revision === null || working) return;
     setWorking(true);
     setProblem(undefined);
+    setSent(box);
+    setClosed(undefined);
     try {
       const made = await sendBox(imageId, box, revision, newestVersion(boxes, highest.current));
       if (made.boxes) setLearned((l) => ({ ...l, ...made.boxes }));
@@ -89,7 +92,7 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
       setDraft(undefined);
     } catch (err) {
       const says = changedMeanwhile(err) ? await loadNewest(imageId, revision, err) : boxProblem(err);
-      setProblem({ says, box });
+      setProblem({ says, reason: knownReason(err), box });
       // From the message on the photo, the panel isn't open: it opens to say what went wrong
       setDraft((d) => d ?? box ?? result?.box ?? START_BOX);
     } finally {
@@ -104,7 +107,9 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     changed: Boolean(draft && !(result && !result.failed && same(draft, result.box))),
     working,
     problem: problem?.says,
-    note: noteNow({ active, choosing: Boolean(draft), problem, result, closed }),
+    note: noteNow({ active, choosing: Boolean(draft), problem, sent, result, closed }),
+    /** The reason, when the note is about a box that couldn't be sent and there is one to tell. */
+    noteSays: active ? undefined : problem?.reason,
     /** A box that couldn't be sent is still drawn, and stays. */
     open: () => setDraft((d) => d ?? result?.box ?? START_BOX),
     move: (box: ItemBox) => {

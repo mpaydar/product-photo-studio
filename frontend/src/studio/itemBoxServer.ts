@@ -30,7 +30,7 @@ export function readBoxes(value: unknown): CutoutBoxes | undefined {
   return out;
 }
 
-export type BoxNoteKind = "failed" | "not-removed" | "nothing" | "cut" | "left-out";
+export type BoxNoteKind = "failed" | "not-removed" | "not-used" | "nothing" | "cut" | "left-out";
 
 /** The one thing to say. An item that only reaches past the box stays whole, so that is no news. */
 export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | undefined =>
@@ -43,20 +43,27 @@ export function noteKey(result: BoxResult | null | undefined): string | undefine
 }
 
 /** What to say now. `problem`: the box that couldn't be sent, or null when taking it away failed; Fix cutout says that itself while it's open. */
-export function noteNow({ active, choosing, problem, result, closed }: {
+export function noteNow({ active, choosing, problem, sent, result, closed }: {
   active: boolean;
   /** A box is drawn, not sent or not accepted yet. */
   choosing: boolean;
   problem?: { box: ItemBox | null };
+  /** The box the seller sent last. One that failed without being sent here, such as the camera's, isn't theirs to mend. */
+  sent?: ItemBox | null;
   result: BoxResult | null | undefined;
   /** The noteKey of the message the seller closed. */
   closed?: string;
 }): BoxNoteKind | undefined {
   if (problem && !active) return problem.box ? "failed" : "not-removed";
-  return choosing || closed === noteKey(result) ? undefined : boxNote(result);
+  if (choosing || closed === noteKey(result)) return undefined;
+  const kind = boxNote(result);
+  return kind === "failed" && !(sent && result && sameSpot(sent, result.box)) ? "not-used" : kind;
 }
 
-/** A failure is said at once, whatever tool is open; what the box did can wait until the seller is back. */
+/** The server may round what it was sent. */
+const sameSpot = (a: ItemBox, b: ItemBox) => (["x", "y", "w", "h"] as const).every((k) => Math.abs(a[k] - b[k]) < 0.002);
+
+/** What the seller just did and failed is said at once, whatever tool is open; the rest can wait until they are back. */
 export const overAnyTool = (kind: BoxNoteKind): boolean => kind === "failed" || kind === "not-removed";
 
 /** The highest cutout version known here. `seen`: those shown here, which the server's list may not have brought yet. */
@@ -65,13 +72,16 @@ export const newestVersion = (boxes: CutoutBoxes | undefined, ...seen: number[])
 /** The server refused because of a newer cutout this page doesn't know, such as a tap on another phone. */
 export const changedMeanwhile = (err: unknown): boolean => err instanceof ApiError && err.code === "cutout_changed";
 
-/** What to say when the box couldn't be sent. After cutout_changed, once the newest cutout is on the screen. */
-export function boxProblem(err: unknown): string {
+/** Why the box couldn't be sent, where that helps the seller. After cutout_changed, once the newest cutout is on the screen. */
+export function knownReason(err: unknown): string | undefined {
   if (changedMeanwhile(err)) return "This cutout was changed somewhere else, so you see the newest one now. Your change isn't in it yet. Please try again.";
   if (err instanceof ApiError && err.code === "picture_changed") return "This photo was retaken somewhere else. Reload the page to see the new one.";
   if (err instanceof ApiError && err.code === "low_memory") return "The app is busy right now. Please try again in a moment.";
-  return err instanceof Error ? err.message : "The box couldn't be changed. Try again.";
+  return undefined;
 }
+
+/** What to say in the box's own panel. */
+export const boxProblem = (err: unknown): string => knownReason(err) ?? (err instanceof Error ? err.message : "The box couldn't be changed. Try again.");
 
 /**
  * Changes the box, or takes it away with null, for the cutout version on the screen: after an Undo an older one than
