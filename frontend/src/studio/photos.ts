@@ -75,6 +75,8 @@ export interface StudioPhoto {
   edgeContact?: number;
   /** What the server found at the camera's box, for the cutout it names. */
   boxResult?: BoxResult;
+  /** The server kept the photo but refused its box. */
+  boxRefused?: boolean;
   /** The box around the item, by cutout version. Undefined on servers without boxes. */
   boxes?: CutoutBoxes;
   /** When the server keeps the photo until, in ms. */
@@ -96,6 +98,7 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (image.edge_check !== undefined) out.edgeCheck = image.edge_check ?? undefined;
   if (image.edge_contact !== undefined) out.edgeContact = image.edge_contact ?? undefined;
   if (image.box_result !== undefined) out.boxResult = image.box_result ?? undefined;
+  if (image.box_error) out.boxRefused = true;
   noteContact(image.image_id, image.edge_contact);
   const boxes = readBoxes(image.cutout_boxes);
   if (boxes) out.boxes = boxes;
@@ -936,7 +939,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, edgeContact: undefined, boxResult: undefined, thumb: undefined, error: undefined,
+        file, name: file.name, nameBefore: photo.name, width, height, stamp, undoUntil, cutoutRevision: undefined, heldCutout: undefined, edgeContact: undefined, boxResult: undefined, boxRefused: undefined, thumb: undefined, error: undefined,
         stopped: cutout === "none", status: cutout === "queued" ? "waiting" : "ready", addedAt: stamp, finishedAt: undefined, guess: undefined,
       });
       // The server queued it already; asking again is harmless and starts the usual following
@@ -949,7 +952,7 @@ export const usePhotos = create<PhotosState>((set, get) => {
       const stamp = Date.now();
       setOriginalStamp(photo.imageId, stamp);
       patch(key, {
-        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, edgeContact: undefined, boxResult: undefined, thumb: undefined,
+        file: undefined, name: photo.nameBefore ?? photo.name, nameBefore: undefined, width, height, stamp, undoUntil: undefined, cutoutRevision: cutoutRevision ?? undefined, heldCutout: undefined, edgeContact: undefined, boxResult: undefined, boxRefused: undefined, thumb: undefined,
         error: undefined, stopped: cutoutRevision === null, status: "ready", finishedAt: undefined,
       });
     },

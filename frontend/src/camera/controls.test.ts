@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { controlsOf } from "./capabilities";
-import { canLock, evAfterDrag, gestureOf, GESTURE, lockConstraints, pointOf, tapConstraints, unlockConstraints } from "./controls";
+import { canLock, evAfterDrag, gestureOf, GESTURE, landing, lockConstraints, pointOf, tapConstraints, unlockConstraints } from "./controls";
 
 const ALL = { focusMode: true, exposureMode: true, whiteBalanceMode: true, pointsOfInterest: true, exposureCompensation: true, focusDistance: true, exposureTime: true, iso: true };
 const android = controlsOf(ALL, {
@@ -51,4 +51,14 @@ it("tap, long press and drag; a drag only after a tap set the point", () => {
   expect(gestureOf(0, -40, 200, true, false)).toBe("none");
   // Sideways is not an exposure drag
   expect(gestureOf(40, 5, 200, false, true)).toBe("none");
+});
+
+it("a second finger changes nothing: a pinch is undone, a palm later only ends the pull", () => {
+  const first = { id: 1, t: 1000 };
+  expect(landing(undefined, { id: 1, primary: true, t: 1000 })).toBe("new");
+  expect(landing(first, { id: 2, primary: false, t: 1120 })).toBe("undo");
+  expect(landing(first, { id: 2, primary: false, t: 2500 })).toBe("end");
+  // The other finger is elsewhere on the screen; or the first one's release never came
+  expect(landing(undefined, { id: 2, primary: false, t: 1120 })).toBe("new");
+  expect(landing(first, { id: 3, primary: true, t: 9000 })).toBe("new");
 });

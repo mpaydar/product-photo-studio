@@ -216,3 +216,13 @@ it("the server's word on the box: left out, cut or empty is a look, reached isn'
   expect(shotResult(at(2)).sign).toBe("good");
   expect(shotResult(at(1, { cut: ["left"] })).sign).toBe("good");
 });
+
+it("a box the server couldn't use, or refused with the upload: said once, and the photo is fine", () => {
+  const LINE = { sign: "look", text: "We couldn't use the box this time. Your photo is fine." };
+  const failed = { touches: [], cut: [], left_out: false, empty: false, error: { code: "box_failed" } };
+  expect(shotResult(photo({ cutoutRevision: 2, boxResult: { revision: 2, ...failed } }))).toMatchObject(LINE);
+  expect(shotResult(photo({ cutoutRevision: 3, boxResult: { revision: 2, ...failed } })).sign).toBe("good");
+  expect(shotResult(photo({ cutoutRevision: 1, boxRefused: true }))).toMatchObject(LINE);
+  // A box set later on the photo's page worked
+  expect(shotResult(photo({ cutoutRevision: 2, boxRefused: true, boxResult: { ...failed, revision: 2, error: null } })).sign).toBe("good");
+});
