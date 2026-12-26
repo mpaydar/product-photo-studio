@@ -13,7 +13,7 @@ export function ItemBoxFrame({ at }: { at: { left: number; top: number; width: n
   const arm = Math.min(28, at.width / 2, at.height / 2);
   const marks = CORNERS.map(([x, y]) => ({ x: x > 0 ? 0 : at.width, y: y > 0 ? 0 : at.height, d: corner(x, y, arm) }));
   return (
-    <div aria-hidden data-item-box className="absolute pointer-events-none rounded-xl border border-ink/70" style={{ left: at.left, top: at.top, width: at.width, height: at.height, boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.55)" }}>
+    <div aria-hidden data-item-box className="absolute pointer-events-none rounded-xl border border-ink/60" style={{ left: at.left, top: at.top, width: at.width, height: at.height, boxShadow: "0 0 0 9999px color-mix(in srgb, var(--color-paper) 45%, transparent)" }}>
       <svg className="absolute -inset-px overflow-visible" width={at.width} height={at.height} fill="none" strokeLinecap="round">
         {marks.map((m) => (
           <g key={m.d} data-corner transform={`translate(${m.x} ${m.y})`}>
