@@ -633,14 +633,14 @@ def test_a_removal_chosen_before_a_retake_and_its_undo_keeps_the_photos_own_box(
 
 def at_the_same_time(monkeypatch, during):
     """during() runs once, while the next box is being drawn."""
-    draw, waiting = boxes.draw, [during]
+    memory, waiting = library_module._box_memory, [during]
 
-    def slow(*args):
+    def slow(**more):  # boxes are drawn one at a time, so it's before the drawing itself
         if waiting:
             waiting.pop()()
-        return draw(*args)
+        return memory(**more)
 
-    monkeypatch.setattr(boxes, "draw", slow)
+    monkeypatch.setattr(library_module, "_box_memory", slow)
 
 
 def test_a_change_the_page_does_not_know_is_refused(library, send, status, move):
@@ -798,6 +798,7 @@ def test_an_old_choice_after_a_move_and_its_undo_asks_again(client, send, status
     before = status(i)
     res = remove()
     assert (res.status_code, res.json()["error"]["code"]) == (409, "cutout_changed")
+    assert "Tap again" in res.json()["error"]["message"]
     assert status(i) == before
     res = choose(i)().json()  # choosing again works, with the box on the screen
     assert res["box"] == LEFT and shown(i, res["revision"]) == [False, False]
@@ -841,20 +842,88 @@ def test_a_version_number_that_cannot_exist(client, library, send, status, key):
 
 # --- when the box fails
 
-def test_a_box_ahead_needs_its_own_memory(library, send, monkeypatch):
+@pytest.fixture
+def no_box_memory(monkeypatch):
+    """No room for a box. Returns the switch: call it with True when there is room again."""
     from backend.services import model_process
 
-    needed = []
-    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout", box=False: needed.append(box) or True)
+    room = [False]
     monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
-    send()
-    send(LEFT)
-    send()  # the photo with a box is done: no more than before
-    assert needed == [False, False, True, True, False, False]  # asked twice for each photo
-    free = model_process.memory_needed("cutout")
+    monkeypatch.setattr(model_process.models, "has_box_memory", lambda: room[0])
+    monkeypatch.setattr(model_process, "BOX_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(model_process, "BOX_MOVE_WAIT_SECONDS", 0.05)
+    return lambda now: room.__setitem__(0, now)
+
+
+def test_without_memory_for_the_box_the_photo_is_cut_out_whole(library, send, status, move, shown, no_box_memory):
+    first, other = send(LEFT, cut=False)["image_id"], send(cut=False)["image_id"]
+    assert batch_work.process_next_photo(library) and batch_work.process_next_photo(library)  # nobody waits for it
+    assert status(other)["version_revisions"] == {"nobg": 1}
+    now = status(first)
+    assert now["box"] == LEFT and now["box_result"]["error"]["code"] == "box_failed" and shown(first, 1) == [True, True]
+    refused = move(first, LEFT, 1, 503)  # "Try again", still no room: a clear answer, and nothing changed
+    assert refused["error"]["code"] == "low_memory" and status(first) == now
+    no_box_memory(True)
+    again = move(first, LEFT, 1)
+    assert again["box_result"]["error"] is None and shown(first, again["revision"]) == [True, False]
+
+
+def test_a_photo_with_a_box_never_holds_up_the_others(client, library, send, status, move, monkeypatch):
+    """With the real memory checks: room for the model, 100 MB short for the box as well."""
+    from backend.services import model_process
+
+    models, process = model_process.models, model_process.ModelProcess
+    monkeypatch.setattr(models, "_loaded", {"cutout": 0.0})
+    room = [model_process.memory_needed("cutout") + model_process.BOX_MEMORY_MB - 100]
+    monkeypatch.setattr(models, "_memory", lambda: (room[0], 0))
+    for name in ("has_memory", "has_box_memory"):  # conftest says yes to both
+        monkeypatch.setattr(models, name, getattr(process, name).__get__(models))
+    monkeypatch.setattr(model_process, "BOX_WAIT_SECONDS", 0.05)
+    monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
+    before, boxed, behind = (send(box, cut=False)["image_id"] for box in (None, LEFT, None))
+    batch = client.post("/api/batches", json={}).json()["id"]
+    client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(scene()))}, data={"client_key": "k"})
+    client.post(f"/api/batches/{batch}/start", json={})
+    while batch_work.process_next_photo(library):
+        pass
+    assert library.waiting_reason is None
+    assert all(status(i)["version_revisions"] == {"nobg": 1} for i in (before, boxed, behind))
+    assert [p["state"] for p in client.get(f"/api/batches/{batch}").json()["photos"]] == ["done"]
+    assert status(boxed)["box_result"]["error"]["code"] == "box_failed" and status(boxed)["error"] is None
+    room[0] += 100
+    assert move(boxed, LEFT, 1)["box_result"]["error"] is None
+
+
+def test_moving_a_box_without_memory_changes_nothing(library, send, status, move, no_box_memory):
+    no_box_memory(True)
+    i = send(LEFT)["image_id"]
+    no_box_memory(False)
+    before, files = status(i), sorted(p.name for p in library.root.rglob("*"))
+    for box in (RIGHT, None):
+        assert move(i, box, 2, 503)["error"]["code"] == "low_memory"
+    assert status(i) == before and sorted(p.name for p in library.root.rglob("*")) == files
+
+
+def test_the_wait_for_box_memory_ends_when_there_is_room(monkeypatch):
+    import threading
+
+    from backend.services import model_process
+
     process = model_process.ModelProcess(["true"])
-    monkeypatch.setattr(process, "_memory", lambda: (free + model_process.BOX_MEMORY_MB - 1, 0))
-    assert process.has_memory() and not process.has_memory(box=True)
+    memory = [model_process.BOX_MEMORY_MB - 1, 0]
+    monkeypatch.setattr(process, "_memory", lambda: tuple(memory))
+    with pytest.raises(model_process.LowMemory):
+        with process.box_memory(0):
+            pass
+    threading.Timer(0.1, lambda: memory.__setitem__(0, model_process.BOX_MEMORY_MB)).start()
+    with process.box_memory(5):
+        with pytest.raises(model_process.LowMemory):  # one box at a time
+            with process.box_memory(0.05):
+                pass
+    process._loaded["cutout"] = 0.0  # a loaded model may still grow to its need
+    assert not process.has_box_memory()
+    memory[1] = model_process.memory_needed("cutout")
+    assert process.has_box_memory()
 
 
 FAILED = {"touches": [], "cut": [], "left_out": False, "empty": False}
@@ -932,7 +1001,11 @@ def test_a_full_batch_keeps_a_new_cutout_without_the_box(client, library, send, 
     after = client.post("/api/remove-bg", json={"image_id": i}).json()
     assert tries[1] < tries[0] and after["revision"] == 3
     assert after["box_result"]["error"]["code"] == "box_failed" and after["box"] == LEFT
-    assert after["edge_check"] is None  # it was measured on the cutout nobody sees
+    assert after["edge_check"] and after["edge_check"]["revision"] == 3
+    plain = send()["image_id"]  # the check is of the whole cutout, as without a box
+    whole = status(plain)["edge_check"]
+    assert {k: v for k, v in after["edge_check"].items() if k != "revision"} == {
+        k: v for k, v in whole.items() if k != "revision"}
     counted, there, _ = stored(library, i)
     assert counted == there
 

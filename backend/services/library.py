@@ -1295,7 +1295,7 @@ class Library:
                         raise
                     dropped = self._make_room(batch_id, image_id, size)  # the cutout fits, a second one doesn't
                     model_box = boxes.Boxed(box, 0, failed=True)
-                    edges = None  # they were checked on the boxed one, which nobody sees
+                    edges = None  # of the boxed one, which nobody sees: checked again below
                 self._drop(db, dropped, boxed.work_of if boxed else None)
                 if model_box:
                     number, file = self._add_model_cutout(db, image_id, file, size, edges, model_box, boxed_file,
@@ -1319,6 +1319,10 @@ class Library:
         self._delete_revision_files(batch_id, dropped + superseded)
         if model_box and model_box.failed:
             self._discard(batch_id, boxed_file, _thumb_name(boxed_file))
+        if model_box and model_box.failed and edges is None:  # not in the transaction: it takes a moment
+            edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data)
+            with self._tx() as db:
+                db.execute("UPDATE revisions SET edge_check = ? WHERE photo_id = ? AND number = ?", (edges, image_id, number))
         if moved:
             return self._box_again(image_id, number, moved_to)
         if source in ("tap", "edge_brush") and newest is not None and (later := self._moved_after(image_id, newest)):
@@ -1328,9 +1332,10 @@ class Library:
 
     def _draw_box(self, folder: str, file: str, cutout: bytes, box: boxes.Box) -> boxes.Boxed:
         """A new model cutout with its box, written to file (its root is set when it is recorded). A box that fails, or
-        has no room on the disk, never costs the cutout."""
+        has no room on the disk or no memory after a short wait, never costs the cutout."""
         try:
-            boxed = boxes.draw(0, cutout, box)
+            with _box_memory(moved=False):
+                boxed = boxes.draw(0, cutout, box)
             self._check_disk(_size(boxed))
             self._put(folder, file, boxed.data)
             self._put(folder, _thumb_name(file), boxed.thumb)
@@ -1346,15 +1351,14 @@ class Library:
                                                 " AND number > ?", photo_id, newest)}
         return max(moved.intersection(self._own_cutouts(photo_id)), default=None)
 
-    def check_box_choice(self, photo_id: str, revision: int, newest: Optional[int], edit: int) -> None:
+    def box_choice_unclear(self, photo_id: str, revision: int, newest: Optional[int], edit: int) -> bool:
         """For an area chosen on `revision` when `newest` and `edit` were the latest. If the box moved since, and an
-        edit saved since is on `revision`, that was probably an Undo: which box is meant isn't clear, so 409."""
+        edit saved since is on `revision`, that was probably an Undo: which box is meant isn't clear."""
         if newest is None or self._moved_after(photo_id, newest) is None:
-            return
+            return False
         now, text = self._edit(photo_id)
         source = (json.loads(text) or {}).get("source")
-        if now != edit and isinstance(source, dict) and source.get("cutoutRevision") == revision:
-            raise _cutout_changed()
+        return now != edit and isinstance(source, dict) and source.get("cutoutRevision") == revision
 
     def newest_cutout(self, photo_id: str) -> int:
         return max(self._own_cutouts(photo_id), default=0)
@@ -1394,15 +1398,6 @@ class Library:
                         " (p.upload_bytes, p.width, p.height) = (i.upload_bytes, i.width, i.height)"
                         " WHERE i.photo_id = ?", photo_id)
         return boxes.Box(*row) if row else None
-
-    def box_ahead(self) -> bool:
-        """A photo waiting for its cutout, or being cut out, has a box: putting it on takes memory of its own."""
-        return any(self._next_box(r["photo_id"]) for r in self._all(
-            "SELECT p.id photo_id FROM photos p WHERE p.state IN ('waiting', 'working') AND (EXISTS (SELECT 1 FROM"
-            " item_boxes i WHERE i.photo_id = p.id) OR EXISTS (SELECT 1 FROM cutout_boxes c WHERE c.photo_id = p.id))"))
-
-    def has_next_box(self, photo_id: str) -> bool:
-        return self._next_box(photo_id) is not None
 
     def _next_box(self, photo_id: str) -> Optional[boxes.Box]:
         """The box a new model cutout gets: of the cutout the seller has now (after an Undo, the older one's), or
@@ -1566,7 +1561,8 @@ class Library:
                 work = self._work(photo, revision)
             else:
                 work = boxes.first_work(whole, current, self._tapped(photo_id, revision)) if root != revision else None
-            drawn = boxes.draw(root, whole, box, work)
+            with _box_memory(moved=True):
+                drawn = boxes.draw(root, whole, box, work)
             if row and row["number"] == revision:
                 drawn.work_of = row["work"]  # unchanged: not stored again
             number = self.save_revision(owner, photo_id, "nobg", drawn.data, batch_id, drawn.thumb if batch_id else None,
@@ -2853,6 +2849,17 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
 
 
 BOX_FAILED = "The box could not be used, so the whole photo's cutout is shown. Try the box again."
+
+
+@contextmanager
+def _box_memory(moved: bool) -> Iterator[None]:
+    from backend.services import fake_models, model_process
+
+    if fake_models.enabled():
+        yield
+        return
+    with model_process.models.box_memory(model_process.BOX_MOVE_WAIT_SECONDS if moved else model_process.BOX_WAIT_SECONDS):
+        yield
 
 
 def _cutout_changed() -> ApiError:

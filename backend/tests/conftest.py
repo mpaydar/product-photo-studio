@@ -60,7 +60,8 @@ def fake_models(request, monkeypatch):
     monkeypatch.setattr(activity, "_last", -1e9)  # no seller active when a test starts
     monkeypatch.setattr(bg_removal, "_sessions", {})
     monkeypatch.setattr(model_process.models, "run", lambda op, params, *arrays, **_: model_worker.execute(op, params, arrays))
-    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout", box=False: True)
+    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout": True)
+    monkeypatch.setattr(model_process.models, "has_box_memory", lambda: True)
     from backend.services import batch_work
 
     monkeypatch.setattr(batch_work, "OVERLAP", False)  # a photo is saved when process_next_photo returns

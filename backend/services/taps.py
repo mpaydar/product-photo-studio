@@ -455,7 +455,8 @@ class Taps:
         if not 0 <= area < len(selection.masks):
             raise ApiError(422, "invalid_area", "That area doesn't exist.")
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
-        self.lib.check_box_choice(photo_id, selection.revision, selection.newest, selection.edit)
+        if self.lib.box_choice_unclear(photo_id, selection.revision, selection.newest, selection.edit):
+            raise ApiError(409, "cutout_changed", "This photo's cutout was changed since you tapped. Tap again.")
         untouched = self._untouched(owner, photo_id, selection.revision, batch_id) if selection.action == "keep" else None
         data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush], untouched)
         if data is None:  # nothing saved, so no Undo that does nothing; and nothing dropped, so Redo still works

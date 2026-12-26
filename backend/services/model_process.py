@@ -6,7 +6,8 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from contextlib import contextmanager
+from typing import Callable, Iterator, Optional
 
 import numpy as np
 
@@ -40,9 +41,11 @@ DETECTOR_MEMORY_MB = int(os.environ.get("STUDIO_DETECTOR_MEMORY_MB") or 600)
 # (784 upright), 696 on moeserver (591). 1000 leaves room for the photo being decoded.
 OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1000)
 
-# Putting the seller's box on a finished cutout (boxes.draw), in the server itself, beside the loaded model: measured
+# Putting the seller's box on a finished cutout (boxes.draw), in the server itself, beside the loaded models: measured
 # 2026-12-25 on the i3-550 at 25 MP, peak about 1.1 GB with what the server holds anyway
 BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 1000)
+BOX_WAIT_SECONDS = 20.0  # for a new cutout: the next photo is in the model meanwhile, so the queue hardly waits
+BOX_MOVE_WAIT_SECONDS = 10.0  # for a box a seller moves: they are watching
 
 
 def memory_needed(model: str) -> int:
@@ -112,6 +115,7 @@ class ModelProcess:
     def __init__(self, command: Optional[list[str]] = None):
         self._command = command or [sys.executable, "-m", "backend.services.model_worker"]
         self._lock = threading.Lock()
+        self._box = threading.Lock()  # one box is drawn at a time
         self._process: Optional[subprocess.Popen] = None
         self._idle: Optional[threading.Timer] = None
         self._closing = threading.Event()
@@ -140,20 +144,39 @@ class ModelProcess:
         """The model's own need, plus that of every other model that stays loaded beside it."""
         return memory_needed(model) + sum(memory_needed(other) for other in self._loaded if other != model)
 
-    def has_memory(self, model: str = "cutout", box: bool = False) -> bool:
-        """box: a photo in progress gets the seller's box after the model."""
+    def has_memory(self, model: str = "cutout") -> bool:
         memory = self._memory()
-        return memory is None or sum(memory) >= self._needed(model) + (BOX_MEMORY_MB if box else 0)
+        return memory is None or sum(memory) >= self._needed(model)
+
+    def has_box_memory(self) -> bool:
+        """Room for a box beside the models that are loaded, each of which may grow to its own need."""
+        memory = self._memory()
+        return memory is None or sum(memory) >= sum(memory_needed(m) for m in tuple(self._loaded)) + BOX_MEMORY_MB
+
+    @contextmanager
+    def box_memory(self, seconds: float) -> Iterator[None]:
+        """Draw one box at a time, with memory for it. LowMemory if there is none within `seconds`."""
+        deadline = time.monotonic() + seconds
+        if not self._box.acquire(timeout=seconds):
+            raise LowMemory
+        try:
+            while not self.has_box_memory():
+                if time.monotonic() >= deadline or self._closing.wait(0.5):
+                    self.log_memory("No memory for a box")
+                    raise LowMemory
+            yield
+        finally:
+            self._box.release()
 
     def log_memory(self, event: str, model: str = "cutout") -> None:
         available, held = self._memory() or (-1, -1)
         logger.info("%s: %d MB available, %d MB held by the model process, %d MB needed for %s (loaded: %s)",
                     event, available, held, self._needed(model), model, ", ".join(sorted(self._loaded)) or "none")
 
-    def wait_for_memory(self, model: str = "cutout", box: bool = False) -> None:
+    def wait_for_memory(self, model: str = "cutout") -> None:
         """Give other programs a moment to finish. Ends early at shutdown."""
         deadline = time.monotonic() + MEMORY_WAIT_SECONDS
-        while not self.has_memory(model, box) and time.monotonic() < deadline:
+        while not self.has_memory(model) and time.monotonic() < deadline:
             if self._closing.wait(1):
                 return
 
