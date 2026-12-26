@@ -172,3 +172,10 @@ def test_the_second_shoe_needs_nearly_all_of_itself_in_the_box(right, stays):
 
 def test_nothing_is_left_out_when_only_a_cable_ends():
     assert apply_box(cutout(scene(ITEM, CABLE)), AROUND_ITEM).left_out is False
+
+
+def test_a_bit_of_cable_goes_without_a_message():
+    got = apply_box(cutout(scene(ITEM, (300, 98, 330, 101))), AROUND_ITEM)
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), scene(ITEM))
+    assert got.left_out is False
