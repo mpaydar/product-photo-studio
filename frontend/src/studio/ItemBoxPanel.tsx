@@ -1,0 +1,40 @@
+import { Button, IconButton } from "./ui";
+
+/** Choosing the box around the item, under Fix cutout. Nothing is sent until "Use this box". */
+export function ItemBoxPanel({ had, changed, working, problem, onUse, onWhole, onCancel }: {
+  /** The photo has a box already. */
+  had: boolean;
+  /** The box isn't the one the cutout was made with. */
+  changed: boolean;
+  /** The server is making the cutout. */
+  working: boolean;
+  problem?: string;
+  onUse: () => void;
+  onWhole: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">Put the box around your item. Other things outside it are left out. Drag the box or its corners.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button kind="primary" disabled={working || !changed} onClick={onUse}>Use this box</Button>
+        {had && <Button disabled={working} onClick={onWhole}>Use the whole photo</Button>}
+        <Button kind="quiet" disabled={working} onClick={onCancel}>Cancel</Button>
+      </div>
+      {working && <p role="status" className="text-sm text-muted">Updating the cutout…</p>}
+      {problem && <p role="alert" className="text-sm text-warn">{problem}</p>}
+    </div>
+  );
+}
+
+/** What the box did, when the seller should know: the item crosses it, or there was nothing in it. */
+export function ItemBoxNote({ kind, onChange, onWhole, onClose }: { kind: "reached" | "nothing"; onChange: () => void; onWhole: () => void; onClose: () => void }) {
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-2 min-h-11 px-3 lg:px-4 w-full bg-panel text-ink text-sm border-t pointer-events-auto rise-in">
+      <span className="mr-auto py-1.5">{kind === "reached" ? "Your item reaches past the box. We kept all of it." : "We found no item in the box, so your cutout hasn't changed."}</span>
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onChange}>Change the box</Button>
+      {kind === "nothing" && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>}
+      <IconButton icon="close" label="Close message" className="-mr-2" onClick={onClose} />
+    </div>
+  );
+}

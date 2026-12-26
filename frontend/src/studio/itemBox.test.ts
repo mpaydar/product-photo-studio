@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AlphaMap } from "./edge";
-import { boxFromShown, boxOnShown, dragBox, itemTouches, readBox, START_BOX, type ItemBox } from "./itemBox";
+import { boxFromShown, boxOnShown, dragBox, readBox, START_BOX, type ItemBox } from "./itemBox";
 
 const box: ItemBox = { x: 0.1, y: 0.2, w: 0.5, h: 0.3 };
 const close = (a: object, b: object) => {
@@ -57,33 +56,5 @@ describe("a box from the server", () => {
   });
   it("the starting box is a good one", () => {
     expect(readBox(START_BOX)).toEqual(START_BOX);
-  });
-});
-
-describe("the item touches the box", () => {
-  /** A 100 x 100 cutout, solid in this rectangle. */
-  const cutout = (x0: number, y0: number, x1: number, y1: number): AlphaMap => {
-    const alpha = new Uint8ClampedArray(100 * 100);
-    for (let y = y0; y < y1; y++) alpha.fill(255, y * 100 + x0, y * 100 + x1);
-    return { width: 100, height: 100, alpha };
-  };
-  const middle: ItemBox = { x: 0.2, y: 0.2, w: 0.6, h: 0.6 };
-  it("not when it lies free inside", () => {
-    expect(itemTouches(middle, cutout(30, 30, 70, 70))).toBe(false);
-  });
-  it("on each side, where the box cut it off", () => {
-    expect(itemTouches(middle, cutout(20, 30, 70, 70))).toBe(true);
-    expect(itemTouches(middle, cutout(30, 20, 70, 70))).toBe(true);
-    expect(itemTouches(middle, cutout(30, 30, 80, 70))).toBe(true);
-    expect(itemTouches(middle, cutout(30, 30, 70, 80))).toBe(true);
-  });
-  it("not for a speck at the edge", () => {
-    expect(itemTouches(middle, cutout(20, 50, 22, 51))).toBe(false);
-  });
-  it("not at the photo's own edge: a bigger box can't help there", () => {
-    expect(itemTouches({ x: 0, y: 0.2, w: 0.8, h: 0.6 }, cutout(0, 30, 70, 70))).toBe(false);
-  });
-  it("not when nothing was cut out", () => {
-    expect(itemTouches(middle, cutout(0, 0, 0, 0))).toBe(false);
   });
 });
