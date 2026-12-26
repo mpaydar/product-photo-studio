@@ -6,7 +6,7 @@ import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { BUSY_NOW, isLowMemory } from "./lowMemory";
+import { BUSY_NOW, isLowMemory, NoLongerWanted, untilThereIsRoom } from "./lowMemory";
 import { applyTapResult, isThin, keepOutcome, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS, withOtherSize, withoutTap } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
@@ -176,7 +176,7 @@ export function noteFor(err: unknown, again?: () => void): TapNote {
  * Tap to choose on one photo, and the check around the item (smart camera, stage 1). The UX design is
  * "Fix cutout: tap to choose" and "Smart camera", 21 December 2026.
  */
-export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHistory, active }: {
+export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHistory, undone, active }: {
   photoKey: string;
   imageId?: string;
   state: EditState;
@@ -186,6 +186,8 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
   onUndo: () => void;
   /** Less and More change the tap's own step, wherever it is by now: they drop its cutout from the server. */
   onHistory: (update: (h: History<EditState>) => History<EditState>) => void;
+  /** Counts each Undo and Redo: what waits for a busy server is dropped then. */
+  undone?: { readonly current: number };
   /** Fix cutout is open in Tap mode. */
   active: boolean;
 }) {
@@ -209,6 +211,27 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
   };
   const latest = useRef({ state, onEdit, onEnd, onUndo, onHistory });
   latest.current = { state, onEdit, onEnd, onUndo, onHistory };
+
+  /** Counts each Cancel. Only leaving Tap keeps a tap that was confirmed already. */
+  const canceled = useRef(0);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
+  /** Applies a tap; while the server is busy, the same again, as long as it still fits what's on the screen. */
+  const applyWhenRoom = (body: Parameters<typeof applyArea>[1]) => {
+    const now = () => `${latest.current.state.source.cutoutRevision} ${undone?.current} ${canceled.current}`;
+    const then = now();
+    return untilThereIsRoom(() => applyArea(imageId!, body), () => !left.current && now() === then);
+  };
+  /** The seller went on while a tap waited: its question and "finding" go, and nothing is said. */
+  const dropped = (err: unknown, was?: Flow): boolean => {
+    if (!(err instanceof NoLongerWanted)) return false;
+    if (flowRef.current === was || flowRef.current.kind === "working") setFlow({ kind: "idle" });
+    setNote((n) => (n?.kind === "finding" || n?.kind === "erasing" ? null : n));
+    return true;
+  };
 
   // The check around the item
   const [confirming, setConfirming] = useState(false);
@@ -314,7 +337,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
    */
   const applyChosen = async (chosen: Chosen, index: number, group: string): Promise<Chosen | undefined> => {
     if (!imageId) return undefined;
-    const { revision, added } = await applyArea(imageId, {
+    const { revision, added } = await applyWhenRoom({
       selection_id: chosen.selection.selection_id,
       area: index,
       brush: chosen.before.brush,
@@ -517,6 +540,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
         await remove(tap.at);
       } else await bringBack(tap.at);
     } catch (err) {
+      if (dropped(err)) return;
       const f = flowRef.current;
       if (f.kind === "working") setFlow({ kind: "idle" });
       setNote(noteFor(err, () => setQueued((q) => [...q, tap])));
@@ -547,7 +571,19 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
     if (prep !== "ready") setNote({ kind: "preparing", slow, early: true });
   }, [usable, prep, slow]);
 
-  const step = async (by: 1 | -1) => {
+  /** Taps made while one is applied wait for it, so they keep their order. */
+  const inTurn = async (work: () => Promise<void>) => {
+    if (running.current) return work();
+    running.current = true;
+    try {
+      await work();
+    } finally {
+      running.current = false;
+      setQueued((q) => [...q]);
+    }
+  };
+
+  const step = (by: 1 | -1) => inTurn(async () => {
     const f = flowRef.current;
     if (f.kind === "ask-remove") {
       const index = f.chosen.index + by;
@@ -581,13 +617,14 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
       setFlow({ kind: "applied", chosen: applied });
       setNote(applied.action === "remove" ? removeNotes(applied) : { kind: "added", less: applied.index > 0 });
     } catch (err) {
+      if (dropped(err, f)) return;
       if (choiceOver(err)) setFlow({ kind: "idle" });
       setNote(noteFor(err, () => void step(by)));
     }
-  };
+  });
 
   /** Add, Remove after asking, or Keep after Start over. */
-  const confirm = async () => {
+  const confirm = () => inTurn(async () => {
     const f = flowRef.current;
     const from = latest.current.state.source.cutoutRevision;
     try {
@@ -610,13 +647,18 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
         if (check) afterKeep(chosen.points, applied.revision!);
       }
     } catch (err) {
+      if (dropped(err, f)) return;
       if (choiceOver(err)) setFlow({ kind: "idle" });
       // Nothing was saved: the question comes back with its area. Not when some of several parts are done already
       const untouched = latest.current.state.source.cutoutRevision === from;
-      if (isLowMemory(err)) setFlow(untouched ? f : { kind: "idle" });
-      setNote(noteFor(err, untouched ? () => void confirm() : undefined));
+      // Tap was left meanwhile: its question stays away until Try again
+      if (isLowMemory(err) && flowRef.current.kind !== "idle") setFlow(untouched ? f : { kind: "idle" });
+      setNote(noteFor(err, untouched ? () => {
+        setFlow(f);
+        void confirm();
+      } : undefined));
     }
-  };
+  });
 
   const [cancels, setCancels] = useState(0);
   const cancel = () => {
@@ -682,7 +724,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
         continue;
       }
       const sent = latest.current.state.brush;
-      const { revision } = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
+      const { revision } = await applyWhenRoom({ selection_id: selection.selection_id, area: selection.suggested, brush: sent });
       latest.current.onEdit(applyTapResult(latest.current.state, revision, sent), group);
       removed.push(label);
       last = { action: "remove", points: [check.point], selection, index: selection.suggested, before, revision, group, at: Date.now() };
@@ -732,7 +774,10 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
     tap,
     step,
     confirm,
-    cancel,
+    cancel: () => {
+      canceled.current++;
+      cancel();
+    },
     /** Each Cancel counts, so the stage can go back to the view from before the question. */
     cancels,
     /** A question is waiting for Add, Remove or Cancel. */

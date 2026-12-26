@@ -394,7 +394,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
       case "redo":
         // As the header buttons: a waiting "Add 2 parts?" goes with the step
         taps.dropQuestion();
-        setHistory(redo);
+        redoStep();
         break;
       case "save":
         if (pictures && imageId && !editsHeld) setSaving(true);
@@ -461,11 +461,21 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, []);
 
+  // What waits for a busy server is dropped by an Undo or Redo
+  const undone = useRef(0);
+  const undoStep = () => {
+    undone.current++;
+    setHistory(undo);
+  };
+  const redoStep = () => {
+    undone.current++;
+    setHistory(redo);
+  };
   const retakeLine = useRetakes((s) => Boolean(s.lines[key]));
-  const itemBox = useItemBox({ imageId, first: photo.boxes, state, active: tool === "touchup", onEdit, onEnd });
+  const itemBox = useItemBox({ imageId, first: photo.boxes, state, active: tool === "touchup", onEdit, onEnd, undone });
   const boxing = tool === "touchup" && itemBox.can ? itemBox.draft : undefined;
   const wantsTaps = tool === "touchup" && fixMode === "tap" && !boxing && usesCutout && Boolean(cutout);
-  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), onHistory: setHistory, active: wantsTaps });
+  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => undoStep(), onHistory: setHistory, undone, active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
   const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
     // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them
@@ -485,8 +495,11 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const undoNow = () => {
     taps.dropQuestion();
     const what = undoTarget(history.past.length, photo.undoUntil);
-    if (what === "step") setHistory(undo);
-    else if (what === "retake") void undoRetake(key, saver.current);
+    if (what === "step") undoStep();
+    else if (what === "retake") {
+      undone.current++;
+      void undoRetake(key, saver.current);
+    }
   };
   // Edge in Fix cutout: bands refined on the server, one undo step each
   // Against the rim's brightness: the flagged stretch's when there is one, else the whole outline's
@@ -496,7 +509,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     const map = cutoutMap(picture);
     return map && outlineLuminance(map);
   }, [stretchLight, picture, state.source.removeBackground]);
-  const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd, autoBackdrop: autoBackdrop(rimLight) });
+  const edge = useEdge({ photoKey: key, imageId, state, photo: width && height ? { width, height } : undefined, onEdit, onEnd, undone, autoBackdrop: autoBackdrop(rimLight) });
   // An Edge result goes at the next edit or tool: its Undo is for the refine only
   const edgeShown = useRef<{ phase: EdgePhase; step: EdgeStep }>(undefined);
   const lastStep = history.past.at(-1);
@@ -732,7 +745,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           {canCompare && <span className="pointer-events-auto shrink-0">{compareButton("min-h-11 gap-1.5 pl-3 pr-4 rounded-full bg-panel/85 shadow-float text-[13px] font-semibold flex!", <span>Compare</span>)}</span>}
           <span ref={setStatusSlot} className={`min-w-0 self-center empty:hidden ${folded ? "hidden" : ""}`} />
           <span className="flex-1" />
-          {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); setHistory(redo); }} />}
+          {history.future.length > 0 && <IconButton icon="redo" label="Redo" className={STAGE_ROUND} onClick={() => { taps.dropQuestion(); redoStep(); }} />}
           {(history.past.length > 0 || retakeUndo) && <IconButton icon="undo" label="Undo" className={STAGE_ROUND} onClick={undoNow} />}
         </div>,
         stageEl,
@@ -757,7 +770,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           itemBox.open();
         }} />
       )}
-      <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
+      <EdgeMessage edge={edge} onUndo={() => undoStep()} onMode={onFixMode} />
       {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
         <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />
       )}
@@ -809,7 +822,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         <Button kind="quiet" aria-label="Undo" title="Undo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.past.length === 0 && !retakeUndo} onClick={undoNow}>
           <Icon name="undo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Undo</span>
         </Button>
-        <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); setHistory(redo); }}>
+        <Button kind="quiet" aria-label="Redo" title="Redo" className="px-0! size-11 lg:size-auto lg:px-3! land:size-11 land:px-0!" disabled={history.future.length === 0} onClick={() => { taps.dropQuestion(); redoStep(); }}>
           <Icon name="redo" className="size-6 lg:size-5" /><span className="hidden lg:inline land:hidden">Redo</span>
         </Button>
         </>}
