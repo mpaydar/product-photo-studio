@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newEditState } from "../editor/editState";
 import { change, endGroup, startHistory, undo } from "../lib/history";
-import { boxNote, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
+import { boxNote, noteKey, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
 
 const box = { x: 0.1, y: 0.2, w: 0.5, h: 0.3 };
 const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": { box, touches: [], empty: true },
@@ -32,6 +32,14 @@ it("what to say about a version", () => {
   expect(boxNote(boxes[12])).toBe("left-out");
   expect(boxNote(boxes[9])).toBe("nothing");
   expect(boxNote(undefined)).toBeUndefined();
+});
+
+it("a closed message stays closed after a tap, which makes a new version with the same box", () => {
+  const boxes = readBoxes({ "8": { box, cut: ["left"] }, "9": { box, cut: ["left"] }, "10": { box: { ...box, w: 0.6 }, cut: ["left"] }, "11": { box, left_out: true }, "12": null })!;
+  expect(noteKey(boxes[9])).toBe(noteKey(boxes[8]));
+  expect(noteKey(boxes[10]), "another box").not.toBe(noteKey(boxes[8]));
+  expect(noteKey(boxes[11]), "other news").not.toBe(noteKey(boxes[8]));
+  expect(noteKey(boxes[12])).toBeUndefined();
 });
 
 describe("a moved box in the edit", () => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { START_BOX, type ItemBox } from "./itemBox";
-import { boxNote, fetchBoxes, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
+import { boxNote, noteKey, fetchBoxes, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
 
 export type ItemBoxTool = ReturnType<typeof useItemBox>;
 
@@ -25,7 +25,7 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
   const [draft, setDraft] = useState<ItemBox>();
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const [closed, setClosed] = useState<number>();
+  const [closed, setClosed] = useState<string>();
   const latest = useRef({ state, onEdit, onEnd });
   latest.current = { state, onEdit, onEnd };
 
@@ -82,7 +82,7 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     changed: Boolean(draft && !(result && same(draft, result.box))),
     working,
     problem,
-    note: draft || closed === revision ? undefined : boxNote(result),
+    note: draft || closed === noteKey(result) ? undefined : boxNote(result),
     open: () => setDraft(result?.box ?? START_BOX),
     move: (box: ItemBox) => {
       if (!working) setDraft(box);
@@ -90,6 +90,6 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     use: () => void (draft && send(draft)),
     whole: () => void send(null),
     cancel,
-    closeNote: () => setClosed(revision ?? undefined),
+    closeNote: () => setClosed(noteKey(result)),
   };
 }
