@@ -79,7 +79,7 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  ok("a new version is saved in the edit",after!==first);
  const kept=(await boxes())?.[after];
  ok("the server has the box that was drawn "+JSON.stringify([kept,want]),kept&&near(kept.box.x,want.x,.01)&&near(kept.box.y,want.y,.01)&&near(kept.box.w,want.w,.01)&&near(kept.box.h,want.h,.01));
- const says=["We found no item in the box, so the box isn't used.","We cut off a thin part, like a cable, at the box.","We left out something beside your item."];
+ const says=["We found no item in the box, so the box isn't used.","We cut off something thin at the box.","We left out something beside your item."];
  const said=kept?.empty?says[0]:kept?.cut?.length?says[1]:kept?.left_out?says[2]:"";
  if(said)await has(said);const page=await text();
  ok("says what the server found, and only that: "+(said||"nothing to say"),says.every(s=>page.includes(s)===(s===said))&&!page.includes("reaches past the box"));

@@ -33,7 +33,7 @@ describe("choosing the box", () => {
 describe("after the cutout", () => {
   const note = (kind: Parameters<typeof ItemBoxNote>[0]["kind"]) => renderToStaticMarkup(<ItemBoxNote kind={kind} onChange={none} onWhole={none} onClose={none} />);
   it.each([
-    ["cut", "We cut off a thin part, like a cable, at the box."],
+    ["cut", "We cut off something thin at the box."],
     ["left-out", "We left out something beside your item."],
     ["nothing", "We found no item in the box, so the box isn&#x27;t used."],
   ] as const)("%s: says so, and the box or the whole photo is one tap away", (kind, words) => {
