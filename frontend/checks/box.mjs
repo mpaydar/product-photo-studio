@@ -10,7 +10,7 @@ const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
-setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||300000));
+setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||400000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
 const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
@@ -154,25 +154,25 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await shot("8-failed-over-crop");await click("Change the box");await sleep(400);const p3=await frame();
  ok("back in Fix: says what went wrong, the drawn box is still there "+JSON.stringify([p2,p3]),(await text()).includes("The server had a problem.")&&p3&&["x","y","w","h"].every(k=>near(p3[k],p2[k],.01)));
  await click("Cancel");await sleep(300);ok("Cancel: gone, with its message",!(await frame())&&!(await text()).includes("The server had a problem."));
- // Too little free memory, made up here once: calm words, the drawn box stays, and it can be sent again at once
+ // Too little free memory, made up here for as long as the page tries by itself (four times, 5 s apart): calm words, the drawn box stays, and it can be sent again at once
  const p4=await pull();
- await ev(`(()=>{const real=window.fetch;window.fetch=async(u,o)=>{if(o?.method!=="PUT"||!String(u).endsWith("/box"))return real(u,o);window.fetch=real;const m="There is not enough free memory to process photos right now. Close other programs or try again later.";return new Response(JSON.stringify({error:{code:"low_memory",message:m},detail:m}),{status:503,headers:{"Content-Type":"application/json","Retry-After":"60"}})}})()`);
- await click("Use this box");ok("busy: says to try again in a moment",await has("The app is busy right now. Please try again in a moment."));
+ await ev(`(()=>{const real=window.fetch;window.boxTries=[];window.fetch=async(u,o)=>{if(o?.method!=="PUT"||!String(u).endsWith("/box"))return real(u,o);if(window.boxTries.push(Date.now())===4)window.fetch=real;const m="There is not enough free memory to process photos right now. Close other programs or try again later.";return new Response(JSON.stringify({error:{code:"low_memory",message:m},detail:m}),{status:503,headers:{"Content-Type":"application/json","Retry-After":"60"}})}})()`);
+ await click("Use this box");await sleep(7000);ok("busy: at first it only works on it",(await text()).includes("Updating the cutout")&&!(await text()).includes("The app is busy"));
+ ok("busy: says to try again in a moment",await has("The app is busy right now. Please try again in a moment.",15000));
+ const tries=JSON.parse(await ev("JSON.stringify(window.boxTries)"));ok("busy: four tries, never without a pause "+JSON.stringify(tries.map(t=>t-tries[0])),tries.length===4&&tries.every((t,i)=>!i||t-tries[i-1]>=4900));
  const p5=await frame();ok("busy: the drawn box stays "+JSON.stringify([p4,p5]),p5&&["x","y","w","h"].every(k=>near(p5[k],p4[k],.01)));ok("busy: nothing changed",(await rev())===before);
  ok("busy: it can be sent again at once",(await button("Use this box"))?.off===false);await shot("9-busy");
  await click("Use this box");let calm=before;for(let i=0;i<60&&calm===before;i++){await sleep(250);calm=await rev()}ok("sent again, it's used",calm!==before&&!(await frame()));
  await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("Undo after that",(await rev())===before);
  // Leaving while choosing, before anything is sent, drops the drawn box
  await pull();await click("Crop");await sleep(200);await click("Fix");await sleep(400);ok("left while choosing: the box is as it was",!(await frame())&&(await rev())===before);
- // A tap that finds too little free memory (made up once): nothing is saved, and Try again sends the same tap
+ // A tap that finds too little free memory twice (made up): sent again by itself, without a note and without a click
  for(let i=0;i<60&&(await has("Getting ready",100));i++)await sleep(250);
  const sb=await stageBox();await tap(sb.x+sb.w*.5,sb.y+sb.h*.5);ok("a tap asks",await has("Remove this?",8000));
- await ev(`(()=>{const real=window.fetch;window.taps=[];window.fetch=async(u,o)=>{if(!String(u).includes("/select/apply"))return real(u,o);window.taps.push(JSON.parse(o.body));if(window.taps.length>1){window.fetch=real;return real(u,o)}const m="There is not enough free memory to process photos right now.";return new Response(JSON.stringify({error:{code:"low_memory",message:m},detail:m}),{status:503,headers:{"Content-Type":"application/json","Retry-After":"60"}})}})()`);
- await click("Remove");ok("a busy tap: calm words",await has("The app is busy right now. Please try again in a moment."));
- const again=await button("Try again");ok("a busy tap: Try again, 44 px "+JSON.stringify(again),again&&again.in&&again.h>=43.5);ok("a busy tap: nothing changed",(await rev())===before);
- await shot("10-tap-busy");await click("Try again");let tapped=before;for(let i=0;i<60&&tapped===before;i++){await sleep(250);tapped=await rev()}
- const two=JSON.parse(await ev("JSON.stringify(window.taps)"));ok("Try again: the same tap "+JSON.stringify(two.map(t=>[t.selection_id,t.area])),two.length===2&&two[0].selection_id===two[1].selection_id&&two[0].area===two[1].area);
- ok("and it's removed",tapped!==before&&await has("Removed.",8000));
+ await ev(`(()=>{const real=window.fetch;window.taps=[];window.fetch=async(u,o)=>{if(!String(u).includes("/select/apply"))return real(u,o);window.taps.push(o.body);if(window.taps.length>2){window.fetch=real;return real(u,o)}const m="There is not enough free memory to process photos right now.";return new Response(JSON.stringify({error:{code:"low_memory",message:m},detail:m}),{status:503,headers:{"Content-Type":"application/json","Retry-After":"60"}})}})()`);
+ await click("Remove");let told=false,tapped=before;for(let i=0;i<80&&tapped===before;i++){await sleep(250);const t=await text();told||=t.includes("The app is busy")||t.includes("Try again");if(i===12)await shot("10-tap-waits");tapped=await rev()}
+ const two=JSON.parse(await ev("JSON.stringify(window.taps)"));ok("the same tap three times "+two.length,two.length===3&&two.every(t=>t===two[0]));
+ ok("no note, no Try again meanwhile",!told);ok("and it's removed",tapped!==before&&await has("Removed.",8000));
  await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("one Undo takes the tap back",(await rev())===before);
  // A box the server couldn't use by itself, such as the camera's (made up on every answer): told under Looks, no chore, and over no other tool
  const word="We couldn't use the box this time. Your photo is fine.";

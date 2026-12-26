@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { EditSaver, loadLocalEdit } from "./edits";
 import { alphaOf, bandInPhoto, cutoutChange, EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, edgeProblem, farFromOutline, refineEdge, SMALL_CHANGE, type AlphaMap, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
-import { isLowMemory } from "./lowMemory";
+import { isLowMemory, NoLongerWanted, untilThereIsRoom } from "./lowMemory";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import type { TapPoint } from "./select";
 import { photoUrl } from "./server";
@@ -39,7 +39,7 @@ export type EdgePhase =
  * Edge mode in Fix cutout. Strokes are batched: they run together about 1.5 s after the last one, one job at a time;
  * strokes painted while one runs go in the next. The result is one undo step: the cutout revision it made.
  */
-export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBackdrop }: {
+export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, undone, autoBackdrop }: {
   photoKey: string;
   /** Light or dark, from the flagged stretch's brightness or the rim's. */
   autoBackdrop: EdgeBackdrop;
@@ -48,6 +48,8 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
   photo?: { width: number; height: number };
   onEdit: (state: EditState) => void;
   onEnd: () => void;
+  /** Counts each Undo and Redo: strokes that wait for a busy server are dropped then. */
+  undone?: { readonly current: number };
 }) {
   const [size, setSize] = useState<EdgeSize>("M");
   /** What's behind the cutout while judging an edge (UX edge brush §7): the seller's pick in this editor, else the automatic one. */
@@ -115,6 +117,7 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     running.current = true;
     let failed = false;
     let busy = false;
+    const undos = undone?.current;
     putBands([]);
     if (open.current) setSent(strokes);
     setPhase({ kind: "running", ahead: 0, since: Date.now() });
@@ -127,9 +130,9 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
       far = map !== undefined && farFromOutline(strokes, map);
     });
     try {
-      const job: EdgeJob = await refineEdge(id, edgeBody(revision, strokes, size), (j) => {
+      const job: EdgeJob = await untilThereIsRoom(() => refineEdge(id, edgeBody(revision, strokes, size), (j) => {
         if (open.current && (j.state === "queued" || j.state === "running")) setPhase((p) => ({ kind: "running", ahead: j.ahead ?? 0, since: p.kind === "running" ? p.since : Date.now() }));
-      });
+      }), () => open.current && undone?.current === undos && latest.current.state.source.cutoutRevision === revision);
       if (job.seconds) recent.current = [...recent.current, job.seconds];
       // A result that ends after leaving goes to the photo's editor if it was opened again, else into its saved edit
       const to = target();
@@ -142,6 +145,14 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
         ? await Promise.race([cutoutAlpha(job.revision), new Promise<undefined>((r) => setTimeout(() => r(undefined), COMPARE_MS))]) : undefined;
       to?.say({ kind: "result", ...edgeMessage(job, far, before && after && cutoutChange(before, after)) });
     } catch (err) {
+      if (err instanceof NoLongerWanted) {
+        // Undone: gone. Another cutout meanwhile: again on that one. Left: kept, as any stroke then
+        const again = undone?.current === undos;
+        failed = again;
+        if (again) putBands([...strokes, ...pending.current]);
+        if (open.current) setPhase({ kind: pending.current.length > 0 ? "waiting" : "idle" });
+        return;
+      }
       // Offline or the server restarting or busy: kept for Try again. A refused band (4xx) would only be refused again
       const { text, kept } = edgeProblem(err);
       failed = kept;
