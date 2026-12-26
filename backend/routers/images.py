@@ -166,7 +166,8 @@ async def withdraw_cutout(image_id: str, owner: Owner, library: Lib):
 @router.put("/images/{image_id}/box")
 async def set_box(image_id: str, req: SetBox, owner: Owner, library: Lib):
     """Move the box, or with null use the whole photo. The new cutout version, without a model run."""
-    revision = await worker.images.run(library.set_box, owner, image_id, req.read(), req.revision)
+    revision = await worker.images.run(library.set_box, owner, image_id, req.read(), req.revision,
+                                       req.newest_revision)
     return edit_response(library, owner, image_id, "nobg", revision)
 
 

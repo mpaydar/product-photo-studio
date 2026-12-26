@@ -6,7 +6,7 @@ from typing import Annotated, Any, Callable, Literal, Optional
 from annotated_types import Ge, Le
 from fastapi import Depends, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from backend.services import boxes, worker
 from backend.services.batch_work import MEDIUM_SIDE, PREVIEW_SIDE, THUMB_SIDE, make_preview
@@ -61,6 +61,13 @@ class SetBox(BaseModel):
     model_config = ConfigDict(extra="forbid")
     box: Any  # {"x", "y", "w", "h"}, or null for the whole photo; checked by read(), for its own error
     revision: Optional[Annotated[int, Ge(1)]] = None  # the cutout on the screen; none before there is one
+    newest_revision: Optional[Annotated[int, Ge(1)]]  # the newest cutout the page knows: never left out
+
+    @model_validator(mode="after")
+    def _knows_the_newest(self) -> "SetBox":
+        if self.revision is not None and self.newest_revision is None:
+            raise ValueError("newest_revision is required with revision")
+        return self
 
     def read(self) -> Optional[boxes.Box]:
         return None if self.box is None else boxes.read_box(self.box)
@@ -136,5 +143,5 @@ def edit_response(library: Library, owner: str, image_id: str, name: str, revisi
         "image_id": image_id,
         "result_url": f"/api/images/{image_id}?version={name}",
         "revision": revision,
-        **library.image_info(owner, image_id),
+        **library.image_info(owner, image_id, at=revision if name == "nobg" else None),
     }

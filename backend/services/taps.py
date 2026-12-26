@@ -445,6 +445,7 @@ class Taps:
     def _apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
                instead_of: Optional[int], batch_id: Optional[str]) -> tuple[int, Optional[bool]]:
         original = self._original(owner, photo_id, batch_id)  # the photo and its owner first
+        newest = self.lib.newest_cutout(photo_id)
         selection = self._selections.get(selection_id)
         if selection is None or (selection.owner, selection.photo_id, selection.batch_id) != (owner, photo_id, batch_id):
             raise ApiError(404, "selection_expired", "Tap again: that choice is no longer available.")
@@ -459,7 +460,7 @@ class Taps:
         if self.lib.has_box_row(photo_id, selection.revision):
             removed = _removed_area(selection, area, [Stroke(**s) for s in brush], original, load_image(base).size)
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
-                                        based_on=selection.revision, removed=removed)
+                                        based_on=selection.revision, removed=removed, newest=newest)
         if instead_of is not None:
             self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
         return number, added

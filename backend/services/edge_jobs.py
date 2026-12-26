@@ -115,6 +115,7 @@ class Job:
     seconds: Optional[float] = None
     used_base: Optional[int] = None
     hold: Optional[str] = None  # Library.hold() until the job ends
+    newest: Optional[int] = None  # the photo's newest cutout when it was sent: a box moved after that counts too
 
     def json(self, ahead: int) -> dict:
         return {"job_id": self.id, "state": self.state, "ahead": ahead if self.state == "queued" else 0,
@@ -153,7 +154,7 @@ class EdgeJobs:
             self.lib.release_hold(token)
             raise
         job = Job(secrets.token_urlsafe(12), owner, photo_id, batch_id, revision, strokes, next(self._seq),
-                  box=_box_json(band), hold=token)
+                  box=_box_json(band), hold=token, newest=self.lib.newest_cutout(photo_id))
         with self._lock:
             job.after = frozenset(j.seq for j in self._jobs.values() if j.state in ("queued", "running")
                                   and (j.owner, j.photo_id, j.batch_id) == (owner, photo_id, batch_id))
@@ -218,7 +219,7 @@ class EdgeJobs:
 
                 thumb = _thumb(result)
             job.revision = self.lib.save_revision(job.owner, job.photo_id, "nobg", _png(result), job.batch_id, thumb,
-                                                  source="edge_brush", based_on=base)
+                                                  source="edge_brush", based_on=base, newest=job.newest)
             job.state = "done"
         except ApiError as exc:
             job.state, job.error = "failed", exc.code
