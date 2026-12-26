@@ -23,6 +23,7 @@ THIN = 0.04  # of the item's size (the square root of its area): thinner parts, 
 ITEM_SHARE = 0.5  # the main piece counts with this much of itself in the box, or filling this much of the box
 OTHER_SHARE = 0.8  # another piece belongs to the item with this much of itself in the box
 NOTHING = 0.005  # of the box: less item than this is nothing found
+WORTH_SAYING = 0.01  # of the item's area: less than this left out, such as a bit of cable, isn't reported
 NEAR = 0.01  # of the box: this close to a side counts as touching it
 PHOTO_EDGE = 0.001  # of the photo: a box side this close to the photo's own edge cuts nothing
 WORK_SIDE = 800  # px: the pieces are found on a small copy
@@ -140,7 +141,7 @@ def apply_box(cutout: Image.Image, box: Box) -> BoxResult:
     image = cutout.copy()
     image.putalpha(Image.fromarray(np.where(keep, alpha, 0).astype(np.uint8)))
     return BoxResult(clear_hidden_pixels(image), _sides(parts.item, box, NEAR), _sides(parts.ends, box, 0),
-                     bool(parts.others.any()), False)
+                     bool(parts.others.sum() >= WORTH_SAYING * parts.item.sum()), False)
 
 
 def box_touches(cutout: Image.Image, box: Box) -> tuple[list[str], bool]:
