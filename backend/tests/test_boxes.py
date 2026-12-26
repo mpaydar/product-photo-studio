@@ -598,7 +598,7 @@ def test_versions_of_an_earlier_photo_stay_out_when_the_undo_time_is_over(client
         patch.setattr(library_module.time, "time", lambda: real() + 25 * 3600)
         client.get(f"/api/images/{i}/status")  # used, so the photo itself is kept
         library.cleanup_expired()
-    assert library._retaken_at(i) == 0
+    assert not library._one("SELECT 1 FROM revisions WHERE photo_id = ? AND name = ?", i, library_module.REPLACED)
     assert status(i)["cutout_boxes"] == {} and status(i)["box"] == RIGHT and status(i)["box_result"] is None
 
 
