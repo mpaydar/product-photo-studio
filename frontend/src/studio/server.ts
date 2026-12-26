@@ -28,6 +28,8 @@ export interface ServerPhoto extends ImageEntry {
   guess_state?: "pending" | "done" | "none";
   /** Kept until then; measured from its last use. */
   expires_at?: string | null;
+  /** The box around the item, by cutout version. Servers with boxes only. */
+  cutout_boxes?: unknown;
 }
 
 /** The original, or one exact revision of it. Previews are at most 1600 px and save a phone's memory. */

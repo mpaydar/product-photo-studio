@@ -8,8 +8,8 @@ const panel = (props: Partial<Parameters<typeof ItemBoxPanel>[0]> = {}) =>
 const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, tag, inner]) => ({ says: inner.replace(/<[^>]+>/g, ""), off: / disabled=/.test(tag) }));
 
 describe("choosing the box", () => {
-  it("says what the box does and how to move it", () => {
-    expect(panel()).toContain("Put the box around your item. Other things outside it are left out. Drag the box or its corners.");
+  it("says what the box does, and that nothing of the photo is lost", () => {
+    expect(panel()).toContain("Put the box around your item. Other things outside it are left out. Your full photo is kept.");
   });
   it("a photo without a box: use it or leave; there is no box to take away", () => {
     expect(buttons(panel()).map((b) => b.says)).toEqual(["Use this box", "Cancel"]);
@@ -36,8 +36,8 @@ describe("after the cutout", () => {
     expect(note("reached")).toContain("Your item reaches past the box. We kept all of it.");
     expect(buttons(note("reached"))[0].says).toBe("Change the box");
   });
-  it("nothing in the box: the cutout stays, and the whole photo is one tap away", () => {
-    expect(note("nothing")).toContain("We found no item in the box, so your cutout hasn&#x27;t changed.");
+  it("nothing in the box: it isn't used, and the whole photo is one tap away", () => {
+    expect(note("nothing")).toContain("We found no item in the box, so the box isn&#x27;t used.");
     expect(buttons(note("nothing")).map((b) => b.says).slice(0, 2)).toEqual(["Change the box", "Use the whole photo"]);
   });
 });
