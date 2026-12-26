@@ -52,6 +52,7 @@ export const changedMeanwhile = (err: unknown): boolean => err instanceof ApiErr
 export function boxProblem(err: unknown): string {
   if (changedMeanwhile(err)) return "This cutout was changed somewhere else, so you see the newest one now. Your change isn't in it yet. Please try again.";
   if (err instanceof ApiError && err.code === "picture_changed") return "This photo was retaken somewhere else. Reload the page to see the new one.";
+  if (err instanceof ApiError && err.code === "low_memory") return "The app is busy right now. Please try again in a moment.";
   return err instanceof Error ? err.message : "The box couldn't be changed. Try again.";
 }
 

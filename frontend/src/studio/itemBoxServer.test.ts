@@ -105,3 +105,9 @@ describe("the cutout was changed somewhere else", () => {
     expect(boxProblem("x")).toBe("The box couldn't be changed. Try again.");
   });
 });
+
+describe("a server that is short of memory", () => {
+  it("says to try again in a moment, not the server's own words", () => {
+    expect(boxProblem(new ApiError("Not enough memory.", 503, { code: "low_memory", retryAfterMs: 60_000 }))).toBe("The app is busy right now. Please try again in a moment.");
+  });
+});
