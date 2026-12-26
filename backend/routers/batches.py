@@ -178,8 +178,9 @@ async def retry_photo(batch_id: str, photo_id: str, owner: Owner, library: Lib):
 @router.put("/{batch_id}/photos/{photo_id}/box")
 async def set_box(batch_id: str, photo_id: str, req: SetBox, owner: Owner, library: Lib):
     """As PUT /api/images/{id}/box."""
-    revision = await worker.images.run(library.set_box, owner, photo_id, req.read(), req.revision, batch_id)
-    return {"revision": revision, **library.photo_box(owner, batch_id, photo_id)}
+    revision = await worker.images.run(library.set_box, owner, photo_id, req.read(), req.revision,
+                                       req.newest_revision, batch_id)
+    return {"revision": revision, **library.photo_box(owner, batch_id, photo_id, revision)}
 
 
 @router.get("/{batch_id}/photos/{photo_id}/edit")
