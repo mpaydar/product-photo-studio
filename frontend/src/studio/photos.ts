@@ -1,4 +1,4 @@
-import { badBox, type Box, type BoxResult } from "../camera/box";
+import type { Box, BoxResult } from "../camera/box";
 import type { EdgeCheck } from "./edge";
 import { create } from "zustand";
 import { forgetRicher } from "./richerAuto";
@@ -680,10 +680,6 @@ export const usePhotos = create<PhotosState>((set, get) => {
         // The id belongs to a different file: sent again under a new one, at once
         if (err instanceof ApiError && err.code === "key_conflict" && conflicts++ === 0) {
           newIdFor(key);
-          continue;
-        }
-        if (badBox(err) && options?.box) {
-          options = { ...options, box: undefined };
           continue;
         }
         // The item it was to join is gone: on its own instead

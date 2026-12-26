@@ -1,5 +1,3 @@
-import { ApiError } from "../lib/http";
-
 /**
  * The camera's box: it says which thing is the item. Four numbers from 0 to 1 of the upright photo, from its top left.
  * It goes with the photo; the photo itself is never cropped, so the box can be moved or switched off later.
@@ -85,9 +83,6 @@ export interface BoxResult {
   /** Nothing was found in the box. */
   empty: boolean;
 }
-
-/** The server refused the box, and saved nothing: the photo goes again without it rather than being lost. */
-export const badBox = (err: unknown) => err instanceof ApiError && err.code === "invalid_box";
 
 /** With an upload. No box: the whole photo counts, as for every photo that isn't from this camera. */
 export function appendBox(form: FormData, box: Box | undefined) {

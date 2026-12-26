@@ -1059,13 +1059,4 @@ describe("the camera's box", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(sent()).toEqual([box]);
   });
-  it("refused by the server: the photo goes again without it, never lost", async () => {
-    const { store } = await openApp();
-    api.listImages.mockResolvedValue([]);
-    api.uploadFiles.mockRejectedValueOnce(new ApiError("Bad box", 422, { code: "invalid_box" }));
-    store.getState().add([file("camera.jpg")], { group: "camera", box });
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(sent()).toEqual([box, undefined]);
-    expect(store.getState().photos[0].imageId).toBeTruthy();
-  });
 });
