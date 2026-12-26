@@ -79,4 +79,17 @@ export function gestureOf(dx: number, dy: number, ms: number, up: boolean, point
   return up ? "tap" : "none";
 }
 
+/** The fingers of a pinch land within this of each other. */
+export const PINCH_MS = 500;
+
+/**
+ * What a finger that lands does. "new": a press of its own. "end": the first finger is still held, so neither counts
+ * from here, and what it did so far stays. "undo": the same, but so soon that it's a pinch, which must change nothing.
+ * `primary` (the first finger on the screen) is always new, so a lost release can't block the next press.
+ */
+export function landing(held: { id: number; t: number } | undefined, finger: { id: number; primary: boolean; t: number }): "new" | "end" | "undo" {
+  if (!held || finger.primary || held.id === finger.id) return "new";
+  return finger.t - held.t < PINCH_MS ? "undo" : "end";
+}
+
 const round = (n: number) => Math.round(n * 1000) / 1000;

@@ -1,13 +1,13 @@
-import { CAMERA_BOX, type Box } from "./box";
+import { CAMERA_BOX, WHOLE_PHOTO, type Box } from "./box";
 import { Guides } from "./Guides";
 import { PITCH, type Level } from "./level";
 
 /**
  * The guides over the camera: the grid, the centre and the fill box (Guides), and the level. Thin light lines on a
  * soft dark edge, so they read over any background. Green where it's right. `only`: the box chooses the
- * item, so what's around it is dimmed and it has its whole outline.
+ * item, so what's around it is dimmed and it has its whole outline. `whole`: the seller switched the box off.
  */
-export function Overlay({ level, ready, soft, only }: { level?: Level; ready: boolean; soft?: boolean; only?: Box }) {
+export function Overlay({ level, ready, soft, only, whole = false }: { level?: Level; ready: boolean; soft?: boolean; only?: Box; whole?: boolean }) {
   const straight = level && level.straight && level.atAngle;
   const bubble = level?.bubble;
   // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
@@ -19,7 +19,7 @@ export function Overlay({ level, ready, soft, only }: { level?: Level; ready: bo
           <div data-camera-box="" className="absolute rounded-xl border border-ink/60 shadow-[0_0_0_100vmax_color-mix(in_srgb,var(--color-paper)_45%,transparent)]" style={{ left: `${only.x * 100}%`, top: `${only.y * 100}%`, width: `${only.w * 100}%`, height: `${only.h * 100}%` }} />
         </div>
       )}
-      <Guides box={only ?? CAMERA_BOX} ready={ready} soft={soft} />
+      <Guides box={only ?? (whole ? WHOLE_PHOTO : CAMERA_BOX)} ready={ready} soft={soft} />
       {level && !bubble && (
         // The horizon: turns with the phone; level when it lines up with the marks. Open in the middle, for the cross
         <>

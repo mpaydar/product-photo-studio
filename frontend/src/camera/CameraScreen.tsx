@@ -4,13 +4,13 @@ import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
-import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, pulled, turnedBox, type Box, type Grip } from "./box";
+import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, measuresBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
 import { Overlay } from "./Overlay";
 import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 import { describeControls } from "./capabilities";
-import { canLock, evAfterDrag, gestureOf, GESTURE, pointOf, type Point } from "./controls";
+import { canLock, evAfterDrag, gestureOf, GESTURE, landing as fingerLands, pointOf, type Point } from "./controls";
 import { useControls } from "./useControls";
 import { heldReason, HOLD_MS, SHUTTER_MODE, shutterGate, shutterModeFor } from "./shutter";
 import { withTakenAt } from "./exifWrite";
@@ -57,9 +57,11 @@ const TAKEN_MS = 1200;
 const RESULT_MS = 2500;
 const NO_PHOTOS: StudioPhoto[] = [];
 /** One finger on the picture, from down to up. */
-interface Press { x: number; y: number; t: number; mode: "down" | "press" | "drag" | "box" | "none"; ev0: number; grip?: Grip; box0?: Box; timer?: ReturnType<typeof setTimeout> }
+interface Press { id: number; x: number; y: number; t: number; mode: "down" | "press" | "drag" | "box" | "none"; ev0: number; grip?: Grip; box0?: Box; set0?: Kept; timer?: ReturnType<typeof setTimeout> }
 /** How long "Couldn't save that photo" stays up. */
 const NOTICE_MS = 4000;
+/** How long a pulled box rests before the focus goes to its middle. */
+const AIM_MS = 300;
 /** Said once on this phone, the first time the camera shows its box. */
 const BOX_TIP = "Pull a corner to fit the box to your item", BOX_TIP_MS = 5000, BOX_TOLD = "studio.boxTold";
 /** After the photo's small copy: past ShotLanding's 850 ms. */
@@ -107,8 +109,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   const [whole, setWhole] = useState(false);
   const boxed = behind && !keepsBackground && !test.blind; // a blind round shows no box, so it has none
   // As the seller pulled it, and the shape of the picture then: kept for the next photo of the item, normal for another
-  const [set, setSet] = useState(() => boxFor(item));
-  const box = boxed && !whole ? set?.box ?? CAMERA_BOX : undefined;
+  const [pulledBox, setSet] = useState<Kept | undefined>(() => boxFor(item));
+  const set = pulledBox?.item === (item ?? "") ? pulledBox : undefined;
+  const [size, setSize] = useState<{ width: number; height: number }>();
+  const shape = size && size.width / size.height;
+  // Turned since, it stays on the same thing; worked out from the box as pulled, so turning back gives exactly that one
+  const box = useMemo(() => (!boxed || whole ? undefined : !set ? CAMERA_BOX : shape ? turnedBox(set.box, set.shape, shape) : set.box), [boxed, whole, set, shape]);
   const boxNow = useRef(box);
   useEffect(() => { boxNow.current = box; });
   const checks = useMemo(() => given ?? shotChecks(undefined, () => boxNow.current, BOX_HINT && boxed), [given, boxed]);
@@ -126,12 +132,6 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   const restarts = useRef<number[]>([]);
   // The main back lens, pinned once it's known (labels come after the camera is allowed); tried once a visit
   const lens = useRef<{ id?: string; tried: boolean }>({ tried: false });
-  const [size, setSize] = useState<{ width: number; height: number }>();
-  const shape = size && size.width / size.height;
-  // Turned, or kept from a photo held the other way: the box stays on the same thing
-  useEffect(() => {
-    if (shape) setSet((was) => (was && Math.abs(was.shape / shape - 1) > 0.02 ? { ...was, box: turnedBox(was.box, was.shape, shape), shape } : was));
-  }, [shape]);
   const [flash, setFlash] = useState(false);
   const [taken, setTaken] = useState(0);
   // Many photos: one "Take it anyway" and the shutter stops waiting until the camera closes (the tips stay)
@@ -298,25 +298,54 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   const pull = (st: Press, dx: number, dy: number, r: DOMRect) => {
     if (st.grip && st.box0 && shape) setSet({ item: item ?? "", box: pulled(st.box0, st.grip, dx / r.width, dy / r.height), shape });
   };
-  useEffect(() => { if (set) keepBox(item, set.box, set.shape); }, [item, set]);
+  // Focus and exposure follow the middle of a box that was moved, as they do the picture's otherwise. A new start or
+  // LiDAR's camera (`swaps`) begins in the middle again. Once the box rests; never over a lock or the item's kept look
+  const [lookKept, setLookKept] = useState(false);
+  const [swaps, setSwaps] = useState(0);
+  const aiming = useRef<ReturnType<typeof setTimeout>>(undefined), aimed = useRef(false), mayAim = useRef(true);
+  useEffect(() => { mayAim.current = !cam.locked && !lookKept; });
+  useEffect(() => { aimed.current = false; }, [running, swaps]);
+  const aim = box && middleOf(box), aimX = aim?.x ?? 0.5, aimY = aim?.y ?? 0.5;
+  useEffect(() => {
+    const middle = Math.hypot(aimX - 0.5, aimY - 0.5) < 0.01;
+    if (!behind || !cam.controls || (middle && !aimed.current)) return;
+    aiming.current = setTimeout(() => {
+      if (!mayAim.current) return;
+      aimed.current = !middle;
+      void source.setFocusExposurePoint({ x: aimX, y: aimY });
+    }, AIM_MS);
+    return () => clearTimeout(aiming.current);
+  }, [behind, cam.controls, source, swaps, aimX, aimY]);
+  useEffect(() => { keepBox(item, set?.box, set?.shape ?? 1); }, [item, set]);
   const toggleWhole = () => {
     // Back from the whole photo it's the normal box: the way to undo a pull
-    if (whole) { setSet(undefined); keepBox(item, undefined, 1); }
+    if (whole) setSet(undefined);
     setWhole(!whole);
   };
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (state !== "live" || e.button > 0 || (e.target as HTMLElement).closest("button,a,pre")) return;
+    const held = press.current;
+    const how = fingerLands(held, { id: e.pointerId, primary: e.isPrimary, t: performance.now() });
+    if (how !== "new") {
+      clearTimeout(held?.timer);
+      if (held?.mode === "box" && how === "undo") setSet(held.set0);
+      if (held && held.mode !== "press") held.mode = "none";
+      return;
+    }
+    clearTimeout(held?.timer);
+    clearTimeout(aiming.current);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // a pointer the browser doesn't know (a synthetic one): the moves still come to the picture
     }
     const p = pointOf(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
-    const st: Press = { x: e.clientX, y: e.clientY, t: performance.now(), mode: "down", ev0: cam.ev };
+    const st: Press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), mode: "down", ev0: cam.ev };
     // A tap or a long press is always the camera's, on the box's line too; only a finger that moves takes the box along
     if (box) {
       const r = e.currentTarget.getBoundingClientRect();
       st.box0 = box;
+      st.set0 = set;
       st.grip = gripAt(e.clientX - r.left, e.clientY - r.top, box, r);
     }
     press.current = st;
@@ -329,7 +358,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   };
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const st = press.current;
-    if (!st || st.mode === "press" || st.mode === "none") return;
+    if (!st || st.id !== e.pointerId || st.mode === "press" || st.mode === "none") return;
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     const height = e.currentTarget.getBoundingClientRect().height;
     if (st.mode === "drag") return dragTo(st, dy, height);
@@ -352,8 +381,8 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   };
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const st = press.current;
+    if (!st || st.id !== e.pointerId) return;
     press.current = undefined;
-    if (!st) return;
     clearTimeout(st.timer);
     if (st.mode !== "down") return;
     // A press too short to lock, or on a camera that can't: a tap
@@ -363,12 +392,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     setPoint({ p, at: performance.now() });
     void cam.tap(p);
   };
-  const onCancel = () => {
+  const onCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (press.current?.id !== e.pointerId) return;
     clearTimeout(press.current?.timer);
     press.current = undefined;
   };
   // One look per item: set again when the camera opens for it, kept after its first photo; the seller can let go
-  const [lookKept, setLookKept] = useState(false);
   useEffect(() => {
     setLookKept(false);
     const look = item ? lookFor(item) : undefined;
@@ -630,7 +659,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf(got, byHand.cm, at));
+      if (trial) noteShot(name, shotOf(measuresBox(within) ? got : { ...got, meta: { ...got.meta, distanceM: undefined } }, byHand.cm, at));
       byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       const key = onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }), within);
@@ -683,7 +712,13 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       {/* While a photo is open large, nothing behind it can be reached or read out */}
       <div className="contents" inert={!!viewing}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
-      {behind ? <AppTop title={title} level={state === "live" && !blind ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}>
+      {behind ? <AppTop title={title} level={state === "live" && !blind ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}
+        action={boxed && (
+          <button type="button" aria-pressed={whole} disabled={state !== "live"} onClick={toggleWhole}
+            className={`min-h-11 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-2 ring-accent disabled:opacity-40 ${whole ? "text-accent" : "text-ink"}`}>
+            <span className={`rounded-full bg-raised px-3 py-1.5 ${whole ? "ring-1 ring-accent" : ""}`}>Whole photo</span>
+          </button>
+        )}>
         {labels && !upright && <CheckLabels labels={labels} column />}
       </AppTop> : (
       <div className="flex items-center gap-3 px-3 py-2 land:col-start-1 land:row-start-1 land:py-0.5">
@@ -717,14 +752,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} only={box} />}
-          {state === "live" && boxed && (
-            // In the strip under the frame, so it never covers the item
-            <button type="button" aria-pressed={whole} onClick={toggleWhole}
-              className={`absolute right-2 bottom-0 min-h-11 px-2 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${whole ? "text-accent" : "text-ink"}`}>
-              <span className="rounded-full bg-toast/85 px-3 py-1.5">Whole photo</span>
-            </button>
-          )}
+          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} only={box} whole={boxed && whole} />}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -806,7 +834,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         </div>
       )}
       {trial && !blind && (
-        <DistanceStrip source={source} running={running} onFree={() => { if (cam.locked) void cam.unlock(); }} onNear={setNear}
+        <DistanceStrip source={source} running={running} aside={!measuresBox(box)} onFree={() => { if (cam.locked) void cam.unlock(); setSwaps((n) => n + 1); }} onNear={setNear}
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>

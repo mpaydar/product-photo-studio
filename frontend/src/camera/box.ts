@@ -63,8 +63,24 @@ export function turnedBox(box: Box, from: number, to: number): Box {
   return { x: round(start(box.x + box.w / 2, k, w)), y: round(start(box.y + box.h / 2, 1 / k, h)), w: round(w), h: round(h) };
 }
 
+/** The whole photo counts: the corner marks go out to its edges, so the normal box doesn't seem to still choose. */
+export const WHOLE_PHOTO: Box = { x: 0.02, y: 0.02, w: 0.96, h: 0.96 };
+
+export const middleOf = (box: Box) => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
+
+/**
+ * Whether LiDAR measures what's in the box: it reads the middle tenth of the picture, so that must be in the box's
+ * middle half. Else the distance may be another thing's, and none is claimed.
+ */
+export function measuresBox(box: Box | undefined): boolean {
+  if (!box) return true;
+  const m = middleOf(box), off = (at: number, side: number) => Math.abs(at - 0.5) + 0.05 > side / 4;
+  return !off(m.x, box.w) && !off(m.y, box.h);
+}
+
 /** The box the seller set, for the next photo of the same item; another item starts with the normal one. */
-let kept: { item: string; box: Box; shape: number } | undefined;
+export interface Kept { item: string; box: Box; shape: number }
+let kept: Kept | undefined;
 export const keepBox = (item: string | undefined, box: Box | undefined, shape: number) => {
   if (item) kept = box && { item, box, shape };
 };

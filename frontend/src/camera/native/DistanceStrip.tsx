@@ -17,9 +17,10 @@ const Small = ({ on, label, onClick, children }: { on: boolean; label: string; o
 /**
  * The iPhone trial's distance test: how far the item is, measured by LiDAR or picked by hand, and 1x or 2x. A row of its
  * own beside the picture, never over it. It decides nothing about the shutter. `onFree`: switching LiDAR let go of a held focus.
+ * `aside`: the box is away from the middle, where LiDAR measures, so its distance isn't the item's and isn't claimed.
  * `onNear`: whether the item is far enough for the lens, as measured; undefined without a measurement.
  */
-export function DistanceStrip({ source, running, onFree, onNear, className }: { source: CameraSource; running: number | undefined; onFree: () => void; onNear: (near: CheckAnswer | undefined) => void; className: string }) {
+export function DistanceStrip({ source, running, aside = false, onFree, onNear, className }: { source: CameraSource; running: number | undefined; aside?: boolean; onFree: () => void; onNear: (near: CheckAnswer | undefined) => void; className: string }) {
   const [now, setNow] = useState<Distance>();
   const hand = useByHand((s) => s.cm);
   const [open, setOpen] = useState(false);
@@ -30,9 +31,9 @@ export function DistanceStrip({ source, running, onFree, onNear, className }: { 
   // Told only when it changes: undefined, near or far enough
   const [near, setNear] = useState<boolean>();
   useEffect(() => {
-    nearState.current = nearAfter(nearState.current, now, performance.now());
+    nearState.current = nearAfter(nearState.current, aside ? undefined : now, performance.now());
     setNear(nearState.current?.near);
-  }, [now]);
+  }, [now, aside]);
   useEffect(() => tell.current(near === undefined ? undefined : near ? { id: "near", ok: false, tip: NEAR_TIP } : { id: "near", ok: true }), [near]);
   useEffect(() => () => tell.current(undefined), []);
 
@@ -73,8 +74,8 @@ export function DistanceStrip({ source, running, onFree, onNear, className }: { 
     setOpen(false);
   };
   if (!now) return <div className={`h-13 shrink-0 ${className}`} />;
-  const measured = now.metres === undefined ? null : now.metres * 100;
-  const text = shotText({ ...distanceOf(measured, hand ?? null), zoom: now.zoom ?? null });
+  const measured = now.metres === undefined || aside ? null : now.metres * 100;
+  const text = shotText({ ...distanceOf(measured, hand ?? null), zoom: now.zoom ?? null }, aside && now.on);
   return (
     <div data-distance className={`flex h-13 shrink-0 items-center justify-center gap-1.5 px-2 ${className}`}>
       {open ? (
