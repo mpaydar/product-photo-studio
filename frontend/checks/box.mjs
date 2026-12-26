@@ -1,0 +1,113 @@
+// node box.mjs <base url> <WxH...>: the box around the item. Put one, move it by its middle and a corner, Cancel, Use this box, Undo, the whole photo; it stays on its spot of the photo in every turn. Needs a server with boxes
+import fs from "node:fs";import os from "node:os"; import {spawn} from "node:child_process";
+const [U,...widths]=process.argv.slice(2),D=process.env.OUT||(process.env.TMPDIR||"/tmp")+"/checks",sleep=t=>new Promise(r=>setTimeout(r,t));
+await (await import("./guard.mjs")).throwaway(U); // never anything but run.sh's throwaway server
+// Public stand-ins only (Wikimedia, see their SOURCES.md); never our user's photos
+const P=(process.env.STANDINS||os.homedir()+"/photo-studio/standins")+"/";
+fs.mkdirSync(D,{recursive:true});fs.rmSync(D+"/prof-box",{recursive:true,force:true});
+const CDP=process.env.CDP||"9355";const ch=spawn(process.env.CHROME||"google-chrome",["--headless=new","--remote-debugging-port="+CDP,"--user-data-dir="+D+"/prof-box","--no-first-run","--disable-component-update","about:blank"],{stdio:"ignore",detached:true});
+const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)};
+process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
+for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
+process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
+setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||150000));
+let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
+const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
+ ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
+ const c=(method,params={})=>new Promise(r=>{Q[++k]=r;ws.send(JSON.stringify({id:k,method,params}))});
+ const ev=async x=>{const r=await c("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true,userGesture:true});return r.exceptionDetails?"ERR "+r.exceptionDetails.exception?.description:r.result?.value};
+ return{c,ev,bad,close:()=>ws.close()}};
+let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await open(),problems=[];const ok=(name,x)=>{if(!x)problems.push(name)};
+ for(const d of["Page","DOM","Runtime"])await c(d+".enable");
+ await c("Emulation.setDeviceMetricsOverride",{width:W,height:H,deviceScaleFactor:touch?2:1,mobile:touch});if(touch)await c("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:5});if(process.env.THROTTLE)await c("Emulation.setCPUThrottlingRate",{rate:+process.env.THROTTLE});
+ const shot=async s=>fs.writeFileSync(`${D}/box-${W}x${H}-${s}.png`,Buffer.from((await c("Page.captureScreenshot")).data,"base64"));
+ const click=async s=>{const r=await ev(`(()=>{const b=[...document.querySelectorAll('button,a')].filter(b=>(b.textContent.trim()||b.ariaLabel)===${JSON.stringify(s)}&&b.offsetParent&&!b.disabled);b.at(-1)?.click();return b.length})()`);ok("no button "+s,r>0);await sleep(250)};
+ const tap=async(x,y)=>{if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})}else{await c("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x,y});await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x,y})}await sleep(250)};
+ const drag=async(pts,second)=>{const at=p=>[{x:p[0],y:p[1],id:0},...(second?[{x:second(p)[0],y:second(p)[1],id:1}]:[])];
+  if(touch){await c("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:at(pts[0])});for(const p of pts.slice(1)){await c("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:at(p)});await sleep(16)}await c("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});await sleep(200);return}
+  await c("Input.dispatchMouseEvent",{type:"mousePressed",button:"left",clickCount:1,x:pts[0][0],y:pts[0][1]});for(const p of pts.slice(1)){await c("Input.dispatchMouseEvent",{type:"mouseMoved",button:"left",buttons:1,x:p[0],y:p[1]});await sleep(16)}const l=pts.at(-1);await c("Input.dispatchMouseEvent",{type:"mouseReleased",button:"left",clickCount:1,x:l[0],y:l[1]});await sleep(200)};
+ const line=(a,b)=>Array.from({length:9},(_,i)=>[a[0]+(b[0]-a[0])*i/8,a[1]+(b[1]-a[1])*i/8]);
+ const files=async(list)=>{const doc=await c("DOM.getDocument"),q=await c("DOM.querySelectorAll",{nodeId:doc.root.nodeId,selector:"input[type=file][multiple]"});await c("DOM.setFileInputFiles",{nodeId:q.nodeIds[0],files:list.map(f=>P+f+".jpg")})};
+ await c("Network.enable");
+ const text=()=>ev("document.body.innerText");
+ const has=async(s,ms=3000)=>{for(let t=0;t<ms;t+=100){if((await text()).includes(s))return true;await sleep(100)}return false};
+ const api=async p=>ev(`fetch(${JSON.stringify(p)}).then(r=>r.json())`);
+ const id=()=>ev("JSON.parse(localStorage['studio.photos']||'[]')[0]?.imageId");
+ for(const x of (await (await fetch(U+"/api/images")).json()).images)await fetch(U+"/api/images/"+x.image_id+"?collages=delete",{method:"DELETE"});
+ await c("Page.navigate",{url:U+"/"});await sleep(600);await ev("localStorage.clear()");await c("Page.reload");await sleep(900);
+ await files(["headphones"]);
+ for(let i=0;i<60&&!(await id());i++)await sleep(250);
+ let st;for(let i=0;i<+(process.env.CUTLOOPS||120);i++){st=await api("/api/images/"+(await id())+"/status");if(st?.version_revisions?.nobg)break;await sleep(250)}
+ ok("cutout done",!!st?.version_revisions?.nobg);
+ await sleep(1200);
+ if(await has("Not now",300))await click("Not now ×");
+ const iid=await id();
+ const rev=async()=>(await api("/api/images/"+iid+"/edit"))?.state?.source?.cutoutRevision??null;
+ const stageBox=async()=>ev("(()=>{const r=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0].getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height}})()");
+ await click("Fix");
+ await sleep(700);
+ // --- the box
+ const status=()=>api("/api/images/"+iid+"/status"),near=(a,b,by=.02)=>Math.abs(a-b)<=by;
+ const boxes=async()=>(await status())?.cutout_boxes;
+ ok("the server knows boxes",!!(await boxes()));
+ const first=await rev()??st?.version_revisions?.nobg;
+ // The frame's place on the photo as shown, from 0 to 1, and in the page's px
+ const frame=async()=>JSON.parse(await ev("(()=>{const f=document.querySelector('[data-item-box]');if(!f)return 'null';const b=f.getBoundingClientRect(),p=[...document.querySelectorAll('canvas[role=img]')][0].getBoundingClientRect();return JSON.stringify({l:b.left,t:b.top,r:b.right,b:b.bottom,x:(b.left-p.left)/p.width,y:(b.top-p.top)/p.height,w:b.width/p.width,h:b.height/p.height,pw:p.width,ph:p.height,inside:p.left>=-1&&p.right<=innerWidth+1&&p.top>=-1})})()"));
+ const button=s=>ev(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(s)}&&b.offsetParent);if(!b)return null;b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect();return JSON.stringify({off:b.disabled,h:r.height,in:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight+1})})()`).then(x=>x&&JSON.parse(x));
+ await click("Put a box around your item");await sleep(500);
+ let f=await frame();
+ ok("the box shows, a little inside the photo "+JSON.stringify(f),f&&near(f.x,.1)&&near(f.y,.1)&&near(f.w,.8)&&near(f.h,.8)&&f.inside);
+ ok("says what it does",await has("Put the box around your item. Other things outside it are left out. Your full photo is kept."));
+ for(const b of["Use this box","Cancel"]){const r=await button(b);ok(b+": can be reached, 44 px "+JSON.stringify(r),r&&r.in&&r.h>=43.5)}
+ ok("no whole photo to go back to yet",!(await button("Use the whole photo")));
+ await shot("1-start");
+ // A finger 20 px beside the corner still has it (56 px across)
+ await drag(line([f.r-14,f.b-14],[f.r-14-f.pw*.2,f.b-14-f.ph*.1]));await sleep(250);
+ let g=await frame();ok("the corner follows, the opposite one stays "+JSON.stringify(g),near(g.w,.6)&&near(g.h,.7)&&near(g.x,.1)&&near(g.y,.1));
+ await drag(line([(g.l+g.r)/2,(g.t+g.b)/2],[(g.l+g.r)/2+g.pw*.05,(g.t+g.b)/2+g.ph*.05]));await sleep(250);
+ let m=await frame();ok("the middle moves it whole "+JSON.stringify(m),near(m.x,.15)&&near(m.y,.15)&&near(m.w,g.w,.005)&&near(m.h,g.h,.005));
+ ok("no swipe to another photo, no zoom",(await id())===iid&&near(m.pw,f.pw,1)&&(await ev("location.hash")).startsWith("#/photo/"));
+ ok("nothing is sent while it's dragged",(await rev()??first)===first);
+ await click("Cancel");await sleep(500);
+ ok("Cancel: no box, no new version",!(await frame())&&Object.keys(await boxes()).length===1);
+ // Two moves, one step
+ await click("Put a box around your item");await sleep(400);f=await frame();
+ await drag(line([f.r-4,f.b-4],[f.r-4-f.pw*.1,f.b-4-f.ph*.1]));await sleep(150);f=await frame();
+ await drag(line([f.l+4,f.t+4],[f.l+4+f.pw*.05,f.t+4+f.ph*.05]));await sleep(250);
+ const want=await frame();await click("Use this box");
+ let after=first;for(let i=0;i<60&&after===first;i++){await sleep(250);after=await rev()??first}
+ ok("a new version is saved in the edit",after!==first);
+ const kept=(await boxes())?.[after];
+ ok("the server has the box that was drawn "+JSON.stringify([kept,want]),kept&&near(kept.box.x,want.x,.01)&&near(kept.box.y,want.y,.01)&&near(kept.box.w,want.w,.01)&&near(kept.box.h,want.h,.01));
+ const said=kept?.empty?"We found no item in the box, so the box isn't used.":kept?.touches?.length?"Your item reaches past the box. We kept all of it.":"";
+ ok("says what the server found: "+(said||"nothing to say"),said?await has(said):!(await text()).includes("Your item reaches past the box")&&!(await text()).includes("We found no item in the box"));
+ await shot("2-used");
+ await click("Undo");for(let i=0;i<40&&(await rev())!==first;i++)await sleep(250);
+ ok("one Undo: the cutout from before",(await rev())===first);
+ ok("and its box, none, with it",!!(await button("Put a box around your item")));
+ await click("Redo");for(let i=0;i<40&&(await rev())!==after;i++)await sleep(250);
+ ok("Redo: the box is back",!!(await button("Change the box around your item")));
+ // The same spot of the photo in every turn, mirrored too
+ const spot=(b,turn,flip)=>{let x=turn===0?b.x:turn===1?1-b.y-b.h:turn===2?1-b.x-b.w:b.y,y=turn===0?b.y:turn===1?b.x:turn===2?1-b.y-b.h:1-b.x-b.w;const[w,h]=turn%2?[b.h,b.w]:[b.w,b.h];if(flip)x=1-x-w;return{x,y,w,h}};
+ if(kept)for(let n=0;n<8;n++){
+  const o=(await api("/api/images/"+iid+"/edit"))?.state?.orient??{rotate:0,flip:false};
+  await click("Change the box around your item");await sleep(400);
+  const at=await frame(),e=spot(kept.box,o.rotate/90,o.flip);
+  ok(`turned ${o.rotate}${o.flip?", mirrored":""}: same spot ${JSON.stringify([at,e])}`,at&&["x","y","w","h"].every(k=>near(at[k],e[k],.015)));
+  ok("unchanged, it can't be sent again",(await button("Use this box"))?.off===true);
+  if(n===1)await shot("3-turned");
+  await click("Cancel");await sleep(200);
+  await click("Crop");await sleep(300);await click(n===3?"Mirror":"Turn");
+  for(let i=0;i<24;i++){await sleep(250);const now=(await api("/api/images/"+iid+"/edit"))?.state?.orient;if(now&&(now.rotate!==o.rotate||now.flip!==o.flip))break}
+  await click("Fix");await sleep(400);
+ }
+ await click("Change the box around your item");await sleep(400);await click("Use the whole photo");
+ let whole=after;for(let i=0;i<60&&whole===after;i++){await sleep(250);whole=await rev()??after}
+ ok("the whole photo: a new version without a box",whole!==after&&(await boxes())?.[whole]===null);
+ ok("the full photo is kept",(await ev(`fetch('/api/images/${iid}').then(r=>r.status)`))===200);
+ await shot("4-whole");
+ console.log(W,"page errors:",JSON.stringify(bad));if(bad.length)problems.push("page errors");
+ console.log(`${W}x${H}:`,problems.length?"PROBLEMS "+JSON.stringify(problems):"all ok");close();return problems.length;
+};
+let failed=0;for(const s of widths){const[W,H]=s.split("x").map(Number);failed+=await run(W,H)}
+end(failed?1:0);
