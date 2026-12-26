@@ -51,7 +51,8 @@ Each side is at least 0.05. The photo is always kept whole. What a box does to a
   both are null before there is a cutout. The answer's `revision` is the new cutout version, for `source.cutoutRevision`, as after a tap. 422 `invalid_box`,
   `not_a_cutout`; 409 `cutout_changed` (there is a newer version the page doesn't know, also one saved while this
   ran), `cutout_ready` (there is a cutout: load the photo and send its revision), `picture_changed` (a version from
-  before a Retake); 404 `revision_expired`.
+  before a Retake); 404 `revision_expired`; 503 `low_memory` after up to 10 s without room to draw it: nothing changed,
+  the same request can be sent again. A new cutout waits up to 20 s for that, then stays whole with `box_failed`.
 
 ```jsonc
 "box": {"x", "y", "w", "h"} | null,   // of the saved edit's cutout (else the newest); before there is one, the box waiting

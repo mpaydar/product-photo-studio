@@ -1601,12 +1601,12 @@ class Library:
             return number
         return number if made is None else made
 
-    def _box_info(self, photo: sqlite3.Row, at: Optional[int] = None) -> dict:
+    def _box_info(self, photo: sqlite3.Row, at: Optional[int] = None, own: Optional[list[int]] = None) -> dict:
         """The box in API responses: of the cutout the seller has now, or of version `at` just made (or before there is
-        one, the box waiting for it), and of each version."""
+        one, the box waiting for it), and of each version. own: its _own_cutouts, if they are known already."""
         versions: dict[str, Optional[dict]] = {}
         any_box = self._one("SELECT 1 FROM cutout_boxes WHERE photo_id = ?", photo["id"]) is not None
-        for number in self._own_cutouts(photo["id"]):
+        for number in self._own_cutouts(photo["id"]) if own is None else own:
             r = self._box_row(photo["id"], number) if any_box else None
             box = _box_of(r) if r else None
             versions[str(number)] = {
@@ -1915,7 +1915,8 @@ class Library:
                 **_review_json(image), "edge_check": self._edges_of(image, own),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
-                "cutout_sources": self.cutout_sources(image_id), **self._box_info(image, at)}
+                "cutout_sources": self.cutout_sources(image_id),
+                **self._box_info(image, at, [r["number"] for r in own if r["name"] == "nobg"])}
 
     def _edges_of(self, photo: sqlite3.Row, own: list[sqlite3.Row]) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
@@ -2143,14 +2144,13 @@ class Library:
         being cut out) and none (never cut out, not kept whole). Photos kept with their real background count in
         none of them."""
         counts = {"done": 0, "queued": 0, "none": 0}
-        cut = {p["id"] for p in photos if self._has_cutout(p["id"])}
         active = self._one("SELECT mode FROM batches WHERE id = ?", photos[0]["batch_id"])["mode"] == "active" if photos else False
         for p in photos:
             if p["real_background"]:
                 continue
             if p["state"] == "working" or (p["state"] == "waiting" and active):
                 counts["queued"] += 1
-            elif p["id"] in cut:
+            elif self._has_cutout(p["id"]):
                 counts["done"] += 1
             else:
                 counts["none"] += 1

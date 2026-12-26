@@ -109,8 +109,9 @@ def _wide_gamut(path: Path) -> bool:
         return False
 
 
-def _thumb(img: Image.Image) -> bytes:
-    img = img.copy()
+def _thumb(img: Image.Image, in_place: bool = False) -> bytes:
+    """in_place: img itself becomes the small one, which saves a full-size copy."""
+    img = img if in_place else img.copy()
     img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
     buf = io.BytesIO()
     save_plain(img, buf, "WEBP", quality=80)

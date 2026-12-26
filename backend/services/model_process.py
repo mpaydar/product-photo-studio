@@ -5,8 +5,8 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 import numpy as np
@@ -42,8 +42,8 @@ DETECTOR_MEMORY_MB = int(os.environ.get("STUDIO_DETECTOR_MEMORY_MB") or 600)
 OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1000)
 
 # Putting the seller's box on a finished cutout (boxes.draw), in the server itself, beside the loaded models: measured
-# 2026-12-25 on the i3-550 at 25 MP, peak about 1.1 GB with what the server holds anyway
-BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 1000)
+# 2026-12-25 on a Mac with a made-up 25 MP cutout, on top of what the server holds: 333 MB, 461 with the seller's work
+BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 600)
 BOX_WAIT_SECONDS = 20.0  # for a new cutout: the next photo is in the model meanwhile, so the queue hardly waits
 BOX_MOVE_WAIT_SECONDS = 10.0  # for a box a seller moves: they are watching
 

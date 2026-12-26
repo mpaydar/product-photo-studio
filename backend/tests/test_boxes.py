@@ -343,7 +343,7 @@ def test_what_was_cut_and_left_out_is_told(send, status, move, library, monkeypa
 
     from backend.services import item_box
 
-    monkeypatch.setattr(item_box, "apply_box", lambda cutout, box: SimpleNamespace(
+    monkeypatch.setattr(item_box, "apply_box", lambda cutout, box, in_place=False: SimpleNamespace(
         image=cutout.copy(), touches=["top"], cut=["bottom"], left_out=True, empty=False))
     i = send(LEFT)["image_id"]
     told = {"touches": ["top"], "cut": ["bottom"], "left_out": True, "empty": False, "error": None}
@@ -370,11 +370,11 @@ def test_a_cut_cable_brought_back_is_no_longer_cut():
     box = boxes.Box(0.05, 0.1, 0.4, 0.8)
     made = boxes.draw(1, png(Image.fromarray(whole)), box)
     assert (made.cut, made.left_out) == (["right"], False)
-    assert boxes._still_out(whole, shown, box, ["right"], False) == (["right"], False)
-    assert boxes._still_out(whole, whole, box, ["right"], False) == ([], False)
+    assert boxes._still_out(whole[..., 3], shown[..., 3], box, ["right"], False) == (["right"], False)
+    assert boxes._still_out(whole[..., 3], whole[..., 3], box, ["right"], False) == ([], False)
     whole[80:95, 20:80, 3] = 255  # another thing, still out, beside the cable that is back
     shown[49:51, 80:200, 3] = 255
-    assert boxes._still_out(whole, shown, box, ["right"], True) == ([], True)
+    assert boxes._still_out(whole[..., 3], shown[..., 3], box, ["right"], True) == ([], True)
 
 
 @pytest.mark.parametrize("size", [8, 40])  # a small and a large thing on the cable
@@ -866,6 +866,38 @@ def test_without_memory_for_the_box_the_photo_is_cut_out_whole(library, send, st
     no_box_memory(True)
     again = move(first, LEFT, 1)
     assert again["box_result"]["error"] is None and shown(first, again["revision"]) == [True, False]
+
+
+@pytest.mark.parametrize("box", [None, boxes.Box(0.05, 0.1, 0.45, 0.8), boxes.Box(0.45, 0.0, 0.02, 0.02)])
+@pytest.mark.parametrize("worked", [False, True])
+def test_drawing_in_place_gives_the_same_files_and_keeps_its_sources(box, worked, tmp_path):
+    """Large photos are drawn in bands to save memory: the same as whole copies would give."""
+    from backend.services import item_box
+    from backend.services.batch_work import _thumb
+
+    pixels = np.random.default_rng(3).integers(0, 256, (200, 300, 4), np.uint8)
+    pixels[..., 3] = 0
+    pixels[40:160, 30:130, 3] = pixels[60:150, 190:270, 3] = 255
+    source, work = tmp_path / "whole.png", None
+    Image.fromarray(pixels).save(source, dpi=(72, 72))
+    stored = source.read_bytes()
+    expected = pixels.copy()
+    if worked:
+        work = boxes.Work.none((300, 200))
+        work.where[50:80, 40:70], work.where[70:140, 200:240] = boxes.CHANGED, boxes.BROUGHT_BACK
+        work.pixels[70:140, 200:240] = (1, 2, 3, 255)
+        expected[work.where > 0] = work.pixels[work.where > 0]
+        kept = work.pixels.copy(), work.where.copy()
+    if box:
+        expected = np.array(item_box.apply_box(Image.fromarray(expected), box).image)
+        if worked:
+            expected[70:140, 200:240] = (1, 2, 3, 255)
+    for whole in (source, stored):
+        made = boxes.draw(1, whole, box, work)
+        assert made.data == boxes._png(expected) and made.thumb == _thumb(Image.fromarray(expected))
+    assert source.read_bytes() == stored
+    if worked:
+        assert (work.pixels == kept[0]).all() and (work.where == kept[1]).all()
 
 
 def test_a_photo_with_a_box_never_holds_up_the_others(client, library, send, status, move, monkeypatch):
