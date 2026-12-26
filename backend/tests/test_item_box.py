@@ -73,6 +73,14 @@ def test_a_cable_ends_at_the_box_and_is_reported():
     assert (touches, cut) == ([], ["right"])
 
 
+def test_a_handle_outside_the_box_stays():
+    cup = scene(ITEM, (220, 70, 262, 73), (259, 70, 262, 130), (220, 127, 262, 130))
+    alpha, touches, cut, _ = boxed(cup, (0.2, 0.1, 0.4, 0.8))  # the box ends at 240
+
+    assert np.array_equal(alpha, cup)
+    assert (touches, cut) == ([], [])
+
+
 def test_a_thin_item_is_an_item_too():
     glasses = scene((100, 98, 300, 101))
     alpha, touches, _, _ = boxed(glasses, (0.2, 0.1, 0.5, 0.8))  # the box ends at 280
@@ -151,3 +159,16 @@ def test_what_stays_keeps_its_pixels_and_the_rest_leaves_no_trace():
 def test_touches_of_a_cutout_changed_by_hand():
     assert box_touches(cutout(scene(ITEM)), (0.2, 0.1, 0.3, 0.8)) == (["right"], False)
     assert box_touches(cutout(scene(OTHER)), AROUND_ITEM) == ([], True)
+
+
+@pytest.mark.parametrize("right, stays", [(0.70, True), (0.60, False)])  # all but 10 px of it, or none
+def test_the_second_shoe_needs_nearly_all_of_itself_in_the_box(right, stays):
+    first, second = (100, 50, 220, 150), (240, 70, 290, 130)
+    got = apply_box(cutout(scene(first, second)), (0.2, 0.1, right - 0.2, 0.8))
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), scene(first, second) if stays else scene(first))
+    assert got.left_out is not stays
+
+
+def test_nothing_is_left_out_when_only_a_cable_ends():
+    assert apply_box(cutout(scene(ITEM, CABLE)), AROUND_ITEM).left_out is False
