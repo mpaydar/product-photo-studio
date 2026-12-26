@@ -898,6 +898,72 @@ def test_an_edge_stroke_without_memory_for_the_box_is_saved(client, send, status
     assert move(i, RIGHT, done["revision"])["box_result"]["error"] is None
 
 
+@pytest.fixture
+def stroke(client, status, move, monkeypatch, memory):
+    """Sends the same edge stroke on version 2. stroke(during=...) runs something once, while it is worked out."""
+    from backend.services import edge_jobs
+
+    from .test_edge_brush import finished, grown
+
+    waiting = []
+
+    def slow(crop):
+        if waiting:
+            waiting.pop()()
+        return grown(crop)
+
+    monkeypatch.setattr(edge_jobs, "_predict", slow)
+
+    def send_it(i, during=None, wait=True):
+        waiting[:] = [during] if during else []
+        url = f"/api/images/{i}"
+        job = client.post(f"{url}/edge", json={"revision": 2, "strokes": [
+            {"points": [[70, 60], [130, 60]], "width": 48}]}).json()["job_id"]
+        return finished(client, url, job) if wait else lambda: finished(client, url, job)
+    return send_it
+
+
+@pytest.mark.parametrize("wanted", [RIGHT, None])
+@pytest.mark.parametrize("times", [1, 3])
+def test_a_stroke_sent_again_after_low_memory_keeps_the_moved_box(send, status, move, memory, stroke, wanted, times):
+    i = send(LEFT)["image_id"]
+
+    def during():
+        move(i, wanted, 2)
+        memory("all")
+
+    assert stroke(i, during)["error"] == "low_memory"
+    for _ in range(times - 1):
+        assert stroke(i)["error"] == "low_memory" and status(i)["box"] == wanted
+    memory("")
+    done = stroke(i)
+    now = status(i)
+    assert done["state"] == "done" and now["version_revisions"]["nobg"] == done["revision"]
+    assert now["box"] == wanted and "edge_brush" in {v["source"] for v in now["cutout_sources"].values()}
+
+
+def test_a_stroke_sent_again_while_the_first_still_runs_keeps_the_moved_box(send, status, move, memory, stroke):
+    """The connection was lost: the page doesn't know that the server has it."""
+    i = send(LEFT)["image_id"]
+    second = []
+
+    def during():
+        move(i, RIGHT, 2)
+        second.append(stroke(i, during=lambda: memory(""), wait=False))
+        memory("all")
+
+    assert stroke(i, during)["error"] == "low_memory"
+    assert second[0]()["state"] == "done" and status(i)["box"] == RIGHT
+
+
+def test_a_stroke_without_low_memory_before_it_is_as_before(send, status, move, stroke):
+    i = send(LEFT)["image_id"]
+    assert stroke(i)["state"] == "done"
+    move(i, RIGHT, 2, newest=status(i)["version_revisions"]["nobg"])
+    assert stroke(i)["state"] == "done"  # on version 2 again, on purpose, after an Undo: its box
+    assert status(i)["box"] == LEFT
+
+
 def test_a_tap_on_a_version_waiting_for_its_box_keeps_both(library, send, status, move, shown, memory):
     i = send(LEFT)["image_id"]
     newest = library.newest_cutout(i)
