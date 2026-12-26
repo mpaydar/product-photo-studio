@@ -153,12 +153,16 @@ function markCheckDone(key: string) {
   }
 }
 
+/** The area was chosen on a cutout that has changed since, such as by moving the box: it can't be applied any more. */
+const choiceOver = (err: unknown) => err instanceof ApiError && err.code === "cutout_changed";
+
 /** Says which note fits an error from the server. */
-function noteFor(err: unknown): TapNote {
+export function noteFor(err: unknown): TapNote {
   if (err instanceof ApiError) {
     if (err.status === 0) return { kind: "offline" };
     if (err.code === "nothing_found") return { kind: "nothing" };
     if (err.code === "busy_with_photo") return { kind: "busy" };
+    if (choiceOver(err)) return { kind: "problem", message: "The cutout has changed since you tapped. Please tap again." };
     if (err.status === 503) return { kind: "busy" };
     return { kind: "problem", message: err.message };
   }
@@ -574,6 +578,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
       setFlow({ kind: "applied", chosen: applied });
       setNote(applied.action === "remove" ? removeNotes(applied) : { kind: "added", less: applied.index > 0 });
     } catch (err) {
+      if (choiceOver(err)) setFlow({ kind: "idle" });
       setNote(noteFor(err));
     }
   };
@@ -601,6 +606,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
         if (check) afterKeep(chosen.points, applied.revision!);
       }
     } catch (err) {
+      if (choiceOver(err)) setFlow({ kind: "idle" });
       setNote(noteFor(err));
     }
   };
