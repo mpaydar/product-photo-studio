@@ -30,7 +30,7 @@ export function ItemBoxPanel({ had, changed, working, problem, onUse, onWhole, o
 
 const SAYS: Record<BoxNoteKind, string> = {
   nothing: "We found no item in the box, so the box isn't used.",
-  cut: "We cut off something thin at the box.",
+  cut: "We cut off something thin at the box, like a cable.",
   "left-out": "We left out something beside your item.",
 };
 
