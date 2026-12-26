@@ -62,8 +62,10 @@ class Collages:
         for layer in state.get("layers", []):
             image_id = layer["photo"]["imageId"]
             photo = self._source_photo(owner, image_id)
-            cutout = self.lib._one("SELECT MAX(number) n FROM collage_files WHERE collage_id = ? AND image_id = ?"
-                                   " AND name = 'nobg'", collage_id, image_id)["n"]
+            others = self.lib.other_versions(image_id)  # after a retake or its Undo; none for a deleted photo
+            cutout = max((r["number"] for r in self.lib._all("SELECT number FROM collage_files WHERE collage_id = ?"
+                                                             " AND image_id = ? AND name = 'nobg'", collage_id, image_id)
+                          if not any(first <= r["number"] <= last for first, last in others)), default=None)
             news[layer["id"]] = {
                 "photo_exists": photo is not None,
                 "edit_revision": photo["edit_revision"] if photo is not None else None,
