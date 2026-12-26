@@ -19,9 +19,9 @@ export interface TakenWith {
 // Each names the photo: the labels above the line are about the live picture, which may be fine again
 const CUT_OFF = { short: "Cut off?", text: "Part of the item may be cut off: step back and take it again" };
 const LEFT_OUT = { short: "Take a look", text: "We left out something beside your item." };
-const CUT_THIN = { short: "Take a look", text: "We cut off something thin at the box." };
+const CUT_THIN = { short: "Take a look", text: "We cut off a thin part, like a cable, at the box." };
 const WHOLE = "If it belongs to your item, tap Edit photo and use the whole photo";
-const NOTHING = { short: "Not in the box", text: "We found no item in the box" };
+const NOTHING = { short: "Not in the box", text: "We found no item in the box, so the box isn't used." };
 const EDGES = { short: "Look at edges", text: "Edges may be wrong: take a look" };
 const SOFT = { short: "Maybe soft", text: "Photo may be soft: retake?" };
 const FAULTS: Partial<Record<CheckAnswer["id"], { short: string; text: string }>> = {
@@ -108,15 +108,15 @@ export function shotResult(photo: StudioPhoto, taken?: TakenWith): ShotResult {
     case "ready":
       if (photo.stopped || !photo.cutoutRevision) return say("plain", "Photo kept", "Background kept");
       // Before the edges: stepping back is what helps, and a cut-off item often has doubtful edges too
-      if (boxed(photo)?.empty) return { ...say("look", NOTHING.short, NOTHING.text), more: "Take it again with the item in the box, or tap Edit photo and use the whole photo" };
+      if (boxed(photo)?.empty) return { ...say("look", NOTHING.short, NOTHING.text), more: "Check the cutout, or take it again with the item in the box" };
       if (cutOff(photo)) return say("look", CUT_OFF.short, CUT_OFF.text);
       if (edgesInDoubt(photo)) return say("look", EDGES.short, EDGES.text);
       // The live check's own "cut off" stands even if the server measured little contact: a cutout that lost the part
       // at the edge touches it less too, so a low figure doesn't prove the item fits
       if (taken?.fault) return say("look", taken.fault.short, taken.fault.text);
       // An item that only reaches the box is kept whole, and nearly every one does: nothing to say
-      if (boxed(photo)?.left_out) return { ...say("look", LEFT_OUT.short, LEFT_OUT.text), more: WHOLE };
       if (boxed(photo)?.cut?.length) return { ...say("look", CUT_THIN.short, CUT_THIN.text), more: WHOLE };
+      if (boxed(photo)?.left_out) return { ...say("look", LEFT_OUT.short, LEFT_OUT.text), more: WHOLE };
       if (taken?.saved === "reading") return say("working", "Checking", "Checking the photo…");
       // The edge check misses some bad cutouts, so even a tick asks for a look
       return { ...say(taken?.saved === "unread" ? "plain" : "good", "Cutout ready", "Background removed"), more: "Take a quick look at the edges before you post" };
