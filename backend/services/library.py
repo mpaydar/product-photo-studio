@@ -1240,10 +1240,11 @@ class Library:
             model_box = self._draw_box(batch_id, boxed_file, data, box) if box else None
             edges = None
             if name == "nobg":
-                first = None if source == "model" else self._contact_of(photo)
+                anew = source in ("model", "box")  # a moved box may choose another item
+                first = None if anew else self._contact_of(photo)
                 edges = _edges(self._path(batch_id, self._file_name(photo, "original")),
                                model_box.data if model_box and not model_box.failed else data, photo["upload_bytes"],
-                               NOT_MEASURED if source != "model" and first is None else first)
+                               NOT_MEASURED if not anew and first is None else first)
             with self._tx() as db:
                 photo = self._editable(owner, image_id, batch)  # it may have been deleted in the meantime
                 if batch and photo["state"] != "done":
@@ -1846,7 +1847,7 @@ class Library:
 
     def _contact_of(self, photo: sqlite3.Row) -> Optional[float]:
         """edge_contact of the photo as it is now: a retake and its Undo leave the other photo's cutouts here too.
-        Corrections carry on the first cutout's."""
+        Corrections carry it on; a moved box is measured anew."""
         for row in self._all("SELECT edge_check FROM revisions WHERE photo_id = ? AND name = 'nobg'"
                              " AND edge_check IS NOT NULL ORDER BY number DESC", photo["id"]):
             check = json.loads(row["edge_check"])
@@ -2853,7 +2854,7 @@ NOT_MEASURED = -1.0  # a correction of a cutout made before edge_contact
 
 def _edges(original: Path, cutout: bytes, upload_bytes: Optional[int], contact: Optional[float] = None) -> Optional[str]:
     """The edge check ("Check the edges") of a new cutout against its photo. A hint only: never stops a save.
-    contact: the first cutout's edge_contact, for a correction of it; without, this cutout's is measured.
+    contact: the edge_contact of the cutout it corrects (a tap, the edge brush); without, this cutout's is measured.
     upload_bytes tells which photo it was measured on, the one before a retake or after."""
     try:
         import numpy as np

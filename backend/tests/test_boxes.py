@@ -781,7 +781,7 @@ def test_a_box_version_always_leads_to_the_whole_model_cutout(library, send, mov
         assert get_taps()._untouched("local", photo, revision, None) == library.image_path("local", photo, revision=1)
 
 
-def test_edge_contact_is_the_items_and_moving_the_box_keeps_it(send, status, move, monkeypatch):
+def test_edge_contact_is_the_items_and_measured_anew_when_the_box_moves(library, send, status, move, monkeypatch):
     from backend.services import edge_check
 
     # The share of the photo that is solid: twice as much with the thing beside the item
@@ -789,5 +789,9 @@ def test_edge_contact_is_the_items_and_moving_the_box_keeps_it(send, status, mov
     i = send(LEFT)["image_id"]
     first = status(i)
     assert first["edge_contact"] == .08 and first["edge_check"]["revision"] == first["box_result"]["revision"]
-    whole = move(i, None, first["box_result"]["revision"])
-    assert whole["box"] is None and status(i)["edge_contact"] == .08
+    whole = move(i, None, first["box_result"]["revision"])["revision"]
+    assert status(i)["edge_contact"] == .16
+    tapped = paint(library, i, whole, OTHER, 0)
+    assert status(i)["edge_contact"] == .16, "a tap keeps it"
+    move(i, LEFT, tapped)
+    assert status(i)["edge_contact"] == .08
