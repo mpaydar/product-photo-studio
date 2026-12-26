@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { START_BOX, type ItemBox } from "./itemBox";
-import { boxNote, noteKey, fetchBoxes, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
+import { boxNote, boxProblem, changedMeanwhile, fetchBoxes, newestVersion, noteKey, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
 
 export type ItemBoxTool = ReturnType<typeof useItemBox>;
 
@@ -32,6 +32,9 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
   const revision = state.source.cutoutRevision;
   const boxes = first && { ...first, ...learned };
   const result = revision !== null ? boxes?.[revision] : undefined;
+  // A tap's version stays known after its Undo, also before the server's list has brought it
+  const highest = useRef(0);
+  highest.current = Math.max(highest.current, revision ?? 0);
   const known = result !== undefined;
   const can = Boolean(imageId && boxes && revision !== null && state.source.removeBackground);
 
@@ -53,21 +56,35 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     if (!active) cancel();
   }, [active]);
 
+  /** Shows another cutout version as a step of its own, so Undo brings this one back. */
+  const show = (from: number, to: number) => {
+    const next = to === from ? undefined : withBoxResult(latest.current.state, from, to);
+    if (!next) return;
+    latest.current.onEdit(next, `box-${++sends}`);
+    latest.current.onEnd();
+  };
+
+  /** The server has a cutout this page didn't know: it comes on the screen. Gives what to say. */
+  const loadNewest = async (id: string, from: number, err: unknown) => {
+    const now = await fetchBoxes(id).catch(() => undefined);
+    if (!now) return "This cutout was changed somewhere else, and we couldn't load it. Check your connection, then try again.";
+    setLearned((l) => ({ ...l, ...now }));
+    show(from, newestVersion(now, from));
+    return boxProblem(err);
+  };
+
   const send = async (box: ItemBox | null) => {
     if (!imageId || revision === null || working) return;
     setWorking(true);
     setProblem(undefined);
     try {
-      const made = await sendBox(imageId, box, revision);
+      const made = await sendBox(imageId, box, revision, newestVersion(boxes, highest.current));
       if (made.boxes) setLearned((l) => ({ ...l, ...made.boxes }));
-      const next = withBoxResult(latest.current.state, revision, made.revision);
-      if (next && made.revision !== revision) {
-        latest.current.onEdit(next, `box-${++sends}`);
-        latest.current.onEnd();
-      }
+      show(revision, made.revision);
       setDraft(undefined);
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : "The box couldn't be changed. Try again.");
+      const says = changedMeanwhile(err) ? await loadNewest(imageId, revision, err) : boxProblem(err);
+      setProblem(says);
       // From the message on the photo, the panel isn't open: it opens to say what went wrong
       setDraft((d) => d ?? box ?? result?.box ?? START_BOX);
     } finally {
@@ -77,9 +94,9 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
 
   return {
     can,
-    had: Boolean(result),
+    had: Boolean(result && !result.failed),
     draft,
-    changed: Boolean(draft && !(result && same(draft, result.box))),
+    changed: Boolean(draft && !(result && !result.failed && same(draft, result.box))),
     working,
     problem,
     note: draft || closed === noteKey(result) ? undefined : boxNote(result),
@@ -89,6 +106,8 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     },
     use: () => void (draft && send(draft)),
     whole: () => void send(null),
+    /** The box that couldn't be used, once more. */
+    again: () => void (result?.failed && send(result.box)),
     cancel,
     closeNote: () => setClosed(noteKey(result)),
   };

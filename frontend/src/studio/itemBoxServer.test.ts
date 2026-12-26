@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newEditState } from "../editor/editState";
 import { change, endGroup, startHistory, undo } from "../lib/history";
-import { boxNote, noteKey, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
+import { ApiError } from "../lib/http";
+import { boxNote, boxProblem, changedMeanwhile, newestVersion, noteKey, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
 
 const box = { x: 0.1, y: 0.2, w: 0.5, h: 0.3 };
 const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": { box, touches: [], empty: true },
@@ -10,8 +11,8 @@ const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": 
 describe("each cutout version's box", () => {
   it("is read by version; the whole photo is null, not unknown", () => {
     const boxes = readBoxes(answer)!;
-    expect(boxes[8]).toEqual({ box, cut: false, leftOut: false, empty: false });
-    expect(boxes[11]).toEqual({ box, cut: true, leftOut: true, empty: false });
+    expect(boxes[8]).toEqual({ box, cut: false, leftOut: false, empty: false, failed: false });
+    expect(boxes[11]).toEqual({ box, cut: true, leftOut: true, empty: false, failed: false });
     expect(boxes[7]).toBeNull();
     expect(boxes[10]).toBeUndefined();
   });
@@ -68,11 +69,39 @@ describe("sending", () => {
       calls.push([url, init]);
       return new Response(JSON.stringify({ revision: 8, cutout_boxes: answer }), { status: 200 });
     });
-    expect(await sendBox("a", box, 7)).toEqual({ revision: 8, boxes: readBoxes(answer) });
-    await sendBox("a", null, 8);
+    expect(await sendBox("a", box, 7, 11)).toEqual({ revision: 8, boxes: readBoxes(answer) });
+    await sendBox("a", null, 8, 12);
     expect(calls.map(([url, init]) => [init.method, url, JSON.parse(init.body as string)])).toEqual([
-      ["PUT", "/api/images/a/box", { box, revision: 7 }],
-      ["PUT", "/api/images/a/box", { box: null, revision: 8 }],
+      ["PUT", "/api/images/a/box", { box, revision: 7, newest_revision: 11 }],
+      ["PUT", "/api/images/a/box", { box: null, revision: 8, newest_revision: 12 }],
     ]);
+  });
+});
+
+describe("a box that couldn't be used", () => {
+  const failed = { box, touches: [], cut: [], left_out: false, empty: false, error: { code: "box_failed", message: "x" } };
+  it("is told, with the box that was wanted, so it can be sent again", () => {
+    const boxes = readBoxes({ "8": failed, "9": { ...failed, error: null } })!;
+    expect(boxes[8]).toMatchObject({ box, failed: true });
+    expect(boxNote(boxes[8])).toBe("failed");
+    expect(boxNote(boxes[9])).toBeUndefined();
+  });
+});
+
+describe("the cutout was changed somewhere else", () => {
+  it("the newest version known: from the server's list, or one just made here", () => {
+    expect(newestVersion(readBoxes(answer), 8)).toBe(12);
+    expect(newestVersion(readBoxes(answer), 8, 14), "a tap's version, not in the list yet, then Undo").toBe(14);
+    expect(newestVersion(undefined, 8)).toBe(8);
+  });
+  it("only the server's word for it loads the newest one; a retake needs the page again", () => {
+    const refused = (code: string, status = 409) => new ApiError("The server's words.", status, { code });
+    expect(changedMeanwhile(refused("cutout_changed"))).toBe(true);
+    expect(changedMeanwhile(refused("picture_changed"))).toBe(false);
+    expect(changedMeanwhile(new Error("x"))).toBe(false);
+    expect(boxProblem(refused("cutout_changed"))).toBe("This cutout was changed somewhere else, so you see the newest one now. Your change isn't in it yet. Please try again.");
+    expect(boxProblem(refused("picture_changed"))).toBe("This photo was retaken somewhere else. Reload the page to see the new one.");
+    expect(boxProblem(refused("invalid_box", 422))).toBe("The server's words.");
+    expect(boxProblem("x")).toBe("The box couldn't be changed. Try again.");
   });
 });

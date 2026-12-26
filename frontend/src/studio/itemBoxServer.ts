@@ -1,5 +1,5 @@
 import type { EditState } from "../editor/editState";
-import { request } from "../lib/http";
+import { ApiError, request } from "../lib/http";
 import { readBox, type ItemBox } from "./itemBox";
 
 /** The box a cutout version was made with, and what it did. */
@@ -11,6 +11,8 @@ export interface BoxResult {
   leftOut: boolean;
   /** Nothing was found in the box, so it wasn't used. */
   empty: boolean;
+  /** The server couldn't put the box on this cutout, which is the whole one; `box` is the one that was wanted. */
+  failed: boolean;
 }
 
 /** By cutout version: null is the whole photo. A version that isn't there isn't known. */
@@ -21,18 +23,18 @@ export function readBoxes(value: unknown): CutoutBoxes | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const out: CutoutBoxes = {};
   for (const [revision, entry] of Object.entries(value)) {
-    const { box, cut, left_out, empty } = (entry ?? {}) as { box?: unknown; cut?: unknown; left_out?: unknown; empty?: unknown };
+    const { box, cut, left_out, empty, error } = (entry ?? {}) as { box?: unknown; cut?: unknown; left_out?: unknown; empty?: unknown; error?: unknown };
     const read = readBox(box);
-    out[Number(revision)] = read && { box: read, cut: Array.isArray(cut) && cut.length > 0, leftOut: left_out === true, empty: empty === true };
+    out[Number(revision)] = read && { box: read, cut: Array.isArray(cut) && cut.length > 0, leftOut: left_out === true, empty: empty === true, failed: Boolean(error) };
   }
   return out;
 }
 
-export type BoxNoteKind = "nothing" | "cut" | "left-out";
+export type BoxNoteKind = "failed" | "nothing" | "cut" | "left-out";
 
 /** The one thing to say. An item that only reaches past the box stays whole, so that is no news. */
 export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | undefined =>
-  result?.empty ? "nothing" : result?.cut ? "cut" : result?.leftOut ? "left-out" : undefined;
+  result?.failed ? "failed" : result?.empty ? "nothing" : result?.cut ? "cut" : result?.leftOut ? "left-out" : undefined;
 
 /** What a message is about: the same after a tap, whose new version keeps the box and what it did. */
 export function noteKey(result: BoxResult | null | undefined): string | undefined {
@@ -40,12 +42,28 @@ export function noteKey(result: BoxResult | null | undefined): string | undefine
   return kind && result ? `${kind} ${result.box.x} ${result.box.y} ${result.box.w} ${result.box.h}` : undefined;
 }
 
-/** Changes the box, or takes it away with null, for the cutout version on the screen. Gives the new version. */
-export async function sendBox(imageId: string, box: ItemBox | null, revision: number): Promise<{ revision: number; boxes?: CutoutBoxes }> {
+/** The highest cutout version known here. `seen`: those shown here, which the server's list may not have brought yet. */
+export const newestVersion = (boxes: CutoutBoxes | undefined, ...seen: number[]): number => Math.max(...seen, ...Object.keys(boxes ?? {}).map(Number));
+
+/** The server refused because of a newer cutout this page doesn't know, such as a tap on another phone. */
+export const changedMeanwhile = (err: unknown): boolean => err instanceof ApiError && err.code === "cutout_changed";
+
+/** What to say when the box couldn't be sent. After cutout_changed, once the newest cutout is on the screen. */
+export function boxProblem(err: unknown): string {
+  if (changedMeanwhile(err)) return "This cutout was changed somewhere else, so you see the newest one now. Your change isn't in it yet. Please try again.";
+  if (err instanceof ApiError && err.code === "picture_changed") return "This photo was retaken somewhere else. Reload the page to see the new one.";
+  return err instanceof Error ? err.message : "The box couldn't be changed. Try again.";
+}
+
+/**
+ * Changes the box, or takes it away with null, for the cutout version on the screen: after an Undo an older one than
+ * `newest`, the highest known here. Gives the new version.
+ */
+export async function sendBox(imageId: string, box: ItemBox | null, revision: number, newest: number): Promise<{ revision: number; boxes?: CutoutBoxes }> {
   const res = await request(`/api/images/${encodeURIComponent(imageId)}/box`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ box, revision }),
+    body: JSON.stringify({ box, revision, newest_revision: newest }),
   });
   const body = (await res.json()) as { revision: number; cutout_boxes?: unknown };
   return { revision: body.revision, boxes: readBoxes(body.cutout_boxes) };

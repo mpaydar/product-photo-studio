@@ -31,7 +31,7 @@ describe("choosing the box", () => {
 });
 
 describe("after the cutout", () => {
-  const note = (kind: Parameters<typeof ItemBoxNote>[0]["kind"]) => renderToStaticMarkup(<ItemBoxNote kind={kind} onChange={none} onWhole={none} onClose={none} />);
+  const note = (kind: Parameters<typeof ItemBoxNote>[0]["kind"]) => renderToStaticMarkup(<ItemBoxNote kind={kind} onChange={none} onWhole={none} onAgain={none} onClose={none} />);
   it.each([
     ["cut", "We cut off something thin at the box, like a cable."],
     ["left-out", "We left out something beside your item."],
@@ -39,5 +39,10 @@ describe("after the cutout", () => {
   ] as const)("%s: says so, and the box or the whole photo is one tap away", (kind, words) => {
     expect(note(kind)).toContain(words);
     expect(buttons(note(kind)).map((b) => b.says).slice(0, 2)).toEqual(["Change the box", "Use the whole photo"]);
+  });
+  it("a box that couldn't be used: calm, and it can be tried again; the whole photo is what's used already", () => {
+    expect(note("failed")).toContain("We couldn&#x27;t use the box this time. Your photo is fine.");
+    expect(buttons(note("failed")).map((b) => b.says).slice(0, 2)).toEqual(["Try again", "Change the box"]);
+    expect(note("failed")).not.toContain("Use the whole photo");
   });
 });
