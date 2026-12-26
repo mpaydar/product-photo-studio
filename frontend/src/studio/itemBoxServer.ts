@@ -5,8 +5,10 @@ import { readBox, type ItemBox } from "./itemBox";
 /** The box a cutout version was made with, and what it did. */
 export interface BoxResult {
   box: ItemBox;
-  /** The item reaches past the box, and was kept whole. */
-  touches: boolean;
+  /** A thin part that runs out of the photo, such as a cable, was cut at the box. */
+  cut: boolean;
+  /** A separate piece beside the item was left out. */
+  leftOut: boolean;
   /** Nothing was found in the box, so it wasn't used. */
   empty: boolean;
 }
@@ -19,15 +21,18 @@ export function readBoxes(value: unknown): CutoutBoxes | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const out: CutoutBoxes = {};
   for (const [revision, entry] of Object.entries(value)) {
-    const { box, touches, empty } = (entry ?? {}) as { box?: unknown; touches?: unknown; empty?: unknown };
+    const { box, cut, left_out, empty } = (entry ?? {}) as { box?: unknown; cut?: unknown; left_out?: unknown; empty?: unknown };
     const read = readBox(box);
-    out[Number(revision)] = read && { box: read, touches: Array.isArray(touches) && touches.length > 0, empty: empty === true };
+    out[Number(revision)] = read && { box: read, cut: Array.isArray(cut) && cut.length > 0, leftOut: left_out === true, empty: empty === true };
   }
   return out;
 }
 
-export const boxNote = (result: BoxResult | null | undefined): "reached" | "nothing" | undefined =>
-  result?.empty ? "nothing" : result?.touches ? "reached" : undefined;
+export type BoxNoteKind = "nothing" | "cut" | "left-out";
+
+/** The one thing to say. An item that only reaches past the box stays whole, so that is no news. */
+export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | undefined =>
+  result?.empty ? "nothing" : result?.cut ? "cut" : result?.leftOut ? "left-out" : undefined;
 
 /** Changes the box, or takes it away with null, for the cutout version on the screen. Gives the new version. */
 export async function sendBox(imageId: string, box: ItemBox | null, revision: number): Promise<{ revision: number; boxes?: CutoutBoxes }> {

@@ -4,12 +4,14 @@ import { change, endGroup, startHistory, undo } from "../lib/history";
 import { boxNote, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
 
 const box = { x: 0.1, y: 0.2, w: 0.5, h: 0.3 };
-const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": { box, touches: [], empty: true } };
+const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": { box, touches: [], empty: true },
+  "11": { box, touches: ["left"], cut: ["left"], left_out: true, empty: false }, "12": { box, touches: [], cut: [], left_out: true, empty: false } };
 
 describe("each cutout version's box", () => {
   it("is read by version; the whole photo is null, not unknown", () => {
     const boxes = readBoxes(answer)!;
-    expect(boxes[8]).toEqual({ box, touches: true, empty: false });
+    expect(boxes[8]).toEqual({ box, cut: false, leftOut: false, empty: false });
+    expect(boxes[11]).toEqual({ box, cut: true, leftOut: true, empty: false });
     expect(boxes[7]).toBeNull();
     expect(boxes[10]).toBeUndefined();
   });
@@ -25,7 +27,9 @@ describe("each cutout version's box", () => {
 it("what to say about a version", () => {
   const boxes = readBoxes(answer)!;
   expect(boxNote(boxes[7])).toBeUndefined();
-  expect(boxNote(boxes[8])).toBe("reached");
+  expect(boxNote(boxes[8]), "only reaching the box is no news: it stays whole").toBeUndefined();
+  expect(boxNote(boxes[11]), "a cut comes before something left out").toBe("cut");
+  expect(boxNote(boxes[12])).toBe("left-out");
   expect(boxNote(boxes[9])).toBe("nothing");
   expect(boxNote(undefined)).toBeUndefined();
 });

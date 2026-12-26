@@ -1,3 +1,4 @@
+import type { BoxNoteKind } from "./itemBoxServer";
 import { Button, IconButton } from "./ui";
 
 /** Choosing the box around the item, under Fix cutout. Nothing is sent until "Use this box". */
@@ -27,13 +28,19 @@ export function ItemBoxPanel({ had, changed, working, problem, onUse, onWhole, o
   );
 }
 
-/** What the box did, when the seller should know: the item crosses it, or there was nothing in it. */
-export function ItemBoxNote({ kind, onChange, onWhole, onClose }: { kind: "reached" | "nothing"; onChange: () => void; onWhole: () => void; onClose: () => void }) {
+const SAYS: Record<BoxNoteKind, string> = {
+  nothing: "We found no item in the box, so the box isn't used.",
+  cut: "We cut off a thin part, like a cable, at the box.",
+  "left-out": "We left out something beside your item.",
+};
+
+/** What the box did, when the seller should know. */
+export function ItemBoxNote({ kind, onChange, onWhole, onClose }: { kind: BoxNoteKind; onChange: () => void; onWhole: () => void; onClose: () => void }) {
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 min-h-11 px-3 lg:px-4 w-full bg-panel text-ink text-sm border-t pointer-events-auto rise-in">
-      <span className="mr-auto py-1.5">{kind === "reached" ? "Your item reaches past the box. We kept all of it." : "We found no item in the box, so the box isn't used."}</span>
+      <span className="mr-auto py-1.5">{SAYS[kind]}</span>
       <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onChange}>Change the box</Button>
-      {kind === "nothing" && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>}
+      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>
       <IconButton icon="close" label="Close message" className="-mr-2" onClick={onClose} />
     </div>
   );
