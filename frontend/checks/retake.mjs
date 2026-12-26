@@ -101,6 +101,19 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  if(process.env.CACHECHECK){const seen=await sizes();console.log(W,"preview/full aspect after undo:",seen);ok("preview and full show the old photo again",seen==="1.333 1.333")}
  const back=await api("/api/images/"+iid+"/status");ok("server has the earlier photo",back.width===dims0[0]&&back.height===dims0[1]);
  await shot("3-undone");ok("old name back",JSON.parse(await ui()).name.startsWith("laptop.jpg"));
+ // Opened again later, the earlier photo has its own cutout, never the retaken one's, on the screen and in what's saved
+ const own=(await api("/api/images/"+iid+"/edit"))?.state?.source?.cutoutRevision??st.version_revisions.nobg,theirs=st2?.version_revisions?.nobg;
+ ok("two cutouts to tell apart "+JSON.stringify([own,theirs]),!!theirs&&own!==theirs);
+ console.log(W,"after the undo: own cutout",own,", the retaken one's",theirs,", the status names",(await api("/api/images/"+iid+"/status"))?.version_revisions?.nobg);
+ await c("Page.reload");await sleep(3500);
+ const asked=JSON.parse(await ev(`JSON.stringify([...new Set(performance.getEntriesByType("resource").map(e=>new URL(e.name)).filter(u=>u.pathname==="/api/images/${iid}").map(u=>+u.searchParams.get("revision")).filter(Boolean))])`));
+ await shot("5-opened-again");
+ ok("still on the photo",(await ev("location.hash")).startsWith("#/photo/"));
+ ok("opened again: its own cutout is loaded, not the retaken one's "+JSON.stringify(asked),asked.includes(own)&&!asked.includes(theirs));
+ const r0=(await api("/api/images/"+iid+"/edit"))?.revision;
+ if(await has("Not now",300))await click("Not now ×");
+ await click("Crop");await sleep(300);await click("Turn");let saved;for(let i=0;i<40;i++){await sleep(250);saved=await api("/api/images/"+iid+"/edit");if(saved?.revision>r0)break}
+ ok("a change is saved",saved?.revision>r0);ok("and with its own cutout "+saved?.state?.source?.cutoutRevision,saved?.state?.source?.cutoutRevision===own);
  // Busy: a photo whose cutout runs says so before asking for a photo
  await c("Page.navigate",{url:U+"/"});await sleep(900);
  await files(["watch"]);await sleep(1500);
