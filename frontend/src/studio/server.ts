@@ -16,6 +16,8 @@ export interface ServerPhoto extends ImageEntry {
   ahead?: number | null;
   /** Check the edges, for the cutout it names. Servers with the edge check only. */
   edge_check?: EdgeCheck | null;
+  /** What made each cutout, and the one it was made on. Null from before that was noted. */
+  cutout_sources?: Record<string, { source: string | null; based_on: number | null }>;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */
@@ -83,13 +85,22 @@ export interface SavedEdit {
 
 export const getEdit = async (imageId: string): Promise<SavedEdit> => (await request(`/api/images/${imageId}/edit`)).json();
 
-export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<number> {
+/**
+ * The saved edit's revision. When its cutout belonged to another original (retaken on another device), the server put
+ * in the photo's own, or none yet: then what it changed too, and only that.
+ */
+export type Saved = number | { revision: number; source: Partial<Pick<EditState["source"], "cutoutRevision" | "originalRevision">> };
+
+export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<Saved> {
   const res = await request(`/api/images/${imageId}/edit`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ state, base_revision: baseRevision }),
   });
-  return ((await res.json()) as { revision: number }).revision;
+  const answer = (await res.json()) as { revision: number; cutout_corrected?: { revision: number; cutoutRevision?: number | null; originalRevision?: null } };
+  if (!answer.cutout_corrected) return answer.revision;
+  const { revision, cutoutRevision, originalRevision } = answer.cutout_corrected;
+  return { revision, source: { ...(cutoutRevision !== undefined && { cutoutRevision }), ...(originalRevision !== undefined && { originalRevision }) } };
 }
 
 /** Draws the finished file on the server, for sizes this device can't draw. */

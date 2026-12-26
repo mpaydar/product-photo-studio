@@ -2,7 +2,7 @@ import { edit, newEditState, readEditState, type EditState } from "../editor/edi
 import { lastSize, withSize } from "./saving";
 import { ApiError } from "../lib/http";
 import { setSave } from "./saves";
-import { getEdit, putEdit } from "./server";
+import { getEdit, putEdit, type Saved } from "./server";
 import { pause } from "./wake";
 import { mergeCovers } from "./mergeCovers";
 
@@ -84,7 +84,9 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
     ? here.brush.slice(opened.brush.length) : here.brush;
   const brush = changed("brush") ? [...server.brush, ...added] : server.brush;
   // The cutout version holds Tap erases: the server's, unless a new one was made here (and not there too)
-  const cutHere = here.source.cutoutRevision !== opened.source.cutoutRevision;
+  // Gone from the server's since opening: retaken elsewhere, so one made here is of the photo before
+  const cutGone = opened.source.cutoutRevision !== null && server.source.cutoutRevision === null;
+  const cutHere = !cutGone && here.source.cutoutRevision !== opened.source.cutoutRevision;
   const cutThere = server.source.cutoutRevision !== opened.source.cutoutRevision;
   if (cutHere && cutThere && here.source.cutoutRevision !== server.source.cutoutRevision) return undefined;
   const source = {
@@ -115,20 +117,25 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
  * a retake the hidden parts don't fit the new pixels, so the server's photo wins, as a retake does. Undefined when
  * that can't be done without showing something: the caller must not save over either.
  */
-export function meetEdits(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
-  return kept(meetAny(here, server), here, server);
+export function meetEdits(here: EditState, server: EditState, cut?: number | null): { state: EditState; note?: string } | undefined {
+  return kept(meetAny(here, server, cut), here, server);
 }
-function meetAny(here: EditState, server: EditState): { state: EditState; note?: string } | undefined {
+/** Another cutout than the server's edit had: a tap, an edge or its Undo, so a change even on a plain look. */
+const cutChanged = (here: EditState, cut?: number | null) => cut !== undefined && here.source.cutoutRevision !== cut;
+function meetAny(here: EditState, server: EditState, cut?: number | null): { state: EditState; note?: string } | undefined {
   if (same(here, server)) return { state: server };
   if (here.source.originalRevision !== server.source.originalRevision) return { state: server, note: RETAKEN };
   // Today's start look, left unsent by the old autosave: never a change
-  if (isPlainLook(here)) return { state: server };
+  if (isPlainLook(here) && !cutChanged(here, cut)) return { state: server };
   const covers = mergeCovers(here.covers, server.covers);
   if (!covers) return undefined;
   const crop = bothShow(here, server);
   if (!crop) return undefined;
   const brush = [...server.brush.filter((s) => !here.brush.some((h) => same(h, s))), ...here.brush];
-  const newer = (here.source.cutoutRevision ?? 0) >= (server.source.cutoutRevision ?? 0) ? here.source.cutoutRevision : server.source.cutoutRevision;
+  // The server's edit has none after a retake elsewhere: the one here may be of the photo before, so the photo's own comes in
+  // Changed on one side only since `cut`, such as undone: that side's. On both, or not known: the newer one
+  const newer = server.source.cutoutRevision === null || here.source.cutoutRevision === cut ? server.source.cutoutRevision
+    : server.source.cutoutRevision === cut ? here.source.cutoutRevision : (here.source.cutoutRevision ?? 0) >= (server.source.cutoutRevision ?? 0) ? here.source.cutoutRevision : server.source.cutoutRevision;
   const state = readEditState({ ...here, covers, crop, brush, source: { ...here.source, cutoutRevision: newer } });
   if (same(state, here)) return { state: here, note: KEPT_HERE };
   return { state, note: COMBINED };
@@ -144,7 +151,11 @@ export interface LocalEdit {
   base: number;
   /** Not on the server yet. */
   unsent: boolean;
+  /** While unsent: the cutout of the server's edit at `base`, so it's known which side changed it since. */
+  cut?: number | null;
 }
+/** The cutout the server's edit had at this copy's `base`. Undefined when there was none, or it isn't known. */
+const cutAt = (local?: LocalEdit) => (!local || local.base === 0 ? undefined : local.unsent ? local.cut : local.state.source.cutoutRevision);
 
 const storageKey = (key: string) => `studio.edit.${key}`;
 
@@ -154,7 +165,7 @@ const unkept = new Map<string, string>();
 function readLocal(key: string): LocalEdit | undefined {
   try {
     const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
-    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true } : undefined;
+    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true, ...(saved.cut !== undefined && { cut: saved.cut }) } : undefined;
   } catch {
     return undefined;
   }
@@ -216,6 +227,15 @@ export function sendUnsent(photos: { key: string; imageId?: string }[]) {
   }
 }
 
+type TellOther = (key: string, cutouts?: { from: number; to: number }) => void;
+let otherOriginal: TellOther = () => {};
+/**
+ * Who is told when a save shows that the photo here is another original than the server's. With `cutouts`, the
+ * server's edit only had another cutout: whether it's of another original is still to be found out.
+ */
+export const onOtherOriginal = (tell: TellOther) => void (otherOriginal = tell);
+const otherCutout = (key: string, from?: number | null, to?: number | null) => from && to && from !== to && otherOriginal(key, { from, to });
+
 /** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
 export class EditSaver {
   private blocked = false;
@@ -264,17 +284,19 @@ export class EditSaver {
       if (state === null) return { failed: false };
       const newer = readEditState(state);
       // Changed here too, and not sent yet: never one side dropped in silence
-      if (local?.unsent && !isPlainLook(local.state) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
-        const met = meetEdits(local.state, newer);
+      if (local?.unsent && (!isPlainLook(local.state) || cutChanged(local.state, cutAt(local))) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
+        const met = meetEdits(local.state, newer, cutAt(local));
         // Too many hidden parts to keep both: nothing is saved over either until the seller has looked
         if (!met) return { failed: true };
-        writeLocal(this.key, { state: met.state, base: revision, unsent: true });
+        writeLocal(this.key, { state: met.state, base: revision, unsent: true, cut: newer.source.cutoutRevision });
         this.seen = met.state;
+        otherCutout(this.key, local.state.source.cutoutRevision, met.state.source.cutoutRevision);
         void this.send();
         return { state: met.state, server: newer, note: met.note, failed: false };
       }
       writeLocal(this.key, { state: newer, base: revision, unsent: false });
       this.seen = newer;
+      otherCutout(this.key, local?.state.source.cutoutRevision, newer.source.cutoutRevision);
       return { state: newer, server: newer, failed: false };
     } catch (err) {
       // A server without saved edits (404) has none to miss; offline with this browser's copy: that copy is used
@@ -293,11 +315,13 @@ export class EditSaver {
       const local = readLocal(this.key);
       if (!local || !state || this.retired) return false;
       const server = readEditState(state);
-      const met = meetEdits(local.state, server);
+      const met = meetEdits(local.state, server, cutAt(local));
       if (!met) return false;
-      writeLocal(this.key, { state: met.state, base: revision, unsent: !same(met.state, server) });
+      const unsent = !same(met.state, server);
+      writeLocal(this.key, { state: met.state, base: revision, unsent, ...(unsent && { cut: server.source.cutoutRevision }) });
       this.seen = met.state;
       this.onMet?.(met.state, same(met.state, server), met.note);
+      otherCutout(this.key, local.state.source.cutoutRevision, met.state.source.cutoutRevision);
       return true;
     } catch {
       return false;
@@ -327,12 +351,30 @@ export class EditSaver {
     if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
     if (local?.unsent) {
-      const base = await putEdit(this.imageId, local.state, local.base);
-      const now = readLocal(this.key);
-      if (now) writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== JSON.stringify(local.state) });
-      return base;
+      return this.saved(local.state, await putEdit(this.imageId, local.state, local.base));
     }
     return local?.base ?? 0;
+  }
+
+  /** Cutouts of another original, with what the server put in their place: the editor may still show them. */
+  private readonly corrected = new Map<number | null, Exclude<Saved, number>["source"]>();
+  private right(state: EditState): EditState {
+    const own = this.corrected.get(state.source.cutoutRevision);
+    return own ? { ...state, source: { ...state.source, ...own } } : state;
+  }
+  /** Notes what the server answered for `sent`. Gives the new revision. */
+  private saved(sent: EditState, answer: Saved): number {
+    const other = typeof answer !== "number", base = other ? answer.revision : answer;
+    if (other) this.corrected.set(sent.source.cutoutRevision, answer.source);
+    const now = readLocal(this.key);
+    if (now) {
+      const state = this.right(now.state);
+      if (this.seen && same(this.seen, now.state)) this.seen = state;
+      const there = this.right(sent), unsent = !same(state, there);
+      writeLocal(this.key, { state, base, unsent, ...(unsent && { cut: there.source.cutoutRevision }) });
+    }
+    if (other) otherOriginal(this.key);
+    return base;
   }
 
   private retired = false;
@@ -355,7 +397,7 @@ export class EditSaver {
     if (this.retired || this.blocked) return;
     const local = readLocal(this.key);
     // What was already here (and so on the server, or about to be) sets the lowest version this save may have
-    const state = local ? atLeast(shown, local.state.version) : shown;
+    const state = this.right(local ? atLeast(shown, local.state.version) : shown);
     if (local && same(local.state, state)) {
       this.seen = local.state;
       return;
@@ -374,13 +416,13 @@ export class EditSaver {
         this.onProblem("This photo was changed in another tab. Reload the page to continue from there.");
         return;
       }
-      writeLocal(this.key, { state: met.state, base: local.base, unsent: true });
+      writeLocal(this.key, { state: met.state, base: local.base, unsent: true, cut: cutAt(local) });
       this.seen = met.state;
       this.onMet?.(met.state, false, met.note);
       void this.send();
       return;
     }
-    writeLocal(this.key, { state, base: local?.base ?? 0, unsent: true });
+    writeLocal(this.key, { state, base: local?.base ?? 0, unsent: true, cut: cutAt(local) });
     this.seen = state;
     void this.send();
   }
@@ -396,13 +438,11 @@ export class EditSaver {
     if (!this.failed) setSave(this.key, "saving");
     try {
       for (let local = readLocal(this.key); local?.unsent; local = readLocal(this.key)) {
-        const sent = JSON.stringify(local.state);
-        const base = await putEdit(this.imageId, local.state, local.base);
+        const answer = await putEdit(this.imageId, local.state, local.base);
         // Retaken meanwhile: the new photo's copy is the retake's, never touched from here
         if (this.retired) return;
-        const now = readLocal(this.key);
-        if (!now) return; // Deleted meanwhile
-        writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== sent });
+        if (!readLocal(this.key)) return; // Deleted meanwhile
+        this.saved(local.state, answer);
       }
       this.failed = false;
       this.conflicts = 0;

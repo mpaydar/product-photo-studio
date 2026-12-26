@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { change, startHistory, undo } from "../lib/history";
-import { copyLook, DEFAULT_SHADOW, dropEmptyText, edit, editText, isBrushFull, keepLook, newEditState, newText, readEditState, withCutout, type EditState } from "./editState";
+import { change, mapHistory, startHistory, undo } from "../lib/history";
+import { copyLook, DEFAULT_SHADOW, dropEmptyText, edit, editText, isBrushFull, keepLook, newEditState, newText, readEditState, withCutout, withFirstCutout, type EditState } from "./editState";
 
 const full: EditState = {
   version: 1,
@@ -191,5 +191,42 @@ describe("an empty text", () => {
     const typed = change(added, editText(added.present, text.id, { text: "Hi" }), `text-${text.id}`);
     expect(typed.past).toHaveLength(1);
     expect(dropEmptyText(typed, text.id)).toBe(typed);
+  });
+});
+
+describe("the photo's cutout arrives in the edit", () => {
+  it("an edit without a cutout gets it", () => {
+    expect(withFirstCutout(newEditState(), 3).source).toMatchObject({ removeBackground: true, cutoutRevision: 3 });
+  });
+
+  it("an edit on an earlier cutout stays on it: the seller undid the newer one", () => {
+    const undone = newEditState(1);
+    expect(withFirstCutout(undone, 3)).toBe(undone);
+  });
+
+  it("an edit in the middle stays there: 2 a tap on 1, 3 an edge on 1, the edit on 2", () => {
+    const tapped = newEditState(2);
+    expect(withFirstCutout(tapped, 3)).toBe(tapped);
+  });
+
+  it("an edit on the newest, or on one the photo's list doesn't know yet, stays", () => {
+    const newest = newEditState(4);
+    expect(withFirstCutout(newest, 4)).toBe(newest);
+    expect(withFirstCutout(newest, 3)).toBe(newest);
+  });
+
+  it("no step of the history moves, so Undo and Redo lead where they did", () => {
+    const h = undo(change(startHistory(newEditState(1)), newEditState(2)));
+    const after = mapHistory(h, (s) => withFirstCutout(s, 2));
+    expect([after.present.source.cutoutRevision, after.future[0]!.source.cutoutRevision]).toEqual([1, 2]);
+  });
+
+  it("after a retake the edit has no cutout, so the new one comes in", () => {
+    expect(withFirstCutout(keepLook(newEditState(2)).state, 3).source.cutoutRevision).toBe(3);
+  });
+
+  it("a background put back stays back", () => {
+    const kept = edit(newEditState(1), { source: { removeBackground: false, originalRevision: null, cutoutRevision: 1 } });
+    expect(withFirstCutout(kept, 3)).toBe(kept);
   });
 });

@@ -197,6 +197,13 @@ export function withCutout(state: EditState, cutoutRevision: number): EditState 
   });
 }
 
+/**
+ * The photo's cutout, for an edit without one. An edit that has one keeps it: the server makes no second cutout of the
+ * same original by itself, so a newer version is a tap, an edge or a box that the seller undid. A retake empties it.
+ */
+export const withFirstCutout = (state: EditState, cutoutRevision: number): EditState =>
+  state.source.cutoutRevision !== null ? state : withCutout(state, cutoutRevision);
+
 /** Copies the look of one photo to another. The other photo keeps its own pixels, turning and crop. */
 export function copyLook(from: EditState, to: EditState, withTexts = false): EditState {
   const { background, adjust, shadow, output } = from;
