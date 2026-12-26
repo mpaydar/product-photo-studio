@@ -164,6 +164,13 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("Undo after that",(await rev())===before);
  // Leaving while choosing, before anything is sent, drops the drawn box
  await pull();await click("Crop");await sleep(200);await click("Fix");await sleep(400);ok("left while choosing: the box is as it was",!(await frame())&&(await rev())===before);
+ // A box the server couldn't use by itself, such as the camera's (made up on every answer): told under Looks, no chore, and over no other tool
+ const word="We couldn't use the box this time. Your photo is fine.";
+ const made=await c("Page.addScriptToEvaluateOnNewDocument",{source:`(()=>{const real=window.fetch,mark=o=>{if(o&&typeof o==="object"){if(o.cutout_boxes?.[${before}])o.cutout_boxes[${before}].error={code:"box_failed",message:"x"};Object.values(o).forEach(mark)}return o};window.fetch=async(u,o)=>{const r=await real(u,o);if(!r.ok||!String(r.headers.get("Content-Type")).includes("json"))return r;return new Response(JSON.stringify(mark(await r.json())),{status:r.status,headers:r.headers})}})()`});
+ await c("Page.reload");await sleep(2500);
+ ok("the server's own failure is told under Looks",await has(word,8000));ok("no Change the box there",!(await button("Change the box"))&&!!(await button("Close message")||await ev("!!document.querySelector('button[aria-label=\"Close message\"]')")));
+ await shot("10-not-used");await click("Crop");await sleep(400);ok("not over Crop",!(await text()).includes(word));
+ await c("Page.removeScriptToEvaluateOnNewDocument",{identifier:made.identifier});
  console.log(W,"page errors:",JSON.stringify(bad));if(bad.length)problems.push("page errors");
  console.log(`${W}x${H}:`,problems.length?"PROBLEMS "+JSON.stringify(problems):"all ok");close();return problems.length;
 };

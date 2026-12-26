@@ -45,6 +45,15 @@ describe("after the cutout", () => {
     expect(buttons(note("failed")).map((b) => b.says).slice(0, 2)).toEqual(["Try again", "Change the box"]);
     expect(note("failed")).not.toContain("Use the whole photo");
   });
+  it("a box the seller didn't send, such as the camera's: no chore, just told", () => {
+    expect(note("not-used")).toContain("We couldn&#x27;t use the box this time. Your photo is fine.");
+    expect(buttons(note("not-used")).map((b) => b.says)).toEqual(["Try again", ""]);
+  });
+  it("a known reason in its own words", () => {
+    const html = renderToStaticMarkup(<ItemBoxNote kind="failed" says="The app is busy right now." onChange={none} onWhole={none} onAgain={none} onClose={none} />);
+    expect(html).toContain("The app is busy right now.");
+    expect(html).not.toContain("couldn&#x27;t use the box");
+  });
   it("taking the box away failed: the same calm words and ways on", () => {
     expect(note("not-removed")).toContain("We couldn&#x27;t take the box away this time. Your photo is fine.");
     expect(buttons(note("not-removed")).map((b) => b.says).slice(0, 2)).toEqual(["Try again", "Change the box"]);

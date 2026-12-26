@@ -31,19 +31,21 @@ export function ItemBoxPanel({ had, changed, working, problem, onUse, onWhole, o
 const SAYS: Record<BoxNoteKind, string> = {
   failed: "We couldn't use the box this time. Your photo is fine.",
   "not-removed": "We couldn't take the box away this time. Your photo is fine.",
+  "not-used": "We couldn't use the box this time. Your photo is fine.",
   nothing: "We found no item in the box, so the box isn't used.",
   cut: "We cut off something thin at the box, like a cable.",
   "left-out": "We left out something beside your item.",
 };
 
 /** What the box did, when the seller should know. */
-export function ItemBoxNote({ kind, onChange, onWhole, onAgain, onClose }: { kind: BoxNoteKind; onChange: () => void; onWhole: () => void; onAgain: () => void; onClose: () => void }) {
+export function ItemBoxNote({ kind, says, onChange, onWhole, onAgain, onClose }: { kind: BoxNoteKind; says?: string; onChange: () => void; onWhole: () => void; onAgain: () => void; onClose: () => void }) {
+  const failure = overAnyTool(kind) || kind === "not-used";
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 min-h-11 px-3 lg:px-4 w-full bg-panel text-ink text-sm border-t pointer-events-auto rise-in">
-      <span className="mr-auto py-1.5">{SAYS[kind]}</span>
-      {overAnyTool(kind) && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onAgain}>Try again</Button>}
-      <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onChange}>Change the box</Button>
-      {!overAnyTool(kind) && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>}
+      <span className="mr-auto py-1.5">{says ?? SAYS[kind]}</span>
+      {failure && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onAgain}>Try again</Button>}
+      {kind !== "not-used" && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onChange}>Change the box</Button>}
+      {!failure && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>}
       <IconButton icon="close" label="Close message" className="-mr-2" onClick={onClose} />
     </div>
   );

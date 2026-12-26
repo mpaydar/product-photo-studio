@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { newEditState } from "../editor/editState";
 import { change, endGroup, startHistory, undo } from "../lib/history";
 import { ApiError } from "../lib/http";
-import { boxNote, boxProblem, changedMeanwhile, newestVersion, noteKey, noteNow, overAnyTool, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
+import { boxNote, boxProblem, changedMeanwhile, knownReason, newestVersion, noteKey, noteNow, overAnyTool, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
 
 const box = { x: 0.1, y: 0.2, w: 0.5, h: 0.3 };
 const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": { box, touches: [], empty: true },
@@ -124,13 +124,28 @@ describe("what is said, and where", () => {
   });
   it("a closed message stays closed, but not for a new problem", () => {
     expect(noteNow({ active: false, choosing: false, result: failed, closed: noteKey(failed) })).toBeUndefined();
-    expect(noteNow({ active: false, choosing: false, result: failed })).toBe("failed");
+    expect(noteNow({ active: false, choosing: false, sent: box, result: failed })).toBe("failed");
     expect(noteNow({ active: false, choosing: true, problem: { box }, result: failed, closed: noteKey(failed) })).toBe("failed");
   });
   it("nothing about the last box while a new one is chosen", () => {
     expect(noteNow({ active: true, choosing: true, result: failed })).toBeUndefined();
   });
-  it("only failures are said over any tool; the rest waits, so it's in nobody's way", () => {
-    expect((["failed", "not-removed", "nothing", "cut", "left-out"] as const).filter(overAnyTool)).toEqual(["failed", "not-removed"]);
+  it("a box the seller sent, also when it failed later with a tap's version: the server may round it", () => {
+    expect(noteNow({ active: false, choosing: false, sent: { ...box, x: box.x + 0.0004 }, result: failed })).toBe("failed");
+  });
+  it("a box the server had by itself, such as the camera's: said as not used, not as the seller's failure", () => {
+    expect(noteNow({ active: false, choosing: false, result: failed })).toBe("not-used");
+    expect(noteNow({ active: true, choosing: false, sent: { ...box, w: 0.2 }, result: failed })).toBe("not-used");
+  });
+  it("only what the seller just did and failed is said over any tool; the rest waits, so it's in nobody's way", () => {
+    expect((["failed", "not-removed", "not-used", "nothing", "cut", "left-out"] as const).filter(overAnyTool)).toEqual(["failed", "not-removed"]);
+  });
+  it("a reason the seller can act on is said in its own words, any other in ours", () => {
+    const err = (code: string, status = 409) => new ApiError("The server's words.", status, { code });
+    expect(knownReason(err("low_memory", 503))).toBe("The app is busy right now. Please try again in a moment.");
+    expect(knownReason(err("picture_changed"))).toBe("This photo was retaken somewhere else. Reload the page to see the new one.");
+    expect(knownReason(err("cutout_changed"))).toContain("changed somewhere else");
+    expect(knownReason(err("internal", 500))).toBeUndefined();
+    expect(knownReason("x")).toBeUndefined();
   });
 });

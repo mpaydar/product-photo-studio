@@ -461,6 +461,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, []);
 
+  const retakeLine = useRetakes((s) => Boolean(s.lines[key]));
   const itemBox = useItemBox({ imageId, first: photo.boxes, state, active: tool === "touchup", onEdit, onEnd });
   const boxing = tool === "touchup" && itemBox.can ? itemBox.draft : undefined;
   const wantsTaps = tool === "touchup" && fixMode === "tap" && !boxing && usesCutout && Boolean(cutout);
@@ -744,8 +745,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onBringBack={() => onFixMode("restore")} onPaintEdge={() => onFixMode("edge")} />
-      {itemBox.note && !taps.note && !saving && (tool === "looks" || tool === "touchup" || overAnyTool(itemBox.note)) && (
-        <ItemBoxNote kind={itemBox.note} onWhole={() => {
+      {itemBox.note && !taps.note && !saving && (wide || (edge.phase.kind === "idle" && !retakeLine)) && (tool === "looks" || tool === "touchup" || overAnyTool(itemBox.note)) && (
+        <ItemBoxNote kind={itemBox.note} says={itemBox.noteSays} onWhole={() => {
           openFix(); // Where a failure is said
           itemBox.whole();
         }} onAgain={() => {
