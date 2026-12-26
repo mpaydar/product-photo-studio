@@ -2,7 +2,6 @@
 within a time limit, past which today's barcodes() covers stand and the seller is told to check. Every picture here is
 drawn in the test."""
 import threading
-import time
 
 import cv2
 import numpy as np
@@ -105,8 +104,16 @@ def test_one_of_todays_boxes_it_isnt_sure_of_stays_covered_as_today_and_says_che
     assert result["summary"]["check_serials"] is True
 
 
-@pytest.mark.parametrize("trouble", ["slow", "fails"])
-def test_too_slow_or_failing_falls_back_to_todays_covers_and_check(finder, monkeypatch, trouble):
+def _falls_back(old):
+    """One read of the photo: today's cover for old, and check."""
+    result, _ = analyse([], code(), SECRET)
+    (cover,) = barcode_covers(result)
+    assert (cover["apply"], cover["box"]) == (True, text_read._barcode_cover(old, (900, 500)))
+    assert result["summary"]["check_serials"] is True
+
+
+def test_too_slow_falls_back_to_todays_covers_and_check(finder, monkeypatch):
+    """The finder is held until both reads are back, so neither can have waited for it, however slow the computer."""
     old = [100, 100, 300, 160]
     monkeypatch.setattr(text_read, "barcodes", lambda rgb: [old])
     monkeypatch.setattr(text_read, "BARCODE_SECONDS", 0.05)
@@ -114,25 +121,34 @@ def test_too_slow_or_failing_falls_back_to_todays_covers_and_check(finder, monke
 
     def find(rgb, lines, boxes):
         calls.append(1)
-        if trouble == "fails":
-            raise ValueError("broken")
-        release.wait(5)
+        release.wait(30)  # not for ever: a read that waits for it fails below, on the cover
         return [(450.0, 250.0, 100.0, 40.0, 0.0)], []
 
     monkeypatch.setattr(bars_b13, "find", find)
     try:
-        for _ in range(2):  # the second while the first still runs: not queued behind it
-            started = time.monotonic()
-            result, _ = analyse([], code(), SECRET)
-            assert time.monotonic() - started < 2
-            (cover,) = barcode_covers(result)
-            assert (cover["apply"], cover["box"]) == (True, text_read._barcode_cover(old, (900, 500)))
-            assert result["summary"]["check_serials"] is True
-        assert len(calls) == (2 if trouble == "fails" else 1)
+        _falls_back(old)
+        _falls_back(old)  # while the first still runs
     finally:
         release.set()
         if text_read._finding is not None:
-            text_read._finding.exception(timeout=5)  # done, either way
+            text_read._finding.exception(timeout=30)
+    assert len(calls) == 1, "the second look wasn't queued behind the first"
+
+
+def test_failing_falls_back_to_todays_covers_and_check(finder, monkeypatch):
+    old = [100, 100, 300, 160]
+    monkeypatch.setattr(text_read, "barcodes", lambda rgb: [old])
+    monkeypatch.setattr(text_read, "BARCODE_SECONDS", 60)  # it fails at once: only a busy computer needs any of this
+    calls = []
+
+    def find(rgb, lines, boxes):
+        calls.append(1)
+        raise ValueError("broken")
+
+    monkeypatch.setattr(bars_b13, "find", find)
+    _falls_back(old)
+    _falls_back(old)
+    assert len(calls) == 2, "one failure doesn't turn the finder off"
 
 
 def test_the_text_reader_lines_reach_it_at_its_size(finder, monkeypatch):
