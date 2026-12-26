@@ -790,6 +790,19 @@ describe("the server corrected the cutout: retaken on another device", async () 
     expect(server.putEdit).toHaveBeenLastCalledWith("id", on(3, 0.5), 10);
     expect(localEdit("k")).toEqual({ state: on(3, 0.5), base: 11, unsent: false });
   });
+  it("another cutout came with the server's edit: asked whether it's another original", async () => {
+    setSavedEdit("k", on(9, 0.3), 4);
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(7, 0.3) });
+    await saver().load();
+    expect(told).toHaveBeenCalledExactlyOnceWith("k", { from: 9, to: 7 });
+    told.mockReset();
+    setSavedEdit("k", on(9, 0.3), 4);
+    localStorage.setItem("studio.edit.k", JSON.stringify({ state: on(9, 0.5), base: 4, unsent: true, cut: 9 }));
+    server.putEdit.mockRejectedValueOnce(new ApiError("changed", 409, { code: "edit_conflict" })).mockResolvedValue(6);
+    await saver().send();
+    await settle();
+    expect(told).toHaveBeenCalledExactlyOnceWith("k", { from: 9, to: 7 });
+  });
   it("no cutout yet, then the new one: joined with it, never with the old number", async () => {
     server.putEdit.mockResolvedValueOnce({ revision: 8, source: { cutoutRevision: null } })
       .mockRejectedValueOnce(new ApiError("changed", 409, { code: "edit_conflict" })).mockResolvedValue(11);

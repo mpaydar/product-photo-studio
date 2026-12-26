@@ -1058,6 +1058,19 @@ describe("retaken on another device", () => {
     expect(photo().cutoutRevision).toBeUndefined();
     expect(["waiting", "removing"]).toContain(photo().status);
   });
+  it("another cutout elsewhere: afresh only when it's of another original", async () => {
+    const { store, photo } = await open();
+    const before = photo();
+    const made = (source: string, based_on: number | null = null) => ({ source, based_on });
+    // 2 is a tap on 1; 4 is the retaken photo's first one, 5 a tap on it
+    api.listImages.mockResolvedValue([{ ...image("id1", 5), cutout_sources: { 1: made("model"), 2: made("tap", 1), 4: made("model"), 5: made("tap", 4) } }]);
+    await store.getState().retakenElsewhere("a", { from: 1, to: 2 });
+    await store.getState().retakenElsewhere("a", { from: 3, to: 5 }); // 3 isn't kept any more: not known
+    expect(photo()).toEqual(before);
+    await store.getState().retakenElsewhere("a", { from: 2, to: 5 });
+    expect(photo()).toMatchObject({ cutoutRevision: 5 });
+    expect(photo().stamp).toBeGreaterThan(0);
+  });
   it("offline: what's here stays", async () => {
     const { store, photo } = await open();
     const before = photo();

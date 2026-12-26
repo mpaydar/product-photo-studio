@@ -227,9 +227,14 @@ export function sendUnsent(photos: { key: string; imageId?: string }[]) {
   }
 }
 
-let otherOriginal: (key: string) => void = () => {};
-/** Who is told when a save shows that the photo here is another original than the server's. */
-export const onOtherOriginal = (tell: (key: string) => void) => void (otherOriginal = tell);
+type TellOther = (key: string, cutouts?: { from: number; to: number }) => void;
+let otherOriginal: TellOther = () => {};
+/**
+ * Who is told when a save shows that the photo here is another original than the server's. With `cutouts`, the
+ * server's edit only had another cutout: whether it's of another original is still to be found out.
+ */
+export const onOtherOriginal = (tell: TellOther) => void (otherOriginal = tell);
+const otherCutout = (key: string, from?: number | null, to?: number | null) => from && to && from !== to && otherOriginal(key, { from, to });
 
 /** Saves one photo's edits. One request at a time; changes made meanwhile are sent afterwards. */
 export class EditSaver {
@@ -285,11 +290,13 @@ export class EditSaver {
         if (!met) return { failed: true };
         writeLocal(this.key, { state: met.state, base: revision, unsent: true, cut: newer.source.cutoutRevision });
         this.seen = met.state;
+        otherCutout(this.key, local.state.source.cutoutRevision, met.state.source.cutoutRevision);
         void this.send();
         return { state: met.state, server: newer, note: met.note, failed: false };
       }
       writeLocal(this.key, { state: newer, base: revision, unsent: false });
       this.seen = newer;
+      otherCutout(this.key, local?.state.source.cutoutRevision, newer.source.cutoutRevision);
       return { state: newer, server: newer, failed: false };
     } catch (err) {
       // A server without saved edits (404) has none to miss; offline with this browser's copy: that copy is used
@@ -314,6 +321,7 @@ export class EditSaver {
       writeLocal(this.key, { state: met.state, base: revision, unsent, ...(unsent && { cut: server.source.cutoutRevision }) });
       this.seen = met.state;
       this.onMet?.(met.state, same(met.state, server), met.note);
+      otherCutout(this.key, local.state.source.cutoutRevision, met.state.source.cutoutRevision);
       return true;
     } catch {
       return false;

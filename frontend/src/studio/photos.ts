@@ -137,6 +137,16 @@ function mergeServer(known: Omit<StudioPhoto, "status">[] | StudioPhoto[], image
   return [...out.filter((p) => at(p) < 0), ...out.filter((p) => at(p) >= 0).sort((a, b) => at(a) - at(b))];
 }
 
+/** The model's cutout that this one came from: one per original. Undefined when the way there isn't known. */
+function firstCutout(image: ServerPhoto, cutout: number): number | undefined {
+  for (let at: number | null = cutout, i = 0; at && i < 1000; i++) {
+    const made: { source: string | null; based_on: number | null } | undefined = image.cutout_sources?.[at];
+    if (made?.source === "model") return at;
+    at = made?.based_on ?? null;
+  }
+  return undefined;
+}
+
 const LIST = "studio.photos";
 /** Longer than background removal takes, so a reloaded page waits for it instead of starting it twice. */
 const REMOVAL_LIMIT_MS = 5 * 60_000;
@@ -350,8 +360,8 @@ interface PhotosState {
   replaced: (key: string, file: File, answer: { width: number; height: number; cutout: "queued" | "none"; undoUntil: number }) => void;
   /** After Undo of a retake: the earlier photo, from the server, with its own cutout. */
   unreplaced: (key: string, answer: { width: number; height: number; cutoutRevision: number | null }) => void;
-  /** Retaken, or that undone, on another device: the server's picture and cutout come in, and an open editor starts afresh. */
-  retakenElsewhere: (key: string) => Promise<void>;
+  /** Retaken, or that undone, on another device: the server's picture and cutout come in, and an open editor starts afresh. With `cutouts`: only if they are of two originals. */
+  retakenElsewhere: (key: string, cutouts?: { from: number; to: number }) => Promise<void>;
   /** The earlier photo is no longer kept on the server. */
   forgetUndo: (key: string) => void;
   /** A picked file that can't be opened as a picture. */
@@ -934,10 +944,14 @@ export const usePhotos = create<PhotosState>((set, get) => {
       });
     },
 
-    retakenElsewhere: async (key) => {
+    retakenElsewhere: async (key, cutouts) => {
       const imageId = find(key)?.imageId;
       const image = imageId && (await listImages().catch(() => undefined))?.find((i: ServerPhoto) => i.image_id === imageId) as ServerPhoto | undefined;
       if (!image || !find(key)) return; // Offline or deleted: what's here stays
+      if (cutouts) {
+        const from = firstCutout(image, cutouts.from), to = firstCutout(image, cutouts.to);
+        if (!from || !to || from === to) return;
+      }
       const stamp = Date.now(), cutout = image.version_revisions?.nobg, waits = !cutout && Boolean(image.processing);
       setOriginalStamp(image.image_id, stamp);
       patch(key, {
@@ -1075,4 +1089,4 @@ export const usePhotos = create<PhotosState>((set, get) => {
   };
 });
 
-onOtherOriginal((key) => void usePhotos.getState().retakenElsewhere(key));
+onOtherOriginal((key, cutouts) => void usePhotos.getState().retakenElsewhere(key, cutouts));

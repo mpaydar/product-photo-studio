@@ -16,6 +16,8 @@ export interface ServerPhoto extends ImageEntry {
   ahead?: number | null;
   /** Check the edges, for the cutout it names. Servers with the edge check only. */
   edge_check?: EdgeCheck | null;
+  /** What made each cutout, and the one it was made on. Null from before that was noted. */
+  cutout_sources?: Record<string, { source: string | null; based_on: number | null }>;
   /** When the photo was sent. */
   created_at?: string | null;
   /** When the work began, while it runs. Servers with a queue only. */
