@@ -164,12 +164,22 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("Undo after that",(await rev())===before);
  // Leaving while choosing, before anything is sent, drops the drawn box
  await pull();await click("Crop");await sleep(200);await click("Fix");await sleep(400);ok("left while choosing: the box is as it was",!(await frame())&&(await rev())===before);
+ // A tap that finds too little free memory (made up once): nothing is saved, and Try again sends the same tap
+ for(let i=0;i<60&&(await has("Getting ready",100));i++)await sleep(250);
+ const sb=await stageBox();await tap(sb.x+sb.w*.5,sb.y+sb.h*.5);ok("a tap asks",await has("Remove this?",8000));
+ await ev(`(()=>{const real=window.fetch;window.taps=[];window.fetch=async(u,o)=>{if(!String(u).includes("/select/apply"))return real(u,o);window.taps.push(JSON.parse(o.body));if(window.taps.length>1){window.fetch=real;return real(u,o)}const m="There is not enough free memory to process photos right now.";return new Response(JSON.stringify({error:{code:"low_memory",message:m},detail:m}),{status:503,headers:{"Content-Type":"application/json","Retry-After":"60"}})}})()`);
+ await click("Remove");ok("a busy tap: calm words",await has("The app is busy right now. Please try again in a moment."));
+ const again=await button("Try again");ok("a busy tap: Try again, 44 px "+JSON.stringify(again),again&&again.in&&again.h>=43.5);ok("a busy tap: nothing changed",(await rev())===before);
+ await shot("10-tap-busy");await click("Try again");let tapped=before;for(let i=0;i<60&&tapped===before;i++){await sleep(250);tapped=await rev()}
+ const two=JSON.parse(await ev("JSON.stringify(window.taps)"));ok("Try again: the same tap "+JSON.stringify(two.map(t=>[t.selection_id,t.area])),two.length===2&&two[0].selection_id===two[1].selection_id&&two[0].area===two[1].area);
+ ok("and it's removed",tapped!==before&&await has("Removed.",8000));
+ await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("one Undo takes the tap back",(await rev())===before);
  // A box the server couldn't use by itself, such as the camera's (made up on every answer): told under Looks, no chore, and over no other tool
  const word="We couldn't use the box this time. Your photo is fine.";
  const made=await c("Page.addScriptToEvaluateOnNewDocument",{source:`(()=>{const real=window.fetch,mark=o=>{if(o&&typeof o==="object"){if(o.cutout_boxes?.[${before}])o.cutout_boxes[${before}].error={code:"box_failed",message:"x"};Object.values(o).forEach(mark)}return o};window.fetch=async(u,o)=>{const r=await real(u,o);if(!r.ok||!String(r.headers.get("Content-Type")).includes("json"))return r;return new Response(JSON.stringify(mark(await r.json())),{status:r.status,headers:r.headers})}})()`});
  await c("Page.reload");await sleep(2500);
  ok("the server's own failure is told under Looks",await has(word,8000));ok("no Change the box there",!(await button("Change the box"))&&!!(await button("Close message")||await ev("!!document.querySelector('button[aria-label=\"Close message\"]')")));
- await shot("10-not-used");await click("Crop");await sleep(400);ok("not over Crop",!(await text()).includes(word));
+ await shot("11-not-used");await click("Crop");await sleep(400);ok("not over Crop",!(await text()).includes(word));
  await c("Page.removeScriptToEvaluateOnNewDocument",{identifier:made.identifier});
  console.log(W,"page errors:",JSON.stringify(bad));if(bad.length)problems.push("page errors");
  console.log(`${W}x${H}:`,problems.length?"PROBLEMS "+JSON.stringify(problems):"all ok");close();return problems.length;
