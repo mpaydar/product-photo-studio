@@ -7,6 +7,8 @@ and a photo without a box never comes here. The same input always gives the same
   doesn't aim exactly. The sides it comes up to are reported.
 - Another piece, such as the second shoe, belongs to it if nearly all of it is in the box. Otherwise it goes
   completely, not just up to the box, and the result says so.
+- What hangs on the item by more than a cable, such as an ear cup on its band, is the item. What hangs on it by a
+  cable counts as another part of it: it goes if less than half of it is in the box, and its side is reported.
 - A thin part of the item, such as a handle, stays too. Only one that leads away, to the photo's edge or to another
   thing, ends at the box: a charging cable. Those sides are reported too.
 - With no item in the box, the cutout stays as it was and the result says so.
@@ -20,10 +22,11 @@ from PIL import Image
 from backend.services.image_io import clear_hidden_pixels
 
 THIN = 0.04  # of the item's size (the square root of its area): thinner parts, such as a cable, aren't its body
+CABLE = 0.02  # of the item's size: parts joined by something thicker are one thing, an ear cup on its band
 ITEM_SHARE = 0.5  # the main piece counts with this much of itself in the box, or filling this much of the box
 OTHER_SHARE = 0.8  # another piece belongs to the item with this much of itself in the box
 NOTHING = 0.005  # of the box: less item than this is nothing found
-WORTH_SAYING = 0.01  # of the item's area: less than this left out, such as a bit of cable, isn't reported
+WORTH_SAYING = 0.01  # of the item's area: less than this is a bit, not a thing: not reported, and the item's if it's close
 NEAR = 0.01  # of the box: this close to a side counts as touching it
 PHOTO_EDGE = 0.001  # of the photo: a box side this close to the photo's own edge cuts nothing
 WORK_SIDE = 800  # px: the pieces are found on a small copy
@@ -35,7 +38,7 @@ Box = Sequence[float]  # x, y, w, h from 0 to 1 of the upright photo
 class BoxResult(NamedTuple):
     image: Image.Image  # RGBA, the size of the photo
     touches: list[str]  # the sides the item comes up to or crosses: it stays whole there
-    cut: list[str]  # the sides where something thin was cut off
+    cut: list[str]  # the sides where something was cut off the item: a cable, or what hangs on one
     left_out: bool  # something solid was left out: another thing, or the second shoe
     empty: bool  # nothing was found in the box: the image is the cutout as it was
 
@@ -44,7 +47,7 @@ class _Parts(NamedTuple):
     item: np.ndarray  # the item's body
     keep: np.ndarray  # what stays, on both sides of the box
     others: np.ndarray  # what goes completely
-    ends: np.ndarray  # what ends at the box: thin parts that lead away from the item
+    ends: np.ndarray  # what was cut off the item: thin parts that lead away, and what hangs on them
 
 
 def _disc(diameter: float) -> np.ndarray:
@@ -79,6 +82,14 @@ def _grown(mask: np.ndarray, by: float) -> np.ndarray:
     return cv2.dilate(mask.astype(np.uint8), _disc(2 * by)).astype(bool)
 
 
+def _nearer(mask: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """Where mask is at least as near as others: between two things, each keeps its own soft edge."""
+    if not (mask.any() and others.any()):
+        return np.ones(mask.shape, bool)
+    to_mask, to_others = (cv2.distanceTransform((~m).astype(np.uint8), cv2.DIST_L2, 5) for m in (mask, others))
+    return to_mask <= to_others
+
+
 def _parts(alpha: np.ndarray, box: Box) -> _Parts:
     """On a small copy of the mask."""
     scale = min(1.0, WORK_SIDE / max(alpha.shape))
@@ -90,16 +101,21 @@ def _parts(alpha: np.ndarray, box: Box) -> _Parts:
     body = cv2.morphologyEx(solid, cv2.MORPH_OPEN, _disc(thin))
     thin_piece = np.bincount(pieces.ravel(), weights=body.ravel(), minlength=count) == 0
     body[thin_piece[pieces]] = solid[thin_piece[pieces]]  # the item itself can be thin: glasses, a cable
-    item = _chosen(cv2.connectedComponents(body, connectivity=8)[1], pieces, inside)
+    joined = body | cv2.morphologyEx(solid, cv2.MORPH_OPEN, _disc(CABLE / THIN * thin))
+    item = _chosen(cv2.connectedComponents(joined, connectivity=8)[1] * body, pieces, inside)
 
     room = _grown(item, thin)  # the item with its soft edge
     has_item = np.bincount(pieces[item], minlength=count) > 0
-    others = (solid > 0) & ~has_item[pieces] | (body > 0) & ~item
+    bit = np.bincount(pieces.ravel(), minlength=count) < WORTH_SAYING * item.sum()
+    close = np.bincount(pieces[~room], minlength=count) == 0
+    hanging = (body > 0) & ~item & has_item[pieces]
+    others = (solid > 0) & ~(has_item | bit & close)[pieces] | hanging
+    room &= _nearer(item, others) & ~others
     gone = _grown(others, thin) & ~room
     crossing = (solid > 0) & has_item[pieces] & ~room & ~inside & ~gone
     ends = _leading_away(crossing, gone)
     own = _grown(crossing & ~ends, thin / 2) & ~gone & ~ends  # with its soft edge
-    return _Parts(item, room | own | (inside & ~gone), others & ~room, ends)
+    return _Parts(item, room | own | (inside & ~gone), others, ends | hanging)
 
 
 def _leading_away(crossing: np.ndarray, gone: np.ndarray) -> np.ndarray:

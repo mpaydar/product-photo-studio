@@ -45,7 +45,7 @@ def test_another_thing_mostly_outside_leaves_no_torn_corner():
 
 
 def test_another_thing_joined_by_a_cable_goes_too():
-    alpha, touches, _, _ = boxed(scene(ITEM, OTHER, (220, 98, 280, 101)), (0.2, 0.1, 0.55, 0.8))
+    alpha, touches, _, _ = boxed(scene(ITEM, OTHER, (220, 98, 280, 100)), (0.2, 0.1, 0.55, 0.8))
 
     assert np.array_equal(alpha[:, :220], scene(ITEM)[:, :220]) and not alpha[:, 285:].any()
     assert touches == []
@@ -179,3 +179,49 @@ def test_a_bit_of_cable_goes_without_a_message():
 
     assert np.array_equal(np.asarray(got.image.getchannel("A")), scene(ITEM))
     assert got.left_out is False
+
+
+@pytest.mark.parametrize("gap", [10, 20, 30, 40])
+def test_a_close_neighbour_leaves_no_strip(gap):
+    item, other = (1000, 1000, 2200, 2200), (2200 + gap, 1000, 3200, 2200)
+    mask, alone = (np.zeros((3000, 4000), np.uint8) for _ in range(2))
+    for left, top, right, bottom in (item, other):
+        mask[top:bottom, left:right] = 255
+    alone[1000:2200, 1000:2200] = 255
+    got = apply_box(cutout(mask), (0.2, 0.25, 0.37, 0.6))  # 800 to 2280
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), alone)
+    assert got.left_out is True
+
+
+def test_the_soft_edge_of_a_close_neighbour_goes_too():
+    mask = scene(ITEM, (225, 60, 380, 140))
+    mask[60:140, 224] = 90
+    alpha, *_ = boxed(mask, AROUND_ITEM)
+
+    assert np.array_equal(alpha, scene(ITEM))
+
+
+def test_a_loose_bit_of_the_item_close_to_it_stays():
+    mask = scene(ITEM, (221, 100, 223, 103))
+    alpha, *_ = boxed(mask, (0.2, 0.1, 0.35, 0.8))  # the box ends at 220
+
+    assert np.array_equal(alpha, mask)
+
+
+LEFT_CUP, RIGHT_CUP = (60, 90, 140, 180), (240, 90, 320, 180)
+
+
+def test_an_ear_cup_on_its_band_stays():
+    phones = scene(LEFT_CUP, RIGHT_CUP, (96, 30, 100, 90), (280, 30, 284, 90), (96, 30, 284, 34))
+    got = apply_box(cutout(phones), (0.1, 0.1, 0.55, 0.85))  # the box ends at 260: a quarter of the right cup
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), phones)
+    assert (got.cut, got.left_out) == ([], False)
+
+
+def test_a_thing_taken_off_its_thin_cable_is_reported_as_cut():
+    got = apply_box(cutout(scene(ITEM, OTHER, (220, 99, 280, 100))), (0.2, 0.1, 0.55, 0.8))
+
+    assert not np.asarray(got.image.getchannel("A"))[:, 285:].any()
+    assert (got.cut, got.left_out) == (["right"], True)
