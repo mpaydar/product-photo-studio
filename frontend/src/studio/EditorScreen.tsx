@@ -1,4 +1,5 @@
 import { openEditor } from "./afterLeaving";
+import { useSaveCutout } from "./saveCutout";
 import { useTextRead } from "./useTextRead";
 import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
@@ -369,6 +370,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     thumbRenderer.current.render(canvas, fontsReady ? shown : { ...shown, texts: [] }, pictures, { maxSide: 320 });
     setThumb(key, canvas.toDataURL("image/webp", 0.8));
   };
+  useSaveCutout(state, (next) => {
+    if (imageId && editsNow.current === "loaded") saver.current?.save(next);
+  });
   const switcher = usePhotoSwitch(photo, from, () => saveNow.current());
   const pending = !state.source.cutoutRevision && ["uploading", "waiting", "removing"].includes(photo.status);
   const canSave = Boolean(imageId && pictures);

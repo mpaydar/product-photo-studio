@@ -1,6 +1,6 @@
 /**
  * For tests only: runs one hook without a page, as React would (state, refs, effects with their cleanups). Use with
- * vi.mock("react", async (actual) => ({ ...(await actual<object>()), ...(await import("./hookRunner")).hooks })).
+ * vi.mock("react", async (actual) => ({ ...(await actual<object>()), ...(await import("./hookRunner.testutil")).hooks })).
  */
 type Cell = { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void };
 let cells: Cell[] = [];

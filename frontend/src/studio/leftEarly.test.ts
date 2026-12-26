@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newEditState, type EditState } from "../editor/editState";
 import { openEditor } from "./afterLeaving";
-import { runHook } from "./hookRunner";
+import { runHook } from "./hookRunner.testutil";
 import { useTaps } from "./useTaps";
 
-vi.mock("react", async (actual) => ({ ...(await actual<object>()), ...(await import("./hookRunner")).hooks }));
+vi.mock("react", async (actual) => ({ ...(await actual<object>()), ...(await import("./hookRunner.testutil")).hooks }));
 const server = vi.hoisted(() => ({ select: vi.fn(), applyArea: vi.fn() }));
 vi.mock("./select", async (actual) => ({ ...(await actual<object>()), ...server, prepare: async () => ({ status: "ready" }), checkAround: async () => [] }));
 /** The photo's saved edit, as the editor left it. */
