@@ -30,7 +30,7 @@ export function readBoxes(value: unknown): CutoutBoxes | undefined {
   return out;
 }
 
-export type BoxNoteKind = "failed" | "nothing" | "cut" | "left-out";
+export type BoxNoteKind = "failed" | "not-removed" | "nothing" | "cut" | "left-out";
 
 /** The one thing to say. An item that only reaches past the box stays whole, so that is no news. */
 export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | undefined =>
@@ -41,6 +41,23 @@ export function noteKey(result: BoxResult | null | undefined): string | undefine
   const kind = boxNote(result);
   return kind && result ? `${kind} ${result.box.x} ${result.box.y} ${result.box.w} ${result.box.h}` : undefined;
 }
+
+/** What to say now. `problem`: the box that couldn't be sent, or null when taking it away failed; Fix cutout says that itself while it's open. */
+export function noteNow({ active, choosing, problem, result, closed }: {
+  active: boolean;
+  /** A box is drawn, not sent or not accepted yet. */
+  choosing: boolean;
+  problem?: { box: ItemBox | null };
+  result: BoxResult | null | undefined;
+  /** The noteKey of the message the seller closed. */
+  closed?: string;
+}): BoxNoteKind | undefined {
+  if (problem && !active) return problem.box ? "failed" : "not-removed";
+  return choosing || closed === noteKey(result) ? undefined : boxNote(result);
+}
+
+/** A failure is said at once, whatever tool is open; what the box did can wait until the seller is back. */
+export const overAnyTool = (kind: BoxNoteKind): boolean => kind === "failed" || kind === "not-removed";
 
 /** The highest cutout version known here. `seen`: those shown here, which the server's list may not have brought yet. */
 export const newestVersion = (boxes: CutoutBoxes | undefined, ...seen: number[]): number => Math.max(...seen, ...Object.keys(boxes ?? {}).map(Number));

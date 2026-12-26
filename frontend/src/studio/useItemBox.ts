@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
 import { START_BOX, type ItemBox } from "./itemBox";
-import { boxNote, boxProblem, changedMeanwhile, fetchBoxes, newestVersion, noteKey, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
+import { boxProblem, changedMeanwhile, fetchBoxes, newestVersion, noteKey, noteNow, sendBox, withBoxResult, type CutoutBoxes } from "./itemBoxServer";
 
 export type ItemBoxTool = ReturnType<typeof useItemBox>;
 
@@ -24,7 +24,7 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
   const [learned, setLearned] = useState<CutoutBoxes>();
   const [draft, setDraft] = useState<ItemBox>();
   const [working, setWorking] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<{ says: string; box: ItemBox | null }>();
   const [closed, setClosed] = useState<string>();
   const latest = useRef({ state, onEdit, onEnd });
 
@@ -89,7 +89,7 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
       setDraft(undefined);
     } catch (err) {
       const says = changedMeanwhile(err) ? await loadNewest(imageId, revision, err) : boxProblem(err);
-      setProblem(says);
+      setProblem({ says, box });
       // From the message on the photo, the panel isn't open: it opens to say what went wrong
       setDraft((d) => d ?? box ?? result?.box ?? START_BOX);
     } finally {
@@ -103,17 +103,18 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
     draft,
     changed: Boolean(draft && !(result && !result.failed && same(draft, result.box))),
     working,
-    problem,
-    note: draft || closed === noteKey(result) ? undefined : boxNote(result),
-    open: () => setDraft(result?.box ?? START_BOX),
+    problem: problem?.says,
+    note: noteNow({ active, choosing: Boolean(draft), problem, result, closed }),
+    /** A box that couldn't be sent is still drawn, and stays. */
+    open: () => setDraft((d) => d ?? result?.box ?? START_BOX),
     move: (box: ItemBox) => {
       if (!working) setDraft(box);
     },
     use: () => void (draft && send(draft)),
     whole: () => void send(null),
-    /** The box that couldn't be used, once more. */
-    again: () => void (result?.failed && send(result.box)),
+    /** What couldn't be done, once more. */
+    again: () => void (problem ? send(problem.box) : result?.failed && send(result.box)),
     cancel,
-    closeNote: () => setClosed(noteKey(result)),
+    closeNote: () => (problem ? cancel() : setClosed(noteKey(result))),
   };
 }

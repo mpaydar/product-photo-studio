@@ -1,4 +1,4 @@
-import type { BoxNoteKind } from "./itemBoxServer";
+import { overAnyTool, type BoxNoteKind } from "./itemBoxServer";
 import { Button, IconButton } from "./ui";
 
 /** Choosing the box around the item, under Fix cutout. Nothing is sent until "Use this box". */
@@ -30,6 +30,7 @@ export function ItemBoxPanel({ had, changed, working, problem, onUse, onWhole, o
 
 const SAYS: Record<BoxNoteKind, string> = {
   failed: "We couldn't use the box this time. Your photo is fine.",
+  "not-removed": "We couldn't take the box away this time. Your photo is fine.",
   nothing: "We found no item in the box, so the box isn't used.",
   cut: "We cut off something thin at the box, like a cable.",
   "left-out": "We left out something beside your item.",
@@ -40,9 +41,9 @@ export function ItemBoxNote({ kind, onChange, onWhole, onAgain, onClose }: { kin
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 min-h-11 px-3 lg:px-4 w-full bg-panel text-ink text-sm border-t pointer-events-auto rise-in">
       <span className="mr-auto py-1.5">{SAYS[kind]}</span>
-      {kind === "failed" && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onAgain}>Try again</Button>}
+      {overAnyTool(kind) && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onAgain}>Try again</Button>}
       <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onChange}>Change the box</Button>
-      {kind !== "failed" && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>}
+      {!overAnyTool(kind) && <Button kind="quiet" className="text-sm! shrink-0 px-2!" onClick={onWhole}>Use the whole photo</Button>}
       <IconButton icon="close" label="Close message" className="-mr-2" onClick={onClose} />
     </div>
   );
