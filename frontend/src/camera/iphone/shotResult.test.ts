@@ -207,10 +207,12 @@ it("an item on the box's line is a hint that never says Move closer, and the pho
   expect(takenWith([box, cut]).notes).toEqual([CUT_OFF]);
 });
 
-it("the server's word on the box: reached is a look, empty says so, and only for the cutout that shows", () => {
+it("the server's word on the box: left out, cut or empty is a look, reached isn't, and only for the cutout that shows", () => {
   const at = (revision: number, more = {}) => photo({ cutoutRevision: 2, boxResult: { revision, touches: [], empty: false, ...more } });
-  expect(shotResult(at(2, { touches: ["left"] }))).toMatchObject({ sign: "look", text: "Your item reaches past the box. We kept all of it." });
+  expect(shotResult(at(2, { touches: ["left"] })).sign).toBe("good"); // kept whole: nothing to say
+  expect(shotResult(at(2, { left_out: true, cut: ["left"] }))).toMatchObject({ sign: "look", text: "We left out something beside your item." });
+  expect(shotResult(at(2, { cut: ["left"] }))).toMatchObject({ sign: "look", text: "We cut off something thin at the box." });
   expect(shotResult(at(2, { empty: true }))).toMatchObject({ sign: "look", text: "We found no item in the box" });
   expect(shotResult(at(2)).sign).toBe("good");
-  expect(shotResult(at(1, { touches: ["left"] })).sign).toBe("good");
+  expect(shotResult(at(1, { cut: ["left"] })).sign).toBe("good");
 });

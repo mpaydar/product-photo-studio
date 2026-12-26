@@ -17,8 +17,19 @@ const round = (n: number) => Number(n.toFixed(4));
  */
 export const CAMERA_BOX: Box = { x: round((1 - FILL) / 2), y: round((1 - FILL) / 2), w: FILL, h: FILL };
 
-/** What the server found: the sides of the box the item reaches, and whether nothing was in it, for one cutout version. */
-export interface BoxResult { revision: number; touches: ("left" | "top" | "right" | "bottom")[]; empty: boolean }
+type Side = "left" | "top" | "right" | "bottom";
+/** What the server found at the box, for one cutout version. */
+export interface BoxResult {
+  revision: number;
+  /** The sides the item reaches. It stays whole, so this alone is never said. */
+  touches: Side[];
+  /** The sides where something thin that runs out of the photo was cut off. */
+  cut?: Side[];
+  /** A separate thing beside the item was left out. */
+  left_out?: boolean;
+  /** Nothing was found in the box. */
+  empty: boolean;
+}
 
 /** The server refused the box, and saved nothing: the photo goes again without it rather than being lost. */
 export const badBox = (err: unknown) => err instanceof ApiError && err.code === "invalid_box";
