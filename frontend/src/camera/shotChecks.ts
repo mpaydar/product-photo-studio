@@ -1,4 +1,4 @@
-import type { Box } from "./box";
+import { FILL, type Box } from "./box";
 import { TIPS, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 
 /**
@@ -50,6 +50,8 @@ export interface Look {
   edgeE: [number, number, number, number];
   /** As edges and edgeE, along the camera's box: a strip on each of its lines. None without a box. */
   box?: { edges: Look["edges"]; edgeE: Look["edgeE"] };
+  /** How large the box is, against the normal one: "Move closer" goes by it. */
+  room: number;
   /** The blob's mean colour distance from the background: how clearly it stands out. */
   distinct: number;
   /** How solid the blob is: its share of its own bounding box (scattered specks are low). */
@@ -109,7 +111,15 @@ function pct(a: ArrayLike<number>, p: number, lo = -128, hi = 128): number {
 }
 const median = (a: ArrayLike<number>, lo?: number, hi?: number) => (a.length ? pct(a, 0.5, lo, hi) : 0);
 
+/** `box`: where the item is, when the seller set that; the normal one reads just as none does. */
 export function look(f: Frame, box?: Box): Look {
+  // The middle that's read: 20-80% and 35-65% of the picture for the normal box, the same share of any other
+  const mid = (at: number, side: number, half: number): [number, number] => {
+    const m = at + side / 2, d = (half * side) / FILL;
+    return [Number(Math.max(0, m - d).toFixed(6)), Number(Math.min(1, m + d).toFixed(6))];
+  };
+  const [sx0, sx1] = box ? mid(box.x, box.w, 0.3) : [0.2, 0.8], [sy0, sy1] = box ? mid(box.y, box.h, 0.3) : [0.2, 0.8];
+  const [cx0, cx1] = box ? mid(box.x, box.w, 0.15) : [0.35, 0.65], [cy0, cy1] = box ? mid(box.y, box.h, 0.15) : [0.35, 0.65];
   const { data: d, width: w, height: h } = f;
   const n = w * h;
   const Y = new Float32Array(n), L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
@@ -127,7 +137,7 @@ export function look(f: Frame, box?: Box): Look {
   const OFFS = [[0, 1], [1, 0], [1, 1], [1, -1], [1, 2], [2, 1], [1, -2], [2, -1]];
   const ds = new Float64Array(8), dq = new Float64Array(8);
   let s = 0, sq = 0, k = 0, ys = 0, yq = 0;
-  const r0 = Math.floor(h * 0.2), r1 = Math.ceil(h * 0.8), c0 = Math.floor(w * 0.2), c1 = Math.ceil(w * 0.8);
+  const r0 = Math.floor(h * sy0), r1 = Math.ceil(h * sy1), c0 = Math.floor(w * sx0), c1 = Math.ceil(w * sx1);
   if (r0 >= 2 && c0 >= 2 && h - r1 >= 2 && w - c1 >= 2) {
     // The box never comes within 2 px of the frame's edge at the checks' size: no clamping
     const off = OFFS.map(([dr, dc]) => dr * w + dc);
@@ -142,8 +152,8 @@ export function look(f: Frame, box?: Box): Look {
       }
     }
   } else {
-    for (let r = Math.floor(h * 0.2); r < Math.ceil(h * 0.8); r++) {
-      for (let c = Math.floor(w * 0.2); c < Math.ceil(w * 0.8); c++) {
+    for (let r = r0; r < r1; r++) {
+      for (let c = c0; c < c1; c++) {
         const y = Y[r * w + c];
         const v = at(r - 1, c) + at(r + 1, c) + at(r, c - 1) + at(r, c + 1) - 4 * y;
         s += v; sq += v * v; ys += y; yq += y * y; k++;
@@ -173,13 +183,14 @@ export function look(f: Frame, box?: Box): Look {
     if (e > 15) { fg++; if (Y[p] >= 250) fgClip++; }
   }
   const core: number[] = [];
-  for (let r = Math.floor(h * 0.35); r < Math.ceil(h * 0.65); r++) for (let c = Math.floor(w * 0.35); c < Math.ceil(w * 0.65); c++) core.push(dE[r * w + c]);
+  const q0 = Math.floor(h * cy0), q1 = Math.ceil(h * cy1), p0 = Math.floor(w * cx0), p1 = Math.ceil(w * cx1);
+  for (let r = q0; r < q1; r++) for (let c = p0; c < p1; c++) core.push(dE[r * w + c]);
   // The item: the fg pixels joined (4-neighbours) to those in the core box. Clutter at the edges of a room
   // differs from the ring's median too, but isn't joined to the item, so it isn't the item
   const blob = new Uint8Array(n), queue = new Int32Array(n);
   let head = 0, tail = 0, blobN = 0, blobClip = 0, blobE = 0, blobEdge = 0, x0 = w, x1 = -1, y0 = h, y1 = -1;
-  for (let r = Math.floor(h * 0.35); r < Math.ceil(h * 0.65); r++) {
-    for (let c = Math.floor(w * 0.35); c < Math.ceil(w * 0.65); c++) {
+  for (let r = q0; r < q1; r++) {
+    for (let c = p0; c < p1; c++) {
       const p = r * w + c;
       if (dE[p] > 15 && !blob[p]) { blob[p] = 1; queue[tail++] = p; }
     }
@@ -231,6 +242,7 @@ export function look(f: Frame, box?: Box): Look {
     edges: strips.map((x) => x[0]) as Look["edges"],
     edgeE: strips.map((x) => x[1]) as Look["edgeE"],
     box: onBox(),
+    room: box ? (box.w * box.h) / (FILL * FILL) : 1,
     distinct: blobN ? blobE / blobN : 0,
     solid: blobN ? blobN / ((x1 - x0 + 1) * (y1 - y0 + 1)) : 0,
     thin: blobN ? blobEdge / blobN : 0,
@@ -271,7 +283,7 @@ const busy = (l: Look) => l.busy > LIMITS.busy;
 const clearItem = (l: Look) => l.size >= LIMITS.found && l.distinct >= LIMITS.distinct && l.glare <= LIMITS.glareBright;
 const blownOut = (l: Look) => (l.clip > LIMITS.clip && l.glare > LIMITS.glareBright) || (l.luma > LIMITS.bright && !clearItem(l));
 /** Small: a clearly distinct, solid item joined to the centre, but under LIMITS.size of the frame. A quiet framing tip. */
-const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found && l.size < LIMITS.size && l.distinct >= LIMITS.distinct && l.solid >= LIMITS.solid;
+const small = (l: Look) => !busy(l) && !blownOut(l) && l.size >= LIMITS.found && l.size < LIMITS.size * l.room && l.distinct >= LIMITS.distinct && l.solid >= LIMITS.solid;
 /** Blends in: a busy ring, or (in enough light) the core close to the background or the item only faintly different. */
 const blends = (l: Look) => !blownOut(l) && (l.size >= LIMITS.found ? l.distinct < LIMITS.faint : l.contrast < LIMITS.faintGone);
 /** Cut off: the item itself (standing out, not a shadow or a table edge) running into an edge. */
@@ -285,11 +297,18 @@ const answer = (id: keyof typeof TIPS, bad: boolean, tip: string = TIPS[id]): Ch
 
 /**
  * The checks, sharing one look a frame (the screen runs them on the same frame, one after another). `box`: the camera's
- * box now, none for the whole photo; only a camera with a box has its check.
+ * box now, none for the whole photo. `onLine`: with the check for an item on its line (BOX_HINT).
  */
-export function shotChecks(now: () => number = () => performance.now(), box?: () => Box | undefined): ShotCheck[] {
+export function shotChecks(now: () => number = () => performance.now(), box?: () => Box | undefined, onLine = false): ShotCheck[] {
   let last: { frame: Frame; look: Look } | undefined;
-  const at = (f: Frame) => (last?.frame === f ? last.look : (last = { frame: f, look: look(f, box?.()) }).look);
+  const at = (f: Frame) => (last?.frame === f ? last.look : (last = { frame: f, look: look(f, where()) }).look);
+  // Another box is another part of the picture: its sharpness isn't compared with the last one's
+  let was: Box | undefined;
+  const where = () => {
+    const now = box?.();
+    if (now !== was) best = [];
+    return (was = now);
+  };
   let best: { sharp: number; thin: number; grid: Float32Array; at: number }[] = [];
   const blurry = (l: Look) => {
     // Too dark to tell: the light hint says what to do
@@ -308,7 +327,7 @@ export function shotChecks(now: () => number = () => performance.now(), box?: ()
     { id: "blur", run: (f) => { const l = at(f), bad = blurry(l); return bad ? answer("blur", true) : { id: "blur", ok: true, crisp: crisp(l) }; } },
     // The item reaching an edge, not any pixel unlike the ring; a busy room can't be judged
     { id: "cut-off", run: (f) => answer("cut-off", cutOff(at(f))) },
-    ...(box ? [{ id: "box" as const, run: (f: Frame) => answer("box", onBoxLine(at(f))) }] : []),
+    ...(onLine ? [{ id: "box" as const, run: (f: Frame) => answer("box", onBoxLine(at(f))) }] : []),
     { id: "small", run: (f) => answer("small", small(at(f))) },
     { id: "low-contrast", run: (f) => answer("low-contrast", blends(at(f))) },
     { id: "glare", run: (f) => { const l = at(f); return answer("glare", l.luma <= LIMITS.bright && l.glare > LIMITS.glare); } },

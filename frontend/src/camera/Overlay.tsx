@@ -1,4 +1,4 @@
-import { FILL } from "./box";
+import { CAMERA_BOX, type Box } from "./box";
 import { Guides } from "./Guides";
 import { PITCH, type Level } from "./level";
 
@@ -7,7 +7,7 @@ import { PITCH, type Level } from "./level";
  * soft dark edge, so they read over any background. Green where it's right. `only`: the box chooses the
  * item, so what's around it is dimmed and it has its whole outline.
  */
-export function Overlay({ level, ready, soft, only = false }: { level?: Level; ready: boolean; soft?: boolean; only?: boolean }) {
+export function Overlay({ level, ready, soft, only }: { level?: Level; ready: boolean; soft?: boolean; only?: Box }) {
   const straight = level && level.straight && level.atAngle;
   const bubble = level?.bubble;
   // Without an angle to aim for, any is fine, but a bubble outside its ring is never green
@@ -16,10 +16,10 @@ export function Overlay({ level, ready, soft, only = false }: { level?: Level; r
     <div aria-hidden="true" className="pointer-events-none absolute inset-0">
       {only && (
         <div className="absolute inset-0 overflow-hidden">
-          <div data-camera-box="" className="absolute rounded-xl border border-ink/60 shadow-[0_0_0_100vmax_color-mix(in_srgb,var(--color-paper)_45%,transparent)]" style={{ inset: `${(1 - FILL) * 50}%` }} />
+          <div data-camera-box="" className="absolute rounded-xl border border-ink/60 shadow-[0_0_0_100vmax_color-mix(in_srgb,var(--color-paper)_45%,transparent)]" style={{ left: `${only.x * 100}%`, top: `${only.y * 100}%`, width: `${only.w * 100}%`, height: `${only.h * 100}%` }} />
         </div>
       )}
-      <Guides fill={FILL} ready={ready} soft={soft} />
+      <Guides box={only ?? CAMERA_BOX} ready={ready} soft={soft} />
       {level && !bubble && (
         // The horizon: turns with the phone; level when it lines up with the marks. Open in the middle, for the cross
         <>

@@ -4,7 +4,7 @@ import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
-import { CAMERA_BOX, type Box } from "./box";
+import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, pulled, turnedBox, type Box, type Grip } from "./box";
 import { Overlay } from "./Overlay";
 import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
@@ -57,9 +57,11 @@ const TAKEN_MS = 1200;
 const RESULT_MS = 2500;
 const NO_PHOTOS: StudioPhoto[] = [];
 /** One finger on the picture, from down to up. */
-interface Press { x: number; y: number; t: number; mode: "down" | "press" | "drag" | "none"; ev0: number; timer?: ReturnType<typeof setTimeout> }
+interface Press { x: number; y: number; t: number; mode: "down" | "press" | "drag" | "box" | "none"; ev0: number; grip?: Grip; box0?: Box; timer?: ReturnType<typeof setTimeout> }
 /** How long "Couldn't save that photo" stays up. */
 const NOTICE_MS = 4000;
+/** Said once on this phone, the first time the camera shows its box. */
+const BOX_TIP = "Pull a corner to fit the box to your item", BOX_TIP_MS = 5000, BOX_TOLD = "studio.boxTold";
 /** After the photo's small copy: past ShotLanding's 850 ms. */
 const FIT_MS = 1500;
 
@@ -104,10 +106,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   // The frame is the box: it chooses the item. In the iPhone app; back on at each opening
   const [whole, setWhole] = useState(false);
   const boxed = behind && !keepsBackground && !test.blind; // a blind round shows no box, so it has none
-  const box = boxed && !whole ? CAMERA_BOX : undefined;
-  // Without the box's own check: an item on its line stays whole, and the hint came on every photo it could judge
-  // (Akil, 10 of 10). It's needed again if the box ever cuts at its line: shotChecks(undefined, () => the box)
-  const checks = useMemo(() => given ?? shotChecks(), [given]);
+  // As the seller pulled it, and the shape of the picture then: kept for the next photo of the item, normal for another
+  const [set, setSet] = useState(() => boxFor(item));
+  const box = boxed && !whole ? set?.box ?? CAMERA_BOX : undefined;
+  const boxNow = useRef(box);
+  useEffect(() => { boxNow.current = box; });
+  const checks = useMemo(() => given ?? shotChecks(undefined, () => boxNow.current, BOX_HINT && boxed), [given, boxed]);
   useEffect(() => {
     if (!behind) return;
     document.documentElement.classList.add("camera-behind");
@@ -123,6 +127,11 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   // The main back lens, pinned once it's known (labels come after the camera is allowed); tried once a visit
   const lens = useRef<{ id?: string; tried: boolean }>({ tried: false });
   const [size, setSize] = useState<{ width: number; height: number }>();
+  const shape = size && size.width / size.height;
+  // Turned, or kept from a photo held the other way: the box stays on the same thing
+  useEffect(() => {
+    if (shape) setSet((was) => (was && Math.abs(was.shape / shape - 1) > 0.02 ? { ...was, box: turnedBox(was.box, was.shape, shape), shape } : was));
+  }, [shape]);
   const [flash, setFlash] = useState(false);
   const [taken, setTaken] = useState(0);
   // Many photos: one "Take it anyway" and the shutter stops waiting until the camera closes (the tips stay)
@@ -286,6 +295,15 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     if (r) cam.setEv(evAfterDrag(st.ev0, dy, height, r));
     setPoint((was) => was && { p: was.p, at: performance.now() });
   };
+  const pull = (st: Press, dx: number, dy: number, r: DOMRect) => {
+    if (st.grip && st.box0 && shape) setSet({ item: item ?? "", box: pulled(st.box0, st.grip, dx / r.width, dy / r.height), shape });
+  };
+  useEffect(() => { if (set) keepBox(item, set.box, set.shape); }, [item, set]);
+  const toggleWhole = () => {
+    // Back from the whole photo it's the normal box: the way to undo a pull
+    if (whole) { setSet(undefined); keepBox(item, undefined, 1); }
+    setWhole(!whole);
+  };
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (state !== "live" || e.button > 0 || (e.target as HTMLElement).closest("button,a,pre")) return;
     try {
@@ -295,6 +313,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     }
     const p = pointOf(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
     const st: Press = { x: e.clientX, y: e.clientY, t: performance.now(), mode: "down", ev0: cam.ev };
+    // A tap or a long press is always the camera's, on the box's line too; only a finger that moves takes the box along
+    if (box) {
+      const r = e.currentTarget.getBoundingClientRect();
+      st.box0 = box;
+      st.grip = gripAt(e.clientX - r.left, e.clientY - r.top, box, r);
+    }
     press.current = st;
     st.timer = setTimeout(() => {
       if (press.current !== st || st.mode !== "down" || !cam.controls || !canLock(cam.controls)) return;
@@ -309,7 +333,14 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     const height = e.currentTarget.getBoundingClientRect().height;
     if (st.mode === "drag") return dragTo(st, dy, height);
+    if (st.mode === "box") return pull(st, dx, dy, e.currentTarget.getBoundingClientRect());
     const active = !!point && performance.now() - point.at < GESTURE.showMs;
+    // While the point shows, a drag inside is the exposure's; a corner or a side is always the box's
+    if (st.grip && !(st.grip.move && active) && Math.hypot(dx, dy) > GESTURE.slop) {
+      st.mode = "box";
+      clearTimeout(st.timer);
+      return pull(st, dx, dy, e.currentTarget.getBoundingClientRect());
+    }
     if (gestureOf(dx, dy, performance.now() - st.t, false, active) === "drag") {
       st.mode = "drag";
       clearTimeout(st.timer);
@@ -529,6 +560,17 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     const t = setTimeout(() => setSaid(undefined), said.ms);
     return () => clearTimeout(t);
   }, [said]);
+  useEffect(() => {
+    if (state !== "live" || !boxed) return;
+    try {
+      if (localStorage.getItem(BOX_TOLD)) return;
+      localStorage.setItem(BOX_TOLD, "1");
+    } catch {
+      return; // nothing can be kept: better never than each time
+    }
+    // `late`: what holds the photo back is still said first
+    setSaid({ text: BOX_TIP, tone: "hint", ms: BOX_TIP_MS, late: true });
+  }, [state, boxed]);
   // The newest photo's result, once: the cutout is there, or it failed. Without words in a blind round
   const outcome = newest && ["good", "look", "failed"].includes(newest.result.sign) ? newest : undefined;
   const told = useRef<string>(undefined);
@@ -601,7 +643,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
           // The picture itself says it; the line only where nothing moves over the picture. VoiceOver hears it either way
           : { text: "Photo taken", tone: "ready", ms: TAKEN_MS, inPicture: !window.matchMedia("(prefers-reduced-motion: reduce)").matches });
         // Made after the photo is on its way, so neither the upload nor the next photo waits for it
-        void smallCopy(blob, width, height, () => !closed.current).then((copy) => {
+        void smallCopy(blob, width, height, () => !closed.current, within).then((copy) => {
           // Into the record even if the camera has been closed since
           if (trial && copy?.read && copy.blur) {
             const { blur, read, frame } = copy, sharp = { soft: !blur.ok, norm: read.norm, dir: read.dir, luma: read.luma };
@@ -675,10 +717,10 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} only={!!box} />}
+          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} only={box} />}
           {state === "live" && boxed && (
             // In the strip under the frame, so it never covers the item
-            <button type="button" aria-pressed={whole} onClick={() => setWhole(!whole)}
+            <button type="button" aria-pressed={whole} onClick={toggleWhole}
               className={`absolute right-2 bottom-0 min-h-11 px-2 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-2 ring-accent ${whole ? "text-accent" : "text-ink"}`}>
               <span className="rounded-full bg-toast/85 px-3 py-1.5">Whole photo</span>
             </button>

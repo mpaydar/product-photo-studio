@@ -1,3 +1,4 @@
+import type { Box } from "../box";
 import type { CheckAnswer, Frame } from "../checks";
 import { CHECK_PX, look, shotChecks, type Look } from "../shotChecks";
 
@@ -23,18 +24,18 @@ interface SmallCopy { url: string; blur?: CheckAnswer; read?: Look; /** At the c
 
 /**
  * A small copy of a photo just taken, to show at once, and what the blur check says about it. Nothing leaves the phone.
- * One at a time: opening a 48-megapixel photo takes a lot of memory for a moment. `wanted` is asked when its turn comes.
+ * One at a time: opening a 48-megapixel photo takes a lot of memory for a moment. `wanted` is asked when its turn comes. `box`: where the item is.
  * Undefined when it couldn't be made in time; what still comes after that is let go of, and changes nothing.
  */
-export const smallCopy = (photo: Blob, width: number, height: number, wanted: () => boolean): Promise<SmallCopy | undefined> =>
+export const smallCopy = (photo: Blob, width: number, height: number, wanted: () => boolean, box?: Box): Promise<SmallCopy | undefined> =>
   inTurn(async () => {
     if (!wanted()) return undefined;
     let late = false, timer: ReturnType<typeof setTimeout>;
     const limit = new Promise<undefined>((done) => { timer = setTimeout(() => { late = true; done(undefined); }, COPY_MS); });
-    return Promise.race([make(photo, width, height, () => late), limit]).finally(() => clearTimeout(timer));
+    return Promise.race([make(photo, width, height, () => late, box), limit]).finally(() => clearTimeout(timer));
   });
 
-async function make(photo: Blob, width: number, height: number, late: () => boolean): Promise<SmallCopy | undefined> {
+async function make(photo: Blob, width: number, height: number, late: () => boolean, box?: Box): Promise<SmallCopy | undefined> {
   let small: ImageBitmap | undefined;
   const canvas = document.createElement("canvas");
   try {
@@ -53,8 +54,8 @@ async function make(photo: Blob, width: number, height: number, late: () => bool
     };
     // The limits hold at CHECK_PX only; one frame on its own, so only the checks' single-frame limits apply
     const frame = draw(CHECK_PX)?.getImageData(0, 0, canvas.width, canvas.height);
-    const blur = frame && shotChecks().find((c) => c.id === "blur")?.run(frame);
-    const read = frame && look(frame);
+    const blur = frame && shotChecks(undefined, () => box).find((c) => c.id === "blur")?.run(frame);
+    const read = frame && look(frame, box);
     if (!draw(LONG_SIDE)) return undefined;
     copy.close();
     const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85));

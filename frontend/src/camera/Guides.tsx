@@ -1,3 +1,5 @@
+import type { Box } from "./box";
+
 /**
  * Every line has a soft dark edge: the light line shows on dark, the edge on white. The grid's is thinner and softer,
  * so the box and the cross stay the first thing seen.
@@ -10,13 +12,12 @@ const corner = (x: 1 | -1, y: 1 | -1) => `M0 ${28 * y}V${12 * y}Q0 0 ${12 * x} 0
 
 /**
  * The still guides over the camera: thirds, a small cross in the middle and the corners of the box the item should
- * fill (`fill`: its share of each side). The cross and the corners turn green when the shot is ready; the grid
+ * fill. The cross and the corners turn green when the shot is ready; the grid
  * never does, so the green stands out. `soft` (the iPhone app) makes the grid barely there and leaves the cross out, so
  * the corners and the level line stand alone. Lines only: the camera's picture may be behind the page, not in it.
  */
-export function Guides({ fill, ready, soft = false }: { fill: number; ready: boolean; soft?: boolean }) {
-  const near = `${(1 - fill) * 50}%`;
-  const far = `${(1 + fill) * 50}%`;
+export function Guides({ box: at, ready, soft = false }: { box: Box; ready: boolean; soft?: boolean }) {
+  const [left, right, top, bottom] = [at.x, at.x + at.w, at.y, at.y + at.h].map((n) => `${n * 100}%`);
   const tone = `${ready ? "stroke-accent" : "stroke-ink"} ${TURNS}`;
   const grid = ["33.333%", "66.667%"].map((at) => (
     <g key={at}>
@@ -27,10 +28,10 @@ export function Guides({ fill, ready, soft = false }: { fill: number; ready: boo
   const cross = <svg x="50%" y="50%" overflow="visible"><path d="M-9 0H9M0 -9V9" /></svg>;
   const box = (
     <>
-      <svg x={near} y={near} overflow="visible"><path d={corner(1, 1)} /></svg>
-      <svg x={far} y={near} overflow="visible"><path d={corner(-1, 1)} /></svg>
-      <svg x={near} y={far} overflow="visible"><path d={corner(1, -1)} /></svg>
-      <svg x={far} y={far} overflow="visible"><path d={corner(-1, -1)} /></svg>
+      <svg x={left} y={top} overflow="visible"><path d={corner(1, 1)} /></svg>
+      <svg x={right} y={top} overflow="visible"><path d={corner(-1, 1)} /></svg>
+      <svg x={left} y={bottom} overflow="visible"><path d={corner(1, -1)} /></svg>
+      <svg x={right} y={bottom} overflow="visible"><path d={corner(-1, -1)} /></svg>
     </>
   );
   return (
