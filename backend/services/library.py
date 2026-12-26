@@ -23,6 +23,7 @@ from typing import Any, Iterator, Optional
 from backend.errors import ApiError
 from backend.services import boxes, rules
 from backend.services.edit_state import MAX_REVISION, EditState, Picture, read_edit_state
+from backend.services.model_process import LowMemory
 from backend.services.render import Sources, check_texts
 
 logger = logging.getLogger(__name__)
@@ -1287,14 +1288,18 @@ class Library:
         photo = self._editable(owner, image_id, batch)
         batch_id, file = photo["batch_id"], _new_file_name(image_id)
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
+        no_room: Optional[LowMemory] = None
         if name == "nobg" and boxed is None and based_on is not None and (row := self._box_row(image_id, based_on)):
             root = self._whole_cutout(photo, based_on)
             whole, before = self._revision_file(photo, root), self._revision_file(photo, based_on)
-            with _box_memory(photo["width"] * photo["height"], work=True):  # without room: 503, and nothing is saved
-                boxed = boxes.after_change(root, whole, before, data, _applied(row), json.loads(row["cut"]),
-                                           bool(row["left_out"]), self._work(photo, based_on), source == "tap", removed)
-            if row["failed"]:  # still without the box they wanted
-                boxed.box, boxed.failed = _box_of(row), True
+            try:
+                with _box_memory(photo["width"] * photo["height"], work=True):
+                    boxed = boxes.after_change(root, whole, before, data, _applied(row), json.loads(row["cut"]),
+                                               bool(row["left_out"]), self._work(photo, based_on), source == "tap", removed)
+                if row["failed"]:  # still without the box they wanted
+                    boxed.box, boxed.failed = _box_of(row), True
+            except LowMemory as exc:  # saved without a row of its own: _work() finds out later what they changed
+                no_room = exc
         size = sum(len(content) for content in files.values())
         box = self._next_box(image_id) if name == "nobg" and source == "model" else None
         model_box: Optional[boxes.Boxed] = None
@@ -1312,6 +1317,8 @@ class Library:
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
                 if source == "box" and newest is not None and self.newest_cutout(image_id) > newest:
                     raise _cutout_changed()
+                if no_room and newest is not None and self._moved_after(image_id, newest):
+                    raise no_room  # the box moved as well: both can't be kept without room, so nothing is saved
                 if name == "nobg" and source == "model":  # while this was drawn
                     moved_to = self._next_box(image_id)
                     moved = moved_to != box
@@ -1438,8 +1445,8 @@ class Library:
                        " WHERE id = ?", (*box, photo_id))
 
     def _box_row(self, photo_id: str, number: int) -> Optional[sqlite3.Row]:
-        """The box a version was made with. One without a row of its own that a tap or the edge brush made (an older
-        version of the app did, after going back) has the box of the version it was made on: see its `number`."""
+        """The box a version was made with. One without a row of its own that a tap or the edge brush made (without
+        room to work out what changed, or in an older version of the app, after going back) has the box of the version it was made on: see its `number`."""
         seen: set[int] = set()
         at: Optional[int] = number
         while at is not None and at not in seen:
@@ -1488,11 +1495,11 @@ class Library:
         root = self._whole_cutout(photo, number)
         if row["number"] == number or root == number:
             return work
-        # Made by an older version of the app, which kept no record: what changed since the version that has one
+        # Made without room for it, or by an older version of the app: what changed since the version that has a row
         whole = self._revision_file(photo, root)
         made = self._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", photo["id"], row["number"])
-        if row["failed"] and made and self._path(photo["batch_id"], made["file"]).exists():
-            before: Path | bytes = self._path(photo["batch_id"], made["file"])  # it can still show an earlier box
+        if made and self._path(photo["batch_id"], made["file"]).exists():
+            before: Path | bytes = self._path(photo["batch_id"], made["file"])
         else:
             before = boxes.draw(root, whole, _applied(row), work).data
         return boxes.grown_work(work, before, self._revision_file(photo, number), self._tapped(photo["id"], number))
@@ -1620,9 +1627,11 @@ class Library:
         for number in self._own_cutouts(photo["id"]) if own is None else own:
             r = self._box_row(photo["id"], number) if any_box else None
             box = _box_of(r) if r else None  # none and failed: they wanted the whole photo
+            known = r is not None and r["number"] == number  # else what the box does to it isn't worked out: no hint
             versions[str(number)] = {
-                "box": box.json() if box else None, "touches": json.loads(r["touches"]), "cut": json.loads(r["cut"]),
-                "left_out": bool(r["left_out"]), "empty": bool(r["empty"]),
+                "box": box.json() if box else None, "touches": json.loads(r["touches"]) if known else [],
+                "cut": json.loads(r["cut"]) if known else [], "left_out": bool(known and r["left_out"]),
+                "empty": bool(known and r["empty"]),
                 "error": {"code": "box_failed", "message": BOX_FAILED} if r["failed"] else None
             } if r and (box or r["failed"]) else None
         shown = at or self._current_cutout(photo)
@@ -1882,8 +1891,10 @@ class Library:
                   if isinstance(source, dict) and type(n := source.get(key)) is int]
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
         any_box = self._one("SELECT 1 FROM cutout_boxes WHERE photo_id = ?", photo_id) is not None
-        roots = [row["root"] for r in edits if any_box and (row := self._box_row(photo_id, r["number"]))]  # the whole
-        # cutouts: a box can be moved only while they are kept
+        # The whole cutouts, as a box can be moved only while they are kept, and what a version without a row of its
+        # own is compared with
+        roots = [n for r in edits if any_box and (row := self._box_row(photo_id, r["number"]))
+                 for n in (row["root"], row["number"]) if n != r["number"]]
         keep = {first_cutout, edits[-1]["number"], *in_use, *roots}
         plans = "".join(r["plan"] for r in self._all(
             "SELECT plan FROM exports WHERE status IN ('waiting', 'working')"

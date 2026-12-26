@@ -329,3 +329,98 @@ def test_a_run_can_be_stopped_by_its_caller(process):
     assert isinstance(result(), model_process.Stopped)
     assert time.monotonic() - begun < 5, "within a moment, not when the 30 s run ends"
     assert (process.run("ok", {}, IMAGE) == IMAGE[..., 0]).all(), "and the next run starts a fresh process"
+
+
+# --- a box being drawn (box_memory) and a model that starts: whichever comes second counts the first
+
+@pytest.fixture
+def tight(monkeypatch, process):
+    """1000 MB for the model and 200 for a box. Returns the memory: set [0] to what is free."""
+    monkeypatch.setattr(model_process, "MIN_MEMORY_MB", 1000)
+    memory = [1000, 0]
+    monkeypatch.setattr(process, "_memory", lambda: tuple(memory))
+    return memory
+
+
+def test_a_model_waits_for_the_box_being_drawn(process, tight):
+    with process.box_memory(0, 200):
+        assert not process.has_memory()  # its own need is free, but the box is still growing
+        run = start(lambda: process.run("cutout", {}, IMAGE))
+        wait_for(lambda: process.current == "cutout")
+        time.sleep(0.3)
+        assert process.pid is None  # not started
+    assert (run() == IMAGE[..., 0]).all() and process.current is None
+
+
+def test_a_model_waits_for_a_box_only_so_long(process, tight, monkeypatch):
+    monkeypatch.setattr(model_process, "BOX_IN_THE_WAY_SECONDS", 0.2)
+    with process.box_memory(0, 200):
+        with pytest.raises(model_process.BoxInTheWay):
+            process.run("cutout", {}, IMAGE)
+        assert process.current is None and process.pid is None  # nothing stays marked as running
+
+
+@pytest.mark.parametrize("box", [False, True])
+def test_a_model_without_room_anyway_waits_for_no_box(process, tight, monkeypatch, box):
+    tight[0] = 999
+    process._box_takes = 200 if box else 0
+    monkeypatch.setattr(process._closing, "wait", lambda *_: pytest.fail("it waited"))
+    assert not process.has_memory_after_box()
+
+
+def test_a_box_sees_a_model_that_is_only_checking(process, tight, monkeypatch):
+    seen = []
+    enough = process.has_memory_after_box
+
+    def checking(model="cutout"):
+        ok = enough(model)
+        with pytest.raises(LowMemory):  # right after the model's check, before it runs or is loaded
+            with process.box_memory(0, 200):
+                pass
+        seen.append(process.current)
+        return ok
+
+    monkeypatch.setattr(process, "has_memory_after_box", checking)
+    assert (process.run("cutout", {}, IMAGE) == IMAGE[..., 0]).all()
+    assert seen == ["cutout"] and process.current is None
+    tight[0] = 200
+    with process.box_memory(0, 200):  # the model is loaded, but no longer running
+        pass
+
+
+def test_a_box_that_only_waits_holds_up_no_model(process, tight):
+    process.current = "cutout"  # a run: the box has to wait
+    tries, enough = [], process.has_box_memory
+
+    def trying(needed):
+        tries.append(process._box_takes)
+        return enough(needed)
+
+    def draw():
+        with process.box_memory(5, 200):
+            return process._box_takes
+
+    process.has_box_memory = trying
+    box = start(draw)
+    wait_for(lambda: tries and process._box_takes == 0)
+    assert process.has_memory()
+    process.current = None
+    assert box() == 200 and process._box_takes == 0 and set(tries) == {200}
+
+
+@pytest.mark.parametrize("op", ["error", "api"])
+def test_nothing_stays_marked_after_an_error(process, tight, op):
+    with pytest.raises((ApiError, ModelFailed)):
+        process.run(op, {}, IMAGE)
+    assert process.current is None
+    with pytest.raises(RuntimeError):
+        with process.box_memory(0, 200):
+            raise RuntimeError
+    assert process._box_takes == 0 and process.has_memory(op)
+
+
+def test_nothing_stays_marked_when_the_process_cannot_start(tight, process):
+    process._command = ["/nowhere/at-all"]
+    with pytest.raises(OSError):
+        process.run("cutout", {}, IMAGE)
+    assert process.current is None

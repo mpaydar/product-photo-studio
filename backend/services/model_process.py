@@ -47,6 +47,7 @@ OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1000)
 BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 600)
 BOX_WORK_MEMORY_MB = int(os.environ.get("STUDIO_BOX_WORK_MEMORY_MB") or 700)
 BOX_WAIT_SECONDS = 20.0  # for a new cutout: the next photo is in the model meanwhile, so the queue hardly waits
+BOX_IN_THE_WAY_SECONDS = 10.0  # for a model that has room once the box being drawn is done: up to 7.6 s on the i3-550
 BOX_MOVE_WAIT_SECONDS = 10.0  # for a box a seller moves, or their tap on a photo with one: they are watching
 
 
@@ -69,6 +70,10 @@ class LowMemory(ApiError):
     def __init__(self) -> None:
         super().__init__(503, "low_memory", "There is not enough free memory to process photos right now. "
                          "Close other programs or try again later.", retry_after=60)
+
+
+class BoxInTheWay(LowMemory):
+    """There is room for the model, but a box being drawn still takes it."""
 
 
 class ModelFailed(ApiError):
@@ -127,7 +132,8 @@ class ModelProcess:
         self._idle: Optional[threading.Timer] = None
         self._closing = threading.Event()
         self._loaded: dict[str, float] = {}  # model: when it was last used (time.monotonic)
-        self.current: Optional[str] = None  # the model running now
+        self.current: Optional[str] = None  # the model running now, or checking whether it can
+        self._box_takes = 0  # MB for the box being drawn now
         self.taps_waiting = 0  # batch photos let taps go first
 
     @property
@@ -153,7 +159,19 @@ class ModelProcess:
 
     def has_memory(self, model: str = "cutout") -> bool:
         memory = self._memory()
-        return memory is None or sum(memory) >= self._needed(model)
+        return memory is None or sum(memory) >= self._needed(model) + self._box_takes
+
+    def has_memory_after_box(self, model: str = "cutout") -> bool:
+        """has_memory(), but if only the box being drawn is in the way, wait for that: it takes a few seconds.
+        BoxInTheWay if it takes longer."""
+        deadline = time.monotonic() + BOX_IN_THE_WAY_SECONDS
+        while not self.has_memory(model):
+            memory, box = self._memory(), self._box_takes
+            if not box or memory is None or sum(memory) < self._needed(model):
+                return self.has_memory(model)
+            if time.monotonic() >= deadline or self._closing.wait(0.1):
+                raise BoxInTheWay
+        return True
 
     def has_box_memory(self, needed: int) -> bool:
         """Room for a box. While a model runs, it and the others loaded may still grow to their own need; before the
@@ -161,22 +179,37 @@ class ModelProcess:
         memory = self._memory()
         if memory is None or self.current is None:
             return memory is None or memory[0] >= needed
-        return sum(memory) >= sum(memory_needed(m) for m in tuple(self._loaded)) + needed
+        return sum(memory) >= sum(memory_needed(m) for m in {*tuple(self._loaded), self.current} if m) + needed
 
     @contextmanager
     def box_memory(self, seconds: float, needed: int) -> Iterator[None]:
-        """One box at a time, with `needed` MB for it. LowMemory if there is none within `seconds`."""
+        """One box at a time, with `needed` MB for it. LowMemory if there is none within `seconds`. The box and a
+        model each say that they start before they check: whichever comes second counts the first. A box that only
+        waits says nothing, so that it holds up no model."""
         deadline = time.monotonic() + seconds
         if not self._box.acquire(timeout=seconds):
             raise LowMemory
         try:
-            while not self.has_box_memory(needed):
+            while True:
+                self._box_takes = needed
+                if self.has_box_memory(needed):
+                    break
+                self._box_takes = 0
                 if time.monotonic() >= deadline or self._closing.wait(0.5):
                     self.log_memory(f"No memory for a box ({needed} MB)")
                     raise LowMemory
             yield
         finally:
+            self._box_takes = 0
             self._box.release()
+
+    @contextmanager
+    def _starting(self, model: str) -> Iterator[None]:
+        self.current = model
+        try:
+            yield
+        finally:
+            self.current = None
 
     def log_memory(self, event: str, model: str = "cutout") -> None:
         available, held = self._memory() or (-1, -1)
@@ -199,10 +232,10 @@ class ModelProcess:
         """Every array the operation returns. stop_when, checked a few times a second while it runs: true stops the
         run (the process is ended, Stopped raised), for work that should give way."""
         model = OP_MODEL.get(op, op)
-        with self._lock:
+        with self._lock, self._starting(model):  # before the check: see box_memory
             if self._idle:
                 self._idle.cancel()
-            if not self.has_memory(model):
+            if not self.has_memory_after_box(model):
                 self.log_memory("Model run refused", model)
                 self._schedule_stop()
                 raise LowMemory
@@ -211,7 +244,6 @@ class ModelProcess:
                 self._process = subprocess.Popen(self._command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             self.log_memory("Model run started", model)
             self._loaded[model] = time.monotonic()
-            self.current = model
             process = self._process
             assert process and process.stdin and process.stdout
             timed_out = threading.Event()
@@ -241,7 +273,6 @@ class ModelProcess:
                 reply = None
             finally:
                 finished.set()
-                self.current = None
                 timer.cancel()
                 watch.finish(op, "ended" if reply else "stopped")
             if reply is None:

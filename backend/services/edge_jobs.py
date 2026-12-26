@@ -198,9 +198,11 @@ class EdgeJobs:
             cut, rgb, alpha = _inputs(original, cutout)
             band = band_of(job.strokes, cut.size)
             out = None
-            if fake_models.enabled() or model_process.models.has_memory():
+            if fake_models.enabled() or model_process.models.has_memory_after_box():
                 try:
                     out = band_refine.refine(rgb, alpha, band, _predict)
+                except model_process.BoxInTheWay:  # they can send it again: never a worse edge without a word
+                    raise
                 except model_process.LowMemory:  # another program took the memory just now
                     out = None
             if out is None:
