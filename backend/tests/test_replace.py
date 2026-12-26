@@ -78,13 +78,108 @@ def test_undo_brings_back_the_photo_and_its_edit_exactly(client, upload, library
     assert _original_size(client, image) == (200, 160)
     assert client.get(f"/api/images/{image}/edit").json()["state"] == old_state
     assert client.get(f"/api/images/{image}/status").json()["processing"] is False
-    new_cutout = client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"]
+    assert client.get(f"/api/images/{image}/status").json()["version_revisions"]["nobg"] == cut
+    new_cutout = library._one("SELECT MAX(number) n FROM revisions WHERE photo_id = ?", image)["n"]
+    assert new_cutout > cut
     revision_bytes = library._one("SELECT bytes FROM revisions WHERE photo_id = ? AND number = ?", image,
                                   new_cutout)["bytes"]
     after = library._one("SELECT stored_bytes FROM photos WHERE id = ?", image)["stored_bytes"]
     assert after == before + revision_bytes, "only the new cutout is left over"
     again = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": res.json()["edit"]["revision"]})
     assert again.status_code == 410 and again.json()["error"]["code"] == "replace_expired", "one level only"
+
+
+def _named(client, image):
+    """What the status and the photo list say about the photo's versions: always the same."""
+    status = client.get(f"/api/images/{image}/status").json()
+    listed = next(p for p in client.get("/api/images").json()["images"] if p["image_id"] == image)
+    for key in ("versions", "version_revisions", "edge_check"):
+        assert status[key] == listed[key]
+    return status
+
+
+def _undo(client, image, base=0):
+    res = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": base})
+    assert res.status_code == 200, res.text
+
+
+def _cutout_size(client, image):
+    res = client.get(f"/api/images/{image}", params={"version": "nobg"})
+    return Image.open(io.BytesIO(res.content)).size if res.status_code == 200 else None
+
+
+def test_only_versions_of_the_photo_in_use_are_named(client, upload, library):
+    image, cut = _cut_out_photo(client, upload, library)
+    revision = _save(client, image, {**EDIT, "source": {"removeBackground": True, "cutoutRevision": cut}}, 0)
+    revision = _replace(client, image, revision).json()["edit"]["revision"]
+    waiting = _named(client, image)
+    assert "nobg" not in waiting["version_revisions"] and waiting["edge_check"] is None and waiting["versions"] == []
+    assert _cutout_size(client, image) is None, "not the earlier photo's"
+    run_all(library)
+    retaken = _named(client, image)["version_revisions"]["nobg"]
+    assert retaken > cut and _cutout_size(client, image) == (320, 240)
+    _undo(client, image, revision)
+    back = _named(client, image)
+    assert back["version_revisions"] == {"nobg": cut} and back["edge_check"]["revision"] == cut
+    assert _cutout_size(client, image) == (200, 160)
+    res = client.get(f"/api/images/{image}", params={"revision": retaken})
+    assert res.status_code == 200, "still stored: a waiting ZIP may use it"
+    client.post("/api/remove-bg", json={"image_id": image})
+    assert _named(client, image)["version_revisions"]["nobg"] > retaken, "a new cutout counts again"
+
+
+def test_a_photo_without_a_cutout_can_be_cut_out_after_an_undone_retake(client, upload, library):
+    image = upload(png(product_photo((200, 160))))
+    _replace(client, image, 0)
+    client.post(f"/api/images/{image}/cutout")
+    run_all(library)
+    assert _cutout_size(client, image) == (320, 240)
+    _undo(client, image)
+    assert _named(client, image)["version_revisions"] == {}
+    client.post(f"/api/images/{image}/cutout")
+    run_all(library)
+    assert _cutout_size(client, image) == (200, 160)
+
+
+def test_a_second_retake_and_its_undo(client, upload, library):
+    image, _ = _cut_out_photo(client, upload, library)
+    sizes = ((320, 240), (400, 300))
+    for size in sizes:
+        _replace(client, image, 0, size)
+        client.post(f"/api/images/{image}/cutout")
+        run_all(library)
+        assert _cutout_size(client, image) == size
+    _undo(client, image)
+    assert _cutout_size(client, image) == sizes[0]
+
+
+def test_the_earlier_cutouts_stay_out_when_undo_is_over(client, upload, library, monkeypatch):
+    image, _ = _cut_out_photo(client, upload, library)
+    _replace(client, image, 0)
+    real = library_module.time.time
+    monkeypatch.setattr(library_module.time, "time", lambda: real() + 25 * 3600)
+    client.get(f"/api/images/{image}/status")  # used, so the photo itself is kept
+    library.cleanup_expired()
+    assert _named(client, image)["version_revisions"] == {}
+
+
+def test_a_collage_is_not_offered_the_retaken_cutout_after_undo(client, upload, library):
+    from .test_collages import state as collage_state
+
+    image, cut = _cut_out_photo(client, upload, library)
+    layout = collage_state(image, upload(png(product_photo())), cutouts={image: cut})
+    collage = client.post("/api/collages", json={"state": layout}).json()["id"]
+    _replace(client, image, 0)
+    client.post(f"/api/images/{image}/cutout")
+    run_all(library)
+
+    def ready():
+        layers = client.get(f"/api/collages/{collage}").json()
+        return layers["layers"][layers["state"]["layers"][0]["id"]]["cutout_ready"]
+
+    assert ready() > cut
+    _undo(client, image)
+    assert ready() == cut
 
 
 def test_a_retaken_photo_with_mosaics_can_still_be_saved_and_undone(client, upload, library):
