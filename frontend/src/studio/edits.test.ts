@@ -741,7 +741,7 @@ describe("the server corrected the cutout: retaken on another device", async () 
   });
 
   it("takes the right number and revision, says nothing and doesn't send again", async () => {
-    server.putEdit.mockResolvedValueOnce({ revision: 8, cutoutRevision: 4 });
+    server.putEdit.mockResolvedValueOnce({ revision: 8, source: { cutoutRevision: 4 } });
     saver().save(on(1, 0.3));
     await settle();
     expect(localEdit("k")).toEqual({ state: on(4, 0.3), base: 8, unsent: false });
@@ -750,7 +750,7 @@ describe("the server corrected the cutout: retaken on another device", async () 
     expect(problems).toEqual([]);
   });
   it("the editor still on the old cutout keeps its changes, never the old number", async () => {
-    server.putEdit.mockResolvedValueOnce({ revision: 8, cutoutRevision: 4 }).mockResolvedValue(9);
+    server.putEdit.mockResolvedValueOnce({ revision: 8, source: { cutoutRevision: 4 } }).mockResolvedValue(9);
     const s = saver();
     s.save(on(1, 0.3));
     await settle();
@@ -768,15 +768,20 @@ describe("the server corrected the cutout: retaken on another device", async () 
     const s = saver();
     s.save(on(1, 0.3));
     s.save(on(1, 0.6));
-    answer({ revision: 8, cutoutRevision: 4 });
+    answer({ revision: 8, source: { cutoutRevision: 4 } });
     await settle();
     expect(server.putEdit).toHaveBeenLastCalledWith("id", on(4, 0.6), 8);
   });
   it("no cutout yet: none is kept", async () => {
-    server.putEdit.mockResolvedValueOnce({ revision: 8, cutoutRevision: null });
+    server.putEdit.mockResolvedValueOnce({ revision: 8, source: { cutoutRevision: null } });
     expect(await saverWith(on(1, 0.3)).flush()).toBe(8);
     expect(localEdit("k")?.state.source.cutoutRevision).toBeNull();
     expect(told).toHaveBeenCalledOnce();
+  });
+  it("only the original's number was of the other one: the cutout stays", async () => {
+    server.putEdit.mockResolvedValueOnce({ revision: 8, source: { originalRevision: null } });
+    await saverWith(edit(on(4, 0.3), { source: { removeBackground: true, originalRevision: 2, cutoutRevision: 4 } })).flush();
+    expect(localEdit("k")).toEqual({ state: on(4, 0.3), base: 8, unsent: false });
   });
   function saverWith(state: EditState) {
     localStorage.setItem("studio.edit.k", JSON.stringify({ state, base: 7, unsent: true }));

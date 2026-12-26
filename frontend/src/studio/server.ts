@@ -85,9 +85,9 @@ export const getEdit = async (imageId: string): Promise<SavedEdit> => (await req
 
 /**
  * The saved edit's revision. When its cutout belonged to another original (retaken on another device), the server put
- * in the photo's own, or none yet: then that number too.
+ * in the photo's own, or none yet: then what it changed too, and only that.
  */
-export type Saved = number | { revision: number; cutoutRevision: number | null };
+export type Saved = number | { revision: number; source: Partial<Pick<EditState["source"], "cutoutRevision" | "originalRevision">> };
 
 export async function putEdit(imageId: string, state: EditState, baseRevision: number): Promise<Saved> {
   const res = await request(`/api/images/${imageId}/edit`, {
@@ -95,8 +95,10 @@ export async function putEdit(imageId: string, state: EditState, baseRevision: n
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ state, base_revision: baseRevision }),
   });
-  const { revision, cutout_corrected: corrected } = (await res.json()) as { revision: number; cutout_corrected?: { revision: number; cutoutRevision: number | null } };
-  return corrected ? { revision: corrected.revision, cutoutRevision: corrected.cutoutRevision } : revision;
+  const answer = (await res.json()) as { revision: number; cutout_corrected?: { revision: number; cutoutRevision?: number | null; originalRevision?: null } };
+  if (!answer.cutout_corrected) return answer.revision;
+  const { revision, cutoutRevision, originalRevision } = answer.cutout_corrected;
+  return { revision, source: { ...(cutoutRevision !== undefined && { cutoutRevision }), ...(originalRevision !== undefined && { originalRevision }) } };
 }
 
 /** Draws the finished file on the server, for sizes this device can't draw. */

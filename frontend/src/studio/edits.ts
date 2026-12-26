@@ -349,15 +349,15 @@ export class EditSaver {
   }
 
   /** Cutouts of another original, with what the server put in their place: the editor may still show them. */
-  private readonly corrected = new Map<number, number | null>();
+  private readonly corrected = new Map<number | null, Exclude<Saved, number>["source"]>();
   private right(state: EditState): EditState {
-    const cut = state.source.cutoutRevision, own = cut === null ? undefined : this.corrected.get(cut);
-    return own === undefined ? state : { ...state, source: { ...state.source, cutoutRevision: own } };
+    const own = this.corrected.get(state.source.cutoutRevision);
+    return own ? { ...state, source: { ...state.source, ...own } } : state;
   }
   /** Notes what the server answered for `sent`. Gives the new revision. */
   private saved(sent: EditState, answer: Saved): number {
     const other = typeof answer !== "number", base = other ? answer.revision : answer;
-    if (other && sent.source.cutoutRevision !== null) this.corrected.set(sent.source.cutoutRevision, answer.cutoutRevision);
+    if (other) this.corrected.set(sent.source.cutoutRevision, answer.source);
     const now = readLocal(this.key);
     if (now) {
       const state = this.right(now.state);
