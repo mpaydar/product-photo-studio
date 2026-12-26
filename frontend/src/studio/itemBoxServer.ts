@@ -34,6 +34,12 @@ export type BoxNoteKind = "nothing" | "cut" | "left-out";
 export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | undefined =>
   result?.empty ? "nothing" : result?.cut ? "cut" : result?.leftOut ? "left-out" : undefined;
 
+/** What a message is about: the same after a tap, whose new version keeps the box and what it did. */
+export function noteKey(result: BoxResult | null | undefined): string | undefined {
+  const kind = boxNote(result);
+  return kind && result ? `${kind} ${result.box.x} ${result.box.y} ${result.box.w} ${result.box.h}` : undefined;
+}
+
 /** Changes the box, or takes it away with null, for the cutout version on the screen. Gives the new version. */
 export async function sendBox(imageId: string, box: ItemBox | null, revision: number): Promise<{ revision: number; boxes?: CutoutBoxes }> {
   const res = await request(`/api/images/${encodeURIComponent(imageId)}/box`, {
