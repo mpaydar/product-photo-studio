@@ -211,7 +211,7 @@ it("the server's word on the box: left out, cut or empty is a look, reached isn'
   const at = (revision: number, more = {}) => photo({ cutoutRevision: 2, boxResult: { revision, touches: [], empty: false, ...more } });
   expect(shotResult(at(2, { touches: ["left"] })).sign).toBe("good"); // kept whole: nothing to say
   expect(shotResult(at(2, { left_out: true }))).toMatchObject({ sign: "look", text: "We left out something beside your item." });
-  expect(shotResult(at(2, { left_out: true, cut: ["left"] }))).toMatchObject({ sign: "look", text: "We cut off something thin at the box." });
+  expect(shotResult(at(2, { left_out: true, cut: ["left"] }))).toMatchObject({ sign: "look", text: "We cut off something thin at the box, like a cable." });
   expect(shotResult(at(2, { empty: true }))).toMatchObject({ sign: "look", text: "We found no item in the box, so the box isn't used." });
   expect(shotResult(at(2)).sign).toBe("good");
   expect(shotResult(at(1, { cut: ["left"] })).sign).toBe("good");
