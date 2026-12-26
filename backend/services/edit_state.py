@@ -17,7 +17,8 @@ Position = Annotated[Number, Ge(-1), Le(2)]
 Adjustment = Annotated[Number, Ge(-1), Le(1)]
 Offset = Annotated[Number, Ge(-0.5), Le(0.5)]
 Side = Annotated[int, Ge(1), Le(MAX_SIDE)]
-Revision = Annotated[int, Ge(0)]
+MAX_REVISION = 2**63 - 1  # the largest number the database can hold
+Revision = Annotated[int, Ge(0), Le(MAX_REVISION)]
 
 
 class _Part(BaseModel):

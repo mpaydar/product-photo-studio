@@ -8,9 +8,10 @@ from pydantic import BaseModel
 from backend.errors import ApiError
 from backend.limits import MAX_FILE_BYTES
 from backend.routers.background import BgModel
-from backend.routers.common import Lib, Owner, RenderEdit, SaveEdit, Size, render_edit, send_image
+from backend.routers.common import (Lib, Owner, RenderEdit, SaveEdit, SetBox, Size, edit_response, render_edit,
+                                    send_image)
 from backend.routers.items import items_on
-from backend.services import guess, worker
+from backend.services import boxes, guess, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import CLIENT_ID, AlreadyUploaded, Library, _iso
@@ -24,7 +25,8 @@ class Cutout(BaseModel):
 
 
 async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single", item_id: Optional[str] = None,
-                 shot: Optional[tuple[str, Optional[int]]] = None, client_id: Optional[str] = None) -> tuple[str, int, int]:
+                 shot: Optional[tuple[str, Optional[int]]] = None, client_id: Optional[str] = None,
+                 box: Optional[boxes.Box] = None) -> tuple[str, int, int]:
     """Check and save one upload. Returns its id, width and height. With client_id, a photo already sent with it
     raises AlreadyUploaded instead."""
     data = await file.read(MAX_FILE_BYTES + 1)
@@ -37,7 +39,7 @@ async def _store(library: Library, owner: str, file: UploadFile, kind: str = "si
         prepared = prepare_upload(data)
         name = (file.filename or "image")[:255]
         image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot, client_id,
-                                     held=kind == "single")
+                                     held=kind == "single", box=box)
         if kind == "single":  # the listing cards' first question, in about a second
             guess.queue(library, image_id, prepared.data)
         return image_id, prepared.width, prepared.height
@@ -61,7 +63,8 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
                         one_item: Annotated[bool, Form()] = False, shot_id: Annotated[Optional[str], Form()] = None,
                         shot_index: Annotated[Optional[int], Form()] = None,
                         real_background: Annotated[bool, Form()] = False, screenshot: Annotated[bool, Form()] = False,
-                        client_id: Annotated[Optional[str], Form()] = None):
+                        client_id: Annotated[Optional[str], Form()] = None,
+                        box: Annotated[Optional[str], Form()] = None):
     """Unusable files are listed in "errors". The request fails only if no file is usable.
 
     remove_bg also queues each photo for background removal, as POST .../cutout does. With Items on
@@ -74,7 +77,12 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
     client_id (one file only): the app's own id for this upload. Sent again (a retry), the photo that arrived is
     answered, with "existing": true, and nothing new is made or queued; GET /api/images lists each photo's client_id.
     After the photo was deleted, the same client_id makes a new photo.
+
+    box (one file only): JSON {"x", "y", "w", "h"}, fractions of the upright photo. Only what is inside it is the
+    item: applied when the cutout is made. The photo itself is always kept whole. A bad box doesn't refuse the photo:
+    it is saved without one, and its answer has "box_error".
     """
+    item_box, box_error = boxes.read_box_text(box, len(files))
     if client_id is not None:
         if not CLIENT_ID.fullmatch(client_id):
             raise ApiError(422, "invalid_client_id", "client_id: 1 to 64 letters, digits or -.")
@@ -88,7 +96,8 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
     failure = None
     for f in files:
         try:
-            image_id, _, _ = await _store(library, owner, f, item_id=item_id, shot=shot, client_id=client_id)
+            image_id, _, _ = await _store(library, owner, f, item_id=item_id, shot=shot, client_id=client_id,
+                                          box=item_box)
         except AlreadyUploaded as already:
             results.append({**_entry(library, owner, already.photo_id, f.filename), "existing": True})
             continue
@@ -105,7 +114,8 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
                 library.keep_real_background(image_id)
             elif remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
                 library.queue_cutout(owner, image_id, DEFAULT_MODEL)
-            results.append(_entry(library, owner, image_id, f.filename))
+            results.append({**_entry(library, owner, image_id, f.filename),
+                            **({"box_error": box_error} if box_error else {})})
         finally:
             library.release_hold(f"upload:{image_id}")
     if failure and not results:
@@ -151,6 +161,14 @@ async def queue_cutout(image_id: str, owner: Owner, library: Lib, response: Resp
 async def withdraw_cutout(image_id: str, owner: Owner, library: Lib):
     library.withdraw_cutout(owner, image_id)
     return await get_status(image_id, owner, library)
+
+
+@router.put("/images/{image_id}/box")
+async def set_box(image_id: str, req: SetBox, owner: Owner, library: Lib):
+    """Move the box, or with null use the whole photo. The new cutout version, without a model run."""
+    revision = await worker.images.run(library.set_box, owner, image_id, req.read(), req.revision,
+                                       req.newest_revision)
+    return edit_response(library, owner, image_id, "nobg", revision)
 
 
 @router.get("/images/{image_id}/edit")

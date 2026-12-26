@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from backend.errors import ApiError
-from backend.services import rules
-from backend.services.edit_state import EditState, Picture, read_edit_state
+from backend.services import boxes, rules
+from backend.services.edit_state import MAX_REVISION, EditState, Picture, read_edit_state
 from backend.services.render import Sources, check_texts
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ SCHEMA_VERSION = 9
 # Edits of the product itself are all kept, up to a limit, so the editor can undo.
 # Of framed results (cropped, enhanced, composed) only the latest is kept.
 PIXEL_EDITS = ("nobg", "inpainted")
-CUTOUT_SOURCES = ("model", "tap", "edge_brush")  # what made a cutout version (revision_sources)
+CUTOUT_SOURCES = ("model", "tap", "edge_brush", "box")  # what made a cutout version (revision_sources)
 REPLACED = "replaced"  # the photo before a retake: a hidden revision whose file describes it, for Undo
 REPLACED_KEPT = 24 * 3600
 CUTOUT_MODEL = "birefnet-general-lite"  # bg_removal.DEFAULT_MODEL, for a single photo never cut out before
@@ -133,12 +133,31 @@ CREATE TABLE IF NOT EXISTS revision_sources (
     photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, source TEXT NOT NULL,
     based_on INTEGER, PRIMARY KEY (photo_id, number)
 );
+-- The box (boxes.py), in tables of their own like revision_sources. item_boxes: the box the next model cutout gets,
+-- and the photo it was put on: an older version of the app (after going back) retakes a photo without touching it.
+-- cutout_boxes: the box each cutout version was made with (x null: the whole photo, after a box was removed) and
+-- root, the version with the whole cutout. A version made without ever having a box has no row
+CREATE TABLE IF NOT EXISTS item_boxes (
+    photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, x REAL NOT NULL, y REAL NOT NULL,
+    w REAL NOT NULL, h REAL NOT NULL, upload_bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL
+);
 -- After a retake or its Undo: the version numbers that belong to another original than the one in use, as
 -- [[first, last], ...]. The original in use is stamped (size), as an older version of the app, after going back,
 -- retakes a photo without touching this
 CREATE TABLE IF NOT EXISTS other_versions (
     photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, ranges TEXT NOT NULL,
     upload_bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cutout_boxes (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, root INTEGER NOT NULL,
+    x REAL, y REAL, w REAL, h REAL, touches TEXT NOT NULL, cut TEXT NOT NULL,
+    left_out INTEGER NOT NULL, empty INTEGER NOT NULL, work INTEGER, failed INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
+);
+-- The seller's own changes to a cutout with a box (boxes.Work): the changed part's place, pixels and mask, as PNGs.
+-- Counted in the photo's stored_bytes. Moving the box doesn't copy them: cutout_boxes.work says whose they are
+CREATE TABLE IF NOT EXISTS cutout_work (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, x INTEGER NOT NULL,
+    y INTEGER NOT NULL, pixels BLOB NOT NULL, mask BLOB NOT NULL, PRIMARY KEY (photo_id, number)
 );
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 -- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
@@ -288,8 +307,39 @@ class Library:
             if version != SCHEMA_VERSION:
                 raise RuntimeError(f"{root / 'library.db'} was made by another version of this app")
         self._db.executescript(_SCHEMA)
+        self._complete_box_tables()
         self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._undo_file_moves()
+
+    def _complete_box_tables(self) -> None:
+        """A trial of the box before its release made these tables with fewer columns, under the same schema number.
+        Missing columns are added. A table that still differs is made again if it's empty, and else only reported."""
+        wanted = sqlite3.connect(":memory:")
+        try:
+            wanted.executescript(_SCHEMA)
+            for table in ("item_boxes", "other_versions", "cutout_boxes", "cutout_work"):
+                columns = {c[1]: c for c in wanted.execute(f"PRAGMA table_info({table})")}
+                there = [c["name"] for c in self._db.execute(f"PRAGMA table_info({table})")]
+                if there == list(columns):
+                    continue
+                if self._db.execute(f"SELECT 1 FROM {table}").fetchone() is None:
+                    self._db.executescript(f"BEGIN; DROP TABLE {table}; {_SCHEMA} COMMIT;")
+                    continue
+                if there != list(columns)[:len(there)]:
+                    logger.error("%s in library.db has other columns than this version needs: %s. Nothing was changed; "
+                                 "boxes may not work", table, ", ".join(there))
+                    continue
+                with self._tx() as db:
+                    for _, name, kind, required, _, _ in list(columns.values())[len(there):]:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}{' NOT NULL DEFAULT 0' if required else ''}")
+                    if table == "item_boxes":  # the photo each box was put on
+                        db.execute("UPDATE item_boxes SET (upload_bytes, width, height) ="
+                                   " (SELECT upload_bytes, width, height FROM photos WHERE id = photo_id)")
+                    if table == "cutout_boxes" and "work" not in there:  # each version had its own copy then
+                        db.execute("UPDATE cutout_boxes SET work = number WHERE EXISTS (SELECT 1 FROM cutout_work w"
+                                   " WHERE w.photo_id = cutout_boxes.photo_id AND w.number = cutout_boxes.number)")
+        finally:
+            wanted.close()
 
     def close(self) -> None:
         """Waits for a transaction or query in progress (the lock), then closes. Later use raises LibraryClosed:
@@ -534,7 +584,7 @@ class Library:
         return {
             **batch, "items": items, "full": full,
             "photos": [{**_photo_json(p, ahead.get(p["id"]), batch["status"] == "active"),
-                        "cutout_sources": sources.get(p["id"], {})} for p in photos],
+                        "cutout_sources": sources.get(p["id"], {}), **self._box_info(p)} for p in photos],
             "removed_ids": [r["photo_id"] for r in removed],
         }
 
@@ -542,7 +592,7 @@ class Library:
         """One batch photo in API responses, with its place in the queue."""
         active = self._one("SELECT mode FROM batches WHERE id = ?", row["batch_id"])["mode"] == "active"
         return {**_photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active),
-                "cutout_sources": self.cutout_sources(row["id"])}
+                "cutout_sources": self.cutout_sources(row["id"]), **self._box_info(row)}
 
     def _batch_queue(self, batch_id: str) -> dict[str, int]:
         """How many photos the worker takes before each waiting photo of this batch: those running, single
@@ -929,16 +979,22 @@ class Library:
     def submit(self, job: Job, cutout: bytes, thumb: bytes, seconds: float, review: Optional[Review] = None) -> None:
         file = _new_file_name(job.photo_id)
         files = {file: cutout, _thumb_name(file): thumb}
-        edges = _edges(job.source, cutout)
-        saved = False
+        box = self._next_box(job.photo_id)
+        boxed_file = _new_file_name(job.photo_id)
+        saved = moved = False
         try:
             for name, data in files.items():
                 self._put(job.batch_id, name, data)
+            boxed = self._draw_box(job.batch_id, boxed_file, cutout, box) if box else None
+            edges = _edges(job.source, boxed.data if boxed and not boxed.failed else cutout)
             with self._tx() as db:
                 photo = self._one("SELECT * FROM photos WHERE id = ? AND state = 'working'", job.photo_id)
                 if photo is None:
                     return  # removed while it was being processed
-                number = self._add_revision(db, job.photo_id, "nobg", file, len(cutout) + len(thumb), edges)
+                moved_to = self._next_box(job.photo_id)
+                moved = moved_to != box  # the seller moved it while this was drawn
+                number, file = self._add_model_cutout(db, job.photo_id, file, len(cutout) + len(thumb), edges, boxed,
+                                                      boxed_file, _size(boxed))
                 self._share_cutout(db, job.photo_id, number, self._path(job.batch_id, file))
                 db.execute(
                     "UPDATE photos SET state = 'done', error = NULL, cutout = ?, seconds = ?, finished = ?,"
@@ -951,7 +1007,9 @@ class Library:
             self._delete_revision_files(job.batch_id, dropped)
         finally:
             if not saved:
-                self._discard(job.batch_id, *files)
+                self._discard(job.batch_id, *files, boxed_file, _thumb_name(boxed_file))
+        if moved:
+            self._box_again(job.photo_id, number, moved_to)
 
     def _set_review(self, db: sqlite3.Connection, photo_id: str, review: Optional[Review]) -> None:
         db.execute("UPDATE photos SET needs_review = ?, doubt = ? WHERE id = ?",
@@ -1050,6 +1108,10 @@ class Library:
         version = state.get("version") if state is not None else 1
         if type(version) is not int or version not in EDIT_VERSIONS:
             raise ApiError(422, "unknown_edit_version", "This edit was made with another version of the app.")
+        source = state.get("source") if state is not None else None
+        if isinstance(source, dict) and any(type(n := source.get(key)) is int and not 0 <= n <= MAX_REVISION
+                                            for key in ("cutoutRevision", "originalRevision")):
+            raise ApiError(422, "invalid_edit", "The edit names a version that can't exist.")
         with self._tx() as db:
             photo = self._editable(owner, photo_id, batch_id)
             revision, old = self._edit(photo_id)
@@ -1114,7 +1176,7 @@ class Library:
 
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single",
                   item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None,
-                  client_id: Optional[str] = None, held: bool = False) -> str:
+                  client_id: Optional[str] = None, held: bool = False, box: Optional[boxes.Box] = None) -> str:
         """kind is "single" for a photo, or "background" for a picture placed behind products.
 
         With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item.
@@ -1134,6 +1196,7 @@ class Library:
                     raise AlreadyUploaded(existing)
                 photo_id = self._insert_photo(db, item_id, secrets.token_urlsafe(8), upload_bytes, name, None, prepared)
                 self._keep_client_id(db, owner, client_id, photo_id)
+                self._set_waiting_box(db, photo_id, box)
                 db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (photo_id,))
                 if shot is not None:
                     db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
@@ -1146,6 +1209,7 @@ class Library:
             batch_id = self._new_batch(db, owner, kind)
             photo_id = self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
             self._keep_client_id(db, owner, client_id, photo_id)
+            self._set_waiting_box(db, photo_id, box)
             if shot is not None:
                 db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
             if held:
@@ -1211,25 +1275,61 @@ class Library:
 
     def save_revision(self, owner: str, image_id: str, name: str, data: bytes, batch: Optional[str] = None,
                       thumb: Optional[bytes] = None, review: Optional[Review] = None, source: str = "model",
-                      based_on: Optional[int] = None) -> int:
-        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one."""
+                      based_on: Optional[int] = None, boxed: Optional[boxes.Boxed] = None,
+                      removed: Any = None, newest: Optional[int] = None) -> int:
+        """For a photo in a batch, a new cutout needs a thumbnail and becomes the photo's current one.
+
+        boxed: the box it was made with. A tap or the edge brush keeps the box of the version it was made on, and a
+        new model cutout gets the photo's box: then the number returned is the boxed version's. removed: the whole
+        area a tap took away (a mask), also where the box hides it. newest: newest_cutout() when the work on this
+        version began, so that neither it nor a box moved in the meantime is lost."""
         assert batch is None or (name == "nobg" and thumb is not None)
         photo = self._editable(owner, image_id, batch)
         batch_id, file = photo["batch_id"], _new_file_name(image_id)
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
-        edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data) if name == "nobg" else None
+        if name == "nobg" and boxed is None and based_on is not None and (row := self._box_row(image_id, based_on)):
+            root = self._whole_cutout(photo, based_on)
+            boxed = boxes.after_change(root, self._revision_file(photo, root), self._revision_file(photo, based_on), data, _applied(row),
+                                       json.loads(row["cut"]), bool(row["left_out"]), self._work(photo, based_on),
+                                       source == "tap", removed)
+            if row["failed"]:  # still without the box they wanted
+                boxed.box, boxed.failed = _box_of(row), True
         size = sum(len(content) for content in files.values())
+        box = self._next_box(image_id) if name == "nobg" and source == "model" else None
+        model_box: Optional[boxes.Boxed] = None
+        boxed_file, moved, moved_to = _new_file_name(image_id), False, box
         try:
             self._check_disk(size)
             for file_name, content in files.items():
                 self._put(batch_id, file_name, content)
+            model_box = self._draw_box(batch_id, boxed_file, data, box) if box else None
+            edges = _edges(self._path(batch_id, self._file_name(photo, "original")),
+                           model_box.data if model_box and not model_box.failed else data) if name == "nobg" else None
             with self._tx() as db:
                 photo = self._editable(owner, image_id, batch)  # it may have been deleted in the meantime
                 if batch and photo["state"] != "done":
                     raise ApiError(409, "not_ready", "This photo has not been processed yet.")
-                dropped = self._make_room(batch_id, image_id, size)
-                self._drop(db, dropped)
-                number = self._add_revision(db, image_id, name, file, size, edges, source, based_on)
+                if source == "box" and newest is not None and self.newest_cutout(image_id) > newest:
+                    raise _cutout_changed()
+                if name == "nobg" and source == "model":  # while this was drawn
+                    moved_to = self._next_box(image_id)
+                    moved = moved_to != box
+                try:
+                    dropped = self._make_room(batch_id, image_id, size + _size(model_box))
+                except ApiError:
+                    if not _size(model_box):
+                        raise
+                    dropped = self._make_room(batch_id, image_id, size)  # the cutout fits, a second one doesn't
+                    model_box = boxes.Boxed(box, 0, failed=True)
+                    edges = None  # they were checked on the boxed one, which nobody sees
+                self._drop(db, dropped, boxed.work_of if boxed else None)
+                if model_box:
+                    number, file = self._add_model_cutout(db, image_id, file, size, edges, model_box, boxed_file,
+                                                          _size(model_box))
+                else:
+                    number = self._add_revision(db, image_id, name, file, size, edges, source, based_on)
+                if boxed:
+                    self._keep_box(db, image_id, number, boxed)
                 if name == "nobg":
                     self._share_cutout(db, image_id, number, self._path(batch_id, file))
                 revision = self._bump(batch_id)
@@ -1240,10 +1340,293 @@ class Library:
                 superseded = self._superseded(image_id, name)
                 self._drop(db, superseded)
         except BaseException:
-            self._discard(batch_id, *files)
+            self._discard(batch_id, *files, boxed_file, _thumb_name(boxed_file))
             raise
         self._delete_revision_files(batch_id, dropped + superseded)
+        if model_box and model_box.failed:
+            self._discard(batch_id, boxed_file, _thumb_name(boxed_file))
+        if moved:
+            return self._box_again(image_id, number, moved_to)
+        if source in ("tap", "edge_brush") and newest is not None and (later := self._moved_after(image_id, newest)):
+            row = self._box_row(image_id, later)  # moved while this was being worked out: both count
+            return self._box_again(image_id, number, _box_of(row) if row else None)
         return number
+
+    def _draw_box(self, folder: str, file: str, cutout: bytes, box: boxes.Box) -> boxes.Boxed:
+        """A new model cutout with its box, written to file (its root is set when it is recorded). A box that fails, or
+        has no room on the disk, never costs the cutout."""
+        try:
+            boxed = boxes.draw(0, cutout, box)
+            self._check_disk(_size(boxed))
+            self._put(folder, file, boxed.data)
+            self._put(folder, _thumb_name(file), boxed.thumb)
+            return boxed
+        except Exception:
+            logger.exception("The box could not be put on a new cutout")
+            self._discard(folder, file, _thumb_name(file))
+            return boxes.Boxed(box, 0, failed=True)
+
+    def _moved_after(self, photo_id: str, newest: int) -> Optional[int]:
+        """The last version a moved box made after version `newest`."""
+        moved = {r["number"] for r in self._all("SELECT number FROM revision_sources WHERE photo_id = ? AND source = 'box'"
+                                                " AND number > ?", photo_id, newest)}
+        return max(moved.intersection(self._own_cutouts(photo_id)), default=None)
+
+    def check_box_choice(self, photo_id: str, revision: int, newest: Optional[int], edit: int) -> None:
+        """For an area chosen on `revision` when `newest` and `edit` were the latest. If the box moved since, and an
+        edit saved since is on `revision`, that was probably an Undo: which box is meant isn't clear, so 409."""
+        if newest is None or self._moved_after(photo_id, newest) is None:
+            return
+        now, text = self._edit(photo_id)
+        source = (json.loads(text) or {}).get("source")
+        if now != edit and isinstance(source, dict) and source.get("cutoutRevision") == revision:
+            raise _cutout_changed()
+
+    def newest_cutout(self, photo_id: str) -> int:
+        return max(self._own_cutouts(photo_id), default=0)
+
+    def _own_cutouts(self, photo_id: str) -> list[int]:
+        return [r["number"] for r in self._own_versions(photo_id) if r["name"] == "nobg"]
+
+    def _add_model_cutout(self, db: sqlite3.Connection, photo_id: str, file: str, size: int, edges: Optional[str],
+                          boxed: Optional[boxes.Boxed], boxed_file: str, boxed_size: int) -> tuple[int, str]:
+        """A new model cutout and, with a box, the boxed one on top. Returns the version shown and its file. The whole
+        one is kept for moving the box; it is the one shown if the box couldn't be put on it."""
+        shown_whole = boxed is None or boxed.failed
+        number = self._add_revision(db, photo_id, "nobg", file, size, edges if shown_whole else None)
+        if boxed is None:
+            return number, file
+        boxed.root = number
+        if not shown_whole:
+            number = self._add_revision(db, photo_id, "nobg", boxed_file, boxed_size, edges, "box", number)
+            file = boxed_file
+        self._keep_box(db, photo_id, number, boxed)
+        return number, file
+
+    # --- the box: which part of the photo holds the item (boxes.py)
+
+    def _waiting_box(self, photo_id: str) -> Optional[boxes.Box]:
+        row = self._one("SELECT i.x, i.y, i.w, i.h FROM item_boxes i JOIN photos p ON p.id = i.photo_id AND"
+                        " (p.upload_bytes, p.width, p.height) = (i.upload_bytes, i.width, i.height)"
+                        " WHERE i.photo_id = ?", photo_id)
+        return boxes.Box(*row) if row else None
+
+    def box_ahead(self) -> bool:
+        """A photo waiting for its cutout, or being cut out, has a box: putting it on takes memory of its own."""
+        return any(self._next_box(r["photo_id"]) for r in self._all(
+            "SELECT p.id photo_id FROM photos p WHERE p.state IN ('waiting', 'working') AND (EXISTS (SELECT 1 FROM"
+            " item_boxes i WHERE i.photo_id = p.id) OR EXISTS (SELECT 1 FROM cutout_boxes c WHERE c.photo_id = p.id))"))
+
+    def has_next_box(self, photo_id: str) -> bool:
+        return self._next_box(photo_id) is not None
+
+    def _next_box(self, photo_id: str) -> Optional[boxes.Box]:
+        """The box a new model cutout gets: of the cutout the seller has now (after an Undo, the older one's), or
+        before there is one the box waiting for it."""
+        photo = self._one("SELECT * FROM photos WHERE id = ?", photo_id)
+        now = self._current_cutout(photo) if photo else None
+        if now is None:
+            return self._waiting_box(photo_id)
+        row = self._box_row(photo_id, now)
+        return _box_of(row) if row else None
+
+    def _set_waiting_box(self, db: sqlite3.Connection, photo_id: str, box: Optional[boxes.Box]) -> None:
+        if box is None:
+            db.execute("DELETE FROM item_boxes WHERE photo_id = ?", (photo_id,))
+        else:
+            db.execute("REPLACE INTO item_boxes SELECT id, ?, ?, ?, ?, upload_bytes, width, height FROM photos"
+                       " WHERE id = ?", (*box, photo_id))
+
+    def _box_row(self, photo_id: str, number: int) -> Optional[sqlite3.Row]:
+        """The box a version was made with. One without a row of its own that a tap or the edge brush made (an older
+        version of the app did, after going back) has the box of the version it was made on: see its `number`."""
+        seen: set[int] = set()
+        at: Optional[int] = number
+        while at is not None and at not in seen:
+            seen.add(at)
+            row = self._one("SELECT * FROM cutout_boxes WHERE photo_id = ? AND number = ?", photo_id, at)
+            if row is not None:
+                return row
+            made = self._one("SELECT based_on FROM revision_sources WHERE photo_id = ? AND number = ?"
+                             " AND source IN ('tap', 'edge_brush')", photo_id, at)
+            at = made["based_on"] if made else None
+        return None
+
+    def _keep_box(self, db: sqlite3.Connection, photo_id: str, number: int, boxed: boxes.Boxed) -> None:
+        db.execute("INSERT INTO cutout_boxes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   (photo_id, number, boxed.root, *(boxed.box or (None,) * 4), json.dumps(boxed.touches),
+                    json.dumps(boxed.cut), boxed.left_out, boxed.empty, boxed.work_of,
+                    boxed.failed))
+        if boxed.work_of is None and boxed.work is not None and (packed := boxed.work.pack()):
+            db.execute("INSERT INTO cutout_work VALUES (?, ?, ?, ?, ?, ?)", (photo_id, number, *packed))
+            db.execute("UPDATE cutout_boxes SET work = number WHERE photo_id = ? AND number = ?", (photo_id, number))
+            db.execute("UPDATE photos SET stored_bytes = stored_bytes + ? WHERE id = ?",
+                       (len(packed[2]) + len(packed[3]), photo_id))
+
+    def _drop_unused_work(self, db: sqlite3.Connection, photo_id: str, keep: Optional[int] = None) -> None:
+        """The boxes and the seller's changes that no kept version has any more."""
+        if not self._one("SELECT 1 FROM cutout_boxes WHERE photo_id = ?", photo_id):
+            return
+        rows = [row for r in self._all("SELECT number FROM revisions WHERE photo_id = ? AND name = 'nobg'", photo_id)
+                if (row := self._box_row(photo_id, r["number"]))]
+        used, kept = {keep, *(row["work"] for row in rows)}, {row["number"] for row in rows}
+        for r in self._all("SELECT number FROM cutout_boxes WHERE photo_id = ?", photo_id):
+            if r["number"] not in kept:
+                db.execute("DELETE FROM cutout_boxes WHERE photo_id = ? AND number = ?", (photo_id, r["number"]))
+        for r in self._all("SELECT number, LENGTH(pixels) + LENGTH(mask) size FROM cutout_work WHERE photo_id = ?", photo_id):
+            if r["number"] not in used:
+                db.execute("DELETE FROM cutout_work WHERE photo_id = ? AND number = ?", (photo_id, r["number"]))
+                db.execute("UPDATE photos SET stored_bytes = stored_bytes - ? WHERE id = ?", (r["size"], photo_id))
+
+    def _work(self, photo: sqlite3.Row, number: int) -> Optional[boxes.Work]:
+        """The seller's changes in this version, which has a box or had one."""
+        row = self._box_row(photo["id"], number)
+        assert row is not None
+        stored = self._one("SELECT x, y, pixels, mask FROM cutout_work WHERE photo_id = ? AND number = ?",
+                           photo["id"], row["work"])
+        work = boxes.Work.unpack((photo["width"], photo["height"]), *stored) if stored else None
+        root = self._whole_cutout(photo, number)
+        if row["number"] == number or root == number:
+            return work
+        # Made by an older version of the app, which kept no record: what changed since the version that has one
+        whole = self._revision_file(photo, root)
+        before = boxes.draw(root, whole, _applied(row), work).data
+        return boxes.grown_work(work, before, self._revision_file(photo, number), self._tapped(photo["id"], number))
+
+    def _tapped(self, photo_id: str, number: Optional[int]) -> bool:
+        """Whether a tap is among what made this version."""
+        seen: set[int] = set()
+        while number is not None and number not in seen:
+            seen.add(number)
+            row = self._one("SELECT source, based_on FROM revision_sources WHERE photo_id = ? AND number = ?",
+                            photo_id, number)
+            if row is None or row["source"] == "tap":
+                return row is not None
+            number = row["based_on"]
+        return False
+
+    def has_box_row(self, photo_id: str, number: int) -> bool:
+        return self._box_row(photo_id, number) is not None
+
+    def _whole_cutout(self, photo: sqlite3.Row, revision: int) -> int:
+        """The version with everything the model found, that this one was made from. When that isn't known or stored
+        any more, this version itself: a box then takes away only from what it shows."""
+        row = self._box_row(photo["id"], revision)
+        number: Optional[int] = row["root"] if row else revision
+        seen: set[int] = set()
+        while row is None and number is not None and number not in seen:
+            seen.add(number)
+            made = self._one("SELECT source, based_on FROM revision_sources WHERE photo_id = ? AND number = ?",
+                             photo["id"], number)
+            if made is None or made["source"] == "model":
+                break
+            number = made["based_on"]
+        stored = number is not None and self._one(
+            "SELECT file FROM revisions WHERE photo_id = ? AND number = ? AND name = 'nobg'", photo["id"], number)
+        return number if stored and self._path(photo["batch_id"], stored["file"]).exists() else revision
+
+    def _current_cutout(self, photo: sqlite3.Row) -> Optional[int]:
+        """The cutout the seller sees when they open the photo: the saved edit's, also after an Undo; without one a
+        batch photo's chosen cutout, or a single photo's newest."""
+        own = self._own_cutouts(photo["id"])
+        state = json.loads(self._edit(photo["id"])[1])
+        source = state.get("source") if isinstance(state, dict) else None
+        number = source.get("cutoutRevision") if isinstance(source, dict) else None
+        if type(number) is int and number in own:
+            return number
+        if self._one("SELECT 1 FROM batches WHERE id = ? AND kind != 'single'", photo["batch_id"]):
+            return photo["cutout"]
+        return own[-1] if own else None
+
+    def set_box(self, owner: str, photo_id: str, box: Optional[boxes.Box], revision: Optional[int],
+                newest: Optional[int], batch_id: Optional[str] = None) -> Optional[int]:
+        """Put the box here, or with None use the whole photo. Returns the new cutout version, without a model run;
+        None while there is no cutout yet (it gets the box when it is made). revision may be an older version, after an
+        Undo; newest is the newest one the caller knows: with a newer one, 409, as the seller hasn't seen it."""
+        token = self.hold(photo_id)  # its files stay where they are until the new version is saved
+        try:
+            with self._tx() as db:
+                photo = self._editable(owner, photo_id, batch_id)
+                if revision is not None and revision not in self._own_cutouts(photo_id) and self._one(
+                        "SELECT 1 FROM revisions WHERE photo_id = ? AND number = ? AND name = 'nobg'", photo_id, revision):
+                    raise ApiError(409, "picture_changed", "This photo was retaken. Load it again.")
+                shown = self._current_cutout(photo)
+                if revision is None and shown is not None:
+                    raise ApiError(409, "cutout_ready", "This photo's background was just removed. Load it again.")
+                if revision is None:
+                    self._set_waiting_box(db, photo_id, box)
+                    db.execute("UPDATE photos SET revision = ? WHERE id = ?", (self._bump(photo["batch_id"]), photo_id))
+                    return None
+                current = self._revision_file(photo, revision)
+                if self._one("SELECT name FROM revisions WHERE photo_id = ? AND number = ?",
+                             photo_id, revision)["name"] != "nobg":
+                    raise ApiError(422, "not_a_cutout", "The box changes a cutout. Remove the background first.")
+                row = self._box_row(photo_id, revision)
+                old = _box_of(row) if row else None
+                if self.newest_cutout(photo_id) > (newest or 0):
+                    raise _cutout_changed()
+                if old == box and not (row and row["failed"]):
+                    return revision
+                root = self._whole_cutout(photo, revision)
+                whole = self._revision_file(photo, root)
+            if row:
+                work = self._work(photo, revision)
+            else:
+                work = boxes.first_work(whole, current, self._tapped(photo_id, revision)) if root != revision else None
+            drawn = boxes.draw(root, whole, box, work)
+            if row and row["number"] == revision:
+                drawn.work_of = row["work"]  # unchanged: not stored again
+            number = self.save_revision(owner, photo_id, "nobg", drawn.data, batch_id, drawn.thumb if batch_id else None,
+                                        source="box", based_on=revision, boxed=drawn, newest=newest)
+            return number
+        finally:
+            self.release_hold(token)
+
+    def _box_again(self, photo_id: str, number: int, box: Optional[boxes.Box]) -> int:
+        """The box that was moved while this version was being made. If that fails, the version stays as it is."""
+        photo = self._one("SELECT p.batch_id, b.owner, b.kind FROM photos p JOIN batches b ON b.id = p.batch_id"
+                          " WHERE p.id = ?", photo_id)
+        if photo is None:
+            return number  # deleted in the meantime
+        try:
+            made = self.set_box(photo["owner"], photo_id, box, number, self.newest_cutout(photo_id),
+                                None if photo["kind"] == "single" else photo["batch_id"])
+        except Exception:
+            logger.exception("The box moved in the meantime could not be put on version %d of %s", number, photo_id)
+            with self._tx() as db:
+                if self._one("SELECT 1 FROM revisions WHERE photo_id = ? AND number = ?", photo_id, number):
+                    row = self._box_row(photo_id, number)
+                    db.execute("INSERT OR IGNORE INTO cutout_boxes (photo_id, number, root, touches, cut, left_out,"
+                               " empty, failed) VALUES (?, ?, ?, '[]', '[]', 0, 0, 0)",
+                               (photo_id, number, row["root"] if row else number))
+                    if box and (row is None or _applied(row) is None):
+                        db.execute("UPDATE cutout_boxes SET x = ?, y = ?, w = ?, h = ?, failed = 1"
+                                   " WHERE photo_id = ? AND number = ?", (*box, photo_id, number))
+            return number
+        return number if made is None else made
+
+    def _box_info(self, photo: sqlite3.Row, at: Optional[int] = None) -> dict:
+        """The box in API responses: of the cutout the seller has now, or of version `at` just made (or before there is
+        one, the box waiting for it), and of each version."""
+        versions: dict[str, Optional[dict]] = {}
+        any_box = self._one("SELECT 1 FROM cutout_boxes WHERE photo_id = ?", photo["id"]) is not None
+        for number in self._own_cutouts(photo["id"]):
+            r = self._box_row(photo["id"], number) if any_box else None
+            box = _box_of(r) if r else None
+            versions[str(number)] = {
+                "box": box.json(), "touches": json.loads(r["touches"]), "cut": json.loads(r["cut"]),
+                "left_out": bool(r["left_out"]), "empty": bool(r["empty"]),
+                "error": {"code": "box_failed", "message": BOX_FAILED} if r["failed"] else None} if box else None
+        shown = at or self._current_cutout(photo)
+        if shown is None:
+            waiting = self._waiting_box(photo["id"])
+            return {"box": waiting.json() if waiting else None, "box_result": None, "cutout_boxes": versions}
+        now = versions.get(str(shown))
+        result = {"revision": shown, **{k: now[k] for k in ("touches", "cut", "left_out", "empty", "error")}} if now else None
+        return {"box": now["box"] if now else None, "box_result": result, "cutout_boxes": versions}
+
+    def photo_box(self, owner: str, batch_id: str, photo_id: str, at: Optional[int]) -> dict:
+        return self._box_info(self._photo(owner, batch_id, photo_id), at)
 
     def drop_cutout(self, owner: str, image_id: str, number: int, batch: Optional[str] = None) -> None:
         """Drop a cutout made by a tap that another size replaced, unless something still needs it."""
@@ -1256,7 +1639,7 @@ class Library:
     # --- Retake: a new photo in place of this one, keeping its look; Undo brings the old one back for 24 h
 
     def replace_photo(self, owner: str, photo_id: str, upload_bytes: int, prepared: Any, base_revision: int,
-                      batch_id: Optional[str] = None) -> dict:
+                      batch_id: Optional[str] = None, box: Optional[boxes.Box] = None) -> dict:
         """The new photo becomes this photo's original. Returns the new edit, the size, whether a cutout was
         queued, how many covers were dropped and until when Undo works."""
         size = len(prepared.data) + len(prepared.thumb)
@@ -1290,7 +1673,7 @@ class Library:
                 fields = ("ext", "width", "height", "taken_at", "upload_bytes", "state", "error", "cutout", "review",
                           "needs_review", "doubt", "guess")
                 snapshot = {"until": until, "files": kept, "edit": old_text, "collages": collages,
-                            "other_versions": self.other_versions(photo_id),
+                            "other_versions": self.other_versions(photo_id), "box": self._waiting_box(photo_id),
                             **{k: photo[k] for k in fields}}
                 note = json.dumps(snapshot).encode()
                 self._put(folder, f"{photo_id}-{stamp}-was.json", note)
@@ -1308,6 +1691,7 @@ class Library:
                     " started = NULL, stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
                     (prepared.ext, prepared.width, prepared.height, prepared.taken_at, upload_bytes, size - old_files
                      + (len(text) - len(old_text) if revision else 0), self._bump(folder), photo_id))
+                self._set_waiting_box(db, photo_id, box)  # the old one fitted the old photo
                 self._set_other_versions(db, photo_id, [[1, photo["last_number"]]])
                 if queued:
                     if not in_batch:
@@ -1367,6 +1751,8 @@ class Library:
             self._set_other_versions(db, photo_id, [*(snapshot.get("other_versions") or []),
                                                     [row["number"], photo["last_number"]]])
             collages = self._undo_collages(db, photo_id, snapshot.get("collages") or {})
+            if "box" in snapshot:  # not after a retake by an older version, which left the box where it was
+                self._set_waiting_box(db, photo_id, boxes.Box(*snapshot["box"]) if snapshot["box"] else None)
         self._path(folder, row["file"]).unlink(missing_ok=True)
         return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
                 "width": snapshot["width"], "height": snapshot["height"], "collages": collages}
@@ -1487,16 +1873,22 @@ class Library:
         in_use = [n for key in ("cutoutRevision", "originalRevision")
                   if isinstance(source, dict) and type(n := source.get(key)) is int]
         first_cutout = next((r["number"] for r in edits if r["name"] == "nobg"), None)
-        keep = {first_cutout, edits[-1]["number"], *in_use}
+        any_box = self._one("SELECT 1 FROM cutout_boxes WHERE photo_id = ?", photo_id) is not None
+        roots = [row["root"] for r in edits if any_box and (row := self._box_row(photo_id, r["number"]))]  # the whole
+        # cutouts: a box can be moved only while they are kept
+        keep = {first_cutout, edits[-1]["number"], *in_use, *roots}
         plans = "".join(r["plan"] for r in self._all(
             "SELECT plan FROM exports WHERE status IN ('waiting', 'working')"
             " AND batch_id = (SELECT batch_id FROM photos WHERE id = ?)", photo_id))
         return [r for r in edits if r["number"] not in keep and r["file"] not in plans]
 
-    def _drop(self, db: sqlite3.Connection, rows: list[sqlite3.Row]) -> None:
+    def _drop(self, db: sqlite3.Connection, rows: list[sqlite3.Row], keep_work: Optional[int] = None) -> None:
+        """keep_work: the version whose stored work (cutout_work) the version saved next uses too."""
         for row in rows:
             db.execute("DELETE FROM revisions WHERE photo_id = ? AND number = ?", (row["photo_id"], row["number"]))
             db.execute("UPDATE photos SET stored_bytes = stored_bytes - ? WHERE id = ?", (row["bytes"], row["photo_id"]))
+        for photo_id in {row["photo_id"] for row in rows}:
+            self._drop_unused_work(db, photo_id, keep_work)
 
     def _make_room(self, batch_id: str, photo_id: str, incoming: int) -> list[sqlite3.Row]:
         """Old cutouts to drop so that a new one fits in a full batch: this photo's first, then the others'."""
@@ -1512,7 +1904,7 @@ class Library:
             raise ApiError(409, "batch_full", "This batch has reached its storage limit.")
         return rows
 
-    def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
+    def image_info(self, owner: str, image_id: str, used: bool = True, at: Optional[int] = None) -> dict:
         """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
         image = self._image(owner, image_id, used=used)
         own = self._own_versions(image_id)
@@ -1527,7 +1919,7 @@ class Library:
                 **_review_json(image), "edge_check": self._edges_of(image, own),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
-                "cutout_sources": self.cutout_sources(image_id)}
+                "cutout_sources": self.cutout_sources(image_id), **self._box_info(image, at)}
 
     def _edges_of(self, photo: sqlite3.Row, own: list[sqlite3.Row]) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
@@ -2462,6 +2854,26 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
     if (state.get("subject") or {}).get("mode") == "manual":
         state["subject"] = {"mode": "fit"}  # a dragged position fitted the old photo; fit's own padding
     return state, dropped
+
+
+BOX_FAILED = "The box could not be used, so the whole photo's cutout is shown. Try the box again."
+
+
+def _cutout_changed() -> ApiError:
+    return ApiError(409, "cutout_changed", "This photo's cutout was changed somewhere else. Load it again.")
+
+
+def _size(boxed: Optional[boxes.Boxed]) -> int:
+    return len(boxed.data) + len(boxed.thumb) if boxed else 0
+
+
+def _applied(row: sqlite3.Row) -> Optional[boxes.Box]:
+    """The box this version was drawn with: none when that failed."""
+    return None if row["failed"] else _box_of(row)
+
+
+def _box_of(row: sqlite3.Row) -> Optional[boxes.Box]:
+    return boxes.Box(row["x"], row["y"], row["w"], row["h"]) if row["x"] is not None else None
 
 
 def _new_file_name(photo_id: str) -> str:

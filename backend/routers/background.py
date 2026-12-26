@@ -55,10 +55,11 @@ async def _cut_out(library: Library, owner: str, image_id: str, req: RemoveBgReq
 
     def cut_out(*args, **kwargs) -> bytes:
         models = model_process.models
-        if not fake_models.enabled() and not models.has_memory():
+        box = library.has_next_box(image_id)
+        if not fake_models.enabled() and not models.has_memory(box=box):
             library.short_of_memory.add(image_id)
             try:
-                models.wait_for_memory()
+                models.wait_for_memory(box=box)
             finally:
                 library.short_of_memory.discard(image_id)
         return remove_background(*args, **kwargs)
