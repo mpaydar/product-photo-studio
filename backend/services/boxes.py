@@ -40,7 +40,8 @@ class Boxed:
     data: bytes = b""
     thumb: bytes = b""
     touches: list[str] = field(default_factory=list)  # sides the item reaches: it was kept whole there
-    trimmed: list[str] = field(default_factory=list)  # sides where something thin, such as a cable, was cut off
+    cut: list[str] = field(default_factory=list)  # sides where something thin, such as a cable, was cut off
+    left_out: bool = False  # a separate piece beside the item was left out
     empty: bool = False  # nothing was found in the box: the whole cutout stays
 
 
@@ -161,7 +162,8 @@ def draw(root: int, whole: Path | bytes, box: Optional[Box], work: Optional[Work
         result = Image.fromarray(shown, "RGBA")
     buf = io.BytesIO()
     result.save(buf, format="PNG")
-    return Boxed(box, root, work, buf.getvalue(), _thumb(result), list(made.touches), list(made.cut), bool(made.empty))
+    return Boxed(box, root, work, buf.getvalue(), _thumb(result), list(made.touches), list(made.cut),
+                 bool(made.left_out), bool(made.empty))
 
 
 def first_work(whole: Path, current: Path, by_tap: bool) -> Optional[Work]:
@@ -174,8 +176,8 @@ def first_work(whole: Path, current: Path, by_tap: bool) -> Optional[Work]:
     return work
 
 
-def after_change(root: int, before: Path, data: bytes, box: Optional[Box], trimmed: list[str], work: Optional[Work],
-                 by_tap: bool, removed: Optional[np.ndarray]) -> Boxed:
+def after_change(root: int, before: Path, data: bytes, box: Optional[Box], cut: list[str], left_out: bool,
+                 work: Optional[Work], by_tap: bool, removed: Optional[np.ndarray]) -> Boxed:
     """The same box around a cutout the seller changed with a tap or the edge brush."""
     from backend.services import item_box
 
@@ -183,4 +185,4 @@ def after_change(root: int, before: Path, data: bytes, box: Optional[Box], trimm
     work = work or Work.none((new.shape[1], new.shape[0]))
     work.add(old, new, by_tap, removed)
     touches, empty = item_box.box_touches(Image.fromarray(new, "RGBA"), box) if box else ([], False)
-    return Boxed(box, root, work, touches=list(touches), trimmed=trimmed, empty=bool(empty))
+    return Boxed(box, root, work, touches=list(touches), cut=cut, left_out=left_out, empty=bool(empty))

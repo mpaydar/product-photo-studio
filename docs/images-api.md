@@ -53,10 +53,10 @@ Each side is at least 0.05. The photo is always kept whole. What a box does to a
 
 ```jsonc
 "box": {"x", "y", "w", "h"} | null,   // of the newest cutout; before there is one, the box waiting for it
-"box_result": null | {"revision": 2, "touches": ["left"], "trimmed": ["bottom"], "empty": false},
-  // touches: sides the item reaches or crosses; it was kept whole. trimmed: sides where something thin, such as a
-  // cable, was cut off. empty: nothing was found in the box, so the whole cutout stays
-"cutout_boxes": {"1": null, "2": {"box", "touches", "trimmed", "empty"}}  // every kept version; null: the whole photo
+"box_result": null | {"revision": 2, "touches": ["left"], "cut": ["bottom"], "left_out": true, "empty": false},
+  // touches: sides the item reaches or crosses; it was kept whole. cut: sides where something thin, such as a
+  // cable, was cut off. left_out: a separate thing beside the item was left out. empty: nothing was found in the box, so the whole cutout stays
+"cutout_boxes": {"1": null, "2": {"box", "touches", "cut", "left_out", "empty"}}  // every kept version; null: the whole photo
 ```
 
 A box belongs to its cutout version, so Undo brings the old one back. The whole cutout is kept as the version before

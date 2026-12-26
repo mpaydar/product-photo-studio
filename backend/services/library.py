@@ -142,8 +142,8 @@ CREATE TABLE IF NOT EXISTS item_boxes (
 );
 CREATE TABLE IF NOT EXISTS cutout_boxes (
     photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, root INTEGER NOT NULL,
-    x REAL, y REAL, w REAL, h REAL, touches TEXT NOT NULL, trimmed TEXT NOT NULL,
-    empty INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
+    x REAL, y REAL, w REAL, h REAL, touches TEXT NOT NULL, cut TEXT NOT NULL,
+    left_out INTEGER NOT NULL, empty INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
 );
 -- The seller's own changes to a cutout with a box (boxes.Work): the changed part's place, pixels and mask, as PNGs
 CREATE TABLE IF NOT EXISTS cutout_work (
@@ -1226,7 +1226,8 @@ class Library:
         edges = _edges(self._path(batch_id, self._file_name(photo, "original")), data) if name == "nobg" else None
         if name == "nobg" and boxed is None and based_on is not None and (row := self._box_row(image_id, based_on)):
             boxed = boxes.after_change(row["root"], self._revision_file(photo, based_on), data, _box_of(row),
-                                       json.loads(row["trimmed"]), self._work(photo, based_on), source == "tap", removed)
+                                       json.loads(row["cut"]), bool(row["left_out"]), self._work(photo, based_on),
+                                       source == "tap", removed)
         box_next = name == "nobg" and source == "model" and self._waiting_box(image_id) is not None
         size = sum(len(content) for content in files.values())
         try:
@@ -1273,9 +1274,9 @@ class Library:
         return self._one("SELECT * FROM cutout_boxes WHERE photo_id = ? AND number = ?", photo_id, number)
 
     def _keep_box(self, db: sqlite3.Connection, photo_id: str, number: int, boxed: boxes.Boxed) -> None:
-        db.execute("INSERT INTO cutout_boxes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO cutout_boxes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (photo_id, number, boxed.root, *(boxed.box or (None,) * 4), json.dumps(boxed.touches),
-                    json.dumps(boxed.trimmed), boxed.empty))
+                    json.dumps(boxed.cut), boxed.left_out, boxed.empty))
         if boxed.work is not None and (packed := boxed.work.pack()):
             db.execute("INSERT INTO cutout_work VALUES (?, ?, ?, ?, ?, ?)", (photo_id, number, *packed))
 
@@ -1388,13 +1389,14 @@ class Library:
                            photo["id"]):
             box = _box_of(r) if r["x"] is not None else None
             versions[str(r["n"])] = box and {"box": box.json(), "touches": json.loads(r["touches"]),
-                                             "trimmed": json.loads(r["trimmed"]), "empty": bool(r["empty"])}
+                                             "cut": json.loads(r["cut"]), "left_out": bool(r["left_out"]),
+                                             "empty": bool(r["empty"])}
         shown = self._shown_cutout(photo, in_batch)
         if shown is None:
             waiting = self._waiting_box(photo["id"])
             return {"box": waiting.json() if waiting else None, "box_result": None, "cutout_boxes": versions}
         now = versions.get(str(shown))
-        result = {"revision": shown, **{k: now[k] for k in ("touches", "trimmed", "empty")}} if now else None
+        result = {"revision": shown, **{k: now[k] for k in ("touches", "cut", "left_out", "empty")}} if now else None
         return {"box": now["box"] if now else None, "box_result": result, "cutout_boxes": versions}
 
     def photo_box(self, owner: str, batch_id: str, photo_id: str) -> dict:

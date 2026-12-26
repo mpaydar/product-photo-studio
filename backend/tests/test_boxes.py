@@ -133,8 +133,8 @@ def test_the_box_waits_for_the_cutout_then_chooses_the_item(client, library, sen
     i = before["image_id"]
     after = status(i)
     assert after["box"] == LEFT and after["version_revisions"] == {"nobg": 2}
-    assert after["box_result"] == {"revision": 2, "touches": [], "trimmed": [], "empty": False}
-    assert after["cutout_boxes"] == {"1": None, "2": {"box": LEFT, "touches": [], "trimmed": [], "empty": False}}
+    assert after["box_result"] == {"revision": 2, "touches": [], "cut": [], "left_out": True, "empty": False}
+    assert after["cutout_boxes"] == {"1": None, "2": {"box": LEFT, "touches": [], "cut": [], "left_out": True, "empty": False}}
     assert after["cutout_sources"]["2"] == {"source": "box", "based_on": 1}
     assert shown(i, 1) == [True, True] and shown(i, 2) == [True, False]
     photo = Image.open(io.BytesIO(client.get(f"/api/images/{i}").content))
@@ -262,6 +262,14 @@ def test_work_survives_moving_away_and_back(library, send, move, shown):
     assert shown(i, back, IN_ITEM, (70, 70), IN_OTHER) == [False, True, False]
 
 
+def test_joining_two_things_by_hand_loses_neither_the_item_nor_the_join(library, send, move, shown):
+    i = send(LEFT)["image_id"]
+    joined = paint(library, i, 2, (140, 90, 260, 110), 255)  # one piece now, together with what the box hid
+    moved = move(i, {**LEFT, "w": 0.45}, joined)["revision"]
+    assert shown(i, moved, IN_ITEM, (200, 100)) == [True, True]
+    assert shown(i, move(i, None, moved)["revision"], IN_ITEM, (200, 100), IN_OTHER) == [True, True, True]
+
+
 def test_an_edge_drawn_better_leaves_no_rim_when_the_box_goes_elsewhere(library, send, move, shown):
     i = send(LEFT)["image_id"]
     brushed = paint(library, i, 2, (55, 60, 60, 140), 255, "edge_brush")
@@ -323,6 +331,22 @@ def test_an_item_over_the_side_stays_whole_and_is_reported(send, status, shown):
     i = send({"x": 0.05, "y": 0.1, "w": 0.25, "h": 0.8})["image_id"]
     assert status(i)["box_result"]["touches"] == ["right"]
     assert shown(i, 2, (135, 100), IN_OTHER) == [True, False]
+
+
+def test_what_was_cut_and_left_out_is_told(send, status, move, library, monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.services import item_box
+
+    monkeypatch.setattr(item_box, "apply_box", lambda cutout, box: SimpleNamespace(
+        image=cutout.copy(), touches=["top"], cut=["bottom"], left_out=True, empty=False))
+    i = send(LEFT)["image_id"]
+    told = {"touches": ["top"], "cut": ["bottom"], "left_out": True, "empty": False}
+    assert status(i)["box_result"] == {"revision": 2, **told}
+    assert status(i)["cutout_boxes"]["2"] == {"box": LEFT, **told}
+    paint(library, i, 2, (90, 90, 110, 110), 0)
+    after = status(i)["box_result"]  # a tap: these two are as they were
+    assert (after["cut"], after["left_out"]) == (["bottom"], True)
 
 
 def test_a_collage_gets_only_the_boxed_cutout(client, library, send):
