@@ -176,11 +176,11 @@ def test_batch_waits_for_memory_and_says_why(client, library, process, monkeypat
     assert body["waiting_reason"] == "low_memory" and body["counts"]["waiting"] == 1
     # Memory disappears between the check and the run: not counted as an attempt
     answers = iter([True, False])
-    monkeypatch.setattr(process, "has_memory", lambda model="cutout": next(answers))
+    monkeypatch.setattr(process, "has_memory", lambda model="cutout", box=False: next(answers))
     assert batch_work.process_next_photo(library) is False
     row = library._one("SELECT state, attempts FROM photos")
     assert (row["state"], row["attempts"]) == ("waiting", 0)
-    monkeypatch.setattr(process, "has_memory", lambda model="cutout": True)
+    monkeypatch.setattr(process, "has_memory", lambda model="cutout", box=False: True)
     assert batch_work.process_next_photo(library) is True
     body = client.get(f"/api/batches/{batch}").json()
     assert body["waiting_reason"] is None and body["counts"]["done"] == 1

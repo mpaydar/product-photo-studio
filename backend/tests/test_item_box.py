@@ -287,3 +287,19 @@ def test_a_headphone_band_stays():
     alpha, got = result((0.1, 0.1, 0.6, 0.85), *phones)
 
     assert np.array_equal(alpha, scene(*phones)) and got.cut == []
+
+
+@pytest.mark.parametrize("thick, gap, stays", [(12, 10, False), (12, 40, True), (45, 10, True)])
+def test_an_antenna_whose_tip_almost_touches_a_thing_that_goes(thick, gap, stays):
+    """Accepted: it can't be told from a cable, so it goes, and is reported. GAP and CABLE keep this rare."""
+    mask, kept = (np.zeros((3000, 4000), np.uint8) for _ in range(2))
+    for picture in (mask, kept):
+        picture[1000:2200, 1000:2200] = 255
+    mask[1500:1500 + thick, 2200:2600] = 255
+    mask[1300:1800, 2600 + gap:3400] = 255
+    if stays:
+        kept[1500:1500 + thick, 2200:2600] = 255
+    got = apply_box(cutout(mask), (0.2, 0.25, 0.47, 0.6))  # 800 to 2680
+
+    assert np.array_equal(np.asarray(got.image.getchannel("A")), kept)
+    assert (got.cut, got.left_out) == ([] if stays else ["right"], True)

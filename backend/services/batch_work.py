@@ -180,9 +180,9 @@ def process_next_photo(library: Library) -> bool:
             logger.error("Photos wait: %s", problem)
         library.waiting_reason = "model_unavailable" if waiting else None
         return False
-    if not fake_models.enabled() and not model_process.models.has_memory():
+    if not fake_models.enabled() and not model_process.models.has_memory(box=library.box_ahead()):
         wait_finished()  # short of memory: the photo being finished frees its buffers first
-    if not fake_models.enabled() and not model_process.models.has_memory():
+    if not fake_models.enabled() and not model_process.models.has_memory(box=library.box_ahead()):
         waiting = library.has_waiting()
         if waiting and library.waiting_reason is None:  # once, not at every check
             model_process.models.log_memory("Photos wait for memory")
