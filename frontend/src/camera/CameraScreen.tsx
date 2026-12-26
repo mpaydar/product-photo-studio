@@ -105,9 +105,9 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   const [whole, setWhole] = useState(false);
   const boxed = behind && !keepsBackground && !test.blind; // a blind round shows no box, so it has none
   const box = boxed && !whole ? CAMERA_BOX : undefined;
-  const boxNow = useRef(box);
-  useEffect(() => { boxNow.current = box; });
-  const checks = useMemo(() => given ?? shotChecks(undefined, boxed ? () => boxNow.current : undefined), [given, boxed]);
+  // Without the box's own check: an item on its line stays whole, and the hint came on every photo it could judge
+  // (Akil, 10 of 10). It's needed again if the box ever cuts at its line: shotChecks(undefined, () => the box)
+  const checks = useMemo(() => given ?? shotChecks(), [given]);
   useEffect(() => {
     if (!behind) return;
     document.documentElement.classList.add("camera-behind");
