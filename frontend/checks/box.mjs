@@ -10,7 +10,7 @@ const end=(code)=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}process.exit(code)
 process.on("exit",()=>{try{process.kill(-ch.pid,"SIGKILL")}catch{}});
 for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>end(1));
 process.on("uncaughtException",e=>{console.log("ERROR",e?.stack);end(1)});process.on("unhandledRejection",e=>{console.log("ERROR",e?.stack);end(1)});
-setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||240000));
+setTimeout(()=>{console.log("TIMEOUT");end(1)},+(process.env.LIMIT||300000));
 let v;for(let i=0;i<60&&!v;i++){await sleep(250);try{v=await(await fetch(`http://127.0.0.1:${CDP}/json/version`)).json()}catch{}}
 const open=async()=>{const t=await(await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`,{method:"PUT"})).json();const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);let k=0;const Q={},bad=[];
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id)Q[m.id]?.(m.result??m);else if(m.method=="Runtime.exceptionThrown")bad.push("JS "+m.params.exceptionDetails.exception?.description);else if(m.method=="Runtime.consoleAPICalled"&&m.params.type=="error")bad.push("console "+m.params.args.map(a=>a.value??a.description).join(" "))};
@@ -133,6 +133,26 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await shot("6-failed");
  await click("Try again");let gone=false;for(let i=0;i<40&&!gone;i++){await sleep(250);gone=!(await text()).includes("We couldn't use the box this time.")}
  ok("Try again: used, and the message goes",gone);
+ // Leaving Fix cutout while the answer is on its way: it still counts, as one step, and no box stays open
+ const slow=(fail)=>ev(`(()=>{const real=window.fetch;window.sent=0;window.answered=0;window.fetch=async(u,o)=>{if(o?.method!=="PUT"||!String(u).endsWith("/box"))return real(u,o);window.fetch=real;window.sent=1;await new Promise(r=>setTimeout(r,2500));const r=${fail}?new Response(JSON.stringify({error:{code:"internal",message:"The server had a problem."}}),{status:500,headers:{"Content-Type":"application/json"}}):await real(u,o);window.answered=1;return r}})()`);
+ const answered=async()=>{for(let i=0;i<40&&!(await ev("window.answered"));i++)await sleep(150);await sleep(500);return await ev("window.answered")===1};
+ const pull=async()=>{await click("Change the box around your item");await sleep(400);const b=await frame();await drag(line([b.r-4,b.b-4],[b.r-4-b.pw*.06,b.b-4-b.ph*.06]));await sleep(200);return frame()};
+ const before=await rev();const p1=await pull();await slow(false);await click("Use this box");
+ ok("while it's sent, nothing can be sent twice",(await button("Use this box"))?.off===true&&(await button("Cancel"))?.off===true);
+ await click("Crop");ok("left before the answer",await ev("window.sent===1&&window.answered===0")&&!(await frame()));
+ ok("the answer came",await answered());let late=before;for(let i=0;i<40&&late===before;i++){await sleep(250);late=await rev()}
+ const lb=(await boxes())?.[late];ok("the box still counts "+JSON.stringify([lb?.box,p1]),late!==before&&lb&&near(lb.box.w,p1.w,.01)&&near(lb.box.h,p1.h,.01));
+ ok("no box opens over Crop",!(await frame()));await click("Fix");await sleep(400);
+ ok("back in Fix: closed, no old message",!(await frame())&&!!(await button("Change the box around your item"))&&!(await text()).includes("Updating the cutout"));
+ await shot("7-left");
+ await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("one Undo takes it back",(await rev())===before);
+ // The same with an answer that fails: nothing changes, and coming back says so with the box still drawn
+ const p2=await pull();await slow(true);await click("Use this box");await click("Crop");ok("the failure came",await answered());
+ ok("nothing changed",(await rev())===before&&!(await frame()));await click("Fix");await sleep(400);const p3=await frame();
+ ok("back in Fix: says what went wrong, the drawn box is still there "+JSON.stringify([p2,p3]),(await text()).includes("The server had a problem.")&&p3&&["x","y","w","h"].every(k=>near(p3[k],p2[k],.01)));
+ await click("Cancel");await sleep(300);ok("Cancel: gone, with its message",!(await frame())&&!(await text()).includes("The server had a problem."));
+ // Leaving while choosing, before anything is sent, drops the drawn box
+ await pull();await click("Crop");await sleep(200);await click("Fix");await sleep(400);ok("left while choosing: the box is as it was",!(await frame())&&(await rev())===before);
  console.log(W,"page errors:",JSON.stringify(bad));if(bad.length)problems.push("page errors");
  console.log(`${W}x${H}:`,problems.length?"PROBLEMS "+JSON.stringify(problems):"all ok");close();return problems.length;
 };
