@@ -1,0 +1,124 @@
+"""The seller's box: only what is inside it is the item. The one place that decides what a box does to a cutout.
+
+Works on the finished cutout of the whole photo and needs no model, so a box can be moved or switched off at once,
+and a photo without a box never comes here. The same input always gives the same output.
+
+- The item is every solid piece with at least half of itself in the box, or that fills half of the box. It stays
+  whole, even where it sticks out: a seller doesn't aim exactly. The sides it comes up to are reported.
+- Another thing that is mostly outside goes completely, not just up to the box.
+- Something thin that leaves the box, such as a cable, ends at the box. Those sides are reported too.
+- With no item in the box, the cutout stays as it was and the result says so.
+"""
+from typing import NamedTuple, Sequence
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from backend.services.image_io import clear_hidden_pixels
+
+THIN = 0.04  # of the item's size (the square root of its area): thinner parts, such as a cable, aren't its body
+ITEM_SHARE = 0.5  # a piece with this much of itself in the box, or filling this much of the box, is the item
+NOTHING = 0.005  # of the box: less item than this is nothing found
+NEAR = 0.01  # of the box: this close to a side counts as touching it
+PHOTO_EDGE = 0.001  # of the photo: a box side this close to the photo's own edge cuts nothing
+WORK_SIDE = 800  # px: the pieces are found on a small copy
+SIDES = ("left", "top", "right", "bottom")
+
+Box = Sequence[float]  # x, y, w, h from 0 to 1 of the upright photo
+
+
+class BoxResult(NamedTuple):
+    image: Image.Image  # RGBA, the size of the photo
+    touches: list[str]  # the sides the item comes up to or crosses: it stays whole there
+    cut: list[str]  # the sides where something thin was cut off
+    empty: bool  # nothing was found in the box: the image is the cutout as it was
+
+
+class _Parts(NamedTuple):
+    item: np.ndarray  # the item's body
+    keep: np.ndarray  # what stays, on both sides of the box
+    ends: np.ndarray  # what ends at the box: thin parts of what stays
+
+
+def _disc(diameter: float) -> np.ndarray:
+    size = max(3, int(round(diameter)) | 1)
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+
+
+def _inside(box: Box, height: int, width: int) -> np.ndarray:
+    x, y, w, h = box
+    inside = np.zeros((height, width), bool)
+    inside[round(y * height):round((y + h) * height), round(x * width):round((x + w) * width)] = True
+    return inside
+
+
+def _chosen(pieces: np.ndarray, count: int, inside: np.ndarray) -> np.ndarray:
+    """For each piece: is it the item? The background, piece 0, never is."""
+    within = np.bincount(pieces[inside], minlength=count)
+    is_item = (within >= ITEM_SHARE * np.bincount(pieces.ravel(), minlength=count)) | (within >= ITEM_SHARE * inside.sum())
+    is_item[0] = False
+    if within[is_item].sum() < NOTHING * inside.sum():
+        is_item[:] = False
+    return is_item
+
+
+def _grown(mask: np.ndarray, by: float) -> np.ndarray:
+    return cv2.dilate(mask.astype(np.uint8), _disc(2 * by)).astype(bool)
+
+
+def _parts(alpha: np.ndarray, box: Box) -> _Parts:
+    """On a small copy of the mask."""
+    scale = min(1.0, WORK_SIDE / max(alpha.shape))
+    small = cv2.resize(alpha, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else alpha
+    solid = (small > 127).astype(np.uint8)
+    inside = _inside(box, *solid.shape)
+    thin = THIN * float(np.sqrt((solid.astype(bool) & inside).sum()))
+    count, pieces = cv2.connectedComponents(solid, connectivity=8)
+    body = cv2.morphologyEx(solid, cv2.MORPH_OPEN, _disc(thin))
+    thin_piece = np.bincount(pieces.ravel(), weights=body.ravel(), minlength=count) == 0
+    body[thin_piece[pieces]] = solid[thin_piece[pieces]]  # the item itself can be thin: glasses, a cable
+    bodies, body_pieces = cv2.connectedComponents(body, connectivity=8)
+    item = _chosen(body_pieces, bodies, inside)[body_pieces]
+
+    room = _grown(item, thin)  # the item with its soft edge
+    has_item = np.bincount(pieces[item], minlength=count) > 0
+    others = (solid > 0) & ~has_item[pieces] | (body > 0) & ~item
+    gone = _grown(others, thin) & ~room
+    return _Parts(item, room | (inside & ~gone), (solid > 0) & has_item[pieces] & ~room & ~inside & ~gone)
+
+
+def _sides(mask: np.ndarray, box: Box, near: float) -> list[str]:
+    """The sides of the box that mask reaches, or crosses. Not where the box lies on the photo's own edge."""
+    ys, xs = np.where(mask)
+    if not len(xs):
+        return []
+    height, width = mask.shape
+    x, y, w, h = box
+    reached = (x > PHOTO_EDGE and xs.min() / width <= x + near * w,
+               y > PHOTO_EDGE and ys.min() / height <= y + near * h,
+               x + w < 1 - PHOTO_EDGE and (xs.max() + 1) / width >= x + w - near * w,
+               y + h < 1 - PHOTO_EDGE and (ys.max() + 1) / height >= y + h - near * h)
+    return [side for side, yes in zip(SIDES, reached) if yes]
+
+
+def _alpha(cutout: Image.Image) -> np.ndarray:
+    return np.asarray(cutout.getchannel("A"))
+
+
+def apply_box(cutout: Image.Image, box: Box) -> BoxResult:
+    """cutout: the whole photo's, RGBA at full size; it isn't changed. What stays keeps its exact pixels."""
+    alpha = _alpha(cutout)
+    parts = _parts(alpha, box)
+    if not parts.item.any():
+        return BoxResult(cutout.copy(), [], [], True)
+    keep = cv2.resize(parts.keep.astype(np.uint8), cutout.size, interpolation=cv2.INTER_NEAREST).astype(bool)
+    image = cutout.copy()
+    image.putalpha(Image.fromarray(np.where(keep, alpha, 0).astype(np.uint8)))
+    return BoxResult(clear_hidden_pixels(image), _sides(parts.item, box, NEAR), _sides(parts.ends, box, 0), False)
+
+
+def box_touches(cutout: Image.Image, box: Box) -> tuple[list[str], bool]:
+    """touches and empty for a cutout the seller has changed by hand. Nothing is taken away."""
+    item = _parts(_alpha(cutout), box).item
+    return _sides(item, box, NEAR), not item.any()
