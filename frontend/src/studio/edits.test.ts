@@ -705,3 +705,28 @@ it("the slowload case: an editor's plain start look refused, met with the other 
   expect(server.putEdit).toHaveBeenCalledTimes(1);
   expect(localEdit("k")?.unsent).toBe(false);
 });
+
+describe("retaken on another device: its edit has no cutout yet", () => {
+  const plain = newEditState(1), turned = { rotate: 180 as const, flip: false };
+  const retaken = edit(plain, { source: { removeBackground: true, originalRevision: null, cutoutRevision: null } });
+
+  it("a change waiting here never brings the old photo's cutout back", async () => {
+    setSavedEdit("k", plain, 3);
+    localStorage.setItem("studio.edit.k", JSON.stringify({ state: edit(plain, { orient: turned }), base: 3, unsent: true }));
+    server.getEdit.mockResolvedValue({ revision: 4, state: retaken });
+    server.putEdit.mockResolvedValue(5);
+    const met = await saver().load();
+    await settle();
+    expect(met.state?.source.cutoutRevision).toBeNull();
+    expect(met.state?.orient).toEqual(turned);
+    for (const [, sent] of server.putEdit.mock.calls) expect(sent.source.cutoutRevision).toBeNull();
+  });
+  it("nor does a tap made here since the photo was opened", () => {
+    const tapped = edit(plain, { source: { ...plain.source, cutoutRevision: 2 } });
+    expect(meetSince(plain, tapped, retaken)?.state.source.cutoutRevision).toBeNull();
+  });
+  it("the first cutout and a tap on it stay when the photo was opened without one", () => {
+    const tapped = edit(plain, { source: { ...plain.source, cutoutRevision: 2 } });
+    expect(meetSince(retaken, tapped, edit(retaken, { orient: turned }))?.state.source.cutoutRevision).toBe(2);
+  });
+});

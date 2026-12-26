@@ -84,7 +84,9 @@ function meetSinceAny(opened: EditState, here: EditState, server: EditState): { 
     ? here.brush.slice(opened.brush.length) : here.brush;
   const brush = changed("brush") ? [...server.brush, ...added] : server.brush;
   // The cutout version holds Tap erases: the server's, unless a new one was made here (and not there too)
-  const cutHere = here.source.cutoutRevision !== opened.source.cutoutRevision;
+  // Gone from the server's since opening: retaken elsewhere, so one made here is of the photo before
+  const cutGone = opened.source.cutoutRevision !== null && server.source.cutoutRevision === null;
+  const cutHere = !cutGone && here.source.cutoutRevision !== opened.source.cutoutRevision;
   const cutThere = server.source.cutoutRevision !== opened.source.cutoutRevision;
   if (cutHere && cutThere && here.source.cutoutRevision !== server.source.cutoutRevision) return undefined;
   const source = {
@@ -128,7 +130,8 @@ function meetAny(here: EditState, server: EditState): { state: EditState; note?:
   const crop = bothShow(here, server);
   if (!crop) return undefined;
   const brush = [...server.brush.filter((s) => !here.brush.some((h) => same(h, s))), ...here.brush];
-  const newer = (here.source.cutoutRevision ?? 0) >= (server.source.cutoutRevision ?? 0) ? here.source.cutoutRevision : server.source.cutoutRevision;
+  // The server's edit has none after a retake elsewhere: the one here may be of the photo before, so the photo's own comes in
+  const newer = server.source.cutoutRevision === null ? null : (here.source.cutoutRevision ?? 0) >= (server.source.cutoutRevision ?? 0) ? here.source.cutoutRevision : server.source.cutoutRevision;
   const state = readEditState({ ...here, covers, crop, brush, source: { ...here.source, cutoutRevision: newer } });
   if (same(state, here)) return { state: here, note: KEPT_HERE };
   return { state, note: COMBINED };
