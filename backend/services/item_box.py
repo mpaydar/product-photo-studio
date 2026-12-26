@@ -6,7 +6,8 @@ and a photo without a box never comes here. The same input always gives the same
 - The item is every solid piece with at least half of itself in the box, or that fills half of the box. It stays
   whole, even where it sticks out: a seller doesn't aim exactly. The sides it comes up to are reported.
 - Another thing that is mostly outside goes completely, not just up to the box.
-- Something thin that leaves the box, such as a cable, ends at the box. Those sides are reported too.
+- A thin part of the item, such as a handle, stays too. Only one that leads away, to the photo's edge or to another
+  thing, ends at the box: a charging cable. Those sides are reported too.
 - With no item in the box, the cutout stays as it was and the result says so.
 """
 from typing import NamedTuple, Sequence
@@ -38,7 +39,7 @@ class BoxResult(NamedTuple):
 class _Parts(NamedTuple):
     item: np.ndarray  # the item's body
     keep: np.ndarray  # what stays, on both sides of the box
-    ends: np.ndarray  # what ends at the box: thin parts of what stays
+    ends: np.ndarray  # what ends at the box: thin parts that lead away from the item
 
 
 def _disc(diameter: float) -> np.ndarray:
@@ -85,7 +86,21 @@ def _parts(alpha: np.ndarray, box: Box) -> _Parts:
     has_item = np.bincount(pieces[item], minlength=count) > 0
     others = (solid > 0) & ~has_item[pieces] | (body > 0) & ~item
     gone = _grown(others, thin) & ~room
-    return _Parts(item, room | (inside & ~gone), (solid > 0) & has_item[pieces] & ~room & ~inside & ~gone)
+    crossing = (solid > 0) & has_item[pieces] & ~room & ~inside & ~gone
+    ends = _leading_away(crossing, gone)
+    own = _grown(crossing & ~ends, thin / 2) & ~gone & ~ends  # with its soft edge
+    return _Parts(item, room | own | (inside & ~gone), ends)
+
+
+def _leading_away(crossing: np.ndarray, gone: np.ndarray) -> np.ndarray:
+    """The thin parts outside the box that reach the photo's own edge or another thing."""
+    count, parts = cv2.connectedComponents(crossing.astype(np.uint8), connectivity=8)
+    stop = cv2.dilate(gone.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    stop[[0, -1]] = stop[:, [0, -1]] = True
+    away = np.zeros(count, bool)
+    away[np.unique(parts[stop])] = True
+    away[0] = False
+    return away[parts]
 
 
 def _sides(mask: np.ndarray, box: Box, near: float) -> list[str]:

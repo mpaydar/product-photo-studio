@@ -73,6 +73,14 @@ def test_a_cable_ends_at_the_box_and_is_reported():
     assert (touches, cut) == ([], ["right"])
 
 
+def test_a_handle_outside_the_box_stays():
+    cup = scene(ITEM, (220, 70, 262, 73), (259, 70, 262, 130), (220, 127, 262, 130))
+    alpha, touches, cut, _ = boxed(cup, (0.2, 0.1, 0.4, 0.8))  # the box ends at 240
+
+    assert np.array_equal(alpha, cup)
+    assert (touches, cut) == ([], [])
+
+
 def test_a_thin_item_is_an_item_too():
     glasses = scene((100, 98, 300, 101))
     alpha, touches, _, _ = boxed(glasses, (0.2, 0.1, 0.5, 0.8))  # the box ends at 280
