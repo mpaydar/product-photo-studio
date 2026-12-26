@@ -1034,13 +1034,41 @@ class Library:
         return self._photo(owner, batch_id, photo_id) if batch_id else self._image(owner, photo_id)
 
     def edit(self, owner: str, photo_id: str, batch_id: Optional[str] = None) -> dict:
-        self._editable(owner, photo_id, batch_id)
-        revision, state = self._edit(photo_id)
-        return {"revision": revision, "state": json.loads(state)}
+        photo = self._editable(owner, photo_id, batch_id)
+        revision, text = self._edit(photo_id)
+        state = json.loads(text)
+        self._correct_source(photo, state, batch_id)
+        return {"revision": revision, "state": state}
+
+    def _correct_source(self, photo: sqlite3.Row, state: Optional[dict], batch_id: Optional[str],
+                        before: Optional[dict] = None) -> Optional[dict]:
+        """Changes an edit that names versions of another original, as a device sends that still shows the photo from
+        before a retake (or from one that was undone). Its cutout becomes the one of the edit stored `before`, so that an
+        undone tap stays undone, or else the photo's newest; none if there is none yet. Returns what it changed."""
+        source = (state or {}).get("source")
+        if not isinstance(source, dict):
+            return None
+        others = self.other_versions(photo["id"])
+        foreign = [key for key in ("cutoutRevision", "originalRevision") if type(n := source.get(key)) is int
+                   and any(first <= n <= last for first, last in others)]
+        changed: dict[str, Optional[int]] = {}
+        for key in foreign:
+            del source[key]
+            changed[key] = None
+        if "cutoutRevision" in foreign:
+            own = [r["number"] for r in self._own_versions(photo["id"]) if r["name"] == "nobg"]
+            stored = (before or {}).get("source")
+            number = stored.get("cutoutRevision") if isinstance(stored, dict) else None
+            if type(number) is not int or number not in own:
+                number = photo["cutout"] if batch_id else max(own, default=None)
+            if number is not None:
+                source["cutoutRevision"] = changed["cutoutRevision"] = number
+        return changed or None
 
     def save_edit(self, owner: str, photo_id: str, state: Optional[dict], base_revision: int,
-                  batch_id: Optional[str] = None) -> int:
-        """base_revision is the revision the change was made on, so two open tabs can't undo each other."""
+                  batch_id: Optional[str] = None) -> dict:
+        """base_revision is the revision the change was made on, so two open tabs can't undo each other. The answer has
+        the new one, and cutout_corrected if the edit named versions of another original (_correct_source)."""
         try:
             text = json.dumps(state, separators=(",", ":"), allow_nan=False)
         except ValueError:
@@ -1059,10 +1087,18 @@ class Library:
             if state is not None and version < ((json.loads(old) or {}).get("version") or 1):
                 raise ApiError(409, "covers_would_be_lost", "This photo may have covers over private details that "
                                "this version of the app would remove. Update the app first.")
-            db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, revision + 1, text))
+            answer: dict[str, Any] = {"revision": revision + 1}
+            stored = revision + 1
+            if changed := self._correct_source(photo, state, batch_id, json.loads(old)):
+                # One newer than the answer says: an app that doesn't know cutout_corrected then loads the stored edit
+                # when it opens the photo, or at its next save. Otherwise it would go on showing the other photo
+                stored += 1
+                answer["cutout_corrected"] = {**changed, "revision": stored}
+                text = json.dumps(state, separators=(",", ":"))
+            db.execute("REPLACE INTO edits VALUES (?, ?, ?)", (photo_id, stored, text))
             db.execute("UPDATE photos SET stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
                        (len(text) - (len(old) if revision else 0), self._bump(photo["batch_id"]), photo_id))
-            return revision + 1
+            return answer
 
     def edit_sources(self, owner: str, photo_id: str, state: EditState, batch_id: Optional[str] = None) -> Sources:
         """The files an edit is drawn from."""
@@ -2285,7 +2321,7 @@ class Library:
 
     def _export_edit(self, owner: str, batch_id: str, photo_id: str) -> Optional[dict]:
         """The saved edit and its files, or None if the photo has no edit."""
-        saved = json.loads(self._edit(photo_id)[1])
+        saved = self.edit(owner, photo_id, batch_id)["state"]
         if saved is None:
             return None
         state = read_edit_state(saved)

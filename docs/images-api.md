@@ -179,7 +179,7 @@ both carry these fields; batch photos in `GET /api/batches/{id}`.
 | `PUT /api/images/{id}/edit` `{"state": {...}, "base_revision": 3}` | `{"revision": 4}` |
 
 Batch photos have the same two at `/api/batches/{id}/photos/{pid}/edit`, and `edit_revision` in Photo.
-The state is stored and returned unchanged; state null removes it. `base_revision` is the
+The state is stored and returned unchanged, except after a retake (below); state null removes it. `base_revision` is the
 revision that was loaded or last saved. If someone else saved since, the answer is 409
 `edit_conflict` and nothing is stored. Other errors: 413 `edit_too_large` (over 2 MB of JSON),
 422 `unknown_edit_version` or `invalid_edit`. Revisions used by a saved edit are never dropped.
@@ -231,6 +231,15 @@ shared cache (a CDN) never keeps one. The built app's `/assets/*` files, named b
 **Undo:** `POST .../replace/undo` with `{"base_revision"}` brings back the photo, its edit and the collages'
 layers exactly, for 24 hours after the latest retake (one level). Answer: `{"edit", "width", "height",
 "collages": [ids]}`. After that: 410 `replace_expired`; the old photo is deleted by the cleanup.
+
+**A device that still shows the other photo** may save an edit with that photo's `cutoutRevision` (from before the
+retake, or from the retake after its Undo). It is saved with a cutout of the photo in use: the one in the edit stored
+before, else the newest; without the number if there is none yet. Such an `originalRevision` is removed. Everything else
+stays as sent. The photo's own versions are never changed, also not an older one after an Undo. The answer says so:
+`{"revision": 7, "cutout_corrected": {"cutoutRevision": 4 | null, "revision": 8}}`, with only the fields that were
+changed (`originalRevision` is always null). The inner `revision` is the stored edit's: use it as the next
+`base_revision`. The outer one is older on purpose, so that an app that doesn't know `cutout_corrected` loads the
+stored edit next time. `GET .../edit` and a batch's ZIP correct an edit stored earlier in the same way, without saving.
 
 Errors: 409 `edit_conflict` (stale `base_revision`), 409 `busy` (its cutout is running), and the upload's
 413 and 415.

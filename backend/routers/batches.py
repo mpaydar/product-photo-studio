@@ -182,7 +182,7 @@ async def get_edit(batch_id: str, photo_id: str, owner: Owner, library: Lib):
 
 @router.put("/{batch_id}/photos/{photo_id}/edit")
 async def save_edit(batch_id: str, photo_id: str, req: SaveEdit, owner: Owner, library: Lib):
-    return {"revision": library.save_edit(owner, photo_id, req.state, req.base_revision, batch_id)}
+    return library.save_edit(owner, photo_id, req.state, req.base_revision, batch_id)
 
 
 @router.post("/{batch_id}/photos/{photo_id}/render")

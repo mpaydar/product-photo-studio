@@ -164,7 +164,7 @@ def test_another_size_never_drops_the_cutout_the_saved_edit_shows(client, photo,
     apply = lambda area, **sent: client.post(  # noqa: E731
         f"{url}/select/apply", json={"selection_id": chosen, "area": area, **sent}).json()["revision"]
     save = lambda number, base: library.save_edit(  # noqa: E731
-        owner, photo, {"version": 1, "source": {"removeBackground": True, "originalRevision": None, "cutoutRevision": number}}, base)
+        owner, photo, {"version": 1, "source": {"removeBackground": True, "originalRevision": None, "cutoutRevision": number}}, base)["revision"]
     loads = lambda number: client.get(url, params={"revision": number}).status_code == 200  # noqa: E731
 
     one = apply(0)
