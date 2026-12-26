@@ -6,6 +6,7 @@ import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
+import { BUSY_NOW, isLowMemory } from "./lowMemory";
 import { applyTapResult, isThin, keepOutcome, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS, withOtherSize, withoutTap } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
@@ -44,7 +45,8 @@ export type TapNote =
   | { kind: "nothing" }
   | { kind: "busy" }
   | { kind: "offline" }
-  | { kind: "problem"; message: string };
+  /** `again`: the same once more, when nothing was wrong with the tap. */
+  | { kind: "problem"; message: string; again?: () => void };
 
 /** One answered selection and how it is shown or was applied. */
 interface Chosen {
@@ -157,12 +159,13 @@ function markCheckDone(key: string) {
 const choiceOver = (err: unknown) => err instanceof ApiError && err.code === "cutout_changed";
 
 /** Says which note fits an error from the server. */
-export function noteFor(err: unknown): TapNote {
+export function noteFor(err: unknown, again?: () => void): TapNote {
   if (err instanceof ApiError) {
     if (err.status === 0) return { kind: "offline" };
     if (err.code === "nothing_found") return { kind: "nothing" };
     if (err.code === "busy_with_photo") return { kind: "busy" };
     if (choiceOver(err)) return { kind: "problem", message: "The cutout has changed since you tapped. Please tap again." };
+    if (isLowMemory(err)) return { kind: "problem", message: BUSY_NOW, again };
     if (err.status === 503) return { kind: "busy" };
     return { kind: "problem", message: err.message };
   }
@@ -516,7 +519,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
     } catch (err) {
       const f = flowRef.current;
       if (f.kind === "working") setFlow({ kind: "idle" });
-      setNote(noteFor(err));
+      setNote(noteFor(err, () => setQueued((q) => [...q, tap])));
     }
   };
 
@@ -579,13 +582,14 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
       setNote(applied.action === "remove" ? removeNotes(applied) : { kind: "added", less: applied.index > 0 });
     } catch (err) {
       if (choiceOver(err)) setFlow({ kind: "idle" });
-      setNote(noteFor(err));
+      setNote(noteFor(err, () => void step(by)));
     }
   };
 
   /** Add, Remove after asking, or Keep after Start over. */
   const confirm = async () => {
     const f = flowRef.current;
+    const from = latest.current.state.source.cutoutRevision;
     try {
       if (f.kind === "ask-erase") {
         await removeChecks(f.found, f.before);
@@ -607,7 +611,10 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
       }
     } catch (err) {
       if (choiceOver(err)) setFlow({ kind: "idle" });
-      setNote(noteFor(err));
+      // Nothing was saved: the question comes back with its area. Not when some of several parts are done already
+      const untouched = latest.current.state.source.cutoutRevision === from;
+      if (isLowMemory(err)) setFlow(untouched ? f : { kind: "idle" });
+      setNote(noteFor(err, untouched ? () => void confirm() : undefined));
     }
   };
 
@@ -738,7 +745,7 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
     undoLast,
     startOver,
     eraseChecks,
-    dismissNote: () => setNote(null),
+    dismissNote: () => (note?.kind === "problem" && note.again ? cancel() : setNote(null)),
     dismissCovered: () => setCovered(null),
     /** "Yes" on "Is this your item?": the cutout is the item. */
     confirmItem: () => {

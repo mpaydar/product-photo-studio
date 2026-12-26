@@ -149,3 +149,18 @@ describe("what is said, and where", () => {
     expect(knownReason("x")).toBeUndefined();
   });
 });
+
+describe("the whole photo was wanted, and the server couldn't do it", () => {
+  const wanted = { box: null, touches: [], cut: [], left_out: false, empty: false, error: { code: "box_failed", message: "x" } };
+  const result = readBoxes({ "13": wanted })![13];
+  it("isn't read as a photo without a box", () => {
+    expect(result).toMatchObject({ box: null, failed: true });
+    expect(noteKey(result)).toBeDefined();
+  });
+  it("the seller's own is said at once, one from before only where it doesn't get in the way", () => {
+    expect(noteNow({ active: false, choosing: false, sent: null, result })).toBe("not-removed");
+    expect(noteNow({ active: false, choosing: false, result })).toBe("still-there");
+    expect(noteNow({ active: false, choosing: false, sent: box, result })).toBe("still-there");
+    expect(overAnyTool("still-there")).toBe(false);
+  });
+});

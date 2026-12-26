@@ -1,4 +1,5 @@
 import { ApiError, postJson, request } from "../lib/http";
+import { BUSY_NOW, isLowMemory } from "./lowMemory";
 import type { EditState } from "../editor/editState";
 import type { Box, TapPoint } from "./select";
 
@@ -37,7 +38,8 @@ export interface EdgeJob {
   /** "quick" when the model couldn't get memory and the simple method ran instead. */
   method?: "refine" | "quick" | null;
   seconds?: number | null;
-  error?: { code: string; message: string } | null;
+  /** The server only names it. */
+  error?: string | { code: string; message: string } | null;
 }
 
 const base = (imageId: string) => `/api/images/${encodeURIComponent(imageId)}/edge`;
@@ -100,6 +102,7 @@ export async function refineEdge(
   let resent = false;
   for (;;) {
     onState(job);
+    if (job.state === "failed" && job.error === "low_memory") throw new ApiError(BUSY_NOW, 503, { code: "low_memory" });
     if (job.state === "done" || job.state === "undecided" || job.state === "failed") return job;
     await wait(POLL_MS);
     try {
@@ -120,7 +123,7 @@ export const SMALL_CHANGE = 0.02;
 
 /** The message after a refine (UX §6 and §1.1). `far`: no band was near the item's outline. `what`: which pixels changed. */
 export function edgeMessage(job: EdgeJob, far = false, what?: CutoutChange): { text: string; undo: boolean; grey: boolean } {
-  if (job.state === "failed") return { text: job.error?.message ?? "The edge couldn't be refined. Please try again.", undo: false, grey: true };
+  if (job.state === "failed") return { text: (typeof job.error === "object" && job.error?.message) || "The edge couldn't be refined. Please try again.", undo: false, grey: true };
   if (far) {
     const applied = job.state === "done" && (job.changed ?? 0) > 0;
     // A real change is named: it may be a part the first cutout missed, or a mistake to undo
@@ -134,6 +137,14 @@ export function edgeMessage(job: EdgeJob, far = false, what?: CutoutChange): { t
   if (changed >= SMALL_CHANGE && what === "cleaned") return { text: "Cleaned up a faint edge.", undo: true, grey: false };
   if (changed < SMALL_CHANGE || what === "faint") return { text: "A small change.", undo: true, grey: false };
   return { text: "Edge refined.", undo: true, grey: false };
+}
+
+/** What to say when a refine got no answer. `kept`: nothing was wrong with the strokes, so they can go again. */
+export function edgeProblem(err: unknown): { text: string; kept: boolean } {
+  if (isLowMemory(err)) return { kept: true, text: `${BUSY_NOW} Your strokes are kept.` };
+  if (err instanceof ApiError && err.status === 0) return { kept: true, text: "Connection lost. Your strokes are kept." };
+  if (err instanceof ApiError && err.status >= 500) return { kept: true, text: "The server couldn't refine it just now. Your strokes are kept." };
+  return { kept: false, text: `This stroke couldn't be used${err instanceof Error && err.message ? `: ${err.message}` : "."} Paint it again.` };
 }
 
 /** "Refining… about 7 s": a running estimate from recent refines, never a fixed number. */

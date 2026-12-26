@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/http";
 import { edit, newEditState } from "../editor/editState";
-import { alongOutline, autoBackdrop, bandInPhoto, cutoutChange, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, farFromOutline, refineEdge, SMALL_CHANGE, stretchBands, type EdgeCheck, type EdgeJob, type EdgeStroke } from "./edge";
+import { alongOutline, autoBackdrop, bandInPhoto, cutoutChange, edgeBody, outlineLuminance, edgeCheckLine, edgeOffer, edgeEstimate, edgeMessage, edgeOutcome, edgeProblem, farFromOutline, refineEdge, SMALL_CHANGE, stretchBands, type EdgeCheck, type EdgeJob, type EdgeStroke } from "./edge";
 
 const http = vi.hoisted(() => ({ postJson: vi.fn(), request: vi.fn() }));
 vi.mock("../lib/http", async (actual) => ({ ...(await actual<typeof import("../lib/http")>()), ...http }));
@@ -264,5 +264,22 @@ describe("the edge card (UX smart camera §9.3)", () => {
     expect(edgeOffer(flagged([0.1, true]), { camera: true, screenOn: true })).toEqual({ text: "The dark rim blends into the bright screen.", rim: true });
     expect(edgeOffer(flagged([0.1]), { camera: true, screenOn: true }).retake).toBeUndefined();
     expect(edgeOffer(flagged([0.1, true]), { camera: true, screenOn: false }).retake).toBe("Retake on paper");
+  });
+});
+
+describe("a refine that found too little free memory", () => {
+  it("fails like any busy answer, so its strokes are kept", async () => {
+    http.postJson.mockResolvedValue(answer({ state: "failed", error: "low_memory" }));
+    await expect(refineEdge("img", edgeBody(5, [], { width: 1, height: 1 }), () => {}, noWait)).rejects.toMatchObject({ status: 503, code: "low_memory" });
+  });
+  it("any other failure is an answer, in our words when the server only names it", async () => {
+    http.postJson.mockResolvedValue(answer({ state: "failed", error: "processing_failed" }));
+    const job = await refineEdge("img", edgeBody(5, [], { width: 1, height: 1 }), () => {}, noWait);
+    expect(edgeMessage(job).text).toBe("The edge couldn't be refined. Please try again.");
+  });
+  it("says that the strokes are kept", () => {
+    expect(edgeProblem(new ApiError("x", 503, { code: "low_memory" }))).toEqual({ kept: true, text: "The app is busy right now. Please try again in a moment. Your strokes are kept." });
+    expect(edgeProblem(new ApiError("x", 502))).toEqual({ kept: true, text: "The server couldn't refine it just now. Your strokes are kept." });
+    expect(edgeProblem(new ApiError("Too long.", 422))).toEqual({ kept: false, text: "This stroke couldn't be used: Too long. Paint it again." });
   });
 });

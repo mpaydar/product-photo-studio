@@ -257,7 +257,7 @@ export function TapMessage({ taps, onUseErase, onBringBack, onPaintEdge }: { tap
     case "offline":
       return <Line alert><Text>Connection lost. Tap again when you're back online.</Text><Close taps={taps} /></Line>;
     case "problem":
-      return <Line alert><Text>{note.message}</Text><Close taps={taps} /></Line>;
+      return <Line alert><Text>{note.message}</Text>{note.again && <Button kind="quiet" className={small} onClick={note.again}>Try again</Button>}<Close taps={taps} /></Line>;
   }
 }
 

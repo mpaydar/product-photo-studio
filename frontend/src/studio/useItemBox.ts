@@ -102,9 +102,9 @@ export function useItemBox({ imageId, first, state, active, onEdit, onEnd }: {
 
   return {
     can,
-    had: Boolean(result && !result.failed),
+    had: Boolean(result && (!result.failed || !result.box)),
     draft,
-    changed: Boolean(draft && !(result && !result.failed && same(draft, result.box))),
+    changed: Boolean(draft && !(result && !result.failed && result.box && same(draft, result.box))),
     working,
     problem: problem?.says,
     note: noteNow({ active, choosing: Boolean(draft), problem, sent, result, closed }),
