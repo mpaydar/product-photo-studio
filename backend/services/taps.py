@@ -455,8 +455,11 @@ class Taps:
         data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush], untouched)
         if data is None:  # nothing saved, so no Undo that does nothing; and nothing dropped, so Redo still works
             return selection.revision, added
+        removed = None
+        if self.lib.has_box_row(photo_id, selection.revision):
+            removed = _removed_area(selection, area, [Stroke(**s) for s in brush], original, load_image(base).size)
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
-                                        based_on=selection.revision)
+                                        based_on=selection.revision, removed=removed)
         if instead_of is not None:
             self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
         return number, added
@@ -534,6 +537,25 @@ class Taps:
 
             thumb = _thumb(result)
         return buf.getvalue(), thumb, added
+
+
+def _removed_area(selection: Selection, area: int, strokes: list[Stroke], original: Path,
+                  size: tuple[int, int]) -> np.ndarray:
+    """All a tap and the strokes before it take away, also where the photo's box hides it now: it stays away when the
+    box is moved there. As _draw() does it. "only" is about what the seller sees: it has no area of its own here."""
+    from backend.services.render import _brush
+
+    w, h = size
+    removed = np.zeros((h, w), bool)
+    if any(s.mode == "erase" for s in strokes):
+        everything = Image.new("RGBA", size, (255, 255, 255, 255))
+        removed = np.asarray(_brush(everything, strokes, original).getchannel("A")) < 128
+    if selection.action == "remove":
+        mask = (cv2.resize(selection.masks[area].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR) >= 0.5
+                ).astype(np.uint8)
+        reach = max(2, round(0.002 * min(w, h)))
+        removed = removed | (cv2.dilate(mask, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)) > 0)
+    return removed
 
 
 def _clean_changed_edges(cutout: Image.Image, original: np.ndarray, changed: np.ndarray) -> Image.Image:

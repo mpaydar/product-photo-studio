@@ -24,7 +24,7 @@ being listed is not. A photo that is queued or running is never deleted.
   "image_id": "...", "filename": "mug.jpg", "url": "/api/images/...",
   "versions": ["nobg"], "version_revisions": {"nobg": 1},
   "cutout_sources": {"1": {"source": "model", "based_on": null}, "4": {"source": "tap", "based_on": 1}},
-    // every kept cutout version: "model", "tap" (Tap to erase) or "edge_brush", and the version it was made on
+    // every kept cutout version: "model", "tap" (Tap to erase), "edge_brush" or "box" (see "The box"), and the version it was made on
     // (follow based_on to see whether a chain began with a model cutout); both null for versions made before
   "width": 3840, "height": 5120,   // full size, whichever size is downloaded
   "processing": false,             // true while the background is being removed
@@ -39,6 +39,33 @@ being listed is not. A photo that is queued or running is never deleted.
                                    // a cutout of the photo as it is now, or for one from before this field
 }
 ```
+
+## The box
+
+A box says which thing in the photo is the item. It is optional: without one everything is as before. It is always
+`{"x", "y", "w", "h"}`, fractions of the upright photo from its top left, before the edit's own turn, flip and crop.
+Each side is at least 0.05. The photo is always kept whole. What a box does to a cutout is `services/item_box.py`.
+
+- `POST /api/upload` and `.../replace` (Retake) take a form field `box`: the JSON, for one file. It is applied when the
+  cutout is made. A bad box doesn't refuse the photo: it is saved without one and its answer has
+  `"box_error": {"code": "invalid_box", "message"}`. A box round the whole photo is no box.
+- `PUT /api/images/{id}/box` (`/api/batches/{b}/photos/{p}/box`) `{"box": {...} | null, "revision": 2}` moves it, or with
+  null uses the whole photo. No model run. `revision` is the cutout on the screen, or null before there is one. The
+  answer's `revision` is the new cutout version, for `source.cutoutRevision`, as after a tap. 422 `invalid_box`,
+  `not_a_cutout`; 409 `cutout_ready` (there is a cutout: load the photo and send its revision), `picture_changed` (a
+  version from before a Retake); 404 `revision_expired`.
+
+```jsonc
+"box": {"x", "y", "w", "h"} | null,   // of the newest cutout; before there is one, the box waiting for it
+"box_result": null | {"revision": 2, "touches": ["left"], "cut": ["bottom"], "left_out": true, "empty": false},
+  // touches: sides the item reaches or crosses; it was kept whole. cut: sides where something thin, such as a
+  // cable, was cut off. left_out: a separate thing beside the item was left out. empty: nothing was found in the box, so the whole cutout stays
+"cutout_boxes": {"1": null, "2": {"box", "touches", "cut", "left_out", "empty"}}  // every kept version; null: the whole photo
+```
+
+A box belongs to its cutout version, so Undo brings the old one back. The whole cutout is kept as the version before
+(`cutout_sources`: `model`, then `box`). The seller's own changes are kept beside each version and drawn again when the
+box moves: what a tap removed stays removed, and what it brought back stays, also outside the box.
 
 ## Check the edges
 
