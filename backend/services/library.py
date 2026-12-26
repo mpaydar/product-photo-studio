@@ -1187,11 +1187,13 @@ class Library:
     def other_versions(self, photo_id: str) -> list[list[int]]:
         """The version numbers of another original than the one in use, as [first, last]: from before a retake, or of
         a retake that was undone. They stay stored for Undo and for files being made from them."""
-        row = self._one("SELECT o.ranges FROM other_versions o JOIN photos p ON p.id = o.photo_id AND"
-                        " (p.upload_bytes, p.width, p.height) = (o.upload_bytes, o.width, o.height)"
-                        " WHERE o.photo_id = ?", photo_id)
-        retaken = self._one("SELECT MAX(number) n FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)["n"]
-        return (json.loads(row["ranges"]) if row else []) + ([[1, retaken]] if retaken else [])
+        row = self._one("SELECT (SELECT o.ranges FROM other_versions o WHERE o.photo_id = p.id AND"
+                        " (p.upload_bytes, p.width, p.height) = (o.upload_bytes, o.width, o.height)) ranges,"
+                        " (SELECT MAX(number) FROM revisions r WHERE r.photo_id = p.id AND r.name = ?) retaken"
+                        " FROM photos p WHERE p.id = ?", REPLACED, photo_id)
+        if row is None:
+            return []
+        return json.loads(row["ranges"] or "[]") + ([[1, row["retaken"]]] if row["retaken"] else [])
 
     def _own_versions(self, photo_id: str) -> list[sqlite3.Row]:
         """The versions made from the original in use, oldest first."""
@@ -1513,23 +1515,24 @@ class Library:
     def image_info(self, owner: str, image_id: str, used: bool = True) -> dict:
         """The state of a photo in API responses, with versions oldest first. Being listed is not `used`."""
         image = self._image(owner, image_id, used=used)
-        newest = {r["name"]: r["number"] for r in self._own_versions(image_id)}
+        own = self._own_versions(image_id)
+        newest = {r["name"]: r["number"] for r in own}
         newest = dict(sorted(newest.items(), key=lambda version: version[1]))
         return {"versions": list(newest), "version_revisions": newest,
                 "width": image["width"], "height": image["height"], "created_at": _iso(image["created"]),
-                **self._progress(image),
+                **self._progress(image, "nobg" in newest),
                 # used now, so kept this long from now (STUDIO_RETENTION_HOURS)
                 "expires_at": _iso(max(_last_use(image, used) + SINGLE_RETENTION, self.held_until(image["batch_id"]))),
                 "error": _error_json(image["error"]), "edit_revision": self._edit(image_id)[0],
-                **_review_json(image), "edge_check": self._edges_of(image),
+                **_review_json(image), "edge_check": self._edges_of(image, own),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
                 "cutout_sources": self.cutout_sources(image_id)}
 
-    def _edges_of(self, photo: sqlite3.Row) -> Optional[dict]:
+    def _edges_of(self, photo: sqlite3.Row, own: list[sqlite3.Row]) -> Optional[dict]:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
         current = photo["cutout"] if photo["kind"] != "single" else -1
-        row = max((r for r in self._own_versions(photo["id"]) if r["name"] == "nobg"),
+        row = max((r for r in own if r["name"] == "nobg"),
                   key=lambda r: (r["number"] == current, r["number"]), default=None)
         return _edges_json(row["edge_check"], row["number"]) if row else None
 
@@ -1578,7 +1581,7 @@ class Library:
                     db.execute("UPDATE batches SET mode = 'manual' WHERE id = ?", (image["batch_id"],))
                 self._bump(image["batch_id"])
 
-    def _progress(self, image: sqlite3.Row) -> dict:
+    def _progress(self, image: sqlite3.Row, has_cutout: bool) -> dict:
         running, queued = image["state"] == "working", _in_progress(image) and image["state"] == "waiting"
         reason, ahead = None, 0
         if queued:
@@ -1590,7 +1593,6 @@ class Library:
                 image["batch_id"])["n"]
         elif image["id"] in self.short_of_memory:
             reason = "low_memory"
-        has_cutout = self._has_cutout(image["id"])
         return {"processing": running or queued, "waiting_reason": reason, "ahead": ahead,
                 "started_at": _iso(image["started"]) if running and image["started"] else None,
                 "progress": _progress_json(image, queued, ahead, has_cutout), **_guess_json(image)}
