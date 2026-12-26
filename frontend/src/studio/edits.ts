@@ -1,3 +1,4 @@
+import { fingerprint } from "./tap";
 import { edit, newEditState, readEditState, type EditState } from "../editor/editState";
 import { lastSize, withSize } from "./saving";
 import { ApiError } from "../lib/http";
@@ -147,7 +148,18 @@ export interface LocalEdit {
   base: number;
   /** Not on the server yet. */
   unsent: boolean;
+  /** Fingerprints of the last edits sent without an answer yet: found on the server, they aren't another device's. */
+  sent?: string[];
 }
+
+const printOf = (state: EditState) => fingerprint(JSON.stringify(state));
+/** The server has the edit this browser sent, but its answer never came, for example because the page was closed. */
+const isOwn = (local: LocalEdit, server: EditState) => local.unsent && Boolean(local.sent?.includes(printOf(server)));
+const SENT_KEPT = 5;
+const withSent = (local: LocalEdit): LocalEdit => {
+  const print = printOf(local.state);
+  return { ...local, sent: [...(local.sent ?? []).filter((p) => p !== print), print].slice(-SENT_KEPT) };
+};
 
 const storageKey = (key: string) => `studio.edit.${key}`;
 
@@ -157,7 +169,7 @@ const unkept = new Map<string, string>();
 function readLocal(key: string): LocalEdit | undefined {
   try {
     const saved = JSON.parse(unkept.get(key) ?? localStorage.getItem(storageKey(key)) ?? "null");
-    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true } : undefined;
+    return saved ? { state: readEditState(saved.state), base: Number(saved.base) || 0, unsent: saved.unsent === true, ...(Array.isArray(saved.sent) && { sent: saved.sent }) } : undefined;
   } catch {
     return undefined;
   }
@@ -202,7 +214,7 @@ export function setSavedEdit(key: string, state: EditState, revision: number, un
 /** After a photo was uploaded again the server knows none of its edits. */
 export function restartEdit(key: string) {
   const local = readLocal(key);
-  if (local) writeLocal(key, { ...local, base: 0, unsent: true });
+  if (local) writeLocal(key, { state: local.state, base: 0, unsent: true });
 }
 
 /** How soon an edit that couldn't be saved is sent again. */
@@ -266,6 +278,12 @@ export class EditSaver {
       }
       if (state === null) return { failed: false };
       const newer = readEditState(state);
+      if (local && isOwn(local, newer)) {
+        // Only what was changed here after it is left to send, such as an Undo
+        writeLocal(this.key, { state: local.state, base: revision, unsent: !same(local.state, newer) });
+        void this.send();
+        return { failed: false };
+      }
       // Changed here too, and not sent yet: never one side dropped in silence
       if (local?.unsent && !isPlainLook(local.state) && JSON.stringify(local.state) !== JSON.stringify(newer)) {
         const met = meetEdits(local.state, newer);
@@ -296,7 +314,7 @@ export class EditSaver {
       const local = readLocal(this.key);
       if (!local || !state || this.retired) return false;
       const server = readEditState(state);
-      const met = meetEdits(local.state, server);
+      const met = isOwn(local, server) ? { state: local.state } : meetEdits(local.state, server);
       if (!met) return false;
       writeLocal(this.key, { state: met.state, base: revision, unsent: !same(met.state, server) });
       this.seen = met.state;
@@ -330,6 +348,7 @@ export class EditSaver {
     if (this.blocked) throw new ApiError("This photo was changed in another window. Reload the page, then retake.", 409, { code: "edit_conflict" });
     const local = readLocal(this.key);
     if (local?.unsent) {
+      writeLocal(this.key, withSent(local));
       const base = await putEdit(this.imageId, local.state, local.base);
       const now = readLocal(this.key);
       if (now) writeLocal(this.key, { state: now.state, base, unsent: JSON.stringify(now.state) !== JSON.stringify(local.state) });
@@ -377,13 +396,13 @@ export class EditSaver {
         this.onProblem("This photo was changed in another tab. Reload the page to continue from there.");
         return;
       }
-      writeLocal(this.key, { state: met.state, base: local.base, unsent: true });
+      writeLocal(this.key, { state: met.state, base: local.base, unsent: true, sent: local.sent });
       this.seen = met.state;
       this.onMet?.(met.state, false, met.note);
       void this.send();
       return;
     }
-    writeLocal(this.key, { state, base: local?.base ?? 0, unsent: true });
+    writeLocal(this.key, { state, base: local?.base ?? 0, unsent: true, sent: local?.sent });
     this.seen = state;
     void this.send();
   }
@@ -400,6 +419,7 @@ export class EditSaver {
     try {
       for (let local = readLocal(this.key); local?.unsent; local = readLocal(this.key)) {
         const sent = JSON.stringify(local.state);
+        writeLocal(this.key, withSent(local));
         const base = await putEdit(this.imageId, local.state, local.base);
         // Retaken meanwhile: the new photo's copy is the retake's, never touched from here
         if (this.retired) return;

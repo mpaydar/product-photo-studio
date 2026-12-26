@@ -730,3 +730,54 @@ describe("retaken on another device: its edit has no cutout yet", () => {
     expect(meetSince(retaken, tapped, edit(retaken, { orient: turned }))?.state.source.cutoutRevision).toBe(2);
   });
 });
+
+describe("closed while a save was on its way, right after an Undo", () => {
+  const on = (cutout: number) => edit(newEditState(cutout), { adjust: { brightness: 0.2, contrast: 0 } });
+  /** The tap's save reaches the server, but the page is gone before its answer. Undone in between. */
+  const closed = async () => {
+    setSavedEdit("k", on(1), 4);
+    server.putEdit.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue(6);
+    const s = await opened();
+    s.save(on(2));
+    s.save(on(1));
+    expect(server.putEdit).toHaveBeenCalledTimes(1);
+  };
+  /** The page as it opens again: nothing is being sent, what's stored is still there. */
+  const opened = async () => {
+    vi.resetModules();
+    return new (await import("./edits")).EditSaver("k", "id", (p) => problems.push(p));
+  };
+
+  it("the Undo stays, and is sent on top of the page's own save", async () => {
+    await closed();
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(2) });
+    const answer = await (await opened()).load();
+    await settle();
+    expect(answer).toEqual({ failed: false });
+    expect(loadLocalEdit("k")?.source.cutoutRevision).toBe(1);
+    expect(server.putEdit).toHaveBeenLastCalledWith("id", on(1), 5);
+    expect(localEdit("k")).toMatchObject({ base: 6, unsent: false });
+  });
+
+  it("the same when the save is refused as out of date", async () => {
+    await closed();
+    const again = await opened();
+    const { ApiError: Refused } = await import("../lib/http"); // the opened page's own
+    server.putEdit.mockReset();
+    server.putEdit.mockRejectedValueOnce(new Refused("changed", 409, { code: "edit_conflict" })).mockResolvedValue(6);
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(2) });
+    await again.send();
+    await settle();
+    await settle();
+    expect(server.putEdit).toHaveBeenLastCalledWith("id", on(1), 5);
+    expect(loadLocalEdit("k")?.source.cutoutRevision).toBe(1);
+  });
+
+  it("another device's save still meets this one, and the newer cutout is used", async () => {
+    await closed();
+    server.getEdit.mockResolvedValue({ revision: 5, state: edit(on(3), { adjust: { brightness: 0.5, contrast: 0 } }) });
+    const answer = await (await opened()).load();
+    expect(answer.state?.source.cutoutRevision).toBe(3);
+    expect(answer.note).toBe(COMBINED);
+  });
+});
