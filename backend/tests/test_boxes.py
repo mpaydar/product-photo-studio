@@ -2,11 +2,13 @@
 import io
 import json
 import math
+import time
 
 import numpy as np
 import pytest
 from PIL import Image
 
+from backend.errors import ApiError
 from backend.services import batch_work, bg_removal, boxes
 from backend.services import library as library_module
 
@@ -236,6 +238,7 @@ def test_errors(client, send, move):
     assert client.put("/api/images/nope/box", json={"box": None, "newest_revision": None}).status_code == 404
     assert client.put(f"/api/images/{i}/box", json={"box": None, "revision": 0, "newest_revision": 2}).status_code == 422
     for body in ({"revision": 2, "newest_revision": 2}, {"box": None, "revision": 2},
+                 {"box": None, "revision": 2**63, "newest_revision": 2},  # more than the database can hold
                  {"box": None, "revision": 2, "newest_revision": None}):  # the box left out isn't "remove"
         assert client.put(f"/api/images/{i}/box", json=body).status_code == 422
 
@@ -343,7 +346,7 @@ def test_what_was_cut_and_left_out_is_told(send, status, move, library, monkeypa
 
     from backend.services import item_box
 
-    monkeypatch.setattr(item_box, "apply_box", lambda cutout, box: SimpleNamespace(
+    monkeypatch.setattr(item_box, "apply_box", lambda cutout, box, in_place=False: SimpleNamespace(
         image=cutout.copy(), touches=["top"], cut=["bottom"], left_out=True, empty=False))
     i = send(LEFT)["image_id"]
     told = {"touches": ["top"], "cut": ["bottom"], "left_out": True, "empty": False, "error": None}
@@ -370,11 +373,11 @@ def test_a_cut_cable_brought_back_is_no_longer_cut():
     box = boxes.Box(0.05, 0.1, 0.4, 0.8)
     made = boxes.draw(1, png(Image.fromarray(whole)), box)
     assert (made.cut, made.left_out) == (["right"], False)
-    assert boxes._still_out(whole, shown, box, ["right"], False) == (["right"], False)
-    assert boxes._still_out(whole, whole, box, ["right"], False) == ([], False)
+    assert boxes._still_out(whole[..., 3], shown[..., 3], box, ["right"], False) == (["right"], False)
+    assert boxes._still_out(whole[..., 3], whole[..., 3], box, ["right"], False) == ([], False)
     whole[80:95, 20:80, 3] = 255  # another thing, still out, beside the cable that is back
     shown[49:51, 80:200, 3] = 255
-    assert boxes._still_out(whole, shown, box, ["right"], True) == ([], True)
+    assert boxes._still_out(whole[..., 3], shown[..., 3], box, ["right"], True) == ([], True)
 
 
 @pytest.mark.parametrize("size", [8, 40])  # a small and a large thing on the cable
@@ -633,14 +636,14 @@ def test_a_removal_chosen_before_a_retake_and_its_undo_keeps_the_photos_own_box(
 
 def at_the_same_time(monkeypatch, during):
     """during() runs once, while the next box is being drawn."""
-    draw, waiting = boxes.draw, [during]
+    memory, waiting = library_module._box_memory, [during]
 
-    def slow(*args):
+    def slow(*args, **more):  # boxes are drawn one at a time, so it's before the drawing itself
         if waiting:
             waiting.pop()()
-        return draw(*args)
+        return memory(*args, **more)
 
-    monkeypatch.setattr(boxes, "draw", slow)
+    monkeypatch.setattr(library_module, "_box_memory", slow)
 
 
 def test_a_change_the_page_does_not_know_is_refused(library, send, status, move):
@@ -738,6 +741,301 @@ def test_a_box_moved_during_a_real_edge_stroke(client, library, send, status, mo
     assert [v["source"] for v in now["cutout_sources"].values()] == ["model", "box", "box", "edge_brush", "box"]
 
 
+@pytest.fixture
+def memory(monkeypatch):
+    """Called with "moves", there is no memory to move a box from now on, and with "all" none for a tap either."""
+    from backend.services import model_process
+
+    check, short = library_module._box_memory, [""]
+
+    def checked(*args, work=False, **more):
+        if short[0] == "all" or short[0] == "moves" and not work:
+            raise model_process.LowMemory
+        return check(*args, work=work, **more)
+
+    monkeypatch.setattr(library_module, "_box_memory", checked)
+    return lambda what: short.__setitem__(0, what)
+
+
+@pytest.mark.parametrize("wanted", [RIGHT, None])
+def test_a_move_during_a_real_tap_without_memory_is_told(client, send, status, move, shown, monkeypatch, memory,
+                                                         wanted):
+    """The tap's version can't get the moved box: it says so, with the box they want, and trying again works."""
+    from backend.services import taps
+
+    from .test_taps import ready
+
+    i = send(LEFT)["image_id"]
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    url = f"/api/images/{i}"
+    ready(client, url)
+    body = client.post(f"{url}/select", json={"revision": 2, "points": [[0.25, 0.5]], "action": "remove"}).json()
+    draw = taps.Taps._draw
+
+    def slow(*args):
+        move(i, wanted, 2)
+        memory("moves")
+        return draw(*args)
+
+    monkeypatch.setattr(taps.Taps, "_draw", slow)
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0}).json()
+    made = res["revision"]
+    told = {"touches": [], "cut": [], "left_out": False, "empty": False,
+            "error": {"code": "box_failed", "message": library_module.BOX_FAILED}}
+    assert res["box"] == wanted and res["box_result"] == {"revision": made, **told}
+    now = status(i)  # and after loading it again
+    assert (now["box"], now["box_result"], now["version_revisions"]["nobg"]) == (wanted, res["box_result"], made)
+    assert now["cutout_boxes"][str(made)] == {"box": wanted, **told}
+    assert shown(i, made) == [False, False]  # the tap is there, still in the earlier box
+    memory("")
+    again = move(i, wanted, made)
+    assert again["box"] == wanted and (again["box_result"] or {"error": None})["error"] is None
+    assert shown(i, again["revision"]) == [False, True]  # the tap's work and the moved box
+
+
+def test_a_removing_tap_without_memory_is_refused_and_can_be_sent_again(client, send, status, shown, choose, memory):
+    """What it takes away can reach under what the box hides: only now is that known. So nothing is saved."""
+    i = send(LEFT)["image_id"]
+    remove, before = choose(i), status(i)
+    memory("all")
+    for _ in range(3):
+        refused = remove()
+        assert refused.status_code == 503 and refused.json()["error"]["code"] == "low_memory" and status(i) == before
+    memory("")
+    res = remove().json()  # the same choice
+    assert res["box"] == LEFT and shown(i, res["revision"]) == [False, False]
+
+
+def test_a_tap_that_brings_back_is_saved_without_memory(client, library, send, status, move, shown, memory):
+    """It shows what they did, and nothing says that something failed. The next move keeps it, also after an Undo."""
+    i = send(LEFT)["image_id"]
+    known = paint(library, i, 2, (90, 90, 110, 110), 0)
+    assert status(i)["box_result"]["left_out"] is True
+    memory("all")
+    made = paint(library, i, known, OTHER, 255, removed=np.zeros(SIZE[::-1], bool))
+    now = status(i)
+    assert now["box"] == LEFT and now["version_revisions"]["nobg"] == made and shown(i, made) == [False, True]
+    assert now["box_result"] == {  # not known yet, so no hint rather than an old one
+        "revision": made, "touches": [], "cut": [], "left_out": False, "empty": False, "error": None}
+    for source in ("tap", "edge_brush"):  # what this one changed isn't worked out yet: no second on top
+        with pytest.raises(ApiError) as refused:
+            paint(library, i, made, (60, 60, 70, 70), 255, source=source)
+        assert refused.value.code == "low_memory" and status(i) == now
+    memory("")
+    more = paint(library, i, made, (60, 60, 70, 70), 0)  # with room: both are recorded
+    places = [IN_ITEM, (65, 65), IN_OTHER]
+    assert shown(i, move(i, {**LEFT, "w": 0.45}, more)["revision"], *places) == [False, False, True]
+    use(client, i, made)  # Undo
+    assert shown(i, move(i, {**LEFT, "w": 0.35}, made)["revision"], *places) == [False, True, True]
+    use(client, i, known)
+    assert shown(i, move(i, {**LEFT, "w": 0.35}, known)["revision"], *places) == [False, True, False]
+
+
+def area(*parts):
+    mask = np.zeros(SIZE[::-1], bool)
+    for x0, y0, x1, y1 in parts:
+        mask[y0:y1, x0:x1] = True
+    return mask
+
+
+HALF, STROKE = (60, 60, 90, 140), ((130, 60, 200, 140), 255, "edge_brush", None)
+HIDDEN = (260, 60, 300, 140)
+CHANGES = {
+    "removed, partly hidden": [(HALF, 0, "tap", area(HALF, HIDDEN))],
+    "removed, only what is seen": [(HALF, 0, "tap", area(HALF))],
+    "brought back": [(OTHER, 255, "tap", None)],
+    "a stroke draws an edge outside": [STROKE],
+    "tap, then stroke": [((90, 90, 95, 95), 0, "tap", None), STROKE],
+    "stroke, then tap": [STROKE, ((90, 90, 95, 95), 0, "tap", None)],
+    "brought back, then removed with hidden": [(OTHER, 255, "tap", None), (HIDDEN, 0, "tap", area(HIDDEN))],
+}
+
+
+@pytest.mark.parametrize("to", [None, RIGHT, {**LEFT, "w": 0.3}], ids=["whole", "right", "smaller"])
+@pytest.mark.parametrize("changes", CHANGES)
+def test_the_same_with_and_without_memory(library, send, move, memory, changes, to):
+    """By Habibi. A change refused for lack of memory is sent again, as the page does."""
+    pictures = []
+    for short in ("", "all"):
+        i = send(LEFT)["image_id"]
+        last = 2
+        for where, alpha, source, removed in CHANGES[changes]:
+            memory(short)
+            try:
+                last = paint(library, i, last, where, alpha, source=source, removed=removed)
+            except ApiError as exc:
+                assert exc.code == "low_memory"
+                memory("")
+                last = paint(library, i, last, where, alpha, source=source, removed=removed)
+        memory("")
+        path = library.image_path("local", i, revision=move(i, to, last)["revision"])
+        pictures.append(np.array(Image.open(path).convert("RGBA")))
+    assert (pictures[0] == pictures[1]).all()
+
+
+@pytest.mark.parametrize("wanted", [RIGHT, None])
+def test_a_tap_without_memory_while_the_box_moves_is_refused(library, send, status, move, memory, wanted):
+    """Both can't be kept without room: a clear answer before anything is saved."""
+    i = send(LEFT)["image_id"]
+    newest = library.newest_cutout(i)
+    move(i, wanted, 2)
+    before, files = status(i), sorted(p.name for p in library.root.rglob("*"))
+    memory("all")
+    data = library.image_path("local", i, revision=2).read_bytes()
+    with pytest.raises(ApiError) as refused:  # also one that takes nothing away
+        library.save_revision("local", i, "nobg", data, source="tap", based_on=2, newest=newest)
+    assert refused.value.code == "low_memory"
+    assert status(i) == before and sorted(p.name for p in library.root.rglob("*")) == files
+
+
+@pytest.mark.parametrize("box_ends, outcome", [(True, ("done", "refine", None)), (False, ("failed", None, "low_memory"))])
+def test_an_edge_stroke_waits_for_the_box_being_drawn(client, send, monkeypatch, box_ends, outcome):
+    """Another photo's box takes the memory for a moment: the stroke gets the model or says so, never the quick edge."""
+    import threading
+
+    from backend.services import edge_jobs, model_process
+
+    from .test_edge_brush import finished, grown
+
+    i = send()["image_id"]
+    models = model_process.models
+    monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
+    monkeypatch.setattr(edge_jobs, "_predict", grown)
+    monkeypatch.setattr(model_process, "BOX_IN_THE_WAY_SECONDS", 5 if box_ends else 0.2)
+    monkeypatch.setattr(models, "_memory", lambda: (models._needed("cutout"), 0))
+    monkeypatch.setattr(models, "has_memory", model_process.ModelProcess.has_memory.__get__(models))
+    monkeypatch.setattr(models, "_box_takes", 500)
+    if box_ends:
+        threading.Timer(0.4, lambda: setattr(models, "_box_takes", 0)).start()
+    url = f"/api/images/{i}"
+    job = client.post(f"{url}/edge", json={"revision": 1, "strokes": [{"points": [[70, 60], [130, 60]], "width": 48}]})
+    done = finished(client, url, job.json()["job_id"])
+    assert (done["state"], done["method"], done["error"]) == outcome
+
+
+@pytest.fixture
+def stroke(client, status, move, monkeypatch, memory):
+    """Sends the same edge stroke on version 2. stroke(during=...) runs something once, while it is worked out."""
+    from backend.services import edge_jobs
+
+    from .test_edge_brush import finished, grown
+
+    waiting = []
+
+    def slow(crop):
+        if waiting:
+            waiting.pop()()
+        return grown(crop)
+
+    monkeypatch.setattr(edge_jobs, "_predict", slow)
+
+    def send_it(i, during=None, wait=True):
+        waiting[:] = [during] if during else []
+        url = f"/api/images/{i}"
+        job = client.post(f"{url}/edge", json={"revision": 2, "strokes": [
+            {"points": [[70, 60], [130, 60]], "width": 48}]}).json()["job_id"]
+        return finished(client, url, job) if wait else lambda: finished(client, url, job)
+    return send_it
+
+
+@pytest.mark.parametrize("wanted", [RIGHT, None])
+@pytest.mark.parametrize("times", [1, 3])
+def test_a_stroke_sent_again_after_low_memory_keeps_the_moved_box(send, status, move, memory, stroke, wanted, times):
+    i = send(LEFT)["image_id"]
+
+    def during():
+        move(i, wanted, 2)
+        memory("all")
+
+    assert stroke(i, during)["error"] == "low_memory"
+    for _ in range(times - 1):
+        assert stroke(i)["error"] == "low_memory" and status(i)["box"] == wanted
+    memory("")
+    done = stroke(i)
+    now = status(i)
+    assert done["state"] == "done" and now["version_revisions"]["nobg"] == done["revision"]
+    assert now["box"] == wanted and "edge_brush" in {v["source"] for v in now["cutout_sources"].values()}
+
+
+def test_a_stroke_sent_again_while_the_first_still_runs_keeps_the_moved_box(send, status, move, memory, stroke):
+    """The connection was lost: the page doesn't know that the server has it."""
+    i = send(LEFT)["image_id"]
+    second = []
+
+    def during():
+        move(i, RIGHT, 2)
+        second.append(stroke(i, during=lambda: memory(""), wait=False))
+        memory("all")
+
+    assert stroke(i, during)["error"] == "low_memory"
+    assert second[0]()["state"] == "done" and status(i)["box"] == RIGHT
+
+
+def test_a_stroke_without_memory_saves_nothing(send, status, memory, stroke):
+    i = send(LEFT)["image_id"]
+    before = status(i)
+    memory("all")
+    assert stroke(i)["error"] == "low_memory" and status(i) == before
+    memory("")
+    assert stroke(i)["state"] == "done"
+
+
+def test_a_stroke_without_low_memory_before_it_is_as_before(send, status, move, stroke):
+    i = send(LEFT)["image_id"]
+    assert stroke(i)["state"] == "done"
+    move(i, RIGHT, 2, newest=status(i)["version_revisions"]["nobg"])
+    assert stroke(i)["state"] == "done"  # on version 2 again, on purpose, after an Undo: its box
+    assert status(i)["box"] == LEFT
+
+
+def test_a_tap_on_a_version_waiting_for_its_box_keeps_both(library, send, status, move, shown, memory):
+    i = send(LEFT)["image_id"]
+    newest = library.newest_cutout(i)
+    move(i, RIGHT, 2)
+    memory("moves")
+    img = np.array(Image.open(library.image_path("local", i, revision=2)).convert("RGBA"))
+    img[90:110, 90:110] = 0
+    made = library.save_revision("local", i, "nobg", png(Image.fromarray(img)), source="edge_brush", based_on=2,
+                                 newest=newest)
+    more = paint(library, i, made, (60, 60, 80, 80), 0)
+    assert status(i)["box"] == RIGHT and status(i)["box_result"]["error"]["code"] == "box_failed"
+    memory("")
+    assert shown(i, move(i, None, more)["revision"], IN_ITEM, (70, 70), IN_OTHER) == [False, False, True]
+
+
+def test_a_tap_by_an_older_app_on_such_a_version_keeps_what_the_box_hid(library, send, move, shown, memory):
+    """After going back: that app leaves no row, so what it changed is worked out from the picture it changed."""
+    i = send(LEFT)["image_id"]
+    newest = library.newest_cutout(i)
+    move(i, RIGHT, 2)
+    memory("moves")
+    data = library.image_path("local", i, revision=2).read_bytes()
+    made = library.save_revision("local", i, "nobg", data, source="edge_brush", based_on=2, newest=newest)
+    more = paint(library, i, made, (90, 90, 110, 110), 0)
+    library._db.execute("DELETE FROM cutout_boxes WHERE photo_id = ? AND number = ?", (i, more))
+    library._db.execute("DELETE FROM cutout_work WHERE photo_id = ? AND number = ?", (i, more))
+    memory("")
+    assert shown(i, move(i, None, more)["revision"]) == [False, True]
+
+
+def test_moved_while_a_new_cutout_was_drawn_without_memory_for_it(library, send, status, move, shown, monkeypatch, memory):
+    i = send(LEFT, cut=False)["image_id"]
+    draw = boxes.draw
+
+    def slow(*args):
+        move(i, RIGHT, None)
+        memory("moves")
+        return draw(*args)
+
+    monkeypatch.setattr(boxes, "draw", slow)
+    batch_work.process_next_photo(library)
+    now = status(i)
+    assert now["box"] == RIGHT and now["box_result"]["error"]["code"] == "box_failed" and shown(i, 2) == [True, False]
+    monkeypatch.setattr(boxes, "draw", draw)
+    memory("")
+    assert shown(i, move(i, RIGHT, 2)["revision"]) == [False, True]
+
+
 # --- Undo
 
 def use(client, i, revision):
@@ -798,6 +1096,7 @@ def test_an_old_choice_after_a_move_and_its_undo_asks_again(client, send, status
     before = status(i)
     res = remove()
     assert (res.status_code, res.json()["error"]["code"]) == (409, "cutout_changed")
+    assert "Tap again" in res.json()["error"]["message"]
     assert status(i) == before
     res = choose(i)().json()  # choosing again works, with the box on the screen
     assert res["box"] == LEFT and shown(i, res["revision"]) == [False, False]
@@ -841,20 +1140,195 @@ def test_a_version_number_that_cannot_exist(client, library, send, status, key):
 
 # --- when the box fails
 
-def test_a_box_ahead_needs_its_own_memory(library, send, monkeypatch):
+@pytest.fixture
+def no_box_memory(monkeypatch):
+    """No room for a box. Returns the switch: call it with True when there is room again."""
     from backend.services import model_process
 
-    needed = []
-    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout", box=False: needed.append(box) or True)
+    room = [False]
     monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
-    send()
-    send(LEFT)
-    send()  # the photo with a box is done: no more than before
-    assert needed == [False, False, True, True, False, False]  # asked twice for each photo
-    free = model_process.memory_needed("cutout")
+    monkeypatch.setattr(model_process.models, "has_box_memory", lambda needed: room[0])
+    monkeypatch.setattr(model_process, "BOX_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(model_process, "BOX_MOVE_WAIT_SECONDS", 0.05)
+    return lambda now: room.__setitem__(0, now)
+
+
+def test_without_memory_for_the_box_the_photo_is_cut_out_whole(library, send, status, move, shown, no_box_memory):
+    first, other = send(LEFT, cut=False)["image_id"], send(cut=False)["image_id"]
+    assert batch_work.process_next_photo(library) and batch_work.process_next_photo(library)  # nobody waits for it
+    assert status(other)["version_revisions"] == {"nobg": 1}
+    now = status(first)
+    assert now["box"] == LEFT and now["box_result"]["error"]["code"] == "box_failed" and shown(first, 1) == [True, True]
+    refused = move(first, LEFT, 1, 503)  # "Try again", still no room: a clear answer, and nothing changed
+    assert refused["error"]["code"] == "low_memory" and status(first) == now
+    no_box_memory(True)
+    again = move(first, LEFT, 1)
+    assert again["box_result"]["error"] is None and shown(first, again["revision"]) == [True, False]
+
+
+@pytest.mark.parametrize("box", [None, boxes.Box(0.05, 0.1, 0.45, 0.8), boxes.Box(0.45, 0.0, 0.02, 0.02)])
+@pytest.mark.parametrize("worked", [False, True])
+def test_drawing_in_place_gives_the_same_files_and_keeps_its_sources(box, worked, tmp_path):
+    """Large photos are drawn in bands to save memory: the same as whole copies would give."""
+    from backend.services import item_box
+    from backend.services.batch_work import _thumb
+
+    pixels = np.random.default_rng(3).integers(0, 256, (200, 300, 4), np.uint8)
+    pixels[..., 3] = 0
+    pixels[40:160, 30:130, 3] = pixels[60:150, 190:270, 3] = 255
+    source, work = tmp_path / "whole.png", None
+    Image.fromarray(pixels).save(source, dpi=(72, 72))
+    stored = source.read_bytes()
+    expected = pixels.copy()
+    if worked:
+        work = boxes.Work.none((300, 200))
+        work.where[50:80, 40:70], work.where[70:140, 200:240] = boxes.CHANGED, boxes.BROUGHT_BACK
+        work.pixels[70:140, 200:240] = (1, 2, 3, 255)
+        expected[work.where > 0] = work.pixels[work.where > 0]
+        kept = work.pixels.copy(), work.where.copy()
+    if box:
+        expected = np.array(item_box.apply_box(Image.fromarray(expected), box).image)
+        if worked:
+            expected[70:140, 200:240] = (1, 2, 3, 255)
+    for whole in (source, stored):
+        made = boxes.draw(1, whole, box, work)
+        assert made.data == boxes._png(expected) and made.thumb == _thumb(Image.fromarray(expected))
+    assert source.read_bytes() == stored
+    if worked:
+        assert (work.pixels == kept[0]).all() and (work.where == kept[1]).all()
+
+
+def test_a_photo_with_a_box_never_holds_up_the_others(client, library, send, status, move, monkeypatch):
+    """With the real memory checks: room for the model, 1 MB short for the box as well."""
+    from backend.services import model_process
+
+    models, process = model_process.models, model_process.ModelProcess
+    monkeypatch.setattr(models, "_loaded", {"cutout": 0.0})
+    monkeypatch.setattr(models, "current", "cutout")  # another photo is in the model
+    room = [model_process.memory_needed("cutout") + model_process.box_need(200 * 200) - 1]
+    monkeypatch.setattr(models, "_memory", lambda: (room[0], 0))
+    for name in ("has_memory", "has_box_memory"):  # conftest says yes to both
+        monkeypatch.setattr(models, name, getattr(process, name).__get__(models))
+    monkeypatch.setattr(model_process, "BOX_WAIT_SECONDS", 0.05)
+    monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
+    before, boxed, behind = (send(box, cut=False)["image_id"] for box in (None, LEFT, None))
+    batch = client.post("/api/batches", json={}).json()["id"]
+    client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(scene()))}, data={"client_key": "k"})
+    client.post(f"/api/batches/{batch}/start", json={})
+    while batch_work.process_next_photo(library):
+        pass
+    assert library.waiting_reason is None
+    assert all(status(i)["version_revisions"] == {"nobg": 1} for i in (before, boxed, behind))
+    assert [p["state"] for p in client.get(f"/api/batches/{batch}").json()["photos"]] == ["done"]
+    assert status(boxed)["box_result"]["error"]["code"] == "box_failed" and status(boxed)["error"] is None
+    room[0] += 100
+    assert move(boxed, LEFT, 1)["box_result"]["error"] is None
+
+
+@pytest.mark.parametrize("box", [LEFT, None])
+def test_the_box_is_drawn_before_the_next_photo_is_in_the_model(library, send, status, monkeypatch, box):
+    """1000 MB are free beside the idle model: enough for a box, but not while the next photo is in the model."""
+    import threading
+
+    from backend.services import model_process
+
+    models, process, finish, predict = model_process.models, model_process.ModelProcess, bg_removal.finish, bg_removal.predict
+    monkeypatch.setattr(batch_work, "OVERLAP", True)
+    monkeypatch.setattr(models, "_loaded", {"cutout": 0.0})
+    monkeypatch.setattr(models, "_memory", lambda: (1000, model_process.memory_needed("cutout") - 1000))
+    for name in ("has_memory", "has_box_memory"):
+        monkeypatch.setattr(models, name, getattr(process, name).__get__(models))
+    monkeypatch.setattr(model_process, "BOX_WAIT_SECONDS", 0.05)
+    monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
+    third, seen = threading.Event(), []
+
+    def running(source, model=None):
+        seen.append("run")
+        if len([s for s in seen if s == "run"]) == 3:
+            third.set()
+        with models._starting("cutout"):
+            time.sleep(0.15)
+            return predict(source)
+
+    def finishing(source, bgcolor=None):
+        if seen.count("finish") == 1:  # the second photo
+            seen.append("third already runs" if third.wait(1) else "third waits")
+        seen.append("finish")
+        return finish(source)
+
+    monkeypatch.setattr(bg_removal, "predict", running)
+    monkeypatch.setattr(bg_removal, "finish", finishing)
+    ids = [send(b, cut=False)["image_id"] for b in (LEFT, box, LEFT)]
+    while batch_work.process_next_photo(library):
+        pass
+    batch_work.wait_finished()
+    for i, wanted in zip(ids, (LEFT, box, LEFT)):
+        now = status(i)
+        assert now["box"] == wanted and (now["box_result"] or {"error": None})["error"] is None
+    assert ("third waits" if box else "third already runs") in seen  # without a box as early as before
+
+
+def test_a_tap_goes_first_while_a_box_is_drawn(library, send, status, monkeypatch):
+    """The queue waits for the box, but not with the model in its hands, and then lets the tap go first."""
+    from backend.services import model_process
+
+    models, draw, free = model_process.models, boxes.draw, []
+    monkeypatch.setattr(batch_work, "OVERLAP", True)
+    monkeypatch.setattr(models, "taps_waiting", 0)
+
+    def drawing(*args):
+        models.taps_waiting = 1
+        free.append(not models.busy)
+        return draw(*args)
+
+    monkeypatch.setattr(boxes, "draw", drawing)
+    ids = [send(b, cut=False)["image_id"] for b in (LEFT, None)]
+    assert batch_work.process_next_photo(library) and free == [True]
+    assert batch_work.process_next_photo(library) is False and status(ids[1])["version_revisions"] == {}
+    models.taps_waiting = 0
+    assert batch_work.process_next_photo(library)
+    batch_work.wait_finished()
+
+
+def test_moving_a_box_without_memory_changes_nothing(library, send, status, move, no_box_memory):
+    no_box_memory(True)
+    i = send(LEFT)["image_id"]
+    no_box_memory(False)
+    before, files = status(i), sorted(p.name for p in library.root.rglob("*"))
+    for box in (RIGHT, None):
+        assert move(i, box, 2, 503)["error"]["code"] == "low_memory"
+    assert status(i) == before and sorted(p.name for p in library.root.rglob("*")) == files
+
+
+def test_the_wait_for_box_memory_ends_when_there_is_room(monkeypatch):
+    import threading
+
+    from backend.services import model_process
+
     process = model_process.ModelProcess(["true"])
-    monkeypatch.setattr(process, "_memory", lambda: (free + model_process.BOX_MEMORY_MB - 1, 0))
-    assert process.has_memory() and not process.has_memory(box=True)
+    memory = [599, 0]
+    monkeypatch.setattr(process, "_memory", lambda: tuple(memory))
+    with pytest.raises(model_process.LowMemory):
+        with process.box_memory(0, 600):
+            pass
+    threading.Timer(0.1, lambda: memory.__setitem__(0, 600)).start()
+    with process.box_memory(5, 600):
+        with pytest.raises(model_process.LowMemory):  # one box at a time
+            with process.box_memory(0.05, 600):
+                pass
+    process._loaded["cutout"] = 0.0
+    assert process.has_box_memory(600)  # loaded, but not running: it checks for itself before its next run
+    process.current = "cutout"  # running: it may still grow to its need
+    assert not process.has_box_memory(600)
+    memory[1] = model_process.memory_needed("cutout")
+    assert process.has_box_memory(600)
+
+
+def test_a_smaller_photo_needs_less_memory_for_its_box():
+    from backend.services.model_process import box_need
+
+    assert (box_need(25_000_000), box_need(25_000_000, work=True)) == (500, 600)
+    assert (box_need(12_000_000), box_need(12_000_000, work=True)) == (292, 340)
 
 
 FAILED = {"touches": [], "cut": [], "left_out": False, "empty": False}
@@ -932,7 +1406,11 @@ def test_a_full_batch_keeps_a_new_cutout_without_the_box(client, library, send, 
     after = client.post("/api/remove-bg", json={"image_id": i}).json()
     assert tries[1] < tries[0] and after["revision"] == 3
     assert after["box_result"]["error"]["code"] == "box_failed" and after["box"] == LEFT
-    assert after["edge_check"] is None  # it was measured on the cutout nobody sees
+    assert after["edge_check"] and after["edge_check"]["revision"] == 3
+    plain = send()["image_id"]  # the check is of the whole cutout, as without a box
+    whole = status(plain)["edge_check"]
+    assert {k: v for k, v in after["edge_check"].items() if k != "revision"} == {
+        k: v for k, v in whole.items() if k != "revision"}
     counted, there, _ = stored(library, i)
     assert counted == there
 

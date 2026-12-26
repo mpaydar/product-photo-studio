@@ -20,8 +20,6 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from backend.services.image_io import clear_hidden_pixels
-
 THIN = 0.04  # of the item's size (the square root of its area): thinner parts, such as a cable, aren't its body
 CABLE = 0.02  # of the item's size: parts joined by something thicker are one thing, an ear cup on its band
 ITEM_SHARE = 0.5  # the main piece counts with this much of itself in the box, or filling this much of the box
@@ -32,6 +30,7 @@ GAP = 4  # px of the small copy: a break in a cable that still counts as one cab
 NEAR = 0.01  # of the box: this close to a side counts as touching it
 PHOTO_EDGE = 0.001  # of the photo: a box side this close to the photo's own edge cuts nothing
 WORK_SIDE = 800  # px: the pieces are found on a small copy
+BAND = 64  # px: the full-size picture is changed this many rows at a time
 SIDES = ("left", "top", "right", "bottom")
 
 Box = Sequence[float]  # x, y, w, h from 0 to 1 of the upright photo
@@ -197,16 +196,28 @@ def _alpha(cutout: Image.Image) -> np.ndarray:
     return np.asarray(cutout.getchannel("A"))
 
 
-def apply_box(cutout: Image.Image, box: Box) -> BoxResult:
-    """cutout: the whole photo's, RGBA at full size; it isn't changed. What stays keeps its exact pixels."""
-    alpha = _alpha(cutout)
-    parts = _parts(alpha, box)
+def _cut_out(picture: Image.Image, keep: np.ndarray) -> None:
+    """Clears everything outside keep, the small copy's mask, in picture itself. In bands: a second picture of a
+    large photo is more memory than the server may have free. Hidden pixels lose their colour too."""
+    width, height = picture.size
+    rows, columns = (cv2.resize(np.arange(small, dtype=np.float32)[None], (full, 1),
+                                interpolation=cv2.INTER_NEAREST)[0].astype(int)
+                     for small, full in zip(keep.shape, (height, width)))
+    for top in range(0, height, BAND):
+        band = np.array(picture.crop((0, top, width, min(top + BAND, height))))
+        band[~keep[rows[top:top + BAND]][:, columns] | (band[..., 3] == 0)] = 0
+        picture.paste(Image.fromarray(band), (0, top))
+
+
+def apply_box(cutout: Image.Image, box: Box, in_place: bool = False) -> BoxResult:
+    """cutout: the whole photo's, RGBA at full size. What stays keeps its exact pixels.
+    in_place: changes cutout itself and returns it, which needs about half the memory. Otherwise it isn't changed."""
+    parts = _parts(_alpha(cutout), box)
+    image = cutout if in_place else cutout.copy()
     if not parts.item.any():
-        return BoxResult(cutout.copy(), [], [], False, True)
-    keep = cv2.resize(parts.keep.astype(np.uint8), cutout.size, interpolation=cv2.INTER_NEAREST).astype(bool)
-    image = cutout.copy()
-    image.putalpha(Image.fromarray(np.where(keep, alpha, 0).astype(np.uint8)))
-    return BoxResult(clear_hidden_pixels(image), _sides(parts.item, box, NEAR), _sides(parts.ends, box, 0),
+        return BoxResult(image, [], [], False, True)
+    _cut_out(image, parts.keep)
+    return BoxResult(image, _sides(parts.item, box, NEAR), _sides(parts.ends, box, 0),
                      bool(parts.others.sum() >= WORTH_SAYING * parts.item.sum() or parts.cables.any()), False)
 
 

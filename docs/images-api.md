@@ -51,7 +51,8 @@ Each side is at least 0.05. The photo is always kept whole. What a box does to a
   both are null before there is a cutout. The answer's `revision` is the new cutout version, for `source.cutoutRevision`, as after a tap. 422 `invalid_box`,
   `not_a_cutout`; 409 `cutout_changed` (there is a newer version the page doesn't know, also one saved while this
   ran), `cutout_ready` (there is a cutout: load the photo and send its revision), `picture_changed` (a version from
-  before a Retake); 404 `revision_expired`.
+  before a Retake); 404 `revision_expired`; 503 `low_memory` after up to 10 s without room to draw it: nothing changed,
+  the same request can be sent again. A new cutout waits up to 20 s for that, then stays whole with `box_failed`.
 
 ```jsonc
 "box": {"x", "y", "w", "h"} | null,   // of the saved edit's cutout (else the newest); before there is one, the box waiting
@@ -59,13 +60,20 @@ Each side is at least 0.05. The photo is always kept whole. What a box does to a
                "error": null},
   // touches: sides the item reaches or crosses; it was kept whole. cut: sides where something thin, such as a
   // cable, was cut off. left_out: a separate thing beside the item was left out. empty: nothing was found in the box, so the whole cutout stays.
-  // error: {"code": "box_failed", "message"}: the box (still in `box`) could not be put on this cutout, which is whole
+  // error: {"code": "box_failed", "message"}: `box` (null: the whole photo) is what the seller wants, but it could not
+  // be put on this cutout. A new cutout is then whole. One made while the box was moved (a tap, an edge stroke, a new
+  // cutout) can still show the earlier box. `PUT .../box` with the same `box` and this `revision` tries again
 "cutout_boxes": {"1": null, "2": {"box", "touches", "cut", "left_out", "empty", "error"}}  // every kept version; null: the whole photo
 ```
 
 A box belongs to its cutout version, so Undo brings the old one back. The whole cutout is kept as the version before
 (`cutout_sources`: `model`, then `box`). The seller's own changes are kept beside each version and drawn again when the
-box moves: what a tap removed stays removed, and what it brought back stays, also outside the box. A tap or edge stroke still being worked out when the box moves gets the new box. A new model run
+box moves: what a tap removed stays removed, and what it brought back stays, also outside the box. A tap or edge
+stroke still being worked out when the box moves gets the new box, or `box_failed` with it. Without memory to work out
+what a tap or stroke changed: 503 `low_memory` for a tap, a `failed` edge job with it, and nothing saved; the same can
+be sent again, and a box moved in between still counts. Only a tap that takes nothing away is saved all the same;
+`box_result` then has no hints (`touches`, `cut` empty, `left_out`, `empty` false) until the next move or tap. An edge
+job also fails with it if a box being drawn keeps the model from starting for more than 10 s. A new model run
 uses the box of the cutout the seller has now. An area chosen before the box moved elsewhere gets the new box when it is
 applied, or 409 `cutout_changed` if an Undo came between: choose again. `cutout_boxes` has only versions of the original
 in use: not those from before a Retake, nor of one that was undone. `newest_revision` may be higher than all of them.

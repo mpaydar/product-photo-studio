@@ -190,17 +190,29 @@ class EdgeJobs:
                     base = j.revision
         return base
 
+    def _newest_for(self, job: Job) -> Optional[int]:
+        """The same strokes sent again after low_memory count from when they were first sent: a box moved since then
+        isn't one the seller painted them on. Asked when the job starts, as the one before may still run when it's sent."""
+        with self._lock:
+            before = max((j for j in self._jobs.values() if j.seq < job.seq and j.strokes == job.strokes and
+                          (j.owner, j.photo_id, j.batch_id, j.base) == (job.owner, job.photo_id, job.batch_id, job.base)),
+                         key=lambda j: j.seq, default=None)
+        return before.newest if before and before.error == "low_memory" else job.newest
+
     def _run(self, job: Job) -> None:
         try:
             job.state = "running"
+            job.newest = self._newest_for(job)
             job.used_base = base = self._base_for(job)
             original, cutout = self._cutout(job.owner, job.photo_id, base, job.batch_id)
             cut, rgb, alpha = _inputs(original, cutout)
             band = band_of(job.strokes, cut.size)
             out = None
-            if fake_models.enabled() or model_process.models.has_memory():
+            if fake_models.enabled() or model_process.models.has_memory_after_box():
                 try:
                     out = band_refine.refine(rgb, alpha, band, _predict)
+                except model_process.BoxInTheWay:  # they can send it again: never a worse edge without a word
+                    raise
                 except model_process.LowMemory:  # another program took the memory just now
                     out = None
             if out is None:

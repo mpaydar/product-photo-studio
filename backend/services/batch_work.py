@@ -109,8 +109,9 @@ def _wide_gamut(path: Path) -> bool:
         return False
 
 
-def _thumb(img: Image.Image) -> bytes:
-    img = img.copy()
+def _thumb(img: Image.Image, in_place: bool = False) -> bytes:
+    """in_place: img itself becomes the small one, which saves a full-size copy."""
+    img = img if in_place else img.copy()
     img.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
     buf = io.BytesIO()
     save_plain(img, buf, "WEBP", quality=80)
@@ -180,9 +181,9 @@ def process_next_photo(library: Library) -> bool:
             logger.error("Photos wait: %s", problem)
         library.waiting_reason = "model_unavailable" if waiting else None
         return False
-    if not fake_models.enabled() and not model_process.models.has_memory(box=library.box_ahead()):
+    if not fake_models.enabled() and not model_process.models.has_memory():
         wait_finished()  # short of memory: the photo being finished frees its buffers first
-    if not fake_models.enabled() and not model_process.models.has_memory(box=library.box_ahead()):
+    if not fake_models.enabled() and not model_process.models.has_memory():
         waiting = library.has_waiting()
         if waiting and library.waiting_reason is None:  # once, not at every check
             model_process.models.log_memory("Photos wait for memory")
@@ -215,6 +216,8 @@ def process_next_photo(library: Library) -> bool:
         if OVERLAP:
             global _finishing
             _finishing = _finisher.submit(_finish, library, job, predicted, started)
+            if library.has_next_box(job.photo_id):
+                wait_finished()  # drawing the box needs the memory that the next photo's run would take
         else:
             _finish(library, job, predicted, started)
     except model_process.LowMemory:  # another program took the memory just now
