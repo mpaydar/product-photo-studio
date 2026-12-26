@@ -6,7 +6,8 @@ import {
   applyArea, checkAround, prepare, select, selectStatus,
   type Area, type Box, type Check, type Preparation, type Selection, type TapAction, type TapPoint,
 } from "./select";
-import { applyTapResult, isThin, keepOutcome, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS, withOtherSize, withoutTap } from "./tap";
+import { landAfterLeaving } from "./afterLeaving";
+import { applyTapResult, isThin, keepOutcome, MOST_OF_PICTURE, PART_OF_ITEM, SAME_STEP_MS, takeBackTap, withOtherSize, withoutTap } from "./tap";
 
 /** What is drawn over the photo. Masks are over the whole unturned photo. */
 export interface Mark {
@@ -202,6 +203,21 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
   };
   const latest = useRef({ state, onEdit, onEnd, onUndo, onHistory });
   latest.current = { state, onEdit, onEnd, onUndo, onHistory };
+  /** The editor closed. What was confirmed goes on. */
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
+  /**
+   * An answer after the photo was left: into its saved edit, which further parts of the same tap then go on. Throws
+   * when that edit went on to another cutout, so nothing more is asked for.
+   */
+  const land = (sent: number, change: (edit: EditState) => EditState) => {
+    const next = landAfterLeaving(photoKey, imageId!, sent, change);
+    if (!next) throw new Error("The photo was changed since.");
+    latest.current = { ...latest.current, state: next };
+  };
 
   // The check around the item
   const [confirming, setConfirming] = useState(false);
@@ -315,6 +331,12 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
     });
     const applied: Chosen = { ...chosen, index, revision, added, group, at: Date.now() };
     const was = chosen.revision, { edit } = keepOutcome(added, was !== undefined);
+    if (left.current) {
+      const sent = was ?? chosen.before.source.cutoutRevision!;
+      if (edit === "undo") land(sent, (s) => takeBackTap(s, chosen.before));
+      else if (edit === "take") land(sent, (s) => (was === undefined ? applyTapResult(s, revision, chosen.before.brush) : { ...s, source: { ...s.source, cutoutRevision: revision } }));
+      return undefined;
+    }
     if (was !== undefined) latest.current.onHistory((h) => (edit === "undo" ? withoutTap(h, was, chosen.before) : withOtherSize(h, was, revision)));
     else if (edit === "take") latest.current.onEdit(applyTapResult(latest.current.state, revision, chosen.before.brush), group);
     return applied;
@@ -668,8 +690,12 @@ export function useTaps({ photoKey, imageId, state, onEdit, onEnd, onUndo, onHis
         skipped.push(label);
         continue;
       }
-      const sent = latest.current.state.brush;
+      const sent = latest.current.state.brush, on = latest.current.state.source.cutoutRevision!;
       const { revision } = await applyArea(imageId!, { selection_id: selection.selection_id, area: selection.suggested, brush: sent });
+      if (left.current) {
+        land(on, (s) => applyTapResult(s, revision, sent));
+        continue;
+      }
       latest.current.onEdit(applyTapResult(latest.current.state, revision, sent), group);
       removed.push(label);
       last = { action: "remove", points: [check.point], selection, index: selection.suggested, before, revision, group, at: Date.now() };

@@ -1,3 +1,4 @@
+import { openEditor } from "./afterLeaving";
 import { useTextRead } from "./useTextRead";
 import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
@@ -294,6 +295,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [twoPlaces, setTwoPlaces] = useState<string>();
   const historyNow = useRef(history);
   historyNow.current = history;
+  // A tap confirmed in an earlier editor of this photo, answered only now, comes in here
+  useEffect(() => openEditor(key, {
+    state: () => historyNow.current.present,
+    apply: (next) => {
+      onEdit(next);
+      onEnd();
+    },
+  }), [key, onEdit, onEnd]);
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
