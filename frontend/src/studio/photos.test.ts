@@ -1034,3 +1034,48 @@ describe("photos with the same name, as iPhones make them", () => {
     expect(after.store.getState().unfinished.map((p) => p.name)).toEqual(["image.jpg"]);
   });
 });
+
+describe("retaken on another device", () => {
+  const open = async () => {
+    storage.set("studio.photos", JSON.stringify([{ key: "a", name: "mug.jpg", imageId: "id1", width: 40, height: 30, cutoutRevision: 1, thumb: "old", addedAt: 1 }]));
+    const app = await openApp();
+    app.store.setState({ photos: [{ key: "a", name: "mug.jpg", imageId: "id1", width: 40, height: 30, cutoutRevision: 1, thumb: "old", addedAt: 1, status: "ready" }], loaded: true });
+    return app;
+  };
+  it("the new picture and its cutout come in, and an open editor starts afresh", async () => {
+    const { store, photo } = await open();
+    api.listImages.mockResolvedValue([{ ...image("id1", 3), width: 60, height: 80 }]);
+    await store.getState().retakenElsewhere("a");
+    expect(photo()).toMatchObject({ cutoutRevision: 3, width: 60, height: 80, status: "ready" });
+    expect(photo().stamp).toBeGreaterThan(0);
+    expect(photo().thumb).toBeUndefined();
+    expect(server.setOriginalStamp).toHaveBeenLastCalledWith("id1", photo().stamp);
+  });
+  it("its cutout still being made: waited for, never the old one", async () => {
+    const { store, photo } = await open();
+    api.listImages.mockResolvedValue([{ ...image("id1"), processing: true }]);
+    await store.getState().retakenElsewhere("a");
+    expect(photo().cutoutRevision).toBeUndefined();
+    expect(["waiting", "removing"]).toContain(photo().status);
+  });
+  it("another cutout elsewhere: afresh only when it's of another original", async () => {
+    const { store, photo } = await open();
+    const before = photo();
+    const made = (source: string, based_on: number | null = null) => ({ source, based_on });
+    // 2 is a tap on 1; 4 is the retaken photo's first one, 5 a tap on it
+    api.listImages.mockResolvedValue([{ ...image("id1", 5), cutout_sources: { 1: made("model"), 2: made("tap", 1), 4: made("model"), 5: made("tap", 4) } }]);
+    await store.getState().retakenElsewhere("a", { from: 1, to: 2 });
+    await store.getState().retakenElsewhere("a", { from: 3, to: 5 }); // 3 isn't kept any more: not known
+    expect(photo()).toEqual(before);
+    await store.getState().retakenElsewhere("a", { from: 2, to: 5 });
+    expect(photo()).toMatchObject({ cutoutRevision: 5 });
+    expect(photo().stamp).toBeGreaterThan(0);
+  });
+  it("offline: what's here stays", async () => {
+    const { store, photo } = await open();
+    const before = photo();
+    api.listImages.mockRejectedValue(offline());
+    await store.getState().retakenElsewhere("a");
+    expect(photo()).toEqual(before);
+  });
+});

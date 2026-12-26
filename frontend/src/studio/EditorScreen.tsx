@@ -1,3 +1,5 @@
+import { openEditor } from "./afterLeaving";
+import { useSaveCutout } from "./saveCutout";
 import { useTextRead } from "./useTextRead";
 import { CoveredChip, LabelNote, ReadingNote, ScreenTextNote } from "./PrivacyNotes";
 import { postJson } from "../lib/http";
@@ -9,7 +11,7 @@ import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, withFirstCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -201,8 +203,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!cutout || !cutoutRevision || touching) return;
     // Not an edit of its own, so undo never brings the background back by surprise
-    // A tap's revision is newer than the photo's cutout and is kept
-    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision !== null && s.source.cutoutRevision >= cutoutRevision ? s : withCutout(s, cutoutRevision))));
+    // An edit that has a cutout keeps it: the photo's newest may be a tap, an edge or a box the seller undid
+    setHistory((h) => mapHistory(h, (s) => withFirstCutout(s, cutoutRevision)));
     // Also after edits from another device were opened, which may not know this cutout
   }, [cutout, cutoutRevision, touching, state.source.cutoutRevision]);
 
@@ -294,6 +296,14 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   const [twoPlaces, setTwoPlaces] = useState<string>();
   const historyNow = useRef(history);
   historyNow.current = history;
+  // A tap confirmed in an earlier editor of this photo, answered only now, comes in here
+  useEffect(() => openEditor(key, {
+    state: () => historyNow.current.present,
+    apply: (next) => {
+      onEdit(next);
+      onEnd();
+    },
+  }), [key, onEdit, onEnd]);
   useEffect(() => {
     if (!imageId) return;
     const next = new EditSaver(key, imageId, setProblem);
@@ -360,6 +370,9 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     thumbRenderer.current.render(canvas, fontsReady ? shown : { ...shown, texts: [] }, pictures, { maxSide: 320 });
     setThumb(key, canvas.toDataURL("image/webp", 0.8));
   };
+  useSaveCutout(state, (next) => {
+    if (imageId && editsNow.current === "loaded") saver.current?.save(next);
+  });
   const switcher = usePhotoSwitch(photo, from, () => saveNow.current());
   const pending = !state.source.cutoutRevision && ["uploading", "waiting", "removing"].includes(photo.status);
   const canSave = Boolean(imageId && pictures);
