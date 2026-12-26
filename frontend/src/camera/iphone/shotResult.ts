@@ -19,7 +19,7 @@ export interface TakenWith {
 // Each names the photo: the labels above the line are about the live picture, which may be fine again
 const CUT_OFF = { short: "Cut off?", text: "Part of the item may be cut off: step back and take it again" };
 const LEFT_OUT = { short: "Take a look", text: "We left out something beside your item." };
-const CUT_THIN = { short: "Take a look", text: "We cut off a thin part, like a cable, at the box." };
+const CUT_THIN = { short: "Take a look", text: "We cut off something thin at the box." };
 const WHOLE = "If it belongs to your item, tap Edit photo and use the whole photo";
 const NOTHING = { short: "Not in the box", text: "We found no item in the box, so the box isn't used." };
 const EDGES = { short: "Look at edges", text: "Edges may be wrong: take a look" };
