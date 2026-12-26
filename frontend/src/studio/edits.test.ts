@@ -783,3 +783,45 @@ describe("the server corrected the cutout: retaken on another device", async () 
     return saver();
   }
 });
+
+describe("a tap undone on another device while a change waits here", () => {
+  const on = (cutout: number, brightness = 0) => edit(newEditState(cutout), { adjust: { ...newEditState(cutout).adjust, brightness } });
+  /** Here on cutout 3, as on the server at revision 4; then changed offline. */
+  const waiting = async (next: EditState) => {
+    setSavedEdit("k", on(3), 4);
+    server.putEdit.mockRejectedValueOnce(new ApiError("offline", 0)).mockResolvedValue(6);
+    server.getEdit.mockResolvedValue({ revision: 4, state: on(3) });
+    const s = saver();
+    await s.load();
+    s.save(next);
+    await settle();
+    expect(localEdit("k")).toMatchObject({ state: next, base: 4, unsent: true });
+  };
+
+  it("another change here: the Undo stays, and so does the change", async () => {
+    await waiting(on(3, 0.3));
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(1) });
+    expect((await saver().load()).state).toMatchObject({ source: { cutoutRevision: 1 }, adjust: { brightness: 0.3 } });
+  });
+  it("undone here and something else changed there: the Undo here stays", async () => {
+    await waiting(on(1));
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(3, 0.3) });
+    expect((await saver().load()).state?.source.cutoutRevision).toBe(1);
+  });
+  it("a new tap here stays, also when the save is refused as out of date", async () => {
+    await waiting(on(4));
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(3, 0.3) });
+    server.putEdit.mockReset();
+    server.putEdit.mockRejectedValueOnce(new ApiError("changed", 409, { code: "edit_conflict" })).mockResolvedValue(6);
+    await saver().send();
+    await settle();
+    expect(localEdit("k")?.state.source.cutoutRevision).toBe(4);
+  });
+  it("both changed it, or a copy from before this was noted: the newer one, as before", async () => {
+    await waiting(on(4));
+    server.getEdit.mockResolvedValue({ revision: 5, state: on(1) });
+    expect((await saver().load()).state?.source.cutoutRevision).toBe(4);
+    localStorage.setItem("studio.edit.k", JSON.stringify({ state: on(3, 0.3), base: 4, unsent: true }));
+    expect((await saver().load()).state?.source.cutoutRevision).toBe(3);
+  });
+});
