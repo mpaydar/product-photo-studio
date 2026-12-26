@@ -148,9 +148,20 @@ let T0=0;const run=async(W,H)=>{const touch=W<1024;const{c,ev,bad,close}=await o
  await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("one Undo takes it back",(await rev())===before);
  // The same with an answer that fails: nothing changes, and coming back says so with the box still drawn
  const p2=await pull();await slow(true);await click("Use this box");await click("Crop");ok("the failure came",await answered());
- ok("nothing changed",(await rev())===before&&!(await frame()));await click("Fix");await sleep(400);const p3=await frame();
+ ok("nothing changed",(await rev())===before&&!(await frame()));
+ ok("said at once, over Crop",await has("We couldn't use the box this time. Your photo is fine."));
+ for(const b of["Try again","Change the box"]){const r=await button(b);ok("over Crop, "+b+": can be reached, 44 px "+JSON.stringify(r),r&&r.in&&r.h>=43.5)}
+ await shot("8-failed-over-crop");await click("Change the box");await sleep(400);const p3=await frame();
  ok("back in Fix: says what went wrong, the drawn box is still there "+JSON.stringify([p2,p3]),(await text()).includes("The server had a problem.")&&p3&&["x","y","w","h"].every(k=>near(p3[k],p2[k],.01)));
  await click("Cancel");await sleep(300);ok("Cancel: gone, with its message",!(await frame())&&!(await text()).includes("The server had a problem."));
+ // Too little free memory, made up here once: calm words, the drawn box stays, and it can be sent again at once
+ const p4=await pull();
+ await ev(`(()=>{const real=window.fetch;window.fetch=async(u,o)=>{if(o?.method!=="PUT"||!String(u).endsWith("/box"))return real(u,o);window.fetch=real;const m="There is not enough free memory to process photos right now. Close other programs or try again later.";return new Response(JSON.stringify({error:{code:"low_memory",message:m},detail:m}),{status:503,headers:{"Content-Type":"application/json","Retry-After":"60"}})}})()`);
+ await click("Use this box");ok("busy: says to try again in a moment",await has("The app is busy right now. Please try again in a moment."));
+ const p5=await frame();ok("busy: the drawn box stays "+JSON.stringify([p4,p5]),p5&&["x","y","w","h"].every(k=>near(p5[k],p4[k],.01)));ok("busy: nothing changed",(await rev())===before);
+ ok("busy: it can be sent again at once",(await button("Use this box"))?.off===false);await shot("9-busy");
+ await click("Use this box");let calm=before;for(let i=0;i<60&&calm===before;i++){await sleep(250);calm=await rev()}ok("sent again, it's used",calm!==before&&!(await frame()));
+ await click("Undo");for(let i=0;i<40&&(await rev())!==before;i++)await sleep(250);ok("Undo after that",(await rev())===before);
  // Leaving while choosing, before anything is sent, drops the drawn box
  await pull();await click("Crop");await sleep(200);await click("Fix");await sleep(400);ok("left while choosing: the box is as it was",!(await frame())&&(await rev())===before);
  console.log(W,"page errors:",JSON.stringify(bad));if(bad.length)problems.push("page errors");

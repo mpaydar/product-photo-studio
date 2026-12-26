@@ -30,6 +30,7 @@ import { Stage, type BrushSettings, type StageEdge } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
 import { ItemBoxNote } from "./ItemBoxPanel";
+import { overAnyTool } from "./itemBoxServer";
 import { useItemBox } from "./useItemBox";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, undoTarget, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
@@ -743,7 +744,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
         </div>
       )}
       <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onBringBack={() => onFixMode("restore")} onPaintEdge={() => onFixMode("edge")} />
-      {itemBox.note && !taps.note && !saving && (tool === "looks" || tool === "touchup") && (
+      {itemBox.note && !taps.note && !saving && (tool === "looks" || tool === "touchup" || overAnyTool(itemBox.note)) && (
         <ItemBoxNote kind={itemBox.note} onWhole={() => {
           openFix(); // Where a failure is said
           itemBox.whole();

@@ -45,4 +45,8 @@ describe("after the cutout", () => {
     expect(buttons(note("failed")).map((b) => b.says).slice(0, 2)).toEqual(["Try again", "Change the box"]);
     expect(note("failed")).not.toContain("Use the whole photo");
   });
+  it("taking the box away failed: the same calm words and ways on", () => {
+    expect(note("not-removed")).toContain("We couldn&#x27;t take the box away this time. Your photo is fine.");
+    expect(buttons(note("not-removed")).map((b) => b.says).slice(0, 2)).toEqual(["Try again", "Change the box"]);
+  });
 });

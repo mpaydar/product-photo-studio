@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { newEditState } from "../editor/editState";
 import { change, endGroup, startHistory, undo } from "../lib/history";
 import { ApiError } from "../lib/http";
-import { boxNote, boxProblem, changedMeanwhile, newestVersion, noteKey, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
+import { boxNote, boxProblem, changedMeanwhile, newestVersion, noteKey, noteNow, overAnyTool, readBoxes, sendBox, withBoxResult } from "./itemBoxServer";
 
 const box = { x: 0.1, y: 0.2, w: 0.5, h: 0.3 };
 const answer = { "7": null, "8": { box, touches: ["left"], empty: false }, "9": { box, touches: [], empty: true },
@@ -103,5 +103,34 @@ describe("the cutout was changed somewhere else", () => {
     expect(boxProblem(refused("picture_changed"))).toBe("This photo was retaken somewhere else. Reload the page to see the new one.");
     expect(boxProblem(refused("invalid_box", 422))).toBe("The server's words.");
     expect(boxProblem("x")).toBe("The box couldn't be changed. Try again.");
+  });
+});
+
+describe("a server that is short of memory", () => {
+  it("says to try again in a moment, not the server's own words", () => {
+    expect(boxProblem(new ApiError("Not enough memory.", 503, { code: "low_memory", retryAfterMs: 60_000 }))).toBe("The app is busy right now. Please try again in a moment.");
+  });
+});
+
+describe("what is said, and where", () => {
+  const box8 = readBoxes(answer)![8]!;
+  const failed = { ...box8, failed: true };
+  it("a box that couldn't be sent: at once when Fix cutout was left, in its panel while it's open", () => {
+    expect(noteNow({ active: false, choosing: true, problem: { box }, result: box8 })).toBe("failed");
+    expect(noteNow({ active: true, choosing: true, problem: { box }, result: box8 })).toBeUndefined();
+  });
+  it("taking the box away failed: the box is still used, so it says that instead", () => {
+    expect(noteNow({ active: false, choosing: true, problem: { box: null }, result: box8 })).toBe("not-removed");
+  });
+  it("a closed message stays closed, but not for a new problem", () => {
+    expect(noteNow({ active: false, choosing: false, result: failed, closed: noteKey(failed) })).toBeUndefined();
+    expect(noteNow({ active: false, choosing: false, result: failed })).toBe("failed");
+    expect(noteNow({ active: false, choosing: true, problem: { box }, result: failed, closed: noteKey(failed) })).toBe("failed");
+  });
+  it("nothing about the last box while a new one is chosen", () => {
+    expect(noteNow({ active: true, choosing: true, result: failed })).toBeUndefined();
+  });
+  it("only failures are said over any tool; the rest waits, so it's in nobody's way", () => {
+    expect((["failed", "not-removed", "nothing", "cut", "left-out"] as const).filter(overAnyTool)).toEqual(["failed", "not-removed"]);
   });
 });
