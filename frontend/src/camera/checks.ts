@@ -71,9 +71,9 @@ export const TIPS: Record<CheckId, string> = {
   bright: "Softer light will look better",
   glare: "Glare on the item: tilt it a little",
   "low-contrast": "Try a plainer background",
-  small: "Move closer, with room around the item",
+  small: "Move closer, but leave room inside the box",
   "cut-off": "Step back: part of the item is cut off",
-  box: "Move back a little: leave room inside the frame",
+  box: "Move back a little: leave room inside the box",
 };
 
 /**

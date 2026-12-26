@@ -60,6 +60,8 @@ const NO_PHOTOS: StudioPhoto[] = [];
 interface Press { x: number; y: number; t: number; mode: "down" | "press" | "drag" | "none"; ev0: number; timer?: ReturnType<typeof setTimeout> }
 /** How long "Couldn't save that photo" stays up. */
 const NOTICE_MS = 4000;
+/** After the photo's small copy: past ShotLanding's 850 ms. */
+const FIT_MS = 1500;
 
 /**
  * starting: asked for the camera. live: the picture is showing. paused: the phone took the camera away for a while
@@ -601,7 +603,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         // Made after the photo is on its way, so neither the upload nor the next photo waits for it
         void smallCopy(blob, width, height, () => !closed.current).then((copy) => {
           // Into the record even if the camera has been closed since
-          if (trial && copy?.read && copy.blur) void noteSharp(name, { soft: !copy.blur.ok, norm: copy.read.norm, dir: copy.read.dir, luma: copy.read.luma }, showed && copy.frame && frameFit(showed, copy.frame));
+          if (trial && copy?.read && copy.blur) {
+            const { blur, read, frame } = copy, sharp = { soft: !blur.ok, norm: read.norm, dir: read.dir, luma: read.luma };
+            void noteSharp(name, sharp);
+            // Once the photo has shrunk into the preview: it takes a moment's work, and nothing waits for it
+            if (showed && frame) setTimeout(() => void noteSharp(name, sharp, frameFit(showed, frame)), FIT_MS);
+          }
           if (closed.current) return copy && URL.revokeObjectURL(copy.url);
           const now = takenWith(afterSaving(answered, copy?.blur), meta, copy?.blur ? "read" : "unread");
           setShots((s) => s.map((x) => (x.key === key ? { ...x, small: copy?.url, taken: now } : x)));

@@ -18,8 +18,8 @@ export interface TakenWith {
 
 // Each names the photo: the labels above the line are about the live picture, which may be fine again
 const CUT_OFF = { short: "Cut off?", text: "Part of the item may be cut off: step back and take it again" };
-const OUT_OF_BOX = { short: "Look at edges", text: "The item reaches past the frame, so it was kept whole: take a look" };
-const NOTHING = { short: "Not in frame", text: "Nothing found inside the frame" };
+const OUT_OF_BOX = { short: "Look at edges", text: "Your item reaches past the box. We kept all of it." };
+const NOTHING = { short: "Not in the box", text: "We found no item in the box" };
 const EDGES = { short: "Look at edges", text: "Edges may be wrong: take a look" };
 const SOFT = { short: "Maybe soft", text: "Photo may be soft: retake?" };
 const FAULTS: Partial<Record<CheckAnswer["id"], { short: string; text: string }>> = {
@@ -106,7 +106,7 @@ export function shotResult(photo: StudioPhoto, taken?: TakenWith): ShotResult {
     case "ready":
       if (photo.stopped || !photo.cutoutRevision) return say("plain", "Photo kept", "Background kept");
       // Before the edges: stepping back is what helps, and a cut-off item often has doubtful edges too
-      if (boxed(photo)?.empty) return { ...say("look", NOTHING.short, NOTHING.text), more: "Take it again with the item in the frame, or use Whole photo" };
+      if (boxed(photo)?.empty) return { ...say("look", NOTHING.short, NOTHING.text), more: "Take it again with the item in the box, or use Whole photo" };
       if (cutOff(photo)) return say("look", CUT_OFF.short, CUT_OFF.text);
       if (edgesInDoubt(photo)) return say("look", EDGES.short, EDGES.text);
       // The live check's own "cut off" stands even if the server measured little contact: a cutout that lost the part
