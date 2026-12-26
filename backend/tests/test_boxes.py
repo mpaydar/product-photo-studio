@@ -430,7 +430,7 @@ def test_the_sellers_work_is_counted_and_stored_once(library, send, move, monkey
 
 # --- going back to the version before the box, and forward again
 
-NEW_TABLES = {"item_boxes", "cutout_boxes", "cutout_work"}
+NEW_TABLES = {"other_versions", "item_boxes", "cutout_boxes", "cutout_work"}
 
 
 def test_the_box_only_adds_tables(tmp_path):
@@ -447,6 +447,53 @@ def test_the_box_only_adds_tables(tmp_path):
         keys = [(f["table"], f["on_delete"]) for f in lib._all(f"PRAGMA foreign_key_list({table})")]
         assert keys == [("photos", "CASCADE")]
     lib.close()
+
+
+TRIAL_TABLES = """
+CREATE TABLE item_boxes (
+    photo_id TEXT PRIMARY KEY REFERENCES photos ON DELETE CASCADE, x REAL NOT NULL, y REAL NOT NULL,
+    w REAL NOT NULL, h REAL NOT NULL
+);
+CREATE TABLE cutout_boxes (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, root INTEGER NOT NULL,
+    x REAL, y REAL, w REAL, h REAL, touches TEXT NOT NULL, cut TEXT NOT NULL,
+    left_out INTEGER NOT NULL, empty INTEGER NOT NULL, PRIMARY KEY (photo_id, number)
+);
+"""  # as at ea1e070
+
+
+@pytest.mark.parametrize("filled", [False, True])
+def test_box_tables_of_a_trial_get_the_missing_columns(library, send, status, move, shown, filled):
+    i = send(LEFT)["image_id"]
+    tapped = paint(library, i, 2, (90, 90, 110, 110), 0)
+    db = library._db
+    kept = {"item_boxes": "photo_id, x, y, w, h",
+            "cutout_boxes": "photo_id, number, root, x, y, w, h, touches, cut, left_out, empty"}
+    for table, columns in kept.items():
+        db.execute(f"CREATE TEMP TABLE was_{table} AS SELECT {columns} FROM {table}")
+        db.execute(f"DROP TABLE {table}")
+    db.executescript(TRIAL_TABLES)
+    if filled:
+        for table in kept:
+            db.execute(f"INSERT INTO {table} SELECT * FROM was_{table}")
+    library._complete_box_tables()
+    library._complete_box_tables()  # and nothing more on the next start
+    if filled:
+        assert status(i)["box"] == LEFT and library._waiting_box(i) == boxes.Box(**LEFT)
+        moved = move(i, None, tapped)
+        assert shown(i, moved["revision"]) == [False, True]  # the seller's tap is still known
+    else:
+        assert not library._all("SELECT 1 FROM cutout_boxes")
+    assert send(RIGHT)["image_id"] and move(i, RIGHT, 1)["box"] == RIGHT
+
+
+def test_box_tables_that_cannot_be_completed_are_left_alone(library, send, caplog):
+    send(LEFT)
+    library._db.execute("ALTER TABLE cutout_boxes RENAME COLUMN touches TO other")
+    rows = [tuple(r) for r in library._all("SELECT * FROM cutout_boxes")]
+    library._complete_box_tables()
+    assert rows and [tuple(r) for r in library._all("SELECT * FROM cutout_boxes")] == rows
+    assert "cutout_boxes in library.db has other columns" in caplog.text
 
 
 def as_the_older_version_saves(library, i, number):
@@ -494,12 +541,92 @@ def test_retake_takes_its_own_box_and_undo_brings_the_old_one_back(client, libra
                       data={"base_revision": 1, "box": json.dumps(RIGHT)})
     assert res.status_code == 200, res.text
     assert status(i)["box"] == RIGHT and status(i)["box_result"] is None
-    assert move(i, RIGHT, 2, 409)["error"]["code"] == "picture_changed"
+    assert move(i, RIGHT, 2, 409, newest=2)["error"]["code"] == "picture_changed"
     batch_work.process_next_photo(library)
     now = status(i)
     assert now["box"] == RIGHT and shown(i, now["version_revisions"]["nobg"]) == [False, True]
     assert client.post(f"/api/images/{i}/replace/undo", json={"base_revision": 2}).status_code == 200
     assert library._waiting_box(i) == boxes.Box(**LEFT) and status(i)["cutout_boxes"]["2"]["box"] == LEFT
+
+
+def retake(client, i, base, **data):
+    res = client.post(f"/api/images/{i}/replace", data={"base_revision": base, **data},
+                      files={"file": ("b.png", png(scene().resize((800, 400))))})
+    assert res.status_code == 200, res.text
+    return res.json()["edit"]["revision"]
+
+
+def undo_retake(client, i, base):
+    res = client.post(f"/api/images/{i}/replace/undo", json={"base_revision": base})
+    assert res.status_code == 200, res.text
+
+
+def test_an_undone_retake_leaves_no_version_the_page_could_take(client, library, send, status, move):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    base = retake(client, i, 1, box=json.dumps(RIGHT))
+    assert status(i)["cutout_boxes"] == {}  # not the earlier photo's
+    batch_work.process_next_photo(library)
+    high = max(int(n) for n in status(i)["cutout_boxes"])
+    assert high > 3 and move(i, None, 2, 409, newest=high)["error"]["code"] == "picture_changed"
+    undo_retake(client, i, base)
+    assert list(status(i)["cutout_boxes"]) == ["1", "2"] and status(i)["box"] == LEFT
+    assert move(i, None, high, 409, newest=high)["error"]["code"] == "picture_changed"  # the retaken photo's
+    moved = move(i, None, 2, newest=high)  # the page where the retake was undone knows the high number
+    assert moved["revision"] > high and moved["cutout_boxes"].keys() == {"1", "2", str(moved["revision"])}
+    assert Image.open(library.image_path("local", i, revision=moved["revision"])).size == SIZE
+    again = move(i, RIGHT, 2, newest=moved["revision"])["revision"]
+    tapped = paint(library, i, again, (290, 90, 310, 110), 0)
+    assert move(i, LEFT, again, 409, newest=again)["error"]["code"] == "cutout_changed"
+    assert move(i, LEFT, again, newest=tapped)["box"] == LEFT
+
+
+def test_the_earlier_own_highest_number_is_enough_after_an_undone_retake(client, library, send, move):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    base = retake(client, i, 1)
+    batch_work.process_next_photo(library)
+    undo_retake(client, i, base)
+    assert move(i, RIGHT, 2, newest=2)["box"] == RIGHT
+
+
+def test_versions_of_an_earlier_photo_stay_out_when_the_undo_time_is_over(client, library, send, status, monkeypatch):
+    i = send(LEFT)["image_id"]
+    retake(client, i, 0, box=json.dumps(RIGHT))
+    real = library_module.time.time
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(library_module.time, "time", lambda: real() + 25 * 3600)
+        client.get(f"/api/images/{i}/status")  # used, so the photo itself is kept
+        library.cleanup_expired()
+    assert library._retaken_at(i) == 0
+    assert status(i)["cutout_boxes"] == {} and status(i)["box"] == RIGHT and status(i)["box_result"] is None
+
+
+def test_two_retakes_and_one_undo(client, library, send, status):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    base = retake(client, i, 1)
+    batch_work.process_next_photo(library)
+    second = list(status(i)["cutout_boxes"])
+    base = retake(client, i, base)
+    batch_work.process_next_photo(library)
+    assert second and not set(second) & set(status(i)["cutout_boxes"])
+    undo_retake(client, i, base)
+    assert list(status(i)["cutout_boxes"]) == second
+
+
+def test_a_removal_chosen_before_a_retake_and_its_undo_keeps_the_photos_own_box(client, library, send, shown, choose):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    remove = choose(i)
+    base = retake(client, i, 1, box=json.dumps(RIGHT))
+    batch_work.process_next_photo(library)
+    undo_retake(client, i, base)
+    res = remove()
+    if res.status_code == 200:
+        assert res.json()["box"] == LEFT and shown(i, res.json()["revision"]) == [False, False]
+    else:
+        assert res.status_code in (404, 409)
 
 
 # --- two things at once
@@ -635,7 +762,100 @@ def test_after_an_undo_the_old_box_counts(client, send, status, move, shown):
     assert move(i, None, 2)["box"] is None  # and moving on from the older version works
 
 
+@pytest.fixture
+def choose(client, monkeypatch):
+    """Choose the left thing on version 2, to remove it. Returns what presses "Remove"."""
+    from .test_taps import ready
+
+    def _choose(i):
+        monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+        url = f"/api/images/{i}"
+        ready(client, url)
+        choice = client.post(f"{url}/select", json={"revision": 2, "points": [[0.25, 0.5]], "action": "remove"}).json()
+        return lambda **more: client.post(f"{url}/select/apply",
+                                          json={"selection_id": choice["selection_id"], "area": 0, **more})
+    return _choose
+
+
+def test_a_box_moved_between_choosing_and_removing(client, send, status, move, shown, choose):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    remove = choose(i)
+    moved = move(i, None, 2)["revision"]  # on another device, before or after its edit is saved
+    res = remove().json()
+    assert res["box"] is None and shown(i, res["revision"]) == [False, True]
+    use(client, i, moved)
+    res = remove(instead_of=res["revision"]).json()
+    assert res["box"] is None and shown(i, res["revision"]) == [False, True]
+
+
+def test_an_old_choice_after_a_move_and_its_undo_asks_again(client, send, status, move, shown, choose):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    remove = choose(i)
+    use(client, i, move(i, None, 2)["revision"])
+    use(client, i, 2)  # Undo
+    before = status(i)
+    res = remove()
+    assert (res.status_code, res.json()["error"]["code"]) == (409, "cutout_changed")
+    assert status(i) == before
+    res = choose(i)().json()  # choosing again works, with the box on the screen
+    assert res["box"] == LEFT and shown(i, res["revision"]) == [False, False]
+
+
+def test_an_edit_saved_after_choosing_is_no_reason_to_ask_again(client, send, choose):
+    i = send(LEFT)["image_id"]
+    use(client, i, 2)
+    remove = choose(i)
+    use(client, i, 2)
+    assert remove().json()["box"] == LEFT
+
+
+def test_a_full_batch_keeps_the_work_a_moved_box_goes_on_using(library, send, move, shown):
+    i = send(LEFT)["image_id"]
+    tapped = paint(library, i, 2, (90, 90, 110, 110), 0)
+    move(i, RIGHT, 2)  # after an Undo of the tap: the newest version, without it
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(library, "_make_room", lambda batch, photo, incoming: library._droppable(photo))
+        first = move(i, None, tapped)["revision"]  # after another Undo, not saved
+    assert not library._one("SELECT 1 FROM revisions WHERE photo_id = ? AND number = ?", i, tapped)
+    assert shown(i, first) == [False, True]
+    assert shown(i, move(i, LEFT, first)["revision"]) == [False, False]
+    counted, there, copies = stored(library, i)
+    assert counted == there and copies == 1
+
+
+@pytest.mark.parametrize("key", ["cutoutRevision", "originalRevision"])
+def test_a_version_number_that_cannot_exist(client, library, send, status, key):
+    i = send(LEFT)["image_id"]
+    huge = {"version": 1, "source": {"removeBackground": True, "cutoutRevision": 2, key: 2**70}}
+    for url, call in ((f"/api/images/{i}/edit", {"base_revision": 0, "state": huge}),
+                      (f"/api/images/{i}/render", {"state": huge})):
+        res = client.request("PUT" if url.endswith("edit") else "POST", url, content=json.dumps(call),
+                             headers={"Content-Type": "application/json"})
+        assert res.status_code == 422, res.text
+    library._db.execute("REPLACE INTO edits VALUES (?, 1, ?)", (i, json.dumps(huge)))  # saved before this check
+    assert client.get("/api/images").status_code == 200 and status(i)["box"] == LEFT
+    use(client, i, 2)  # and it can be repaired
+
+
 # --- when the box fails
+
+def test_a_box_ahead_needs_its_own_memory(library, send, monkeypatch):
+    from backend.services import model_process
+
+    needed = []
+    monkeypatch.setattr(model_process.models, "has_memory", lambda model="cutout", box=False: needed.append(box) or True)
+    monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
+    send()
+    send(LEFT)
+    send()  # the photo with a box is done: no more than before
+    assert needed == [False, False, True, True, False, False]  # asked twice for each photo
+    free = model_process.memory_needed("cutout")
+    process = model_process.ModelProcess(["true"])
+    monkeypatch.setattr(process, "_memory", lambda: (free + model_process.BOX_MEMORY_MB - 1, 0))
+    assert process.has_memory() and not process.has_memory(box=True)
+
 
 FAILED = {"touches": [], "cut": [], "left_out": False, "empty": False}
 
@@ -712,6 +932,7 @@ def test_a_full_batch_keeps_a_new_cutout_without_the_box(client, library, send, 
     after = client.post("/api/remove-bg", json={"image_id": i}).json()
     assert tries[1] < tries[0] and after["revision"] == 3
     assert after["box_result"]["error"]["code"] == "box_failed" and after["box"] == LEFT
+    assert after["edge_check"] is None  # it was measured on the cutout nobody sees
     counted, there, _ = stored(library, i)
     assert counted == there
 

@@ -66,7 +66,9 @@ Each side is at least 0.05. The photo is always kept whole. What a box does to a
 A box belongs to its cutout version, so Undo brings the old one back. The whole cutout is kept as the version before
 (`cutout_sources`: `model`, then `box`). The seller's own changes are kept beside each version and drawn again when the
 box moves: what a tap removed stays removed, and what it brought back stays, also outside the box. A tap or edge stroke still being worked out when the box moves gets the new box. A new model run
-uses the box of the cutout the seller has now.
+uses the box of the cutout the seller has now. An area chosen before the box moved elsewhere gets the new box when it is
+applied, or 409 `cutout_changed` if an Undo came between: choose again. `cutout_boxes` has only versions of the original
+in use: not those from before a Retake, nor of one that was undone. `newest_revision` may be higher than all of them.
 
 ## Check the edges
 
