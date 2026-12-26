@@ -329,6 +329,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     if (how !== "new") {
       clearTimeout(held?.timer);
       if (held?.mode === "box" && how === "undo") setSet(held.set0);
+      if (held?.mode === "drag" && how === "undo") cam.setEv(held.ev0);
       if (held && held.mode !== "press") held.mode = "none";
       return;
     }
@@ -410,7 +411,8 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     if (!item) return;
     releaseLook(item);
     setLookKept(false);
-    void freeLook(source);
+    // The box may have moved while the look was held: focus and exposure go to it now
+    void freeLook(source).then(() => setSwaps((n) => n + 1));
   };
   const coarse = useMatch("(pointer: coarse)");
   const ios = isIOS();
