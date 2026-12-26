@@ -366,13 +366,40 @@ def test_a_cut_cable_brought_back_is_no_longer_cut():
     whole, shown = np.zeros((100, 200, 4), np.uint8), np.zeros((100, 200, 4), np.uint8)
     for picture in (whole, shown):
         picture[30:70, 20:80, 3] = 255
-    shown[48:52, 80:90, 3] = whole[48:52, 80:200, 3] = 255  # the cable, cut at the box
+    shown[49:51, 80:90, 3] = whole[49:51, 80:200, 3] = 255  # the cable, cut at the box
     box = boxes.Box(0.05, 0.1, 0.4, 0.8)
+    made = boxes.draw(1, png(Image.fromarray(whole)), box)
+    assert (made.cut, made.left_out) == (["right"], False)
     assert boxes._still_out(whole, shown, box, ["right"], False) == (["right"], False)
     assert boxes._still_out(whole, whole, box, ["right"], False) == ([], False)
     whole[80:95, 20:80, 3] = 255  # another thing, still out, beside the cable that is back
-    shown[48:52, 80:200, 3] = 255
+    shown[49:51, 80:200, 3] = 255
     assert boxes._still_out(whole, shown, box, ["right"], True) == ([], True)
+
+
+@pytest.mark.parametrize("size", [8, 40])  # a small and a large thing on the cable
+def test_a_thing_that_went_with_its_cable_stays_left_out_until_it_is_back(size):
+    whole = np.zeros((200, 400, 4), np.uint8)
+    thing = np.s_[100 - size // 2:100 + size // 2, 290:290 + size, 3]
+    whole[60:140, 140:220, 3] = whole[99:101, 220:290, 3] = whole[thing] = 255
+    whole[150:170, 150:170, 3] = 255  # something the seller brings back first, not what the box took away
+    box = boxes.Box(0.2, 0.1, 0.5, 0.8)
+    file = png(Image.fromarray(whole))
+    first = boxes.draw(1, file, box)
+    assert (first.cut, first.left_out) == (["right"], True)
+
+    work = boxes.Work.none((400, 200))
+    work.where[150:170, 150:170], work.pixels[150:170, 150:170] = boxes.BROUGHT_BACK, whole[150:170, 150:170]
+    other = boxes.draw(1, file, box, work)
+    assert (other.cut, other.left_out) == (["right"], True)
+
+    work.where[90:110, 215:240], work.pixels[90:110, 215:240] = boxes.BROUGHT_BACK, whole[90:110, 215:240]
+    some = boxes.draw(1, file, box, work)  # a part of the cable only
+    assert (some.cut, some.left_out) == (["right"], True)
+
+    work.where[70:130, 215:340], work.pixels[70:130, 215:340] = boxes.BROUGHT_BACK, whole[70:130, 215:340]
+    back = boxes.draw(1, file, box, work)
+    assert (back.cut, back.left_out) == ([], False)
 
 
 # --- space

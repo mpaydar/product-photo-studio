@@ -149,23 +149,28 @@ class Work:
 
 def _still_out(whole: np.ndarray, shown: np.ndarray, box: Box, cut: list[str],
                left_out: bool) -> tuple[list[str], bool]:
-    """What the box took away, after the seller brought something back: only what is still missing is reported."""
+    """What the box took away, after the seller brought something back: only what is still missing is reported.
+    whole: with the seller's work. item_box says which parts the box takes away from it, and why."""
     from backend.services import item_box
 
     if not cut and not left_out:
         return cut, left_out
-    scale = min(1.0, item_box.WORK_SIDE / max(shown.shape[:2]))
-    size = (max(1, round(shown.shape[1] * scale)), max(1, round(shown.shape[0] * scale)))
-    visible, all_of_it = (cv2.resize(p[..., 3], size, interpolation=cv2.INTER_AREA) > 127 for p in (shown, whole))
-    count, pieces = cv2.connectedComponents((all_of_it & ~visible).astype(np.uint8), connectivity=8)
-    x, y, w, h = (round(v * size[i % 2]) for i, v in enumerate(box))
-    band = max(3, round(0.01 * max(size)))  # just outside a side: there what was cut ends
-    beside = {"left": np.s_[y:y + h, max(0, x - band):x], "right": np.s_[y:y + h, x + w:x + w + band],
-              "top": np.s_[max(0, y - band):y, x:x + w], "bottom": np.s_[y + h:y + h + band, x:x + w]}
-    ends = {side: set(np.unique(pieces[beside[side]]).tolist()) - {0} for side in cut}
-    areas = np.bincount(pieces.ravel(), minlength=count)
-    rest = sum(int(areas[n]) for n in range(1, count) if n not in set().union(*ends.values()))
-    return [s for s in cut if ends[s]], left_out and rest >= item_box.WORTH_SAYING * int(visible.sum())
+    parts = item_box._parts(whole[..., 3], box)
+    size = parts.item.shape[::-1]  # its small copy
+    visible = cv2.resize(shown[..., 3], size, interpolation=cv2.INTER_AREA) > 127
+    missing = (cv2.resize(whole[..., 3], size, interpolation=cv2.INTER_AREA) > 127) & ~visible
+    things = (parts.others & missing).sum() >= item_box.WORTH_SAYING * parts.item.sum()
+    left_out = left_out and bool(things or _not_back(parts.cables, missing).any())
+    sides = item_box._sides(_not_back(parts.ends, missing), box, 0)
+    return [side for side in cut if side in sides], left_out
+
+
+def _not_back(parts: np.ndarray, missing: np.ndarray) -> np.ndarray:
+    """What is missing of these parts, without the thin rim a brush can leave of one that is back."""
+    count, pieces = cv2.connectedComponents(parts.astype(np.uint8), connectivity=8)
+    gone = np.bincount(pieces[missing], minlength=count) >= 0.1 * np.bincount(pieces.ravel(), minlength=count)
+    gone[0] = False
+    return gone[pieces] & missing
 
 
 def draw(root: int, whole: Path | bytes, box: Optional[Box], work: Optional[Work] = None) -> Boxed:
