@@ -1,9 +1,9 @@
 import { requestFocus } from "./zoom";
 import { useEffect, useRef, useState } from "react";
 import type { EditState } from "../editor/editState";
-import { ApiError } from "../lib/http";
 import { EditSaver, loadLocalEdit } from "./edits";
-import { alphaOf, bandInPhoto, cutoutChange, EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, farFromOutline, refineEdge, SMALL_CHANGE, type AlphaMap, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
+import { alphaOf, bandInPhoto, cutoutChange, EDGE_PAUSE_MS, edgeBody, edgeOutcome, edgeEstimate, edgeMessage, edgeProblem, farFromOutline, refineEdge, SMALL_CHANGE, type AlphaMap, type EdgeJob, type EdgeSize, type EdgeStroke } from "./edge";
+import { isLowMemory } from "./lowMemory";
 import { loadPicture, PREVIEW_SIDE } from "./pictures";
 import type { TapPoint } from "./select";
 import { photoUrl } from "./server";
@@ -19,6 +19,8 @@ const editors = new Map<string, OpenEditor>();
 
 /** The result is said without comparing the cutouts if the new one takes longer than this to load. */
 const COMPARE_MS = 3000;
+/** Strokes kept after the editor closed are tried again this much later, never at once: offline fails at once too. */
+const AWAY_RETRY_MS = 15_000;
 
 /** Light: a light checker, for dark rims. Dark: for light rims. Photo: the original, faint, behind. */
 export type EdgeBackdrop = "light" | "dark" | "photo";
@@ -111,6 +113,8 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
     const revision = base?.source.cutoutRevision;
     if (running.current || strokes.length === 0 || !id || !size || !revision) return;
     running.current = true;
+    let failed = false;
+    let busy = false;
     putBands([]);
     if (open.current) setSent(strokes);
     setPhase({ kind: "running", ahead: 0, since: Date.now() });
@@ -138,19 +142,21 @@ export function useEdge({ photoKey, imageId, state, photo, onEdit, onEnd, autoBa
         ? await Promise.race([cutoutAlpha(job.revision), new Promise<undefined>((r) => setTimeout(() => r(undefined), COMPARE_MS))]) : undefined;
       to?.say({ kind: "result", ...edgeMessage(job, far, before && after && cutoutChange(before, after)) });
     } catch (err) {
-      const offline = err instanceof ApiError && (err.status === 0 || err.status >= 500);
-      // Offline or the server restarting: kept for Try again. A refused band (4xx) would only be refused again
-      if (offline) putBands([...strokes, ...pending.current]);
-      const text = err instanceof ApiError && err.status === 0 ? "Connection lost. Your strokes are kept."
-        : offline ? "The server couldn't refine it just now. Your strokes are kept."
-        : `This stroke couldn't be used${err instanceof Error && err.message ? `: ${err.message}` : "."} Paint it again.`;
+      // Offline or the server restarting or busy: kept for Try again. A refused band (4xx) would only be refused again
+      const { text, kept } = edgeProblem(err);
+      failed = kept;
+      busy = isLowMemory(err);
+      if (kept) putBands([...strokes, ...pending.current]);
       target()?.say({ kind: "problem", text });
     } finally {
       if (open.current) setSent([]);
       running.current = false;
       // Painted meanwhile: next, after the same pause; right away once the editor has closed
       if (pending.current.length > 0) {
-        if (open.current) schedule();
+        // A busy server isn't asked again by itself: the seller has Try again
+        if (open.current) {
+          if (!busy) schedule();
+        } else if (failed) timer.current = setTimeout(() => void run(), AWAY_RETRY_MS);
         else void run();
       }
     }

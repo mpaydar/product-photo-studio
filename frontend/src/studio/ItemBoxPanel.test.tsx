@@ -49,6 +49,10 @@ describe("after the cutout", () => {
     expect(note("not-used")).toContain("We couldn&#x27;t use the box this time. Your photo is fine.");
     expect(buttons(note("not-used")).map((b) => b.says)).toEqual(["Try again", ""]);
   });
+  it("a box that should have gone, from before: told, no chore", () => {
+    expect(note("still-there")).toContain("We couldn&#x27;t take the box away this time. Your photo is fine.");
+    expect(buttons(note("still-there")).map((b) => b.says)).toEqual(["Try again", ""]);
+  });
   it("a known reason in its own words", () => {
     const html = renderToStaticMarkup(<ItemBoxNote kind="failed" says="The app is busy right now." onChange={none} onWhole={none} onAgain={none} onClose={none} />);
     expect(html).toContain("The app is busy right now.");

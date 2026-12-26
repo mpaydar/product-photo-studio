@@ -1,17 +1,19 @@
 import type { EditState } from "../editor/editState";
 import { ApiError, request } from "../lib/http";
 import { readBox, type ItemBox } from "./itemBox";
+import { BUSY_NOW, isLowMemory } from "./lowMemory";
 
 /** The box a cutout version was made with, and what it did. */
 export interface BoxResult {
-  box: ItemBox;
+  /** Null only when it `failed`: the whole photo was wanted. */
+  box: ItemBox | null;
   /** A thin part that runs out of the photo, such as a cable, was cut at the box. */
   cut: boolean;
   /** A separate piece beside the item was left out. */
   leftOut: boolean;
   /** Nothing was found in the box, so it wasn't used. */
   empty: boolean;
-  /** The server couldn't put the box on this cutout, which is the whole one; `box` is the one that was wanted. */
+  /** The server couldn't put `box`, the one that was wanted, on this cutout. It may still show an earlier one. */
   failed: boolean;
 }
 
@@ -25,12 +27,12 @@ export function readBoxes(value: unknown): CutoutBoxes | undefined {
   for (const [revision, entry] of Object.entries(value)) {
     const { box, cut, left_out, empty, error } = (entry ?? {}) as { box?: unknown; cut?: unknown; left_out?: unknown; empty?: unknown; error?: unknown };
     const read = readBox(box);
-    out[Number(revision)] = read && { box: read, cut: Array.isArray(cut) && cut.length > 0, leftOut: left_out === true, empty: empty === true, failed: Boolean(error) };
+    out[Number(revision)] = !read && !error ? null : { box: read, cut: Array.isArray(cut) && cut.length > 0, leftOut: left_out === true, empty: empty === true, failed: Boolean(error) };
   }
   return out;
 }
 
-export type BoxNoteKind = "failed" | "not-removed" | "not-used" | "nothing" | "cut" | "left-out";
+export type BoxNoteKind = "failed" | "not-removed" | "not-used" | "still-there" | "nothing" | "cut" | "left-out";
 
 /** The one thing to say. An item that only reaches past the box stays whole, so that is no news. */
 export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | undefined =>
@@ -39,7 +41,8 @@ export const boxNote = (result: BoxResult | null | undefined): BoxNoteKind | und
 /** What a message is about: the same after a tap, whose new version keeps the box and what it did. */
 export function noteKey(result: BoxResult | null | undefined): string | undefined {
   const kind = boxNote(result);
-  return kind && result ? `${kind} ${result.box.x} ${result.box.y} ${result.box.w} ${result.box.h}` : undefined;
+  const at = result?.box;
+  return kind && `${kind} ${at ? `${at.x} ${at.y} ${at.w} ${at.h}` : "whole"}`;
 }
 
 /** What to say now. `problem`: the box that couldn't be sent, or null when taking it away failed; Fix cutout says that itself while it's open. */
@@ -48,7 +51,7 @@ export function noteNow({ active, choosing, problem, sent, result, closed }: {
   /** A box is drawn, not sent or not accepted yet. */
   choosing: boolean;
   problem?: { box: ItemBox | null };
-  /** The box the seller sent last. One that failed without being sent here, such as the camera's, isn't theirs to mend. */
+  /** The box the seller sent last, null for the whole photo. One that failed without being sent here, such as the camera's, isn't theirs to mend. */
   sent?: ItemBox | null;
   result: BoxResult | null | undefined;
   /** The noteKey of the message the seller closed. */
@@ -57,7 +60,9 @@ export function noteNow({ active, choosing, problem, sent, result, closed }: {
   if (problem && !active) return problem.box ? "failed" : "not-removed";
   if (choosing || closed === noteKey(result)) return undefined;
   const kind = boxNote(result);
-  return kind === "failed" && !(sent && result && sameSpot(sent, result.box)) ? "not-used" : kind;
+  if (kind !== "failed" || !result) return kind;
+  if (!result.box) return sent === null ? "not-removed" : "still-there";
+  return sent && sameSpot(sent, result.box) ? "failed" : "not-used";
 }
 
 /** The server may round what it was sent. */
@@ -76,7 +81,7 @@ export const changedMeanwhile = (err: unknown): boolean => err instanceof ApiErr
 export function knownReason(err: unknown): string | undefined {
   if (changedMeanwhile(err)) return "This cutout was changed somewhere else, so you see the newest one now. Your change isn't in it yet. Please try again.";
   if (err instanceof ApiError && err.code === "picture_changed") return "This photo was retaken somewhere else. Reload the page to see the new one.";
-  if (err instanceof ApiError && err.code === "low_memory") return "The app is busy right now. Please try again in a moment.";
+  if (isLowMemory(err)) return BUSY_NOW;
   return undefined;
 }
 
