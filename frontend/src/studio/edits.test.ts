@@ -778,6 +778,29 @@ describe("the server corrected the cutout: retaken on another device", async () 
     expect(localEdit("k")?.state.source.cutoutRevision).toBeNull();
     expect(told).toHaveBeenCalledOnce();
   });
+  it("a retake undone elsewhere: the higher number of the other photo never wins again, also when joined", async () => {
+    server.putEdit.mockResolvedValueOnce({ revision: 8, source: { cutoutRevision: 3 } })
+      .mockRejectedValueOnce(new ApiError("changed", 409, { code: "edit_conflict" })).mockResolvedValue(11);
+    const s = saver();
+    s.save(on(6, 0.3)); // a tap on the retaken photo
+    await settle();
+    server.getEdit.mockResolvedValue({ revision: 10, state: on(3, 0.1) });
+    s.save(on(6, 0.5));
+    for (let i = 0; i < 5; i++) await settle();
+    expect(server.putEdit).toHaveBeenLastCalledWith("id", on(3, 0.5), 10);
+    expect(localEdit("k")).toEqual({ state: on(3, 0.5), base: 11, unsent: false });
+  });
+  it("no cutout yet, then the new one: joined with it, never with the old number", async () => {
+    server.putEdit.mockResolvedValueOnce({ revision: 8, source: { cutoutRevision: null } })
+      .mockRejectedValueOnce(new ApiError("changed", 409, { code: "edit_conflict" })).mockResolvedValue(11);
+    const s = saver();
+    s.save(on(1, 0.3));
+    await settle();
+    server.getEdit.mockResolvedValue({ revision: 10, state: on(4, 0.1) });
+    s.save(on(1, 0.5));
+    for (let i = 0; i < 5; i++) await settle();
+    expect(localEdit("k")?.state.source.cutoutRevision).toBe(4);
+  });
   it("only the original's number was of the other one: the cutout stays", async () => {
     server.putEdit.mockResolvedValueOnce({ revision: 8, source: { originalRevision: null } });
     await saverWith(edit(on(4, 0.3), { source: { removeBackground: true, originalRevision: 2, cutoutRevision: 4 } })).flush();
