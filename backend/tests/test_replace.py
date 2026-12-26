@@ -1,8 +1,11 @@
 """Retake: a new photo in place of one, keeping its look; Undo brings the old one back for 24 hours."""
 import io
+import json
+import threading
 
 from PIL import Image
 
+from backend.errors import ApiError
 from backend.services import batch_work, library as library_module
 
 from .conftest import png, product_photo
@@ -362,3 +365,203 @@ def test_a_retake_remakes_the_tile_size_too(client, upload):
     res = client.post(f"{url}/replace", files={"file": ("b.png", png(blue))}, data={"base_revision": "0"})
     assert res.status_code == 200, res.text
     assert _colour(client.get(url, params={"size": "medium"}))[2] > 150, "made again from the new photo"
+
+
+# --- Two devices: B still shows the photo from before the retake (or from one that was undone) and saves its edit
+
+def _with(number, **look):
+    """An edit as the app sends it."""
+    return {"version": 1, "brush": [], **look,
+            "source": {"removeBackground": number is not None, "originalRevision": None, "cutoutRevision": number}}
+
+
+def _put(client, url, state, base):
+    return client.put(f"{url}/edit", json={"state": state, "base_revision": base})
+
+
+def _nobg(client, image):
+    return client.get(f"/api/images/{image}/status").json()["version_revisions"].get("nobg")
+
+
+def _tap(library, image, number, batch=None):
+    """A cutout made by a tap on this one."""
+    data = library._path(batch or library._one("SELECT batch_id FROM photos WHERE id = ?", image)["batch_id"], library._one(
+        "SELECT file FROM revisions WHERE photo_id = ? AND number = ?", image, number)["file"]).read_bytes()
+    return library.save_revision("local", image, "nobg", data, batch, data if batch else None, source="tap", based_on=number)
+
+
+def _undo_retake(client, image, base):
+    res = client.post(f"/api/images/{image}/replace/undo", json={"base_revision": base})
+    assert res.status_code == 200, res.text
+    return res.json()["edit"]["revision"]
+
+
+def test_an_old_page_that_joins_after_a_conflict_gets_the_new_cutout(client, upload, library):
+    """Arshia's cases 1 and 3: refused, loads the edit, and sends it again with its own, higher number."""
+    image, old = _cut_out_photo(client, upload, library)
+    url = f"/api/images/{image}"
+    base = _save(client, image, _with(old), 0)
+    _replace(client, image, base)
+    run_all(library)
+    new = _nobg(client, image)
+    turned = _with(old, orient={"rotate": 90, "flip": False}, version=2,
+                   covers=[{"x": 0.2, "y": 0.2, "width": 0.1, "height": 0.05}])
+    assert _put(client, url, turned, base).json()["error"]["code"] == "edit_conflict"
+    loaded = client.get(f"{url}/edit").json()
+    assert "cutoutRevision" not in loaded["state"]["source"]
+    res = _put(client, url, turned, loaded["revision"])
+    n = loaded["revision"] + 1
+    assert res.status_code == 200 and res.json() == {
+        "revision": n, "cutout_corrected": {"cutoutRevision": new, "revision": n + 1}}
+    stored = client.get(f"{url}/edit").json()
+    assert stored == {"revision": n + 1, "state": {**turned, "source": {
+        "removeBackground": True, "originalRevision": None, "cutoutRevision": new}}}, "the rest is as it was sent"
+
+    # The old page doesn't know cutout_corrected. Its next save is refused once; after joining, nothing is corrected
+    assert _put(client, url, turned, n).json()["error"]["code"] == "edit_conflict"
+    assert _put(client, url, {**turned, "source": _with(new)["source"]}, n + 1).json() == {"revision": n + 2}
+
+
+def test_an_old_page_that_saves_at_once_gets_the_new_cutout(client, upload, library):
+    """Arshia's case 2: it loads the edit without a number and fills in the one it remembers. No conflict."""
+    image, old = _cut_out_photo(client, upload, library)
+    _replace(client, image, _save(client, image, _with(old), 0))
+    run_all(library)
+    base = client.get(f"/api/images/{image}/edit").json()["revision"]
+    res = _put(client, f"/api/images/{image}", _with(old), base).json()
+    assert res["cutout_corrected"] == {"cutoutRevision": _nobg(client, image), "revision": base + 2}
+
+
+def test_no_edit_was_saved_before_the_retake(client, upload, library):
+    """Then the retake raises no edit revision, and the old page's first save has nothing to conflict with."""
+    image, old = _cut_out_photo(client, upload, library)
+    _replace(client, image, 0)
+    client.post(f"/api/images/{image}/cutout")  # not queued by itself: no edit says that the background goes
+    run_all(library)
+    assert _nobg(client, image) > old
+    res = _put(client, f"/api/images/{image}", _with(old), 0).json()
+    assert res == {"revision": 1, "cutout_corrected": {"cutoutRevision": _nobg(client, image), "revision": 2}}
+
+
+def test_an_old_number_before_the_new_cutout_is_ready(client, upload, library):
+    image, old = _cut_out_photo(client, upload, library)
+    base = _replace(client, image, _save(client, image, _with(old), 0)).json()["edit"]["revision"]
+    res = _put(client, f"/api/images/{image}", _with(old), base).json()
+    assert res["cutout_corrected"] == {"cutoutRevision": None, "revision": base + 2}
+    source = client.get(f"/api/images/{image}/edit").json()["state"]["source"]
+    assert source == {"removeBackground": True, "originalRevision": None}, "as after the retake itself"
+
+
+def test_an_undone_tap_of_the_photo_itself_is_never_corrected(client, upload, library):
+    image, _ = _cut_out_photo(client, upload, library)
+    base = _replace(client, image, 0).json()["edit"]["revision"]
+    client.post(f"/api/images/{image}/cutout")
+    run_all(library)
+    url, first = f"/api/images/{image}", _nobg(client, image)
+    tapped = _tap(library, image, first)
+    for number in (tapped, first, tapped, first):  # tap, Undo, Redo, Undo
+        answer = _put(client, url, _with(number), base).json()
+        assert answer == {"revision": base + 1}
+        base += 1
+    assert _nobg(client, image) == tapped
+    assert client.get(f"{url}/edit").json()["state"]["source"]["cutoutRevision"] == first
+
+
+def test_after_an_undone_retake_its_cutout_becomes_the_stored_one(client, upload, library):
+    """B still shows the retake. The edit had an undone tap: the newest cutout would bring that back."""
+    image, first = _cut_out_photo(client, upload, library)
+    tapped = _tap(library, image, first)
+    base = _replace(client, image, _save(client, image, _with(first), 0)).json()["edit"]["revision"]
+    run_all(library)
+    retaken = _nobg(client, image)
+    base = _undo_retake(client, image, _save(client, image, _with(retaken), base))
+    assert _nobg(client, image) == tapped
+    url = f"/api/images/{image}"
+    for _ in range(3):  # joining takes the higher number, so an old page sends it again with every change
+        assert _put(client, url, _with(retaken), base - 1).status_code == 409
+        res = _put(client, url, _with(retaken), base).json()
+        assert res["cutout_corrected"] == {"cutoutRevision": first, "revision": base + 2}
+        base += 2
+    for number in (tapped, first):  # its own again
+        assert "cutout_corrected" not in _put(client, url, _with(number), base).json()
+        base += 1
+
+
+def test_a_version_of_the_other_original_is_removed(client, upload, library):
+    image, old = _cut_out_photo(client, upload, library)
+    sharper = library.save_revision("local", image, "enhanced", png(product_photo((200, 160))))
+    state = _with(old)
+    state["source"]["originalRevision"] = sharper
+    base = _save(client, image, state, 0)
+    base = _replace(client, image, base).json()["edit"]["revision"]
+    run_all(library)
+    res = _put(client, f"/api/images/{image}", state, base).json()
+    new = _nobg(client, image)
+    assert res["cutout_corrected"] == {"cutoutRevision": new, "originalRevision": None, "revision": base + 2}
+    assert client.get(f"/api/images/{image}/edit").json()["state"]["source"] == {
+        "removeBackground": True, "cutoutRevision": new}
+
+
+def test_a_wrong_number_stored_earlier_is_corrected_when_read(client, upload, library):
+    image, old = _cut_out_photo(client, upload, library)
+    _replace(client, image, _save(client, image, _with(old), 0))
+    run_all(library)
+    url = f"/api/images/{image}/edit"
+    before = client.get(url).json()["revision"]
+    with library._tx() as db:
+        db.execute("UPDATE edits SET state = ? WHERE photo_id = ?", (json.dumps(_with(old)), image))
+    for _ in range(2):
+        assert client.get(url).json() == {"revision": before, "state": _with(_nobg(client, image))}
+    assert json.loads(library._edit(image)[1]) == _with(old), "reading saves nothing"
+
+
+def test_batch_photos_and_their_zip(client, library):
+    batch = client.post("/api/batches", json={}).json()["id"]
+    photo = client.post(f"/api/batches/{batch}/photos", files={"file": ("a.png", png(product_photo((200, 160))))},
+                        data={"client_key": "k1"}).json()["id"]
+    run_all(library)
+    url = f"/api/batches/{batch}/photos/{photo}"
+    cutout = lambda: client.get(f"/api/batches/{batch}").json()["photos"][0]["version_revisions"]["nobg"]  # noqa: E731
+    old = cutout()
+    base = _put(client, url, _with(old), 0).json()["revision"]
+    base = _replace(client, photo, base, url=f"{url}/replace").json()["edit"]["revision"]
+    run_all(library)
+    new = cutout()
+    assert _put(client, url, _with(old), base).json() == {
+        "revision": base + 1, "cutout_corrected": {"cutoutRevision": new, "revision": base + 2}}
+    with library._tx() as db:  # stored by an earlier server
+        db.execute("UPDATE edits SET state = ? WHERE photo_id = ?", (json.dumps(_with(old)), photo))
+    entry = library._export_edit("local", batch, photo)
+    file = library._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", photo, new)["file"]
+    assert entry["state"] == _with(new) and entry["sources"][0].endswith(file)
+
+
+def test_two_devices_that_save_at_the_same_moment(client, upload, library):
+    """One is stored, the other refused, so that it joins them: whichever comes first, and also if it is corrected."""
+    image, old = _cut_out_photo(client, upload, library)
+    base = _replace(client, image, _save(client, image, _with(old), 0)).json()["edit"]["revision"]
+    run_all(library)
+    new, seen = _nobg(client, image), set()
+    for turn in range(20):
+        a, b = _with(new, adjust={"brightness": 0.01 * turn}), _with(old, adjust={"contrast": 0.01 * turn})
+        start, answers = threading.Barrier(2), {}
+
+        def save(name, state):
+            start.wait(5)
+            try:
+                answers[name] = library.save_edit("local", image, state, base)
+            except ApiError as exc:
+                answers[name] = exc.code
+
+        threads = [threading.Thread(target=save, args=x) for x in (("a", a), ("b", json.loads(json.dumps(b))))]
+        [t.start() for t in threads]
+        [t.join(10) for t in threads]
+        first, second = ("a", "b") if isinstance(answers["a"], dict) else ("b", "a")
+        seen.add(first)
+        assert answers[second] == "edit_conflict" and isinstance(answers[first], dict)
+        stored = client.get(f"/api/images/{image}/edit").json()
+        assert stored["state"] == {**(a if first == "a" else b), "source": a["source"]}
+        assert stored["revision"] == base + (1 if first == "a" else 2)
+        # A device that knows only the outer number of a corrected save can't write over anything either
+        assert first == "a" or _put(client, f"/api/images/{image}", a, base + 1).status_code == 409
+        base = stored["revision"]
