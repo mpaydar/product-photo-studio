@@ -41,11 +41,18 @@ DETECTOR_MEMORY_MB = int(os.environ.get("STUDIO_DETECTOR_MEMORY_MB") or 600)
 # (784 upright), 696 on moeserver (591). 1000 leaves room for the photo being decoded.
 OCR_MEMORY_MB = int(os.environ.get("STUDIO_OCR_MEMORY_MB") or 1000)
 
-# Putting the seller's box on a finished cutout (boxes.draw), in the server itself, beside the loaded models: measured
-# 2026-12-25 on a Mac with a made-up 25 MP cutout, on top of what the server holds: 333 MB, 461 with the seller's work
+# The seller's box, in the server itself, beside the loaded models. For a 25 MP photo; a smaller one needs less.
+# Measured 2026-12-25 on a Mac with a made-up cutout, on top of what the server holds: drawing it (boxes.draw) 333 MB,
+# 461 with the seller's work; working out what they changed (first_work with the drawing, after_change) up to 517
 BOX_MEMORY_MB = int(os.environ.get("STUDIO_BOX_MEMORY_MB") or 600)
+BOX_WORK_MEMORY_MB = int(os.environ.get("STUDIO_BOX_WORK_MEMORY_MB") or 700)
 BOX_WAIT_SECONDS = 20.0  # for a new cutout: the next photo is in the model meanwhile, so the queue hardly waits
-BOX_MOVE_WAIT_SECONDS = 10.0  # for a box a seller moves: they are watching
+BOX_MOVE_WAIT_SECONDS = 10.0  # for a box a seller moves, or their tap on a photo with one: they are watching
+
+
+def box_need(pixels: int, work: bool = False) -> int:
+    """MB for a box on a photo of this many pixels. work: what the seller changed is worked out as well."""
+    return round(100 + max(0, (BOX_WORK_MEMORY_MB if work else BOX_MEMORY_MB) - 100) * pixels / 25e6)
 
 
 def memory_needed(model: str) -> int:
@@ -148,21 +155,24 @@ class ModelProcess:
         memory = self._memory()
         return memory is None or sum(memory) >= self._needed(model)
 
-    def has_box_memory(self) -> bool:
-        """Room for a box beside the models that are loaded, each of which may grow to its own need."""
+    def has_box_memory(self, needed: int) -> bool:
+        """Room for a box. While a model runs, it and the others loaded may still grow to their own need; before the
+        next run they check for themselves."""
         memory = self._memory()
-        return memory is None or sum(memory) >= sum(memory_needed(m) for m in tuple(self._loaded)) + BOX_MEMORY_MB
+        if memory is None or self.current is None:
+            return memory is None or memory[0] >= needed
+        return sum(memory) >= sum(memory_needed(m) for m in tuple(self._loaded)) + needed
 
     @contextmanager
-    def box_memory(self, seconds: float) -> Iterator[None]:
-        """Draw one box at a time, with memory for it. LowMemory if there is none within `seconds`."""
+    def box_memory(self, seconds: float, needed: int) -> Iterator[None]:
+        """One box at a time, with `needed` MB for it. LowMemory if there is none within `seconds`."""
         deadline = time.monotonic() + seconds
         if not self._box.acquire(timeout=seconds):
             raise LowMemory
         try:
-            while not self.has_box_memory():
+            while not self.has_box_memory(needed):
                 if time.monotonic() >= deadline or self._closing.wait(0.5):
-                    self.log_memory("No memory for a box")
+                    self.log_memory(f"No memory for a box ({needed} MB)")
                     raise LowMemory
             yield
         finally:

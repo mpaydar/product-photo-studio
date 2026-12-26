@@ -1289,9 +1289,10 @@ class Library:
         files = {file: data, **({_thumb_name(file): thumb} if thumb else {})}
         if name == "nobg" and boxed is None and based_on is not None and (row := self._box_row(image_id, based_on)):
             root = self._whole_cutout(photo, based_on)
-            boxed = boxes.after_change(root, self._revision_file(photo, root), self._revision_file(photo, based_on), data, _applied(row),
-                                       json.loads(row["cut"]), bool(row["left_out"]), self._work(photo, based_on),
-                                       source == "tap", removed)
+            whole, before = self._revision_file(photo, root), self._revision_file(photo, based_on)
+            with _box_memory(photo["width"] * photo["height"], work=True):  # without room: 503, and nothing is saved
+                boxed = boxes.after_change(root, whole, before, data, _applied(row), json.loads(row["cut"]),
+                                           bool(row["left_out"]), self._work(photo, based_on), source == "tap", removed)
             if row["failed"]:  # still without the box they wanted
                 boxed.box, boxed.failed = _box_of(row), True
         size = sum(len(content) for content in files.values())
@@ -1359,8 +1360,12 @@ class Library:
     def _draw_box(self, folder: str, file: str, cutout: bytes, box: boxes.Box) -> boxes.Boxed:
         """A new model cutout with its box, written to file (its root is set when it is recorded). A box that fails, or
         has no room on the disk or no memory after a short wait, never costs the cutout."""
+        from PIL import Image
+
         try:
-            with _box_memory(moved=False):
+            with Image.open(io.BytesIO(cutout)) as img:
+                pixels = img.width * img.height
+            with _box_memory(pixels, moved=False):
                 boxed = boxes.draw(0, cutout, box)
             self._check_disk(_size(boxed))
             self._put(folder, file, boxed.data)
@@ -1485,7 +1490,11 @@ class Library:
             return work
         # Made by an older version of the app, which kept no record: what changed since the version that has one
         whole = self._revision_file(photo, root)
-        before = boxes.draw(root, whole, _applied(row), work).data
+        made = self._one("SELECT file FROM revisions WHERE photo_id = ? AND number = ?", photo["id"], row["number"])
+        if row["failed"] and made and self._path(photo["batch_id"], made["file"]).exists():
+            before: Path | bytes = self._path(photo["batch_id"], made["file"])  # it can still show an earlier box
+        else:
+            before = boxes.draw(root, whole, _applied(row), work).data
         return boxes.grown_work(work, before, self._revision_file(photo, number), self._tapped(photo["id"], number))
 
     def _tapped(self, photo_id: str, number: Optional[int]) -> bool:
@@ -1564,11 +1573,12 @@ class Library:
                     return revision
                 root = self._whole_cutout(photo, revision)
                 whole = self._revision_file(photo, root)
-            if row:
-                work = self._work(photo, revision)
-            else:
-                work = boxes.first_work(whole, current, self._tapped(photo_id, revision)) if root != revision else None
-            with _box_memory(moved=True):
+            compare = root != revision and (row is None or row["number"] != revision)  # what they changed isn't stored
+            with _box_memory(photo["width"] * photo["height"], work=compare):
+                if row:
+                    work = self._work(photo, revision)
+                else:
+                    work = boxes.first_work(whole, current, self._tapped(photo_id, revision)) if compare else None
                 drawn = boxes.draw(root, whole, box, work)
             if row and row["number"] == revision:
                 drawn.work_of = row["work"]  # unchanged: not stored again
@@ -1579,7 +1589,8 @@ class Library:
             self.release_hold(token)
 
     def _box_again(self, photo_id: str, number: int, box: Optional[boxes.Box]) -> int:
-        """The box that was moved while this version was being made. If that fails, the version stays as it is."""
+        """The box that was moved while this version was being made. If that fails, the version stays as it is and
+        says so, with the box they want (None: the whole photo), so that they can try again."""
         photo = self._one("SELECT p.batch_id, b.owner, b.kind FROM photos p JOIN batches b ON b.id = p.batch_id"
                           " WHERE p.id = ?", photo_id)
         if photo is None:
@@ -1595,9 +1606,9 @@ class Library:
                     db.execute("INSERT OR IGNORE INTO cutout_boxes (photo_id, number, root, touches, cut, left_out,"
                                " empty, failed) VALUES (?, ?, ?, '[]', '[]', 0, 0, 0)",
                                (photo_id, number, row["root"] if row else number))
-                    if box and (row is None or _applied(row) is None):
-                        db.execute("UPDATE cutout_boxes SET x = ?, y = ?, w = ?, h = ?, failed = 1"
-                                   " WHERE photo_id = ? AND number = ?", (*box, photo_id, number))
+                    db.execute("UPDATE cutout_boxes SET x = ?, y = ?, w = ?, h = ?, touches = '[]', cut = '[]',"
+                               " left_out = 0, empty = 0, failed = ? WHERE photo_id = ? AND number = ?",
+                               (*(box or (None,) * 4), box is not None or row is not None, photo_id, number))
             return number
         return number if made is None else made
 
@@ -1608,11 +1619,12 @@ class Library:
         any_box = self._one("SELECT 1 FROM cutout_boxes WHERE photo_id = ?", photo["id"]) is not None
         for number in self._own_cutouts(photo["id"]) if own is None else own:
             r = self._box_row(photo["id"], number) if any_box else None
-            box = _box_of(r) if r else None
+            box = _box_of(r) if r else None  # none and failed: they wanted the whole photo
             versions[str(number)] = {
-                "box": box.json(), "touches": json.loads(r["touches"]), "cut": json.loads(r["cut"]),
+                "box": box.json() if box else None, "touches": json.loads(r["touches"]), "cut": json.loads(r["cut"]),
                 "left_out": bool(r["left_out"]), "empty": bool(r["empty"]),
-                "error": {"code": "box_failed", "message": BOX_FAILED} if r["failed"] else None} if box else None
+                "error": {"code": "box_failed", "message": BOX_FAILED} if r["failed"] else None
+            } if r and (box or r["failed"]) else None
         shown = at or self._current_cutout(photo)
         if shown is None:
             waiting = self._waiting_box(photo["id"])
@@ -2852,17 +2864,19 @@ def _keep_look(state: Optional[dict]) -> tuple[Optional[dict], int]:
     return state, dropped
 
 
-BOX_FAILED = "The box could not be used, so the whole photo's cutout is shown. Try the box again."
+BOX_FAILED = "The box could not be used, so this cutout is shown without the change. Try the box again."
 
 
 @contextmanager
-def _box_memory(moved: bool) -> Iterator[None]:
+def _box_memory(pixels: int, moved: bool = True, work: bool = False) -> Iterator[None]:
+    """moved: the seller is waiting for it. work: see box_need."""
     from backend.services import fake_models, model_process
 
     if fake_models.enabled():
         yield
         return
-    with model_process.models.box_memory(model_process.BOX_MOVE_WAIT_SECONDS if moved else model_process.BOX_WAIT_SECONDS):
+    seconds = model_process.BOX_MOVE_WAIT_SECONDS if moved else model_process.BOX_WAIT_SECONDS
+    with model_process.models.box_memory(seconds, model_process.box_need(pixels, work)):
         yield
 
 

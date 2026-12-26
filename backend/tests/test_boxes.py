@@ -236,6 +236,7 @@ def test_errors(client, send, move):
     assert client.put("/api/images/nope/box", json={"box": None, "newest_revision": None}).status_code == 404
     assert client.put(f"/api/images/{i}/box", json={"box": None, "revision": 0, "newest_revision": 2}).status_code == 422
     for body in ({"revision": 2, "newest_revision": 2}, {"box": None, "revision": 2},
+                 {"box": None, "revision": 2**63, "newest_revision": 2},  # more than the database can hold
                  {"box": None, "revision": 2, "newest_revision": None}):  # the box left out isn't "remove"
         assert client.put(f"/api/images/{i}/box", json=body).status_code == 422
 
@@ -635,10 +636,10 @@ def at_the_same_time(monkeypatch, during):
     """during() runs once, while the next box is being drawn."""
     memory, waiting = library_module._box_memory, [during]
 
-    def slow(**more):  # boxes are drawn one at a time, so it's before the drawing itself
+    def slow(*args, **more):  # boxes are drawn one at a time, so it's before the drawing itself
         if waiting:
             waiting.pop()()
-        return memory(**more)
+        return memory(*args, **more)
 
     monkeypatch.setattr(library_module, "_box_memory", slow)
 
@@ -736,6 +737,135 @@ def test_a_box_moved_during_a_real_edge_stroke(client, library, send, status, mo
     now = status(i)
     assert now["box"] is None and now["version_revisions"]["nobg"] == done["revision"]
     assert [v["source"] for v in now["cutout_sources"].values()] == ["model", "box", "box", "edge_brush", "box"]
+
+
+@pytest.fixture
+def memory(monkeypatch):
+    """Called with "moves", there is no memory to move a box from now on, and with "all" none for a tap either."""
+    from backend.services import model_process
+
+    check, short = library_module._box_memory, [""]
+
+    def checked(*args, work=False, **more):
+        if short[0] == "all" or short[0] == "moves" and not work:
+            raise model_process.LowMemory
+        return check(*args, work=work, **more)
+
+    monkeypatch.setattr(library_module, "_box_memory", checked)
+    return lambda what: short.__setitem__(0, what)
+
+
+@pytest.mark.parametrize("wanted", [RIGHT, None])
+def test_a_move_during_a_real_tap_without_memory_is_told(client, send, status, move, shown, monkeypatch, memory,
+                                                         wanted):
+    """The tap's version can't get the moved box: it says so, with the box they want, and trying again works."""
+    from backend.services import taps
+
+    from .test_taps import ready
+
+    i = send(LEFT)["image_id"]
+    monkeypatch.setenv("STUDIO_FAKE_MODELS", "1")
+    url = f"/api/images/{i}"
+    ready(client, url)
+    body = client.post(f"{url}/select", json={"revision": 2, "points": [[0.25, 0.5]], "action": "remove"}).json()
+    draw = taps.Taps._draw
+
+    def slow(*args):
+        move(i, wanted, 2)
+        memory("moves")
+        return draw(*args)
+
+    monkeypatch.setattr(taps.Taps, "_draw", slow)
+    res = client.post(f"{url}/select/apply", json={"selection_id": body["selection_id"], "area": 0}).json()
+    made = res["revision"]
+    told = {"touches": [], "cut": [], "left_out": False, "empty": False,
+            "error": {"code": "box_failed", "message": library_module.BOX_FAILED}}
+    assert res["box"] == wanted and res["box_result"] == {"revision": made, **told}
+    now = status(i)  # and after loading it again
+    assert (now["box"], now["box_result"], now["version_revisions"]["nobg"]) == (wanted, res["box_result"], made)
+    assert now["cutout_boxes"][str(made)] == {"box": wanted, **told}
+    assert shown(i, made) == [False, False]  # the tap is there, still in the earlier box
+    memory("")
+    again = move(i, wanted, made)
+    assert again["box"] == wanted and (again["box_result"] or {"error": None})["error"] is None
+    assert shown(i, again["revision"]) == [False, True]  # the tap's work and the moved box
+
+
+def test_a_tap_without_memory_for_the_box_is_told_and_can_be_sent_again(client, send, status, shown, choose, memory):
+    i = send(LEFT)["image_id"]
+    remove = choose(i)
+    before = status(i)
+    memory("all")
+    refused = remove()
+    assert refused.status_code == 503 and refused.json()["error"]["code"] == "low_memory"
+    assert status(i) == before  # no half-made version
+    memory("")
+    res = remove().json()  # the same choice
+    assert res["box"] == LEFT and shown(i, res["revision"]) == [False, False]
+
+
+def test_an_edge_stroke_without_memory_for_the_box_is_told(client, send, status, memory, monkeypatch):
+    from backend.services import edge_jobs
+
+    from .test_edge_brush import finished, grown
+
+    i = send(LEFT)["image_id"]
+    monkeypatch.setattr(edge_jobs, "_predict", grown)
+    before, url = status(i), f"/api/images/{i}"
+    stroke = {"revision": 2, "strokes": [{"points": [[70, 60], [130, 60]], "width": 48}]}
+    memory("all")
+    done = finished(client, url, client.post(f"{url}/edge", json=stroke).json()["job_id"])
+    assert done["state"] == "failed" and done["error"] == "low_memory" and status(i) == before
+    memory("")
+    assert finished(client, url, client.post(f"{url}/edge", json=stroke).json()["job_id"])["state"] == "done"
+
+
+def test_a_tap_on_a_version_waiting_for_its_box_keeps_both(library, send, status, move, shown, memory):
+    i = send(LEFT)["image_id"]
+    newest = library.newest_cutout(i)
+    move(i, RIGHT, 2)
+    memory("moves")
+    img = np.array(Image.open(library.image_path("local", i, revision=2)).convert("RGBA"))
+    img[90:110, 90:110] = 0
+    made = library.save_revision("local", i, "nobg", png(Image.fromarray(img)), source="edge_brush", based_on=2,
+                                 newest=newest)
+    more = paint(library, i, made, (60, 60, 80, 80), 0)
+    assert status(i)["box"] == RIGHT and status(i)["box_result"]["error"]["code"] == "box_failed"
+    memory("")
+    assert shown(i, move(i, None, more)["revision"], IN_ITEM, (70, 70), IN_OTHER) == [False, False, True]
+
+
+def test_a_tap_by_an_older_app_on_such_a_version_keeps_what_the_box_hid(library, send, move, shown, memory):
+    """After going back: that app leaves no row, so what it changed is worked out from the picture it changed."""
+    i = send(LEFT)["image_id"]
+    newest = library.newest_cutout(i)
+    move(i, RIGHT, 2)
+    memory("moves")
+    data = library.image_path("local", i, revision=2).read_bytes()
+    made = library.save_revision("local", i, "nobg", data, source="edge_brush", based_on=2, newest=newest)
+    more = paint(library, i, made, (90, 90, 110, 110), 0)
+    library._db.execute("DELETE FROM cutout_boxes WHERE photo_id = ? AND number = ?", (i, more))
+    library._db.execute("DELETE FROM cutout_work WHERE photo_id = ? AND number = ?", (i, more))
+    memory("")
+    assert shown(i, move(i, None, more)["revision"]) == [False, True]
+
+
+def test_moved_while_a_new_cutout_was_drawn_without_memory_for_it(library, send, status, move, shown, monkeypatch, memory):
+    i = send(LEFT, cut=False)["image_id"]
+    draw = boxes.draw
+
+    def slow(*args):
+        move(i, RIGHT, None)
+        memory("moves")
+        return draw(*args)
+
+    monkeypatch.setattr(boxes, "draw", slow)
+    batch_work.process_next_photo(library)
+    now = status(i)
+    assert now["box"] == RIGHT and now["box_result"]["error"]["code"] == "box_failed" and shown(i, 2) == [True, False]
+    monkeypatch.setattr(boxes, "draw", draw)
+    memory("")
+    assert shown(i, move(i, RIGHT, 2)["revision"]) == [False, True]
 
 
 # --- Undo
@@ -849,7 +979,7 @@ def no_box_memory(monkeypatch):
 
     room = [False]
     monkeypatch.delenv("STUDIO_FAKE_MODELS", raising=False)
-    monkeypatch.setattr(model_process.models, "has_box_memory", lambda: room[0])
+    monkeypatch.setattr(model_process.models, "has_box_memory", lambda needed: room[0])
     monkeypatch.setattr(model_process, "BOX_WAIT_SECONDS", 0.05)
     monkeypatch.setattr(model_process, "BOX_MOVE_WAIT_SECONDS", 0.05)
     return lambda now: room.__setitem__(0, now)
@@ -901,12 +1031,13 @@ def test_drawing_in_place_gives_the_same_files_and_keeps_its_sources(box, worked
 
 
 def test_a_photo_with_a_box_never_holds_up_the_others(client, library, send, status, move, monkeypatch):
-    """With the real memory checks: room for the model, 100 MB short for the box as well."""
+    """With the real memory checks: room for the model, 1 MB short for the box as well."""
     from backend.services import model_process
 
     models, process = model_process.models, model_process.ModelProcess
     monkeypatch.setattr(models, "_loaded", {"cutout": 0.0})
-    room = [model_process.memory_needed("cutout") + model_process.BOX_MEMORY_MB - 100]
+    monkeypatch.setattr(models, "current", "cutout")  # another photo is in the model
+    room = [model_process.memory_needed("cutout") + model_process.box_need(200 * 200) - 1]
     monkeypatch.setattr(models, "_memory", lambda: (room[0], 0))
     for name in ("has_memory", "has_box_memory"):  # conftest says yes to both
         monkeypatch.setattr(models, name, getattr(process, name).__get__(models))
@@ -942,20 +1073,29 @@ def test_the_wait_for_box_memory_ends_when_there_is_room(monkeypatch):
     from backend.services import model_process
 
     process = model_process.ModelProcess(["true"])
-    memory = [model_process.BOX_MEMORY_MB - 1, 0]
+    memory = [599, 0]
     monkeypatch.setattr(process, "_memory", lambda: tuple(memory))
     with pytest.raises(model_process.LowMemory):
-        with process.box_memory(0):
+        with process.box_memory(0, 600):
             pass
-    threading.Timer(0.1, lambda: memory.__setitem__(0, model_process.BOX_MEMORY_MB)).start()
-    with process.box_memory(5):
+    threading.Timer(0.1, lambda: memory.__setitem__(0, 600)).start()
+    with process.box_memory(5, 600):
         with pytest.raises(model_process.LowMemory):  # one box at a time
-            with process.box_memory(0.05):
+            with process.box_memory(0.05, 600):
                 pass
-    process._loaded["cutout"] = 0.0  # a loaded model may still grow to its need
-    assert not process.has_box_memory()
+    process._loaded["cutout"] = 0.0
+    assert process.has_box_memory(600)  # loaded, but not running: it checks for itself before its next run
+    process.current = "cutout"  # running: it may still grow to its need
+    assert not process.has_box_memory(600)
     memory[1] = model_process.memory_needed("cutout")
-    assert process.has_box_memory()
+    assert process.has_box_memory(600)
+
+
+def test_a_smaller_photo_needs_less_memory_for_its_box():
+    from backend.services.model_process import box_need
+
+    assert (box_need(25_000_000), box_need(25_000_000, work=True)) == (600, 700)
+    assert (box_need(12_000_000), box_need(12_000_000, work=True)) == (340, 388)
 
 
 FAILED = {"touches": [], "cut": [], "left_out": False, "empty": False}

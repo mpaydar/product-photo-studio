@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from backend.services import boxes, worker
 from backend.services.batch_work import MEDIUM_SIDE, PREVIEW_SIDE, THUMB_SIDE, make_preview
-from backend.services.edit_state import read_edit_state
+from backend.services.edit_state import MAX_REVISION, read_edit_state
 from backend.services.library import Library, get_library, medium_path, not_found, preview_path, thumb_path
 from backend.services.render import encode, render
 
@@ -60,8 +60,8 @@ class SaveEdit(BaseModel):
 class SetBox(BaseModel):
     model_config = ConfigDict(extra="forbid")
     box: Any  # {"x", "y", "w", "h"}, or null for the whole photo; checked by read(), for its own error
-    revision: Optional[Annotated[int, Ge(1)]] = None  # the cutout on the screen; none before there is one
-    newest_revision: Optional[Annotated[int, Ge(1)]]  # the newest cutout the page knows: never left out
+    revision: Optional[Annotated[int, Ge(1), Le(MAX_REVISION)]] = None  # the cutout on the screen; none before there is one
+    newest_revision: Optional[Annotated[int, Ge(1), Le(MAX_REVISION)]]  # the newest cutout the page knows: never left out
 
     @model_validator(mode="after")
     def _knows_the_newest(self) -> "SetBox":

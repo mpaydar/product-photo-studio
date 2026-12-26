@@ -45,7 +45,7 @@ class Boxed:
     left_out: bool = False  # a separate piece beside the item was left out
     empty: bool = False  # nothing was found in the box: the whole cutout stays
     work_of: Optional[int] = None  # the version this same work is stored with already
-    failed: bool = False  # the box couldn't be put on this cutout: it is shown whole, and `box` is the one wanted
+    failed: bool = False  # `box` is the one wanted, but couldn't be put on: shown whole, or with the box from before
 
 
 def _invalid(message: str) -> ApiError:
@@ -92,17 +92,13 @@ def read_box_text(text: Optional[str], files: int = 1) -> tuple[Optional[Box], O
         return None, {"code": exc.code, "message": exc.detail}
 
 
-def _pixels(source: Path | bytes) -> np.ndarray:
-    return np.array(load_image(io.BytesIO(source) if isinstance(source, bytes) else source).convert("RGBA"))
-
-
 def _own_picture(source: Path | bytes) -> Image.Image:
     """A cutout to change in place. The app's own files need none of load_image's copies, each 100 MB at 25 MP."""
     file = io.BytesIO(source) if isinstance(source, bytes) else source
     img = Image.open(file)
     if img.mode != "RGBA" or "icc_profile" in img.info or img.getexif().get(ExifTags.Base.Orientation, 1) != 1:
         img.close()
-        return load_image(io.BytesIO(source) if isinstance(source, bytes) else source).convert("RGBA")
+        img = load_image(io.BytesIO(source) if isinstance(source, bytes) else source).convert("RGBA")
     img.load()
     img.info = {}  # nothing of it is written into the new file
     return img
@@ -157,17 +153,21 @@ class Work:
     def none(size: tuple[int, int]) -> "Work":
         return Work(np.zeros((size[1], size[0], 4), np.uint8), np.zeros((size[1], size[0]), np.uint8))
 
-    def add(self, before: np.ndarray, after: np.ndarray, by_tap: bool, removed: Optional[np.ndarray] = None) -> None:
+    def add(self, before: Image.Image, after: Image.Image, by_tap: bool, removed: Optional[np.ndarray] = None) -> None:
         """What changed from one cutout to the next. by_tap: what became visible was brought back on purpose, not an
         edge drawn better. removed: the whole area a tap or stroke took away, also where the box had hidden it."""
-        a, b = before[..., 3], after[..., 3]
-        changed = (before != after).any(axis=-1) & ((a > 0) | (b > 0))  # a see-through pixel has no colour to compare
-        if removed is not None:
-            changed |= removed
-        self.pixels[changed] = after[changed]
-        self.where[changed] = CHANGED
-        if by_tap:
-            self.where[changed & (a <= 127) & (b > 127)] = BROUGHT_BACK
+        for top in range(0, before.height, BAND):  # a whole picture as an array would take two more copies
+            rows = np.s_[top:top + BAND]
+            part = (0, top, before.width, min(top + BAND, before.height))
+            old, new, where = np.asarray(before.crop(part)), np.asarray(after.crop(part)), self.where[rows]
+            a, b = old[..., 3], new[..., 3]
+            changed = (old != new).any(axis=-1) & ((a > 0) | (b > 0))  # a see-through pixel has no colour to compare
+            if removed is not None:
+                changed |= removed[rows]
+            self.pixels[rows][changed] = new[changed]
+            where[changed] = CHANGED
+            if by_tap:
+                where[changed & (a <= 127) & (b > 127)] = BROUGHT_BACK
 
 
 def _still_out(whole: np.ndarray, shown: np.ndarray, box: Box, cut: list[str],
@@ -221,10 +221,10 @@ def draw(root: int, whole: Path | bytes, box: Optional[Box], work: Optional[Work
 
 def first_work(whole: Path, current: Path, by_tap: bool) -> Optional[Work]:
     """What the seller changed before the photo had its first box."""
-    before, after = _pixels(whole), _pixels(current)
-    if before.shape != after.shape:
+    before, after = _own_picture(whole), _own_picture(current)
+    if before.size != after.size:
         return None
-    work = Work.none((before.shape[1], before.shape[0]))
+    work = Work.none(before.size)
     work.add(before, after, by_tap)
     return work
 
@@ -232,9 +232,9 @@ def first_work(whole: Path, current: Path, by_tap: bool) -> Optional[Work]:
 def grown_work(work: Optional[Work], before: Path | bytes, after: Path | bytes, by_tap: bool,
                removed: Optional[np.ndarray] = None) -> Work:
     """The work, with what changed from one cutout to the next."""
-    old, new = _pixels(before), _pixels(after)
-    work = work or Work.none((new.shape[1], new.shape[0]))
-    if old.shape == new.shape:
+    old, new = _own_picture(before), _own_picture(after)
+    work = work or Work.none(new.size)
+    if old.size == new.size:
         work.add(old, new, by_tap, removed)
     return work
 
@@ -244,10 +244,16 @@ def after_change(root: int, whole: Path, before: Path, data: bytes, box: Optiona
     """The same box around a cutout the seller changed with a tap or the edge brush."""
     from backend.services import item_box
 
-    work, new = grown_work(work, before, data, by_tap, removed), _pixels(data)
-    touches, empty = item_box.box_touches(Image.fromarray(new, "RGBA"), box) if box else ([], False)
-    if box and (cut or left_out):
-        everything = _pixels(whole)
-        everything[work.where > 0] = work.pixels[work.where > 0]
-        cut, left_out = _still_out(everything[..., 3], new[..., 3], box, cut, left_out)
+    work = grown_work(work, before, data, by_tap, removed)
+    touches, empty = [], False
+    if box:
+        picture = _own_picture(data)
+        touches, empty = item_box.box_touches(picture, box)
+        if cut or left_out:
+            new = np.array(picture.getchannel("A"))
+            del picture
+            everything = np.array(_own_picture(whole).getchannel("A"))
+            theirs = work.where > 0
+            everything[theirs] = work.pixels[..., 3][theirs]
+            cut, left_out = _still_out(everything, new, box, cut, left_out)
     return Boxed(box, root, work, touches=list(touches), cut=cut, left_out=left_out, empty=bool(empty))
