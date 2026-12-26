@@ -98,6 +98,8 @@ export interface BoxResult {
   left_out?: boolean;
   /** Nothing was found in the box. */
   empty: boolean;
+  /** The box couldn't be put on the cutout, which is the whole one then. */
+  error?: { code: string } | null;
 }
 
 /** With an upload. No box: the whole photo counts, as for every photo that isn't from this camera. */

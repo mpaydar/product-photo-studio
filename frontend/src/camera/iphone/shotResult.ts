@@ -22,6 +22,7 @@ const LEFT_OUT = { short: "Take a look", text: "We left out something beside you
 const CUT_THIN = { short: "Take a look", text: "We cut off something thin at the box, like a cable." };
 const WHOLE = "If it belongs to your item, tap Edit photo and use the whole photo";
 const NOTHING = { short: "Not in the box", text: "We found no item in the box, so the box isn't used." };
+const NOT_USED = { short: "Box not used", text: "We couldn't use the box this time. Your photo is fine." };
 const EDGES = { short: "Look at edges", text: "Edges may be wrong: take a look" };
 const SOFT = { short: "Maybe soft", text: "Photo may be soft: retake?" };
 const FAULTS: Partial<Record<CheckAnswer["id"], { short: string; text: string }>> = {
@@ -108,6 +109,7 @@ export function shotResult(photo: StudioPhoto, taken?: TakenWith): ShotResult {
     case "ready":
       if (photo.stopped || !photo.cutoutRevision) return say("plain", "Photo kept", "Background kept");
       // Before the edges: stepping back is what helps, and a cut-off item often has doubtful edges too
+      if (boxed(photo)?.error || (photo.boxRefused && !boxed(photo))) return say("look", NOT_USED.short, NOT_USED.text);
       if (boxed(photo)?.empty) return { ...say("look", NOTHING.short, NOTHING.text), more: "Check the cutout, or take it again with the item in the box" };
       if (cutOff(photo)) return say("look", CUT_OFF.short, CUT_OFF.text);
       if (edgesInDoubt(photo)) return say("look", EDGES.short, EDGES.text);
