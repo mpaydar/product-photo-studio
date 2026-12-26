@@ -5,7 +5,7 @@ there (solid inside, empty outside); elsewhere the tapped shape's soft edge is s
 edges with a guided filter (He et al.). Work is done only in a box around the area, so a 20 MP photo costs
 no more than the part that changed.
 """
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import cv2
 import numpy as np
@@ -49,6 +49,78 @@ def combine(tap: np.ndarray, cutout: Optional[np.ndarray], slack: int, gray: np.
         mix = trust * cutout + (1 - trust) * own
     out[band] = mix[band]
     return out.clip(0, 255).astype(np.uint8)
+
+
+# How far, in slacks, a tapped area must reach past the cutout before the difference is a missing part. Below that it
+# is as likely the coarse outline's own error beside an edge the cutout already has.
+MISSING = 2
+HALO_LOW, HALO_HIGH = 64, 191  # a snapped edge is a little too soft: below 64 becomes clear, above 191 solid
+
+
+def steepen(alpha: np.ndarray) -> np.ndarray:
+    return np.clip((alpha - HALO_LOW) * 255 / (HALO_HIGH - HALO_LOW), 0, 255)
+
+
+def add_missing(tap: np.ndarray, cutout: np.ndarray, gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],
+                slack: int, untouched: Optional[np.ndarray] = None, at: Sequence[tuple[int, int]] = ()) -> np.ndarray:
+    """The cutout's alpha with the tapped area's missing parts added (float32 0-255). It is never lowered, and stays
+    exactly as it is away from those parts. untouched: the alpha from before any change, to close pockets with.
+    at: the tapped pixels. The area often covers the whole item and may be wrong far from them, so only the parts
+    there are added; all of them when it's empty."""
+    result = cutout.astype(np.float32)
+    h, w = tap.shape
+    ys, xs = np.nonzero(tap)
+    if not len(xs):
+        return result
+    pad = 4 * slack
+    top, bottom = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad + 1)
+    left, right = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad + 1)
+    box = np.s_[top:bottom, left:right]
+    beyond = cv2.distanceTransform((cutout[box] <= 127).astype(np.uint8), cv2.DIST_L2, 5) > MISSING * slack
+    missing = (tap[box] & beyond).astype(np.uint8)
+    if at:
+        missing = _parts_at(missing, [(x - left, y - top) for x, y in at], (MISSING + 2) * slack)
+    if not missing.any():
+        return result
+    # Back to the item, over the soft edge where the part was cut off, and fading out along the edges beside it
+    near = cv2.dilate(missing, _disc((MISSING + 2) * slack)).astype(np.float32)
+    near = cv2.GaussianBlur(near, (0, 0), slack / 2)
+    own = steepen(combine(tap[box], None, slack, gray_of((left, top, right, bottom))).astype(np.float32))
+    result[box] += near * np.maximum(own - result[box], 0)
+    if untouched is not None:
+        _close_pockets(result[box], cutout[box], np.minimum(own, untouched[box]), slack)
+    return result
+
+
+def _parts_at(missing: np.ndarray, points: Sequence[tuple[int, int]], reach: int) -> np.ndarray:
+    """The connected parts of a mask at these pixels: for each, the nearest one that isn't further away than reach."""
+    ys, xs = np.nonzero(missing)
+    if not len(xs):
+        return missing
+    labels = cv2.connectedComponents(missing, connectivity=8)[1]
+    wanted = []
+    for x, y in points:
+        away = np.hypot(xs - x, ys - y)
+        nearest = int(away.argmin())
+        if away[nearest] <= reach:
+            wanted.append(labels[ys[nearest], xs[nearest]])
+    return np.isin(labels, wanted).astype(np.uint8)
+
+
+def _close_pockets(alpha: np.ndarray, before: np.ndarray, own: np.ndarray, slack: int) -> None:
+    """Fill, in place, what stayed empty between the item and a part just added: too narrow to count as missing, but
+    closed off all around. own: what the tapped area may give there, never more than the untouched cutout had, so a
+    ring's or a handle's opening stays open. An outer edge is never closed off, so it isn't touched."""
+    count, labels = cv2.connectedComponents((alpha <= 127).astype(np.uint8), connectivity=4)
+    added = cv2.dilate(((alpha > 127) & (before <= 127)).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    pocket = np.zeros(count, bool)
+    pocket[labels[added]] = True
+    pocket[np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])] = False  # open to the outside
+    pocket[0] = False  # the item itself
+    inside = pocket[labels]
+    if inside.any():
+        rim = cv2.dilate(inside.astype(np.uint8), _disc(slack)) > 0  # with the soft edge around it
+        alpha[rim] = np.maximum(alpha, own)[rim]
 
 
 def area_alpha(tap: np.ndarray, cutout: Optional[np.ndarray], gray_of: Callable[[tuple[int, int, int, int]], np.ndarray],

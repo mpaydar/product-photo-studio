@@ -1,4 +1,5 @@
 import type { Box, BoxResult } from "../camera/box";
+import { readBoxes, type CutoutBoxes } from "./itemBoxServer";
 import type { EdgeCheck } from "./edge";
 import { create } from "zustand";
 import { forgetRicher } from "./richerAuto";
@@ -74,6 +75,8 @@ export interface StudioPhoto {
   edgeContact?: number;
   /** What the server found at the camera's box, for the cutout it names. */
   boxResult?: BoxResult;
+  /** The box around the item, by cutout version. Undefined on servers without boxes. */
+  boxes?: CutoutBoxes;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -94,6 +97,8 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   if (image.edge_contact !== undefined) out.edgeContact = image.edge_contact ?? undefined;
   if (image.box_result !== undefined) out.boxResult = image.box_result ?? undefined;
   noteContact(image.image_id, image.edge_contact);
+  const boxes = readBoxes(image.cutout_boxes);
+  if (boxes) out.boxes = boxes;
   return out;
 };
 

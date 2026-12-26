@@ -10,6 +10,8 @@ import { PREVIEW_SIDE } from "./pictures";
 import type { Box, TapPoint } from "./select";
 import { boxToOutput, fingerprint, photoToOutput, TAP_MOVE_PX, TAP_MS } from "./tap";
 import { drawMarks } from "./tapMarks";
+import { boxOnShown, dragBox, type ItemBox } from "./itemBox";
+import { ItemBoxFrame } from "./ItemBoxFrame";
 import type { ToolName } from "./tools";
 import type { Mark, Ring, Tap } from "./useTaps";
 
@@ -65,6 +67,8 @@ interface StageProps {
   bottom?: number;
   /** Fix cutout's Edge mode: a stroke paints a band instead of changing pixels. */
   edge?: StageEdge;
+  /** Choosing the box around the item: the whole original with the box over it. `pictures.photo` is the original then. */
+  itemBox?: { box: ItemBox; onChange: (box: ItemBox) => void };
   /** After each Erase or Bring back stroke: whether it ran along the cutout's outline (for Edge's nudge). */
   onStroke?: (alongOutline: boolean) => void;
 }
@@ -100,6 +104,7 @@ type Gesture =
   | { kind: "subject"; start: Point; from: EditState; manual: { x: number; y: number }; item: Rect; group: string }
   | { kind: "text"; id: string; start: Point; from: EditState; group: string }
   | { kind: "crop"; handle: Handle | null; start: Point; from: EditState; group: string }
+  | { kind: "box"; handle: Handle | null; start: Point; from: ItemBox }
   | { kind: "paint"; stroke: Stroke; from: EditState; touch: boolean; last: Point }
   | { kind: "scale"; distance: number; from: EditState; textId?: string; group: string }
   | { kind: "view"; distance: number; middle: Point; from: View }
@@ -140,7 +145,7 @@ let gestureCount = 0;
 /** Shows the photo and turns touches on it into edits. */
 export function Stage(props: StageProps) {
   const { state: given, pictures, tool, brush, cropRatio, selectedText, fontsReady, onEdit, onSelectText, onTouching, sweeping, children } = props;
-  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe, edge, onStroke } = props;
+  const { tapping = false, onTap, wholePhoto = false, marks = [], waiting = [], rings = [], callout, swipe, edge, onStroke, itemBox } = props;
   const [liveBand, setLiveBand] = useState<TapPoint[]>([]);
   // Fix cutout shows the item on white, with what was removed faintly behind it
   const state: EditState = tapping
@@ -174,21 +179,23 @@ export function Stage(props: StageProps) {
   const gesture = useRef<Gesture | null>(null);
   const frame = useRef(0);
 
-  const cropping = tool === "crop";
-  const edging = tool === "touchup" && state.source.removeBackground && !tapping && Boolean(edge);
-  const painting = tool === "touchup" && state.source.removeBackground && !tapping && !edge;
-  const shown = cropping ? uncropped(state) : state;
+  const cropping = tool === "crop" && !itemBox;
+  /** A frame is being placed over the whole photo: the crop, or the box around the item. No zoom, pinch or swipe then. */
+  const framing = cropping || Boolean(itemBox);
+  const edging = !itemBox && tool === "touchup" && state.source.removeBackground && !tapping && Boolean(edge);
+  const painting = !itemBox && tool === "touchup" && state.source.removeBackground && !tapping && !edge;
+  const shown = itemBox ? { ...uncropped(state), source: { ...state.source, removeBackground: false } } : cropping ? uncropped(state) : state;
   const out = outputSize(shown, pictures.photo);
   const top = props.top ?? 0;
   const margin = props.margin ?? MARGIN;
   const bottom = props.bottom ?? 0;
   const fit = Math.max(0, Math.min((area.width - 2 * margin) / out.width, (area.height - top - bottom - 2 * margin) / out.height));
-  const zoom = cropping ? 1 : view.zoom;
+  const zoom = framing ? 1 : view.zoom;
   const width = out.width * fit * zoom;
   const height = out.height * fit * zoom;
   const rect: Rect = {
-    x: (area.width - width) / 2 + (cropping ? 0 : view.x),
-    y: top + (area.height - top - bottom - height) / 2 + (cropping ? 0 : view.y),
+    x: (area.width - width) / 2 + (framing ? 0 : view.x),
+    y: top + (area.height - top - bottom - height) / 2 + (framing ? 0 : view.y),
     width,
     height,
   };
@@ -346,7 +353,7 @@ export function Stage(props: StageProps) {
   useEffect(() => {
     latestWheel.current = (e) => {
       e.preventDefault();
-      if (cropping) return;
+      if (framing) return;
       if (e.ctrlKey || e.metaKey) zoomAt(local(e), Math.exp(-e.deltaY * 0.01));
       else if (view.zoom > 1) setView((v) => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
     };
@@ -392,7 +399,7 @@ export function Stage(props: StageProps) {
     // A second finger that comes a moment later means zooming, not painting
     if (active?.kind === "paint" && active.stroke.points.length > 16) commitPaint(active);
     gesture.current = null;
-    if (cropping) return;
+    if (framing) return;
     if (tool === "touchup") {
       gesture.current = { kind: "view", distance: distance(a, b), middle: middle(a, b), from: view };
     } else if (selectedText || state.source.removeBackground || state.output) {
@@ -414,15 +421,16 @@ export function Stage(props: StageProps) {
     if (pointers.current.size === 2) return startPinch();
     const group = `drag-${++gestureCount}`;
 
-    if (cropping) {
+    if (framing) {
+      const over = itemBox ? boxOnShown(itemBox.box, state.orient) : state.crop;
       const at = (h: Handle) => ({
-        x: rect.x + rect.width * (state.crop.x + (state.crop.width * (h.x + 1)) / 2),
-        y: rect.y + rect.height * (state.crop.y + (state.crop.height * (h.y + 1)) / 2),
+        x: rect.x + rect.width * (over.x + (over.width * (h.x + 1)) / 2),
+        y: rect.y + rect.height * (over.y + (over.height * (h.y + 1)) / 2),
       });
-      const usable = HANDLES.filter((h) => !cropRatio || (h.x && h.y));
+      const usable = HANDLES.filter((h) => itemBox || !cropRatio || (h.x && h.y));
       const nearest = usable.toSorted((a, b) => distance(at(a), p) - distance(at(b), p))[0];
       const handle = distance(at(nearest), p) < HANDLE_REACH ? nearest : null;
-      gesture.current = { kind: "crop", handle, start: p, from: state, group };
+      gesture.current = itemBox ? { kind: "box", handle, start: p, from: itemBox.box } : { kind: "crop", handle, start: p, from: state, group };
       return;
     }
     if (tapping) {
@@ -535,6 +543,10 @@ export function Stage(props: StageProps) {
     }
     const dx = (p.x - active.start.x) / rect.width;
     const dy = (p.y - active.start.y) / rect.height;
+    if (active.kind === "box") {
+      itemBox?.onChange(dragBox(active.from, active.handle, dx, dy, state.orient));
+      return;
+    }
     if (active.kind === "crop") {
       const { crop } = active.from;
       const next = active.handle ? resizeCrop(crop, active.handle, dx, dy, cropRatio) : moveCrop(crop, dx, dy);
@@ -605,7 +617,7 @@ export function Stage(props: StageProps) {
     return ctx.getImageData(x, y, 1, 1).data[3] >= 128;
   };
 
-  const selected = !cropping && !painting && fontsReady ? state.texts.find((t) => t.id === selectedText) : undefined;
+  const selected = !framing && !painting && fontsReady ? state.texts.find((t) => t.id === selectedText) : undefined;
   const outline = selected && textBounds(selected, out);
   const place = (r: Rect, whole: { width: number; height: number }) => ({
     left: rect.x + (r.x / whole.width) * rect.width,
@@ -652,7 +664,7 @@ export function Stage(props: StageProps) {
     <div
       ref={box}
       data-stage
-      className={`relative flex-1 min-w-0 min-h-0 overflow-hidden bg-paper touch-none select-none ${painting ? "cursor-none" : tapping ? "cursor-pointer" : cropping ? "" : "cursor-move"}`}
+      className={`relative flex-1 min-w-0 min-h-0 overflow-hidden bg-paper touch-none select-none ${painting ? "cursor-none" : tapping ? "cursor-pointer" : framing ? "" : "cursor-move"}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
@@ -687,14 +699,14 @@ export function Stage(props: StageProps) {
           }} className="absolute z-10" style={{ left: calloutAt.x, top: calloutAt.top, width: Math.min(256, area.width * 0.8) }} onPointerDown={(e) => e.stopPropagation()}>{callout.content}</div>}
         </>
       )}
-      {sweeping && !cropping && (
+      {sweeping && !framing && (
         <div className="absolute overflow-hidden pointer-events-none motion-reduce:hidden" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
           <div className="size-full animate-sweep bg-linear-to-r from-transparent via-white/40 to-transparent" />
         </div>
       )}
       {guides.x && <div className="absolute w-px bg-accent ring-1 ring-print pointer-events-none" style={{ left: rect.x + rect.width / 2, top: rect.y, height: rect.height }} />}
       {guides.y && <div className="absolute h-px bg-accent ring-1 ring-print pointer-events-none" style={{ top: rect.y + rect.height / 2, left: rect.x, width: rect.width }} />}
-      {props.ruleMarker && !cropping && !painting && fontsReady && state.texts.filter((t) => t.text.trim()).map((t) => {
+      {props.ruleMarker && !framing && !painting && fontsReady && state.texts.filter((t) => t.text.trim()).map((t) => {
         const b = textBounds(t, out);
         const at = place({ x: b.x, y: b.y, width: b.width, height: b.height }, out);
         return (
@@ -711,6 +723,7 @@ export function Stage(props: StageProps) {
           {!selected.text.trim() && <span className="px-1.5 rounded bg-toast text-ink text-sm whitespace-nowrap">{TEXT_PLACEHOLDER}</span>}
         </div>
       )}
+      {itemBox && rect.width >= 1 && <ItemBoxFrame at={place(boxOnShown(itemBox.box, state.orient), { width: 1, height: 1 })} />}
       {cropping && (
         <div className="absolute border-2 border-white pointer-events-none" style={{ ...place(state.crop, { width: 1, height: 1 }), boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.55)" }}>
           {HANDLES.filter((h) => !cropRatio || (h.x && h.y)).map((h) => (

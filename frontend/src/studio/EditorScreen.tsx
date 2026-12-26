@@ -29,6 +29,8 @@ import { photoUrl } from "./server";
 import { Stage, type BrushSettings, type StageEdge } from "./Stage";
 import { CheckCard, ConfirmLine, CoveredNote, TapMessage, type FixMode, EdgeMessage, EdgeCheckLine, EdgeNudge } from "./TapPanel";
 import { useTaps } from "./useTaps";
+import { ItemBoxNote } from "./ItemBoxPanel";
+import { useItemBox } from "./useItemBox";
 import { retakeBlocked, retakePhoto, retakeText, undoRetake, undoTarget, useRetakes } from "./retake";
 import { ToolPanel } from "./ToolPanel";
 import { carriedSetting, noteSetting, noteTool, startTool, TOOLS, type ToolName } from "./tools";
@@ -458,8 +460,10 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
     };
   }, []);
 
-  const wantsTaps = tool === "touchup" && fixMode === "tap" && usesCutout && Boolean(cutout);
-  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), active: wantsTaps });
+  const itemBox = useItemBox({ imageId, first: photo.boxes, state, active: tool === "touchup", onEdit, onEnd });
+  const boxing = tool === "touchup" && itemBox.can ? itemBox.draft : undefined;
+  const wantsTaps = tool === "touchup" && fixMode === "tap" && !boxing && usesCutout && Boolean(cutout);
+  const taps = useTaps({ photoKey: key, imageId, state, onEdit, onEnd, onUndo: () => setHistory(undo), onHistory: setHistory, active: wantsTaps });
   // Serials and names covered by default, screen text noted (UX Items §4)
   const privacy = useTextRead({ photoKey: key, imageId, state, photo: photo.width && photo.height ? { width: photo.width, height: photo.height } : undefined, onEdit, onEnd,
     // Nothing edited here yet and the edits are in: the hidden serials become the start, so the first Undo never shows them
@@ -738,7 +742,16 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           <button type="button" className="flex-1 text-left text-sm font-semibold text-accent min-h-11 rounded outline-none focus-visible:ring-2 ring-accent" onClick={() => setCardsHidden(false)}>Finish the listing ({cardsLeft} left) ›</button>
         </div>
       )}
-      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onPaintEdge={() => onFixMode("edge")} />
+      <TapMessage taps={taps} onUseErase={() => onFixMode("erase")} onBringBack={() => onFixMode("restore")} onPaintEdge={() => onFixMode("edge")} />
+      {itemBox.note && !taps.note && !saving && (tool === "looks" || tool === "touchup") && (
+        <ItemBoxNote kind={itemBox.note} onWhole={() => {
+          openFix(); // Where a failure is said
+          itemBox.whole();
+        }} onClose={itemBox.closeNote} onChange={() => {
+          openFix();
+          itemBox.open();
+        }} />
+      )}
       <EdgeMessage edge={edge} onUndo={() => setHistory(undo)} onMode={onFixMode} />
       {nudge && tool === "touchup" && (fixMode === "erase" || fixMode === "restore") && (
         <EdgeNudge onTry={() => { endNudge(); onFixMode("edge"); }} onNo={endNudge} />
@@ -843,7 +856,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
               {tool === "looks" ? (
                 <LooksPanel state={state} pictures={pictures} pending={pending} onEdit={onEdit} />
               ) : (
-                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
+                <ToolPanel tool={tool} state={state} pending={pending} onRemoveBackground={() => retry(key)} onKeepBackground={() => keepBackground(key)} photo={original} brush={brush} onBrush={setBrush} cropShape={cropShape} onCropShape={setCropShape} selectedText={selectedText} onSelectText={setSelectedText} onEdit={onEdit} onEnd={onEnd} notice={notice} itemBox={itemBox} fix={taps.canTap ? { mode: fixMode, onMode: onFixMode, taps, edge } : undefined} />
               )}
             </div>
             {/* A fade at the bottom on a computer: the next card reads as "scroll for more", not cut off */}
@@ -859,7 +872,7 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
           )}
           {/* Next and previous photo: only with no tool but Looks open and nothing over the stage */}
           <SwitchingStage switcher={switcher} active={tool === "looks" && !sheetOpen && !comparing} nav={!sheetOpen && !comparing} keys={!sheetOpen}>{(swipe) => pictures ? (
-            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} margin={desk ? 40 : undefined} bottom={desk ? DESK_BARS : 0} swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : pictures} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
+            <Stage wash={wash} top={wide ? 0 : STAGE_ROW} margin={desk ? 40 : undefined} bottom={desk ? DESK_BARS : 0} swipe={swipe} edge={comparing ? undefined : stageEdge} onStroke={nudgeShown || !taps.canTap ? undefined : countStroke} state={comparing && before ? before.state : shown} pictures={comparing && before ? before.pictures : boxing && original ? { ...pictures, photo: original } : pictures} itemBox={boxing && !comparing ? { box: boxing, onChange: itemBox.move } : undefined} tool={tool} brush={brush} cropRatio={cropRatio} selectedText={selectedText} fontsReady={fontsReady} sweeping={photo.status === "removing"} onTouching={setTouching}
               ruleMarker={!comparing && ruleBreaks.length > 0 ? () => setOpenRule(ruleBreaks[0].rule.id) : undefined}
               tapping={tapping && !comparing} asking={taps.asking} cancels={taps.cancels} onTap={taps.tap} wholePhoto={taps.startingOver} marks={taps.marks} waiting={taps.waiting} rings={comparing ? [] : taps.rings}
               callout={taps.covered && !comparing ? { box: taps.covered, content: wide ? <CoveredNote taps={taps} onRetake={askRetake} /> : undefined } : undefined}

@@ -273,7 +273,21 @@ jobs:
       # locks with the same pins where they overlap; --no-deps keeps the server lock's override.
       - run: python -m pip install --require-hashes --no-deps -r backend/requirements-server.txt -r backend/requirements-dev.txt
       - working-directory: backend
-        run: pytest -m smoke -p no:cacheprovider -v
+        run: pytest -m smoke -p no:cacheprovider -v --ignore=tests/test_never_faded_real.py
+      # The user: no washed-out photo "under any condition". The go-live gate for merges touching the cutout,
+      # finishing, taps, edges, saving or model files. Real model only; a skip or no test at all fails it.
+      - name: No fade (real model)
+        working-directory: backend
+        run: |
+          pytest -m smoke -p no:cacheprovider -v -rs tests/test_never_faded_real.py --junitxml="$RUNNER_TEMP/nofade.xml"
+          python - "$RUNNER_TEMP/nofade.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          s = ET.parse(sys.argv[1]).getroot()
+          s = s if s.tag == "testsuite" else s.find("testsuite")
+          n, skipped = int(s.get("tests", 0)), int(s.get("skipped", 0))
+          print(f"No fade (real model): {n} tests, {skipped} skipped")
+          sys.exit(1 if n == 0 or skipped else 0)
+          PY
 
   # The only check to mark as required. Add every new job to `needs` and below.
   ci-ok:

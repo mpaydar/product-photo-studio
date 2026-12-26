@@ -1,3 +1,5 @@
+import { ItemBoxPanel } from "./ItemBoxPanel";
+import type { ItemBoxTool } from "./useItemBox";
 import { requestZoom } from "./zoom";
 import { useRef, useState, type ReactNode } from "react";
 import { TEXT_PLACEHOLDER } from "../editor/render";
@@ -34,6 +36,8 @@ export interface PanelProps {
   onEnd: () => void;
   /** Fix cutout's Tap mode, when the server can tap. */
   fix?: { mode: FixMode; onMode: (mode: FixMode) => void; taps: Taps; edge?: Edge };
+  /** The box around the item, on servers that have it. */
+  itemBox?: ItemBoxTool;
 }
 
 const COLORS = [
@@ -138,7 +142,22 @@ function BackgroundPanel(props: PanelProps) {
   );
 }
 
-function TouchUpPanel({ state, pending, brush, onBrush, fix }: PanelProps) {
+function TouchUpPanel(props: PanelProps) {
+  const { state, itemBox: box } = props;
+  if (!state.source.removeBackground || !box?.can) return <FixTools {...props} />;
+  if (box.draft) return <ItemBoxPanel had={box.had} changed={box.changed} working={box.working} problem={box.problem} onUse={box.use} onWhole={box.whole} onCancel={box.cancel} />;
+  return (
+    <div className="space-y-3">
+      <FixTools {...props} />
+      <Button className="w-full" onClick={() => {
+        props.fix?.taps.dropQuestion();
+        box.open();
+      }}>{box.had ? "Change the box around your item" : "Put a box around your item"}</Button>
+    </div>
+  );
+}
+
+function FixTools({ state, pending, brush, onBrush, fix }: PanelProps) {
   if (!state.source.removeBackground) {
     return <p className="text-muted">{pending ? "You can fix the cutout as soon as the background is gone." : "Turn on Background removed first, under Background."}</p>;
   }

@@ -128,7 +128,7 @@ const Red = () => <span aria-hidden className={swatch} style={{ background: MARK
 const Text = ({ children }: { children: ReactNode }) => <span className="mr-auto py-1.5 font-semibold">{children}</span>;
 
 /** What a tap did or needs, with its buttons. In the editor's one message place, above the panel. */
-export function TapMessage({ taps, onUseErase, onPaintEdge }: { taps: Taps; onUseErase: () => void; onPaintEdge?: () => void }) {
+export function TapMessage({ taps, onUseErase, onBringBack, onPaintEdge }: { taps: Taps; onUseErase: () => void; onBringBack: () => void; onPaintEdge?: () => void }) {
   const note: TapNote | null = taps.note;
   if (!note) return null;
   const small = "text-sm! shrink-0";
@@ -158,9 +158,19 @@ export function TapMessage({ taps, onUseErase, onPaintEdge }: { taps: Taps; onUs
           {note.less && <Button kind="quiet" className={small} onClick={() => void taps.step(-1)}>Less</Button>}
         </Line>
       );
-    case "ask-add":
+    case "nothing-added":
       return (
-        <Line legend={<><Blue />Blue will be added. Tap more to add to it.</>}>
+        <Line>
+          <Text>Nothing to add here with a tap. <span className="font-normal text-muted">Use Bring back to paint it in.</span></Text>
+          <Button className={small} onClick={() => { taps.dismissNote(); onBringBack(); }}>Bring back</Button>
+          <Close taps={taps} />
+        </Line>
+      );
+    case "ask-add":
+      // The area found often covers the whole item; the server adds only what's missing at each tap. "Missing": a tap on
+      // blue where the item already shows asks to remove it instead. Two lines at 375 px
+      return (
+        <Line legend={<><Blue />Blue is what the tap found. Only the missing part you tapped is added. Tap another to add it too.</>}>
           <Text>{note.parts > 1 ? `Add ${note.parts} parts?` : "Add this?"}</Text>
           <Button kind="primary" className={small} onClick={() => void taps.confirm()}>Add</Button>
           {note.more && <Button kind="quiet" className={small} onClick={() => void taps.step(1)}>More</Button>}
