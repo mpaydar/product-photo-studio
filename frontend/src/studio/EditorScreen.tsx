@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { countRicher, firesOn, lightUntouched, richerMark, setRicherMark, withRicherDarks } from "./richerAuto";
 import { DESK, LAND, useMedia, WIDE } from "../lib/screen";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { dropEmptyText, withCutout, type EditState } from "../editor/editState";
+import { dropEmptyText, withFirstCutout, type EditState } from "../editor/editState";
 import { turnedSize } from "../editor/geometry";
 import { layOutTexts, loadFonts, Renderer, type Picture } from "../editor/render";
 import { change, endGroup, mapHistory, redo, startHistory, undo } from "../lib/history";
@@ -201,8 +201,8 @@ export function EditorScreen({ photo, from }: { photo: StudioPhoto; from?: strin
   useEffect(() => {
     if (!cutout || !cutoutRevision || touching) return;
     // Not an edit of its own, so undo never brings the background back by surprise
-    // A tap's revision is newer than the photo's cutout and is kept
-    setHistory((h) => mapHistory(h, (s) => (s.source.cutoutRevision !== null && s.source.cutoutRevision >= cutoutRevision ? s : withCutout(s, cutoutRevision))));
+    // An edit that has a cutout keeps it: the photo's newest may be a tap, an edge or a box the seller undid
+    setHistory((h) => mapHistory(h, (s) => withFirstCutout(s, cutoutRevision)));
     // Also after edits from another device were opened, which may not know this cutout
   }, [cutout, cutoutRevision, touching, state.source.cutoutRevision]);
 
