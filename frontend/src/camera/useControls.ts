@@ -26,12 +26,11 @@ export function useControls(source: CameraSource, running: number | undefined) {
     return () => { over = true; };
   }, [source, running]);
 
-  /** Focus and expose at a point; a new point unlocks and starts the exposure from 0, as a phone's camera does. */
+  /** Focus and expose at a point, which unlocks. The brightness the seller set stays: only they set it back to 0. */
   const tap = async (p: Point) => {
     if (!controls) return;
     setLocked(false);
     await source.setFocusExposurePoint(p);
-    if (controls.exposure.compensation && ev !== 0) setEv(0);
   };
 
   /** Focus and expose at a point, then hold them there. */
