@@ -7,7 +7,7 @@ vi.mock("react", async (actual) => ({ ...(await actual<object>()), ...(await imp
 
 const middle = { x: 0.11, y: 0.11, w: 0.78, h: 0.78 }, side = { x: 0, y: 0.1, w: 0.4, h: 0.5 };
 let phone: Distance, box: typeof middle | undefined, running: number | undefined;
-let asked: unknown[], freed: number, told: (boolean | undefined)[];
+let asked: unknown[], freed: number, told: (boolean | undefined)[], taking: boolean, changing: boolean[];
 const measureDistance = vi.fn(async () => true);
 const turns = async (zoom: number) => {
   // A phone without depth at 2x: its camera changes by itself, both ways
@@ -18,7 +18,7 @@ const setZoom = vi.fn(turns);
 const source = { distance: async (b: unknown) => (asked.push(b), phone), measureDistance, setZoom } as unknown as CameraSource;
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const start = async () => {
-  const hook = runHook(() => useDistance({ source, running, box, onFree: () => void freed++, onNear: (n) => void told.push(n?.ok) }));
+  const hook = runHook(() => useDistance({ source, running, box, taking, onChanging: (c) => void changing.push(c), onFree: () => void freed++, onNear: (n) => void told.push(n?.ok) }));
   await wait(10);
   return hook;
 };
@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.stubGlobal("document", { hidden: false });
   vi.stubGlobal("localStorage", { getItem: () => "off", setItem: () => {} });
   phone = { available: true, on: true, failed: false, metres: 0.32, zoom: 1, minFocusM: 0.2 };
-  [box, running, asked, freed, told] = [middle, 1, [], 0, []];
+  [box, running, asked, freed, told, taking, changing] = [middle, 1, [], 0, [], false, []];
   measureDistance.mockClear();
   setZoom.mockReset().mockImplementation(turns);
 });
@@ -173,4 +173,47 @@ it("the camera closed meanwhile: nothing is said when it opens again", async () 
   hook.again();
   await wait(300);
   expect([hook.now.wish, hook.now.said]).toEqual([undefined, undefined]);
+});
+it("the shutter is told to wait from the press until a moment after the change, also one that failed", async () => {
+  for (const works of [true, false]) {
+    slowly(1000, works);
+    const hook = await start();
+    await wait(1000);
+    void hook.now.zoomTo(2);
+    await wait(10);
+    expect(changing.at(-1)).toBe(true);
+    await wait(1200);
+    expect(changing.at(-1)).toBe(true);
+    await wait(500);
+    expect(changing.at(-1)).toBe(false);
+    hook.leave();
+    phone = { ...phone, zoom: 1 };
+  }
+});
+it("pressed while a photo is being taken: asked of the phone only once the photo is there", async () => {
+  slowly(50, true);
+  const hook = await start();
+  setZoom.mockClear();
+  taking = true;
+  hook.again();
+  void hook.now.zoomTo(2);
+  await wait(1000);
+  expect([setZoom.mock.calls.length, hook.now.wish, hook.now.said]).toEqual([0, 2, "Switching to 2x…"]);
+  taking = false;
+  hook.again();
+  await wait(300);
+  expect([setZoom.mock.calls.length, hook.now.said, hook.now.now?.zoom]).toEqual([1, undefined, 2]);
+});
+it("pressed during a photo and then the camera closes: the phone is never asked", async () => {
+  const hook = await start();
+  setZoom.mockClear();
+  taking = true;
+  hook.again();
+  void hook.now.zoomTo(2);
+  running = undefined;
+  hook.again();
+  taking = false;
+  hook.again();
+  await wait(1000);
+  expect(setZoom).not.toHaveBeenCalled();
 });

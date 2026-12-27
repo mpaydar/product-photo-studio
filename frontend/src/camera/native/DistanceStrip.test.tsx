@@ -12,7 +12,7 @@ vi.mock("./shots", async (actual) => ({ ...(await actual<object>()), useByHand: 
 const side = { x: 0, y: 0.1, w: 0.4, h: 0.5 };
 const line = async (phone: Partial<Distance>, Strip: typeof DistanceStrip = DistanceStrip) => {
   const source = { distance: async () => ({ available: true, on: true, failed: false, zoom: 1, ...phone }), measureDistance: async () => true } as unknown as CameraSource;
-  const hook = runHook(() => Strip({ source, running: 1, box: side, onFree: () => {}, onNear: () => {}, className: "c" }) as ReactElement);
+  const hook = runHook(() => Strip({ source, running: 1, box: side, taking: false, onChanging: () => {}, onFree: () => {}, onNear: () => {}, className: "c" }) as ReactElement);
   await vi.advanceTimersByTimeAsync(300);
   const html = renderToStaticMarkup(hook.now);
   hook.leave();
@@ -50,7 +50,7 @@ describe("the distance line", () => {
   });
   it("a zoom that didn't work is said in the line's place, with both still to press", async () => {
     const source = { distance: async () => ({ available: true, on: true, failed: false, zoom: 1 }), setZoom: async () => false } as unknown as CameraSource;
-    const hook = runHook(() => DistanceStrip({ source, running: 1, box: side, onFree: () => {}, onNear: () => {}, className: "c" }) as ReactElement);
+    const hook = runHook(() => DistanceStrip({ source, running: 1, box: side, taking: false, onChanging: () => {}, onFree: () => {}, onNear: () => {}, className: "c" }) as ReactElement);
     await vi.advanceTimersByTimeAsync(300);
     const press = (el: ReactElement<{ label?: string; children?: unknown; onClick?: () => void }>): boolean => {
       if (el?.props?.label === "Zoom 2x") return el.props.onClick!(), true;

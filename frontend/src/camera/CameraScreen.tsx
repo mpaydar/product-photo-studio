@@ -142,6 +142,8 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   // The iPhone app: the photos of this opening, followed until their cutouts are there
   const [shots, setShots] = useState<{ key: string; small?: string; taken: TakenWith }[]>([]);
   const [saving, setSaving] = useState(false);
+  // The iPhone changes its camera for 1x or 2x: a photo then could be soft or dark
+  const [changing, setChanging] = useState(false);
   const [landing, setLanding] = useState<{ src: string; from: DOMRect; to: DOMRect }>();
   const [viewing, setViewing] = useState<string>();
   const [said, setSaid] = useState<SaidOfPhoto & { ms: number; inPicture?: boolean }>();
@@ -585,7 +587,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     return () => clearTimeout(t);
   }, [right, blind]);
   // What the seller sees: nothing of it in a blind round
-  const seen = ready && !blind;
+  const seen = ready && !blind && !changing;
   // The iPhone app: four labels and one big tip, both from the checks alone
   const working = newest?.result.sign === "working" ? { text: newest.result.text, tone: "hint" as const } : undefined;
   const big = behind && state === "live" ? bigLine({ said: notice ? undefined : said, working: notice ? undefined : working, tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
@@ -637,12 +639,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live" || held || viewing || !guard.current.press(performance.now())) return;
+    if (!source.size() || state !== "live" || held || changing || viewing || !guard.current.press(performance.now())) return;
     setFlash(true);
     setLanding(undefined);
     setSaid(undefined);
     const follow = behind && multiple, press = ++presses.current;
-    if (follow) setSaving(true);
+    setSaving(true);
     const answered = all, within = box, showed = lastFrame.current; // as they were at the shutter
     setTimeout(() => setFlash(false), 150);
     const at = new Date();
@@ -851,14 +853,14 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         </div>
       )}
       {trial && !blind && (
-        <DistanceStrip source={source} running={running} box={box} onFree={() => { if (cam.locked) void cam.unlock(); setSwaps((n) => n + 1); }} onNear={setNear}
+        <DistanceStrip source={source} running={running} box={box} taking={saving} onChanging={setChanging} onFree={() => { if (cam.locked) void cam.unlock(); setSwaps((n) => n + 1); }} onNear={setNear}
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>
         <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className={`min-h-11 ${beside}`} onClick={ask}>Show the level</Button>}
-          {gate.held && anyway && state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
+          {gate.held && anyway && state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} disabled={changing} onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
-          <button type="button" aria-label={seen ? "Take photo, ready" : held && level ? `Take photo, waiting: ${heldReason(level)}` : "Take photo"} disabled={state !== "live" || held} onClick={take}
+          <button type="button" aria-label={seen ? "Take photo, ready" : changing ? "Take photo, waiting: the zoom is changing" : held && level ? `Take photo, waiting: ${heldReason(level)}` : "Take photo"} disabled={state !== "live" || held || changing} onClick={take}
             className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
           {!behind && <p aria-hidden="true" data-camera-word className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : held && level && state === "live" ? "font-semibold text-ink" : "text-muted pointer-coarse:invisible"}`}>

@@ -17,7 +17,7 @@ for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await
 
 const APP = `(() => {
   const side = () => innerWidth > innerHeight, size = () => side() ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 };
-  const seen = window.appcam = { ev: 0, taken: [], rect: null, on: false, released: 0, lidar: true, metres: 0.32, closest: 0.2, zoom: 1 };
+  const seen = window.appcam = { ev: 0, taken: [], busy: false, clash: 0, rect: null, on: false, released: 0, lidar: true, metres: 0.32, closest: 0.2, zoom: 1 };
   const picture = () => {
     const { width: w, height: h } = size(), c = document.createElement("canvas"); c.width = w / 4; c.height = h / 4;
     const x = c.getContext("2d"); x.scale(c.width / 300, c.width / 300); const H = 300 * h / w, m = H * .55;
@@ -52,7 +52,7 @@ const APP = `(() => {
     start: async ({ rect }) => { seen.on = seen.lidar = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
     stop: async () => { seen.on = false; show(null); },
     setPreviewRect: async (r) => show(r),
-    capture: async ({ box }) => (seen.box = box, seen.taken.push(seen.ev), { exposureBias: seen.ev, ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
+    capture: async ({ box }) => (seen.busy = true, await new Promise((r) => setTimeout(r, seen.takes ?? 0)), seen.busy = false, seen.box = box, seen.taken.push(seen.ev), { exposureBias: seen.ev, ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
     releasePhoto: async () => { seen.released++; },
     // The main lens says 20 cm whatever the running camera (closest) says: with LiDAR on, iOS runs another camera
     listLenses: async () => ({ lenses: [{ id: "drawn", label: "Drawn Camera", kind: "wide", zoom: 1, minFocusM: .2 }], main: "drawn", current: "drawn", zoom: seen.zoom, nativeZooms: [1, 2] }),
@@ -60,6 +60,7 @@ const APP = `(() => {
     measureDistance: async ({ on }) => { seen.lidar = on; return size(); },
     // zoomTakes: how long the camera takes to change; zoomFails: it says it couldn't, and stays where it was
     setZoom: async ({ zoom }) => {
+      if (seen.busy) { seen.clash++; throw Object.assign(new Error("Taking a photo"), { code: "unavailable" }); }
       await new Promise((r) => setTimeout(r, seen.zoomTakes ?? 0));
       if (seen.zoomFails) throw Object.assign(new Error("Zoom refused"), { code: "unavailable" });
       seen.zoom = zoom;
@@ -368,16 +369,22 @@ for (const size of sizes) {
   const lineFits = () => ev("(()=>{const p=document.querySelector('[data-distance] [role=status]'),row=document.querySelector('[data-distance]').getBoundingClientRect(),r=p.getBoundingClientRect();return p.scrollWidth<=p.clientWidth+1&&r.top>=row.top-1&&r.bottom<=row.bottom+1&&[...document.querySelectorAll('[data-distance] button')].every((b)=>b.getBoundingClientRect().left>=r.right-1&&b.getBoundingClientRect().right<=innerWidth)})()");
   await ev("window.appcam.zoomTakes = 1200"); await zoomTo(2); await sleep(50);
   ok("zoom: the pressed one shows at once that it's on its way", (await ev("document.querySelector('[aria-label=\"Zoom 2x\"]').ariaBusy")) === "true");
+  const taken = () => ev("window.appcam.taken.length"), waiting = "document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').disabled";
+  await shoot(); ok("zoom: the shutter waits for it", (await ev(waiting)) && (await taken()) === 0);
   ok("zoom, slow: said, and it fits", (await says2("Switching to 2x…", 1000)) && (await lineFits())); await shotPng("zoom-slow");
   ok("zoom, slow: then it's at 2x and the line is back", (await quietAgain(3000)) && (await pressed(2)) === "true" && (await pressed(1)) === "false");
+  ok("zoom: a moment later the shutter works again", await until(`!${waiting}`, 2000));
   await zoomTo(1); await sleep(100); await zoomTo(2); await sleep(100); await zoomTo(1);
   ok("zoom, pressed again meanwhile: the last one counts", (await until("window.appcam.zoom === 1 && document.querySelector('[aria-label=\"Zoom 1x\"]').ariaPressed === 'true' && !document.querySelector('[data-distance] [aria-busy=true]')", 5000)));
   await ev("window.appcam.zoomTakes = 1000, window.appcam.zoomFails = true"); await zoomTo(2);
   ok("zoom refused: said, it fits, and 1x stays marked", (await says2("Couldn't switch to 2x. Try again", 3000)) && (await lineFits()) && (await pressed(1)) === "true" && (await pressed(2)) === "false"); await shotPng("zoom-refused");
-  ok("zoom refused: the shutter works all the same", await ev("!document.querySelector('[aria-label^=\"Take photo\"]').disabled"));
+  ok("zoom refused: the shutter works all the same", await until(`!${waiting}`, 2000));
   ok("zoom refused: the words go after a while", await quietAgain(6000));
   await ev("window.appcam.zoomTakes = 0, window.appcam.zoomFails = false"); await zoomTo(2);
   ok("zoom: tried again, it works", await until("document.querySelector('[aria-label=\"Zoom 2x\"]').ariaPressed === 'true'", 2000));
+  // Pressed right after the shutter: the phone changes no camera while it takes a photo, so it's asked after that
+  await until(`!${waiting}`, 2000); await ev("window.appcam.takes = 1100"); await shoot(); await sleep(100); await zoomTo(1);
+  ok("zoom right after the shutter: it waits for the photo, then it works", (await says2("Switching to 1x…", 1000)) && (await until("document.querySelector('[aria-label=\"Zoom 1x\"]').ariaPressed === 'true'", 4000)) && (await ev("window.appcam.clash")) === 0 && (await taken()) === 1, JSON.stringify([await ev("window.appcam.clash"), await taken()]));
   ok("zoom: nothing moved", (await picAt()) === still, [still, await picAt()].join());
 
   // The trial's label: which way the cutout was made, after the shot and on the start screen

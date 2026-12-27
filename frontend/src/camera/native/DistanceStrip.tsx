@@ -14,10 +14,10 @@ const Small = ({ on, busy, label, onClick, children }: { on: boolean; busy?: boo
 
 /**
  * The iPhone trial's distance: how far the item in the box is, measured by the phone or picked by hand, and 1x or 2x. A
- * row of its own beside the picture, never over it. It decides nothing about the shutter.
+ * row of its own beside the picture, never over it. It holds the shutter only while the zoom changes (`onChanging`).
  */
-export function DistanceStrip({ source, running, box, onFree, onNear, className }: { source: CameraSource; running: number | undefined; box: Box | undefined; onFree: () => void; onNear: (near: CheckAnswer | undefined) => void; className: string }) {
-  const { now, zoomTo, wish, said, failed } = useDistance({ source, running, box, onFree, onNear });
+export function DistanceStrip({ source, running, box, taking, onChanging, onFree, onNear, className }: { source: CameraSource; running: number | undefined; box: Box | undefined; taking: boolean; onChanging: (changing: boolean) => void; onFree: () => void; onNear: (near: CheckAnswer | undefined) => void; className: string }) {
+  const { now, zoomTo, wish, said, failed } = useDistance({ source, running, box, taking, onChanging, onFree, onNear });
   const hand = useByHand((s) => s.cm);
   const [open, setOpen] = useState(false);
   const pick = (cm: number | undefined) => {
