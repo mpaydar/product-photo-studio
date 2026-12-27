@@ -1,3 +1,4 @@
+import type { Box } from "./box";
 import { confirm, mainBack, readControls, type CameraControls, type ControlTrack, type Lens } from "./capabilities";
 import type { Frame } from "./checks";
 import { lockConstraints, tapConstraints, unlockConstraints, type Point } from "./controls";
@@ -60,8 +61,8 @@ export interface CameraSource {
   listLenses(): Promise<{ all: Lens[]; main?: Lens; current?: string; zoom?: number; nativeZooms?: number[] }>;
   /** Moves to another lens; the web restarts the camera on it, the plugin switches live. */
   selectLens(id: string): Promise<boolean>;
-  /** The phone's own camera only; undefined while none runs. */
-  distance?(): Promise<Distance | undefined>;
+  /** The phone's own camera only, for what's in the box; undefined while none runs. */
+  distance?(box?: Box): Promise<Distance | undefined>;
   measureDistance?(on: boolean): Promise<boolean>;
 
   /** A small copy of the picture for the live checks, `maxSide` on its long side; undefined when there's none yet. */

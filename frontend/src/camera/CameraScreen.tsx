@@ -4,7 +4,7 @@ import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
-import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, measuresBox, metaOfBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
+import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, metaOfBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
 import { Overlay } from "./Overlay";
 import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
@@ -839,7 +839,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         </div>
       )}
       {trial && !blind && (
-        <DistanceStrip source={source} running={running} aside={!measuresBox(box)} onFree={() => { if (cam.locked) void cam.unlock(); setSwaps((n) => n + 1); }} onNear={setNear}
+        <DistanceStrip source={source} running={running} box={box} onFree={() => { if (cam.locked) void cam.unlock(); setSwaps((n) => n + 1); }} onNear={setNear}
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>

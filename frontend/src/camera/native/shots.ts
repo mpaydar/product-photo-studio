@@ -13,7 +13,7 @@ export interface Shot {
   source: "manual" | "measured" | "none";
   distance_cm: number | null;
   manual_cm: number | null;
-  /** By LiDAR, to the middle of the picture. */
+  /** By LiDAR, to the item in the box. */
   measured_cm: number | null;
   lidar_on: boolean;
   zoom: number | null;
@@ -80,9 +80,9 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
   };
 }
 
-/** "32 cm measured · 2x", "30 cm by hand · 1x", "distance not measured · 1x". `aside`: LiDAR is on, but the box is elsewhere. */
-export function shotText(s: Pick<Shot, "source" | "distance_cm" | "zoom">, aside = false): string {
-  const distance = s.source === "none" || s.distance_cm === null ? (aside ? "Move the box to the middle to see the distance" : "distance not measured") : `${Math.round(s.distance_cm)} cm ${s.source === "manual" ? "by hand" : "measured"}`;
+/** "32 cm measured · 2x", "30 cm by hand · 1x", "distance not measured · 1x". */
+export function shotText(s: Pick<Shot, "source" | "distance_cm" | "zoom">): string {
+  const distance = s.source === "none" || s.distance_cm === null ? "distance not measured" : `${Math.round(s.distance_cm)} cm ${s.source === "manual" ? "by hand" : "measured"}`;
   return s.zoom === null ? distance : `${distance} · ${Number(s.zoom.toFixed(1))}x`;
 }
 
