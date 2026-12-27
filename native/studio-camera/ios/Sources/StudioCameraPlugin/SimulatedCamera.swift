@@ -44,8 +44,9 @@ final class SimulatedCamera: CameraEngine {
         notify_register_dispatch("studio-camera.distance", &distance, .main) { [weak self] token in
             var mm: UInt64 = 0
             notify_get_state(token, &mm)
-            self?.lidar = mm == 1 ? nil : Int(mm)
-            if mm == 1 { self?.measuring = false }
+            guard let self else { return }
+            self.lidar = mm == 1 ? nil : Int(mm)
+            self.measuring = self.lidar != nil && self.running && !self.offByHand && self.lens.kind == "wide" && (self.zoom == 1 || !self.lidarAt1xOnly)
         }
         // A phone that can't measure at 2x: notifyutil -s studio-camera.lidar-1x 1 -p studio-camera.lidar-1x (0 again: it can)
         var only1x: Int32 = 0
