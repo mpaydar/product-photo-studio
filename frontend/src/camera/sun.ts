@@ -1,4 +1,4 @@
-import { REACH, type Box, type Grip } from "./box";
+import { type Box, type Grip } from "./box";
 import { GESTURE, type Point } from "./controls";
 
 /** On the picture, in px from its top left. */
@@ -10,6 +10,8 @@ export const HALF = 36;
 /** What a finger can press of the sun and its number, and of the number that stays. */
 const SUN = { width: 68, height: 44 }, CHIP = { width: 76, height: 44 };
 const GAP = 2;
+/** Kept free around the box's lines: a finger's reach there (box.ts), and the corner marks as drawn (Guides). */
+const FREE = 32;
 
 export const inside = (p: Place, x: number, y: number) => x >= p.x && x <= p.x + p.width && y >= p.y && y <= p.y + p.height;
 
@@ -17,7 +19,7 @@ export const inside = (p: Place, x: number, y: number) => x >= p.x && x <= p.x +
 function covers(p: Place, box: Box | undefined, size: Size): number {
   if (!box) return 0;
   const l = box.x * size.width, t = box.y * size.height, w = box.w * size.width, h = box.h * size.height;
-  const hits = (x0: number, x1: number, y0: number, y1: number) => p.x < x1 + REACH && p.x + p.width > x0 - REACH && p.y < y1 + REACH && p.y + p.height > y0 - REACH;
+  const hits = (x0: number, x1: number, y0: number, y1: number) => p.x < x1 + FREE && p.x + p.width > x0 - FREE && p.y < y1 + FREE && p.y + p.height > y0 - FREE;
   if ([l, l + w].some((x) => [t, t + h].some((y) => hits(x, x, y, y)))) return 2;
   const side = [t, t + h].some((y) => hits(l + w / 3, l + (w * 2) / 3, y, y)) || [l, l + w].some((x) => hits(x, x, t + h / 3, t + (h * 2) / 3));
   return side ? 1 : 0;

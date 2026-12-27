@@ -16,6 +16,12 @@ const corners = (p: Place, box: Box, s: { width: number; height: number }) => {
   return n;
 };
 
+/** Over one of the box's drawn corner marks (Guides: 28 px each way, 2 px of line around it). */
+const onMark = (p: Place, box: Box, s: { width: number; height: number }) => [0, 1].some((i) => [0, 1].some((j) => {
+  const x = (box.x + i * box.w) * s.width, y = (box.y + j * box.h) * s.height, x0 = i ? x - 28 : x, y0 = j ? y - 28 : y;
+  return p.x < x0 + 30 && p.x + p.width > x0 - 2 && p.y < y0 + 30 && p.y + p.height > y0 - 2;
+}));
+
 describe("a drag on the camera's picture", () => {
   const up = { dx: 2, dy: -40 };
   it("in the box always moves the box, also while the tapped point shows", () => {
@@ -71,6 +77,7 @@ describe("the brightness that stays in the corner", () => {
       expect(Math.min(chip.width, chip.height), what).toBeGreaterThanOrEqual(44);
       expect(within(chip, s), what).toBe(true);
       if (box) expect(corners(chip, box, s), what).toBe(0);
+      if (box) expect(onMark(chip, box, s), what).toBe(false);
       expect(low ? chip.y > s.height / 2 : chip.y < s.height / 2, what).toBe(true);
     }
   });

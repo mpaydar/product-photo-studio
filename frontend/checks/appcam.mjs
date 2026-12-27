@@ -12,7 +12,7 @@ const end = (code) => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} proce
 process.on("exit", () => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} });
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => end(1));
 for (const s of ["uncaughtException", "unhandledRejection"]) process.on(s, (e) => { console.log("ERROR", e?.stack); end(1); });
-setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 420000));
+setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 600000));
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 
 const APP = `(() => {
@@ -39,6 +39,15 @@ const APP = `(() => {
     const c = picture(); c.id = "appcam"; c.style.cssText = "position:fixed;z-index:-1;left:" + r.x + "px;top:" + r.y + "px;width:" + r.width + "px;height:" + r.height + "px";
     document.documentElement.append(c);
   };
+  // With &asks: the phone's motion comes only once the page has asked for both, as on an iPhone; asks=no: never
+  seen.asks = []; seen.motion = !location.search.includes("asks");
+  if (!seen.motion) {
+    for (const E of ["DeviceMotionEvent", "DeviceOrientationEvent"]) window[E].requestPermission = () => {
+      const yes = !location.search.includes("asks=no"); seen.asks.push(E); if (yes && E === "DeviceOrientationEvent") seen.motion = true; return Promise.resolve(yes ? "granted" : "denied"); };
+    for (const type of ["deviceorientation", "devicemotion"]) window.addEventListener(type, (e) => { if (!seen.motion) e.stopImmediatePropagation(); }, true);
+  }
+  // The box's hint comes once per phone; it has been said
+  try { localStorage.setItem("studio.boxTold", "1"); } catch { /* about:blank */ }
   const calls = {
     start: async ({ rect }) => { seen.on = seen.lidar = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
     stop: async () => { seen.on = false; show(null); },
@@ -70,7 +79,8 @@ const APP = `(() => {
     if (!seen.says || !(path === "/api/images" || (path.startsWith("/api/images/") && path.endsWith("/cutout"))) || !r.ok) return r;
     const body = await r.json(), list = body.images ?? [body];
     for (const i of list) {
-      // The trial's server: whether depth helped make each cutout version. Unset, it's a server that knows no depth
+      // The trial's server: whether depth helped make each cutout version. Unset, it's a server that knows no depth (run.sh's own does)
+      delete i.cutout_depth;
       if (seen.depth && i.version_revisions?.nobg) i.cutout_depth = { [i.version_revisions.nobg]: seen.depth };
       if (seen.says === "removing") Object.assign(i, { processing: true, waiting_reason: null, version_revisions: {}, progress: { stage: "finding" } });
       if (seen.says === "edges" && i.version_revisions?.nobg) i.edge_check = { revision: i.version_revisions.nobg, share: .2, check: true, stretches: [] };
@@ -107,6 +117,9 @@ for (const size of sizes) {
   await c("Page.addScriptToEvaluateOnNewDocument", { source: APP });
   await c("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 2, mobile: true });
   await c("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  // Whatever this computer is set to
+  const motion = (value) => c("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+  await motion("no-preference");
   const area = await c("Emulation.setSafeAreaInsetsOverride", { insets: inset });
   ok("the phone's safe area is set", !area?.error, JSON.stringify(area));
 
@@ -278,7 +291,7 @@ for (const size of sizes) {
   ok("soft in the saved photo: a dot, not a tick, though the live view was fine", (await sign("look", 15000)) && (await line("Photo may be soft: retake?"))); await shotPng("soft-done");
 
   // Closer than the lens focuses, as measured: said before the photo too, with no Ready and no "Move closer"
-  const near = "Move back a little: too close to be sharp", closer = "Ready. Move closer: fill the box";
+  const near = "Move back a little: too close to be sharp", closer = "Ready. Move closer, but leave room inside the box";
   const distance = async (mark, green) => (await until(`document.querySelector('[data-check=Distance]')?.dataset.mark === '${mark}' && !!document.querySelector('[aria-label="Take photo, ready"]') === ${green}`, 4000)) && (await ev("!document.querySelector('[aria-label^=\"Take photo\"]').disabled"));
   await open("camtest=small&camtilt=0,0"); ok("a small item, far enough: Move closer", (await line(closer)) && (await distance("hint", true)));
   await ev("window.appcam.metres = .12");
@@ -333,6 +346,9 @@ for (const size of sizes) {
   ok("light: a drag beside the box changes neither", (await evNow()) === lit && same(await frame(), box1), JSON.stringify([await evNow(), lit]));
   await until("!document.querySelector('[data-camera-point]')", 5000); const chip = await where("[data-camera-ev]");
   ok("light: the point goes, the brightness stays to be seen, 44 px, off the box's corners", fits(chip, box1) && (await ev("document.querySelector('[data-camera-ev]').textContent.trim()")) === `☀ +${lit.toFixed(1)}`, JSON.stringify([chip, box1, pic])); await shotPng("bright");
+  const tipAt = await where("[data-camera-tip]"), over = (a, b) => a && b && a.x < b.r && a.r > b.x && a.y < b.b && a.b > b.y;
+  const marks = [[box1.x, box1.y], [box1.r - 28, box1.y], [box1.x, box1.b - 28], [box1.r - 28, box1.b - 28]].map(([x, y]) => ({ x: x - 2, y: y - 2, r: x + 30, b: y + 30 }));
+  ok("light: it covers neither the big tip nor a corner mark", !over(chip, tipAt) && marks.every((m) => !over(chip, m)), JSON.stringify([chip, tipAt, marks]));
   const shutter = await where("[aria-label^='Take photo']"); ok("light: it's clear of the shutter", chip && shutter && (chip.r <= shutter.x || chip.x >= shutter.r || chip.b <= shutter.y || chip.y >= shutter.b), JSON.stringify([chip, shutter]));
   await ev("window.appcam.says = 'clean'"); await shoot(); await until("window.appcam.released === 1"); await sleep(1200); await shoot(); await until("window.appcam.released === 2"); await sleep(600);
   ok("light: two photos with it, and it still shows", (await ev("JSON.stringify(window.appcam.taken)")) === JSON.stringify([lit, lit]) && !!(await where("[data-camera-ev]")), await ev("JSON.stringify(window.appcam.taken)"));
@@ -343,6 +359,8 @@ for (const size of sizes) {
   // The trial's label: which way the cutout was made, after the shot and on the start screen
   for (const [word, says] of [["not_used", "depth saved, usual edge"], ["none", "no depth"], ["used", "depth edge"]]) {
     await open("camtest=ok&camtilt=0,0"); await ev(`window.appcam.says = 'clean', window.appcam.depth = '${word}'`); await shoot(); await sign("good", 15000);
+    // A second one: after a single photo, closing the camera opens that photo
+    await sleep(1200); await shoot(); await until("window.appcam.released === 2"); await sleep(1500); await sign("good", 15000);
     await ev("document.querySelector('[data-shot-preview] button').click()");
     const label = (where) => `(()=>{const e=document.querySelector('${where}[data-depth-label]');if(!e)return false;const r=e.getBoundingClientRect();return e.textContent==='${says}'&&r.height<20&&e.scrollWidth<=e.clientWidth+1&&r.left>=0&&r.right<=innerWidth})()`;
     ok(`depth ${word}: "${says}" after the shot, on one line`, await until(label("[data-shot-view] "), 4000)); if (word === "not_used") await shotPng("depth-large");
@@ -360,12 +378,39 @@ for (const size of sizes) {
   ok("lowered: Take it anyway beside the preview", await until("[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Take it anyway') && !!document.querySelector('[data-shot-preview=good]')")); await clear("lowered");
   ok("lowered: the picture stays put", (await picAt()) === level, [level, await picAt()].join()); await shotPng("lowered");
 
-  await c("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  // The level is on as soon as the camera opens: motion is asked for in that tap, and only then comes
+  const has = (text) => `[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === '${text}' && b.offsetParent)`;
+  const waits = "(document.querySelector('[role=dialog] button[aria-label^=\"Take photo, waiting\"]')?.disabled ?? false)";
+  const asks = () => ev("window.appcam.asks.join()"), shots = () => ev("window.appcam.taken.length"), both = "DeviceMotionEvent,DeviceOrientationEvent";
+  await hold(60, 25); await open("camtest=ok&asks");
+  ok("level: motion asked for in the tap that opens the camera", (await asks()) === both, await asks());
+  ok("level: tilted, the shutter waits, with nothing to take it anyway yet", (await ev(waits)) && !(await ev(has("Take it anyway"))), await ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').ariaLabel"));
+  await shoot(); await sleep(300); ok("level: pressed while it waits: no photo", (await shots()) === 0); await shotPng("level-waits");
+  await sleep(700); ok("level: no button to switch it on", !(await ev(has("Show the level"))));
+  ok("level: after 3 s, Take it anyway", await until(has("Take it anyway"), 3000)); await shotPng("level-anyway");
+  await ev("[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Take it anyway').click()");
+  ok("level: and it takes the photo", await until("window.appcam.taken.length === 1", 3000));
+  await open("camtest=ok&asks"); await ev(waits); await hold(90, 0); ok("level: held straight, it's Ready by itself", await until("!!document.querySelector('[aria-label=\"Take photo, ready\"]')", 4000));
+  // A phone that gives no motion: as before the level
+  await hold(60, 25); await open("camtest=ok&asks=no");
+  ok("no motion: asked, and the shutter works at once", (await asks()) === both && !(await ev(waits))); await shoot();
+  ok("no motion: the photo is taken", await until("window.appcam.taken.length === 1", 3000));
+  ok("no motion: the button is offered", await until(has("Show the level"), 4000)); await shotPng("level-none");
+  await hold(60, 26); await ev("window.appcam.motion = true"); await hold(60, 25);
+  ok("motion after all: the button goes, and the shutter waits", (await until(`!${has("Show the level")}`, 4000)) && (await until(waits, 4000)));
+  // A close-up is taken from any angle
+  const wear = await item(); await c("Page.navigate", { url: "about:blank" }); await c("Page.navigate", { url: `${U}/?camtest=ok&asks#/item/${wear}/walk?shot=wear` });
+  const close = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Take a close-up')";
+  await until(`!!${close}`); await ev(`${close}.click()`); await until("window.appcam.on && !!document.querySelector('[role=dialog] svg path')"); await sleep(900);
+  ok("close-up: motion asked for, and it doesn't wait", (await asks()) === both && !(await ev(waits)), await asks()); await shotPng("level-closeup"); await shoot();
+  ok("close-up: the photo is taken", await until("window.appcam.taken.length === 1", 3000));
+
+  await motion("reduce");
   await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean'"); await shoot();
   ok("reduced motion: the line says it instead", await until("(()=>{const t=document.querySelector('[data-camera-tip]');return t?.textContent.trim()==='Photo taken'&&getComputedStyle(t).opacity==='1'})()", 1500));
   ok("reduced motion: the preview comes, with nothing over the picture", (await sign("good", 15000)) && (await ev("!document.querySelector('[data-shot-landing]')")));
   ok("reduced motion: nothing of it moves", await ev("[...document.querySelectorAll('[data-shot-preview] *')].every((e) => getComputedStyle(e).animationName === 'none')"));
-  await c("Emulation.setEmulatedMedia", { features: [] });
+  await motion("no-preference");
   ok("no console errors", bad.length === 0, bad.join("\n"));
   await c("Page.close");
 }

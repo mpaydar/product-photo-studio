@@ -24,7 +24,7 @@ export const BOX_HINT = false;
 /** The least the seller can make of it, each side: a fingertip still finds its corners apart. */
 export const LEAST = 0.25;
 /** How near a finger must come to a corner or a side, in px: half of the usual 44. */
-export const REACH = 22;
+const REACH = 22;
 
 /** What a finger holds: some of the box's sides, or all of it ("move"). */
 export interface Grip { left?: boolean; top?: boolean; right?: boolean; bottom?: boolean; move?: boolean }

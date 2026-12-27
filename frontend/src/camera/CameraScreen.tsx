@@ -478,12 +478,6 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     return () => ro.disconnect();
   }, []);
   const shown = fitBox(size, room);
-  // Only where the camera can be made brighter
-  const lit = shown && cam.controls?.exposure.compensation ? shown : undefined;
-  const sunPlace = lit && point && pointShown ? sunAt(point.p, lit, box) : undefined;
-  // Placed from the square's inner corner (its border is 2 px)
-  const sun = sunPlace && lit && point && { left: sunPlace.x - point.p.x * lit.width + HALF - 2, top: sunPlace.y - point.p.y * lit.height + HALF - 2, width: sunPlace.width, height: sunPlace.height };
-  const chip = lit && cam.ev !== 0 && !sunPlace ? chipAt(lit, box, lookKept) : undefined;
   // Native: the preview follows the picture box
   const picture = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -511,6 +505,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   // (as the desk: and land: variants in index.css; a media query can't say "not this and not that")
   const desk = useMatch("(min-width: 1024px) and (min-height: 500px)"), land = useMatch("(min-width: 640px) and (max-height: 499.98px)");
   const upright = !desk && !land;
+  // Only where the camera can be made brighter
+  const lit = shown && cam.controls?.exposure.compensation ? shown : undefined;
+  const sunPlace = lit && point && pointShown ? sunAt(point.p, lit, box) : undefined;
+  // Placed from the square's inner corner (its border is 2 px)
+  const sun = sunPlace && lit && point && { left: sunPlace.x - point.p.x * lit.width + HALF - 2, top: sunPlace.y - point.p.y * lit.height + HALF - 2, width: sunPlace.width, height: sunPlace.height };
+  const chip = lit && cam.ev !== 0 && !sunPlace ? chipAt(lit, box, lookKept || !upright) : undefined; // sideways the big tip is at the top
   const lastLevel = useRef<Level>(undefined);
   const level = tilt ? levelOf(tilt, view ?? (multiple ? "free" : undefined), lastLevel.current) : undefined;
   useEffect(() => { lastLevel.current = level; });
@@ -767,7 +767,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
               {sun && (
-                <span data-camera-sun className="absolute grid place-items-center whitespace-nowrap text-sm font-semibold tabular-nums text-accent" style={sun}>☀ {evText(cam.ev)}</span>
+                <span data-camera-sun className="absolute grid place-items-center whitespace-nowrap rounded-full bg-toast/85 text-sm font-semibold tabular-nums text-accent" style={sun}>☀ {evText(cam.ev)}</span>
               )}
             </div>
           )}
