@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { levelOf } from "./level";
-import { heldReason, SHUTTER_MODE, shutterGate, shutterModeFor } from "./shutter";
+import { heldReason, HOLD_MS, releasedBy, SHUTTER_MODE, shutterGate, shutterModeFor, WAY_OUT, WAY_OUT_MS, wayOutAfter } from "./shutter";
 
 const level = levelOf({ pitch: 0, roll: 0 }, "front");
 const tilted = levelOf({ pitch: 0, roll: 10 }, "front");
@@ -59,4 +59,20 @@ it("the held shutter and the tip never disagree near straight down (Arshia)", ()
     expect(heldReason(level)).toBe("Hold it flat");
   }
   expect(heldReason(levelOf({ pitch: 15, roll: 0 }, "free"))).toBe("Aim straight on");
+});
+
+it("the way out: after 3 s as before; with the glass after 10 s, or never once that is switched off", () => {
+  expect(wayOutAfter(false)).toBe(HOLD_MS);
+  expect([WAY_OUT, WAY_OUT_MS]).toEqual([true, 10_000]);
+  expect(wayOutAfter(true)).toBe(10_000);
+  expect(wayOutAfter(true, false)).toBeUndefined();
+  expect(wayOutAfter(false, false)).toBe(HOLD_MS);
+});
+
+it("what let the photo go: right, or the way out; nothing where no angle was asked for or read", () => {
+  const right = levelOf({ pitch: 0, roll: 0 }, "front");
+  expect(releasedBy(true, right)).toBe("right");
+  expect(releasedBy(true, tilted)).toBe("anyway");
+  expect(releasedBy(true, undefined)).toBeUndefined();
+  expect(releasedBy(false, right)).toBeUndefined();
 });

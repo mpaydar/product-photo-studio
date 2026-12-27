@@ -76,7 +76,7 @@ const APP = `(() => {
   };
   // The trial's server keeps how each photo was taken; run.sh's doesn't, so it's answered here (never with &sold)
   const { fetch } = window;
-  window.fetch = (u, init) => String(u) !== "/trial/shots" ? fetch.call(window, u, init)
+  window.fetch = (u, init) => (String(u) === "/trial/shots" && init?.method === "POST" && (seen.kept ??= []).push(JSON.parse(init.body)), String(u)) !== "/trial/shots" ? fetch.call(window, u, init)
     : Promise.resolve(new Response(init?.method === "POST" ? "{}" : '{"shots":{}}', { status: location.search.includes("sold") ? 404 : 200 }));
   // What the server would say of the photos, to hold each step still: "removing", "edges" (a finding), "clean" (none: the stand-in cutout is an oval, which the real check flags) or "failed" (that photo stays failed until it is tried again)
   const real = window.fetch, stuck = new Set();
@@ -129,20 +129,24 @@ for (const size of sizes) {
   const area = await c("Emulation.setSafeAreaInsetsOverride", { insets: inset });
   ok("the phone's safe area is set", !area?.error, JSON.stringify(area));
 
-  const scenes = [ // marks: Level, Distance, Light, Sharp
-    { name: "ready", q: "camtest=ok&camtilt=0,0", tip: "Ready", ready: true, marks: "right right right right" },
-    { name: "tilted", q: "camtest=ok&camtilt=0,8", tip: "Turn the phone left to level it", ready: false, marks: "fix right right right" },
-    { name: "fault", q: "camtest=cut-off&camtilt=0,0", tip: "Step back: part of the item is cut off", ready: false, marks: "right fix right right" },
-    { name: "hint", q: "camtest=dark&camtilt=0,0", tip: "Ready. More light will look better", ready: true, marks: "right right hint right" },
-    { name: "no-motion", q: "camtest=ok", tip: "Ready", ready: true, marks: "none right right right" },
-    { name: "no-frames", q: "camtilt=0,0", tip: undefined, ready: false, marks: "right none none none" },
-    { name: "flat", q: "camtest=ok&camtilt=90,0", tip: undefined },
+  const scenes = [ // Take photo has the glass: 40°. marks: Angle, Distance, Light, Sharp
+    { name: "ready", q: "camtest=ok&camtilt=40,0", tip: "Ready", ready: true, marks: "right right right right" },
+    { name: "tilted", q: "camtest=ok&camtilt=40,8", glass: "Turn left", tip: undefined, ready: false, marks: "fix right right right" },
+    { name: "glass-flat", q: "camtest=ok&camtilt=25,0", glass: "Tilt down", tip: undefined, ready: false, marks: "fix right right right" },
+    { name: "glass-steep", q: "camtest=ok&camtilt=55,0", glass: "Tilt up", tip: undefined, ready: false, marks: "fix right right right" },
+    { name: "glass-upright", q: "camtest=ok&camtilt=0,0", glass: "Tilt down", tip: undefined, ready: false },
+    { name: "glass-and-fault", q: "camtest=cut-off&camtilt=25,0", glass: "Tilt down", tip: undefined, ready: false, marks: "fix fix right right" },
+    { name: "fault", q: "camtest=cut-off&camtilt=40,0", tip: "Step back: part of the item is cut off", ready: false, marks: "right fix right right" },
+    { name: "hint", q: "camtest=dark&camtilt=40,0", tip: "Ready. More light will look better", ready: true, marks: "right right hint right" },
+    { name: "no-motion", q: "camtest=ok", late: 1500, tip: "The angle isn't measured. Aim a bit less than halfway down", ready: false, byHand: true, marks: "none right right right" },
+    { name: "no-frames", q: "camtilt=40,0", tip: undefined, ready: false, marks: "right none none none" },
+    { name: "flat", q: "camtest=ok&camtilt=90,0", glass: "Tilt up", tip: undefined, ready: false },
     // Any other server than the trial's: no distance row. LiDAR runs all the same in this trial version; that must change before other sellers get it
-    { name: "no-trial", q: "camtest=ok&camtilt=0,0&sold", tip: "Ready", ready: true },
-    // Held by the level for 3 s: the shutter works again, with a button that says so
-    { name: "anyway", q: "camtest=ok&camtilt=0,8", tip: "Turn the phone left to level it", ready: false, has: "Take it anyway" },
+    { name: "no-trial", q: "camtest=ok&camtilt=40,0&sold", tip: "Ready", ready: true },
+    // Off for 10 s: a button takes one photo all the same, the round shutter stays shut
+    { name: "anyway", q: "camtest=ok&camtilt=40,8", glass: "Turn left", tip: undefined, ready: false, has: "Take it anyway" },
     // A shot of an item, with a long name
-    { name: "shot", q: "camtest=ok&camtilt=0,8", walk: "laptop.underside-label", tip: "Hold the phone flat, camera straight down", ready: false, title: "Underside and label" },
+    { name: "shot", q: "camtest=ok&camtilt=40,8", walk: "laptop.underside-label", tip: "Hold the phone flat, camera straight down", ready: false, title: "Underside and label" },
   ];
   // An item of one drawn picture, a laptop; made on this throwaway server only
   const item = () => ev(`(async()=>{const json=async(u,o)=>(await fetch(u,o)).json(),patch=(u,b)=>json(u,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
@@ -159,8 +163,8 @@ for (const size of sizes) {
     await until(`!!${opener}`);
     await ev(`${opener}.click()`);
     ok(`${s.name}: the camera is on`, await until("window.appcam.on && !!document.querySelector('[role=dialog] svg path')"));
-    await sleep(900); // Ready takes 0.3 s
-    if (s.has) ok(`${s.name}: "${s.has}" is offered`, await until(`[...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.trim()===${JSON.stringify(s.has)}&&b.offsetParent)`));
+    await sleep(900 + (s.late ?? 0)); // Ready takes 0.3 s
+    if (s.has) ok(`${s.name}: "${s.has}" is offered`, await until(`[...document.querySelectorAll('[role=dialog] button')].some(b=>b.textContent.trim()===${JSON.stringify(s.has)}&&b.offsetParent)`, 12000));
     if (s.title) ok(`${s.name}: its whole name shows`, await ev(`(()=>{const p=[...document.querySelectorAll('[role=dialog] p')].find(p=>p.textContent.trim()===${JSON.stringify(s.title)});return !!p&&p.scrollWidth<=p.clientWidth+1&&p.scrollHeight<=p.clientHeight+1})()`));
     const look = JSON.parse(await ev(`JSON.stringify((() => {
       const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
@@ -182,6 +186,16 @@ for (const size of sizes) {
     if (s.tip) ok(`${s.name}: one big tip, "${s.tip}", not cut`, look.tips.length === 1 && look.tips[0].text === s.tip && !look.tips[0].cut, JSON.stringify(look.tips));
     if ("tip" in s && !s.tip && s.ready === false) ok(`${s.name}: no reading, no word`, look.tips.length === 0, JSON.stringify(look.tips));
     if (s.tip && upright) ok(`${s.name}: the tip is under the picture, not on it`, look.tips[0]?.y >= p.b - .5, JSON.stringify([look.tips, p]));
+    if (!s.walk) { // the glass, in place of the level's line and numbers
+      const g = JSON.parse(await ev(`JSON.stringify((() => { const d = document.querySelector("[role=dialog]"), e = d.querySelector("[data-glass]"), w = e?.querySelector("[data-word]"), r = w?.getBoundingClientRect(), b = d.querySelector('button[aria-label^="Take photo"]');
+        return { is: e?.dataset.glass, word: w?.textContent, seen: w && getComputedStyle(w).opacity, r: r && { x: r.x, y: r.y, r: r.right, b: r.bottom }, green: !!e?.querySelector(".stroke-accent"), numbers: /Level \\d|Angle \\d/.test(d.innerText), first: d.querySelector("[data-check]")?.dataset.check, shut: b.disabled, ring: getComputedStyle(b).backgroundColor }; })())`));
+      ok(`${s.name}: no numbers at the top, and the first label is Angle`, !g.numbers && g.first === "Angle", JSON.stringify(g));
+      if (s.glass) {
+        ok(`${s.name}: the glass leans and says "${s.glass}", whole and on the picture`, g.is === "off" && g.word === s.glass && g.seen === "1" && g.r.x >= p.x && g.r.r <= p.r && g.r.y >= p.y && g.r.b <= p.b, JSON.stringify([g, p]));
+        ok(`${s.name}: the shutter is an empty ring, and shut`, g.shut && /, 0\)$|transparent/.test(g.ring), JSON.stringify(g));
+      } else if (s.byHand) ok(`${s.name}: no glass, and the shutter works by hand`, !g.is && !g.shut, JSON.stringify(g));
+      else ok(`${s.name}: the glass is flush, green only with Ready`, g.is === "flush" && !g.shut && g.green === !!s.ready, JSON.stringify(g));
+    }
     if (s.marks) ok(`${s.name}: the labels say ${s.marks}`, look.marks === s.marks, look.marks);
     const on = look.words.filter((w) => look.free.some((b) => w.x < b.r - 1 && w.r > b.x + 1 && w.y < b.b - 1 && w.b > b.y + 1));
     ok(`${s.name}: no words run into a button`, on.length === 0, JSON.stringify(on));
@@ -246,7 +260,7 @@ for (const size of sizes) {
   };
   const picAt = () => ev("JSON.stringify(document.querySelector('[data-camera-picture]').getBoundingClientRect())");
 
-  await open("camtest=ok&camtilt=0,0");
+  await open("camtest=ok&camtilt=40,0");
   const before = await picAt();
   await ev("window.appcam.says = 'removing'"); await shoot();
   ok("taken: the photo lands in the picture's frame", await until("!!document.querySelector('[data-shot-landing] img')", 3000)); await shotPng("taken");
@@ -274,7 +288,7 @@ for (const size of sizes) {
   await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   ok("large: closing it gives the camera back", await until("!document.querySelector('[data-shot-view]') && window.appcam.on && !!document.querySelector('[role=dialog]')"));
 
-  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'failed'"); await shoot();
+  await open("camtest=ok&camtilt=40,0"); await ev("window.appcam.says = 'failed'"); await shoot();
   ok("failed: a cross, in words too", (await sign("failed", 15000)) && (await line("Couldn't remove the background"))); await clear("failed"); await shotPng("failed");
   await ev("document.querySelector('[data-shot-preview] button').click()"); await sleep(400); await shotPng("failed-large");
   ok("large: nothing behind it can be reached", await ev("!!document.querySelector('[data-camera-picture]').closest('[inert]') && !document.querySelector('[data-shot-view]').closest('[inert]')"));
@@ -286,20 +300,20 @@ for (const size of sizes) {
   await ev("[...document.querySelectorAll('[data-shot-view] button')].find((b) => b.textContent.trim() === 'Try again').click()");
   ok("failed: trying again brings the cutout", await until("!!document.querySelector('[data-shot-view] [data-shot-sign=good]')", 15000));
 
-  await open("camtest=blur&camtilt=0,0"); await ev("window.appcam.says = 'removing'"); await shoot();
+  await open("camtest=blur&camtilt=40,0"); await ev("window.appcam.says = 'removing'"); await shoot();
   ok("soft at the shutter: said at once, as a maybe", await until("/^Photo may be soft/.test(document.querySelector('[data-camera-tip]').textContent)", 3000)); await shotPng("soft");
 
   await line("Hold still: the photo is blurry"); await ev("window.appcam.says = 'clean'");
   ok("soft in the live view only: the saved photo's own sharpness takes it back", await sign("good", 15000)); await sleep(300);
   ok("a late result doesn't hide the tip for the next photo", await ev("document.querySelector('[data-camera-tip]').textContent.trim() === 'Hold still: the photo is blurry'"), await ev("document.querySelector('[data-camera-tip]').textContent"));
-  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.soft = true"); await shoot();
+  await open("camtest=ok&camtilt=40,0"); await ev("window.appcam.says = 'clean', window.appcam.soft = true"); await shoot();
   ok("soft in the saved photo: said at once", await line("Photo may be soft: retake?"));
   ok("soft in the saved photo: a dot, not a tick, though the live view was fine", (await sign("look", 15000)) && (await line("Photo may be soft: retake?"))); await shotPng("soft-done");
 
   // Closer than the lens focuses, as measured: said before the photo too, with no Ready and no "Move closer"
   const near = "Move back a little: too close to be sharp", closer = "Ready. Move closer, but leave room inside the box";
   const distance = async (mark, green) => (await until(`document.querySelector('[data-check=Distance]')?.dataset.mark === '${mark}' && !!document.querySelector('[aria-label="Take photo, ready"]') === ${green}`, 4000)) && (await ev("!document.querySelector('[aria-label^=\"Take photo\"]').disabled"));
-  await open("camtest=small&camtilt=0,0"); ok("a small item, far enough: Move closer", (await line(closer)) && (await distance("hint", true)));
+  await open("camtest=small&camtilt=40,0"); ok("a small item, far enough: Move closer", (await line(closer)) && (await distance("hint", true)));
   await ev("window.appcam.metres = .12");
   ok("too close and small: only too close, not Ready, and the shutter still works", (await line(near)) && (await distance("fix", false))); await shotPng("near");
   ok("too close: it fits", await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()"));
@@ -318,15 +332,15 @@ for (const size of sizes) {
   ok("the photo is taken: the one picked is cleared", await says("distance not measured"));
   await sign("good", 15000); await ev("document.querySelector('[data-shot-preview] button').click()");
   ok("the photo keeps its own, as by hand", await until("/^15 cm by hand/.test(document.querySelector('[data-shot-view] [data-shot-label]')?.textContent)", 4000), await ev("document.querySelector('[data-shot-view] [data-shot-label]')?.textContent"));
-  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean', window.appcam.metres = .12"); await line(near); await shoot();
+  await open("camtest=ok&camtilt=40,0"); await ev("window.appcam.says = 'clean', window.appcam.metres = .12"); await line(near); await shoot();
   ok("too close: said about the photo, and fits", (await line("Photo was too close to be sharp: move back and retake?")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("too-close");
-  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'cut'"); await shoot(); await sign("look", 15000);
+  await open("camtest=ok&camtilt=40,0"); await ev("window.appcam.says = 'cut'"); await shoot(); await sign("look", 15000);
   ok("cut off: the longest line is said, and fits", (await line("Part of the item may be cut off: step back and take it again")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("cut-off");
   await ev("document.querySelector('[data-shot-preview] button').click()");
   ok("cut off: the large view still names the edges", await until("/Edges may be wrong/.test(document.querySelector('[data-shot-view]')?.innerText)", 4000), await ev("document.querySelector('[data-shot-view]')?.innerText"));
 
   // Brightness: only the sun beside the tapped point changes it, the box always moves with a drag in it, and what isn't 0 stays to be seen
-  await open("camtest=ok&camtilt=0,0&light");
+  await open("camtest=ok&camtilt=40,0&light");
   const finger = async (from, to) => {
     const at = (p) => [{ x: p.x, y: p.y }];
     await c("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
@@ -363,7 +377,7 @@ for (const size of sizes) {
   await finger(mid(await where("[data-camera-ev]"))); ok("light: pressed, it's 0 and gone, and no new point is set", (await evNow()) === 0 && !(await where("[data-camera-ev]")) && !(await where("[data-camera-point]")));
 
   // 1x and 2x never do nothing in silence: a slow change says so, one that fails too, and the picture stays put
-  await open("camtest=ok&camtilt=0,0"); const still = await picAt();
+  await open("camtest=ok&camtilt=40,0"); const still = await picAt();
   const zoomTo = (x) => ev(`document.querySelector('[aria-label="Zoom ${x}x"]').click()`), pressed = (x) => ev(`document.querySelector('[aria-label="Zoom ${x}x"]').ariaPressed`);
   const says2 = (text, ms) => until(`document.querySelector('[data-distance] [role=status]')?.textContent === ${JSON.stringify(text)}`, ms), quietAgain = (ms) => until("!document.querySelector('[data-distance] [role=status]')", ms);
   const lineFits = () => ev("(()=>{const p=document.querySelector('[data-distance] [role=status]'),row=document.querySelector('[data-distance]').getBoundingClientRect(),r=p.getBoundingClientRect();return p.scrollWidth<=p.clientWidth+1&&r.top>=row.top-1&&r.bottom<=row.bottom+1&&[...document.querySelectorAll('[data-distance] button')].every((b)=>b.getBoundingClientRect().left>=r.right-1&&b.getBoundingClientRect().right<=innerWidth)})()");
@@ -389,7 +403,7 @@ for (const size of sizes) {
 
   // The trial's label: which way the cutout was made, after the shot and on the start screen
   for (const [word, says] of [["not_used", "depth saved, usual edge"], ["none", "no depth"], ["used", "depth edge"]]) {
-    await open("camtest=ok&camtilt=0,0"); await ev(`window.appcam.says = 'clean', window.appcam.depth = '${word}'`); await shoot(); await sign("good", 15000);
+    await open("camtest=ok&camtilt=40,0"); await ev(`window.appcam.says = 'clean', window.appcam.depth = '${word}'`); await shoot(); await sign("good", 15000);
     // A second one: after a single photo, closing the camera opens that photo
     await sleep(1200); await shoot(); await until("window.appcam.released === 2"); await sleep(1500); await sign("good", 15000);
     await ev("document.querySelector('[data-shot-preview] button').click()");
@@ -402,11 +416,11 @@ for (const size of sizes) {
 
   // Lowered after the photo: "Take it anyway" comes up beside the preview, with the phone's real sensor events
   const hold = (beta, gamma) => c("DeviceOrientation.setDeviceOrientationOverride", { alpha: 0, beta, gamma });
-  // The emulated screen says 0 degrees at every size, so upright is the same pose for all
-  await hold(90, 0); await open("camtest=ok"); await hold(90, 0.1); await sleep(800); await ev("window.appcam.says = 'clean'"); await shoot(); await sign("good", 15000);
+  // The emulated screen says 0 degrees at every size, so a pose is the same for all; beta 50 looks 40° down
+  await hold(50, 0); await open("camtest=ok"); await hold(50, 0.1); await sleep(800); await ev("window.appcam.says = 'clean'"); await shoot(); await sign("good", 15000);
   const level = await picAt();
   await hold(60, 25);
-  ok("lowered: Take it anyway beside the preview", await until("[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Take it anyway') && !!document.querySelector('[data-shot-preview=good]')")); await clear("lowered");
+  ok("lowered: Take it anyway beside the preview", await until("[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Take it anyway') && !!document.querySelector('[data-shot-preview=good]')", 13000)); await clear("lowered");
   ok("lowered: the picture stays put", (await picAt()) === level, [level, await picAt()].join()); await shotPng("lowered");
 
   // The level is on as soon as the camera opens: motion is asked for in that tap, and only then comes
@@ -417,18 +431,28 @@ for (const size of sizes) {
   ok("level: motion asked for in the tap that opens the camera", (await asks()) === both, await asks());
   ok("level: tilted, the shutter waits, with nothing to take it anyway yet", (await ev(waits)) && !(await ev(has("Take it anyway"))), await ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').ariaLabel"));
   await shoot(); await sleep(300); ok("level: pressed while it waits: no photo", (await shots()) === 0); await shotPng("level-waits");
-  await sleep(700); ok("level: no button to switch it on", !(await ev(has("Show the level"))));
-  ok("level: after 3 s, Take it anyway", await until(has("Take it anyway"), 3000)); await shotPng("level-anyway");
+  await sleep(700); ok("level: no button to switch it on", !(await ev(has("Measure the angle"))));
+  await sleep(4000); ok("level: after 5 s still nothing to take it anyway", !(await ev(has("Take it anyway"))));
+  ok("level: after 10 s, Take it anyway", await until(has("Take it anyway"), 7000)); await shotPng("level-anyway");
+  await shoot(); await sleep(300); ok("level: the round shutter stays shut even then", (await shots()) === 0);
   await ev("[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Take it anyway').click()");
   ok("level: and it takes the photo", await until("window.appcam.taken.length === 1", 3000));
-  await open("camtest=ok&asks"); await ev(waits); await hold(90, 0); ok("level: held straight, it's Ready by itself", await until("!!document.querySelector('[aria-label=\"Take photo, ready\"]')", 4000));
+  await sleep(700); ok("level: for that one photo only; then it waits again", !(await ev(has("Take it anyway"))) && (await ev(waits)));
+  const sent = () => ev("(window.appcam.kept ?? []).map((k) => `${k.released} ${Math.round(k.angle_deg)}`).join()");
+  ok("level: the record says it was taken anyway", await until("window.appcam.kept?.[0]?.released === 'anyway'", 3000), await sent());
+  await open("camtest=ok&asks"); await ev(waits); await hold(50, 0); ok("level: held at 40, it's Ready by itself", await until("!!document.querySelector('[aria-label=\"Take photo, ready\"]')", 4000));
+  // A hand at the edge of right: green holds up to 45, 46 is off, and it comes back only a little further in
+  const flush = "document.querySelector('[data-glass]')?.dataset.glass === 'flush'", stays = async (want) => { await sleep(700); return (await ev(flush)) === want; };
+  await hold(45.4, 0); ok("glass: at 44.6 it's still right", await stays(true)); await hold(44, 0); ok("glass: at 46 it isn't", await stays(false)); await hold(45.4, 0); ok("glass: back at 44.6 not yet", await stays(false)); await hold(47, 0); ok("glass: at 43 it is", await stays(true));
+  await ev("window.appcam.kept = []"); await until("!!document.querySelector('[aria-label=\"Take photo, ready\"]')", 3000); await shoot();
+  ok("glass: the record says it was right, and at what angle", await until("window.appcam.kept?.[0]?.released === 'right' && Math.round(window.appcam.kept[0].angle_deg) === 43", 4000), await sent());
   // A phone that gives no motion: as before the level
   await hold(60, 25); await open("camtest=ok&asks=no");
   ok("no motion: asked, and the shutter works at once", (await asks()) === both && !(await ev(waits))); await shoot();
   ok("no motion: the photo is taken", await until("window.appcam.taken.length === 1", 3000));
-  ok("no motion: the button is offered", await until(has("Show the level"), 4000)); await shotPng("level-none");
+  ok("no motion: the button is offered", await until(has("Measure the angle"), 4000)); await shotPng("level-none");
   await hold(60, 26); await ev("window.appcam.motion = true"); await sleep(400); await hold(60, 25); // too quick, and the browser sees no change
-  ok("motion after all: the button goes, and the shutter waits", (await until(`!${has("Show the level")}`, 4000)) && (await until(waits, 4000)));
+  ok("motion after all: the button goes, and the shutter waits", (await until(`!${has("Measure the angle")}`, 4000)) && (await until(waits, 4000)));
   // A close-up is taken from any angle
   const wear = await item(); await c("Page.navigate", { url: "about:blank" }); await c("Page.navigate", { url: `${U}/?camtest=ok&asks#/item/${wear}/walk?shot=wear` });
   const close = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Take a close-up')";
@@ -437,7 +461,7 @@ for (const size of sizes) {
   ok("close-up: the photo is taken", await until("window.appcam.taken.length === 1", 3000));
 
   await motion("reduce");
-  await open("camtest=ok&camtilt=0,0"); await ev("window.appcam.says = 'clean'"); await shoot();
+  await open("camtest=ok&camtilt=40,0"); await ev("window.appcam.says = 'clean'"); await shoot();
   ok("reduced motion: the line says it instead", await until("(()=>{const t=document.querySelector('[data-camera-tip]');return t?.textContent.trim()==='Photo taken'&&getComputedStyle(t).opacity==='1'})()", 1500));
   ok("reduced motion: the preview comes, with nothing over the picture", (await sign("good", 15000)) && (await ev("!document.querySelector('[data-shot-landing]')")));
   ok("reduced motion: nothing of it moves", await ev("[...document.querySelectorAll('[data-shot-preview] *')].every((e) => getComputedStyle(e).animationName === 'none')"));

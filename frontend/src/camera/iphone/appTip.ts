@@ -34,7 +34,7 @@ export function bigLine({ said, working, tip, loud, ready }: { said?: SaidOfPhot
 /** right: a check said so. fix, hint: as the tip's. none: no reading (no motion, no frame yet), never shown as right. */
 export type Mark = "right" | "fix" | "hint" | "none";
 export interface Label {
-  name: "Level" | "Distance" | "Light" | "Sharp";
+  name: "Level" | "Angle" | "Distance" | "Light" | "Sharp";
   mark: Mark;
 }
 
@@ -50,9 +50,11 @@ const LABELS: { name: Label["name"]; ids: CheckAnswer["id"][]; needs: CheckAnswe
 /**
  * The four labels under the picture, from the checks' own answers. A tick needs every reading it stands for. The
  * background's check ("low-contrast") has no label: it's only ever a tip.
+ * `glass`: the first one is called Angle there; it stands for the angle and the level all the same.
  */
-export function labelsOf(answers: CheckAnswer[]): Label[] {
-  return LABELS.map(({ name, ids, needs }) => {
+export function labelsOf(answers: CheckAnswer[], glass = false): Label[] {
+  return LABELS.map(({ name: usual, ids, needs }) => {
+    const name = glass && usual === "Level" ? "Angle" : usual;
     const bad = answers.filter((a) => ids.includes(a.id) && !a.ok);
     if (bad.length > 0) return { name, mark: bad.every((a) => QUIET.has(a.id)) ? "hint" : "fix" };
     return { name, mark: needs.every((id) => answers.some((a) => a.id === id)) ? "right" : "none" };

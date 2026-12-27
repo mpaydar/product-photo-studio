@@ -62,6 +62,9 @@ export function nearAfter(was: NearState | undefined, d: { on: boolean; metres?:
 /** An iPhone where motion wasn't allowed: no level or shake check, said once, quietly (iOS asks again only after Safari reopens). */
 export const MOTION_TIP = "No level: motion access wasn't allowed";
 
+/** The glass without a reading: how to hold the phone by eye. */
+export const NO_ANGLE_TIP = "The angle isn't measured. Aim a bit less than halfway down";
+
 /** The shutter's photo couldn't be saved (the phone ran short of memory): loud, so the seller knows to take it again. */
 export const SAVE_TIP = "Couldn't save that photo. Try again";
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
-import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
+import { blindLabel, offInOrder, MOTION_TIP, NO_ANGLE_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 import { levelOf, PITCH, screenAngle, VIEW_NAME, type Level, type View } from "./level";
 import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
 import { Overlay } from "./Overlay";
@@ -13,7 +13,7 @@ import { describeControls } from "./capabilities";
 import { canLock, evAfterDrag, gestureOf, GESTURE, landing as fingerLands, pointOf, type Point } from "./controls";
 import { chipAt, dragDoes, HALF, inside, sunAt } from "./sun";
 import { useControls } from "./useControls";
-import { heldReason, HOLD_MS, SHUTTER_MODE, shutterGate, shutterModeFor } from "./shutter";
+import { heldReason, releasedBy, SHUTTER_MODE, shutterGate, shutterModeFor, wayOutAfter } from "./shutter";
 import { withTakenAt } from "./exifWrite";
 import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook";
 import { CameraError, type CameraSource } from "./source";
@@ -21,6 +21,8 @@ import { cameraSource } from "./native/pick";
 import { giveDepth } from "./depth";
 import { BigTip, CheckLabels } from "./iphone/AppGuide";
 import { AppTop } from "./iphone/AppTop";
+import { Glass } from "./iphone/Glass";
+import { glassLevel, usesGlass, type GlassLevel } from "./glass";
 import { bigLine, labelsOf, type SaidOfPhoto } from "./iphone/appTip";
 import { ShotLanding, ShotPreview, ShotView, type ShotShown } from "./iphone/ShotPreview";
 import { afterSaving, shotResult, shownShot, takenWith, type TakenWith } from "./iphone/shotResult";
@@ -66,6 +68,8 @@ const NOTICE_MS = 4000;
 const AIM_MS = 300;
 /** Said once on this phone, the first time the camera shows its box. */
 const BOX_TIP = "Pull a corner to fit the box to your item", BOX_TIP_MS = 5000, BOX_TOLD = "studio.boxTold";
+/** The glass without a reading this long after the picture came: the angle isn't measured, and it says so. */
+const NO_ANGLE_MS = 1500;
 /** After the photo's small copy: past ShotLanding's 850 ms. */
 const FIT_MS = 1500;
 
@@ -513,9 +517,21 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   // Placed from the square's inner corner (its border is 2 px)
   const sun = sunPlace && lit && point && { left: sunPlace.x - point.p.x * lit.width + HALF - 2, top: sunPlace.y - point.p.y * lit.height + HALF - 2, width: sunPlace.width, height: sunPlace.height };
   const chip = lit && cam.ev !== 0 && !sunPlace ? chipAt(lit, box, lookKept || !upright) : undefined; // sideways the big tip is at the top
-  const lastLevel = useRef<Level>(undefined);
-  const level = tilt ? levelOf(tilt, view ?? (multiple ? "free" : undefined), lastLevel.current) : undefined;
+  // One angle is a must there, shown as a sheet of glass (glass.ts), in place of the level's line and numbers
+  const glassy = usesGlass({ behind, multiple, blind: !!test.blind, free, view });
+  const lastLevel = useRef<Level>(undefined), was = lastLevel.current;
+  const glass = tilt && glassy ? glassLevel(tilt, was as GlassLevel | undefined) : undefined;
+  const level = glass ?? (tilt ? levelOf(tilt, view ?? (multiple ? "free" : undefined), was) : undefined);
   useEffect(() => { lastLevel.current = level; });
+  const [unread, setUnread] = useState(false), silent = glassy && !tilt && state === "live";
+  useEffect(() => {
+    if (!silent) return;
+    const t = setTimeout(() => setUnread(true), NO_ANGLE_MS);
+    return () => {
+      clearTimeout(t);
+      setUnread(false);
+    };
+  }, [silent]);
 
   // The live checks, on a small copy of the frame
   const [answers, setAnswers] = useState<CheckAnswer[]>([]);
@@ -552,7 +568,9 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   if (shaking !== undefined) all.push(shakeCounts(shaking, answers.find((a) => a.id === "blur")) ? { id: "shake", ok: false, tip: SHAKE_TIP } : { id: "shake", ok: true });
   const gate = shutterGate(shutterModeFor(test.shutter ?? SHUTTER_MODE, { free, blind: !!test.blind, waived }), level);
   if (level && gate.levelTips) all.push({ id: "angle", ok: level.atAngle, tip: level.atAngle ? undefined : level.tip }, { id: "level", ok: level.straight, tip: level.straight ? undefined : level.tip });
-  if (denied) all.push({ id: "motion", ok: false, tip: MOTION_TIP });
+  if (denied || unread) all.push({ id: "motion", ok: false, tip: glassy ? NO_ANGLE_TIP : MOTION_TIP });
+  // While the glass leans, its own word is the one thing to do; nothing else is asked for beside it
+  const leaning = !!glass && gate.held;
   const picked = pickTip(all);
   // A photo that couldn't be saved says so, loud, over any tip
   const [notice, setNotice] = useState<string>();
@@ -564,7 +582,8 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   const tip = notice ?? picked.tip;
   const loud = !!notice || picked.loud;
   // The iPhone app shows each check's reading, so there Ready waits for the picture's own answers
-  const right = state === "live" && picked.ready && (!behind || answers.length > 0);
+  // and with the glass for the phone's angle: without one the shutter works, but nothing says Ready
+  const right = state === "live" && picked.ready && (!behind || answers.length > 0) && (!glassy || !!level);
   // A quiet hint fades after a while unchanged, so it's not noise; a loud one stays while it's true
   const [faded, setFaded] = useState<string>();
   useEffect(() => {
@@ -574,7 +593,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   }, [tip, loud]);
   // A blind round shows no tips (a photo that couldn't be saved still says so)
   const blind = test.blind;
-  const showTip = blind ? !!notice : tip && (loud || behind || faded !== tip); // the iPhone app's tip stays: it's the first thing to look at
+  const showTip = blind || leaning ? !!notice : tip && (loud || behind || faded !== tip); // the iPhone app's tip stays: it's the first thing to look at
   const tipInStrip = upright && !loud;
   // Ready after a short hold of all-right
   const [ready, setReady] = useState(false);
@@ -592,7 +611,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
   const working = newest?.result.sign === "working" ? { text: newest.result.text, tone: "hint" as const } : undefined;
   const big = behind && state === "live" ? bigLine({ said: notice ? undefined : said, working: notice ? undefined : working, tip: showTip ? tip : undefined, loud, ready: seen }) : undefined;
   const beside = behind ? "px-3! text-[14px]!" : ""; // one each side of the shutter, on the narrowest iPhone too
-  const labels = behind && !blind ? labelsOf(state === "live" ? all : []) : undefined;
+  const labels = behind && !blind ? labelsOf(state === "live" ? all : [], glassy) : undefined;
 
   useEffect(() => {
     if (!said) return;
@@ -623,23 +642,30 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
 
   // "hold": the shutter waits for the level; after a while the seller may take it anyway
   const [anyway, setAnyway] = useState(false);
+  // With the glass each way out is for one photo: then the wait begins again
+  const [outs, setOuts] = useState(0);
   useEffect(() => {
-    if (!gate.held) return setAnyway(false);
-    const t = setTimeout(() => setAnyway(true), HOLD_MS);
+    setAnyway(false);
+    const after = wayOutAfter(glassy);
+    if (!gate.held || after === undefined) return;
+    const t = setTimeout(() => setAnyway(true), after);
     return () => clearTimeout(t);
-  }, [gate.held]);
-  const held = gate.held && !anyway;
+  }, [gate.held, glassy, outs]);
+  // The glass's own shutter stays shut even then: only the button takes that one
+  const held = gate.held && (glassy || !anyway);
 
   // One photo per press: taps while it's saved, and just after, do nothing (shutterGuard.ts)
   const guard = useRef(new ShutterGuard());
-  const take = () => {
+  const take = (out = false) => {
     // A blind round on an iPhone: motion is asked for in the shutter's own tap, with no level shown (iOS's prompt says
     // nothing about the test), so the log gets the tilt and turning from then on
     if (blind && ask) ask();
     // How the phone was turning at the shutter, for tuning the shake limits on real phones: the console only, never sent
     const turning = atShutter();
     if (turning) console.info("[camera] turning at the shutter, deg/s:", turning);
-    if (!source.size() || state !== "live" || held || changing || viewing || !guard.current.press(performance.now())) return;
+    if (!source.size() || state !== "live" || (held && !(out && anyway)) || changing || viewing || !guard.current.press(performance.now())) return;
+    const released = releasedBy(glassy, level);
+    if (glassy && out) setOuts((n) => n + 1);
     setFlash(true);
     setLanding(undefined);
     setSaid(undefined);
@@ -669,7 +695,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf(got, byHand.cm, at, tilted, turned));
+      if (trial) noteShot(name, shotOf(got, byHand.cm, at, tilted, turned, released));
       byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       const file = new File([got.blob], name, { type: got.blob.type || "image/jpeg" });
@@ -712,7 +738,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     });
   };
 
-  useEffect(() => { keys.current = { take, onClose: viewing ? () => setViewing(undefined) : onClose }; });
+  useEffect(() => { keys.current = { take: () => take(), onClose: viewing ? () => setViewing(undefined) : onClose }; });
 
   // Above everything else on the page (toasts, sheets, notes), at the end of the page so nothing later covers it
   return createPortal(
@@ -724,7 +750,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       {/* While a photo is open large, nothing behind it can be reached or read out */}
       <div className="contents" inert={!!viewing}>
       {/* A phone held sideways: the picture takes the height, the shutter goes to a column on the right */}
-      {behind ? <AppTop title={title} level={state === "live" && !blind ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}
+      {behind ? <AppTop title={title} level={state === "live" && !blind && !glassy ? level : undefined} view={view && VIEW_NAME[view]} count={multiple ? taken : 0} onClose={onClose}
         action={boxed && (
           <button type="button" aria-pressed={whole} disabled={state !== "live"} onClick={toggleWhole}
             className={`min-h-11 text-sm font-semibold whitespace-nowrap outline-none focus-visible:ring-2 ring-accent disabled:opacity-40 ${whole ? "text-accent" : "text-ink"}`}>
@@ -764,7 +790,9 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
         {/* The frame is the picture as shown, so the guides match the photo that's saved */}
         <div ref={picture} data-camera-picture className="relative touch-none select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel} style={shown ? { width: shown.width, height: shown.height } : { width: "100%", height: "100%" }}>
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
-          {state === "live" && !blind && <Overlay level={level} ready={seen} soft={behind} only={box} whole={boxed && whole} />}
+          {state === "live" && !blind && <Overlay level={glassy ? undefined : level} ready={seen} soft={behind} only={box} whole={boxed && whole} />}
+          {state === "live" && glass && shown && <Glass level={glass} box={box} size={shown} ready={seen} low={!!big && !upright} />}
+          {state === "live" && glassy && <p role="status" className="sr-only">{glass?.tip}</p>}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -857,11 +885,11 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>
-        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className={`min-h-11 ${beside}`} onClick={ask}>Show the level</Button>}
-          {gate.held && anyway && state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} disabled={changing} onClick={() => { if (multiple) setWaived(true); take(); }}>Take it anyway</Button>}</div>
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className={`min-h-11 ${beside}`} onClick={ask}>{glassy ? "Measure the angle" : "Show the level"}</Button>}
+          {gate.held && anyway && state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} disabled={changing} onClick={() => { if (multiple && !glassy) setWaived(true); take(true); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
-          <button type="button" aria-label={seen ? "Take photo, ready" : changing ? "Take photo, waiting: the zoom is changing" : held && level ? `Take photo, waiting: ${heldReason(level)}` : "Take photo"} disabled={state !== "live" || held || changing} onClick={take}
-            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`} />
+          <button type="button" aria-label={seen ? "Take photo, ready" : changing ? "Take photo, waiting: the zoom is changing" : held && level ? `Take photo, waiting: ${glass?.tip ?? heldReason(level)}` : "Take photo"} disabled={state !== "live" || held || changing} onClick={() => take()}
+            className={`size-18 shrink-0 rounded-full border-4 outline-none focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-paper ${leaning && state === "live" ? "border-control bg-transparent" : `disabled:opacity-40 ${seen ? "cam-ready border-accent bg-accent" : "border-ink bg-ink/90"}`}`} />
           {/* The word by the shutter: Ready when all is right; on a computer it says what the button does, and its key */}
           {!behind && <p aria-hidden="true" data-camera-word className={`w-24 text-sm pointer-coarse:absolute pointer-coarse:top-full pointer-coarse:left-1/2 pointer-coarse:mt-1 pointer-coarse:w-auto pointer-coarse:-translate-x-1/2 pointer-coarse:whitespace-nowrap ${seen ? "font-semibold text-accent" : held && level && state === "live" ? "font-semibold text-ink" : "text-muted pointer-coarse:invisible"}`}>
             {seen ? "Ready" : held && level && state === "live" ? heldReason(level) : <>Take photo<span className="block text-xs">Space</span></>}

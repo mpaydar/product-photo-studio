@@ -35,6 +35,10 @@ files=$(xcrun simctl get_app_container "$id" $app data)/tmp/studio-camera
 js 'for (let i = 0; i < 40; i++) { const b = [...document.querySelectorAll("button")].find((b) => /Take photo/.test(b.innerText)); if (b) { b.click(); break } await new Promise((r) => setTimeout(r, 250)) }
   await new Promise((r) => setTimeout(r, 2000)); if (!document.querySelector("[role=dialog]")) throw new Error("no camera screen"); return "camera open"'
 
+# The Simulator has no motion sensor: the angle isn't measured, that is said, and the shutter works by hand
+js 'const d = document.querySelector("[role=dialog]"); if (!d.innerText.includes("The angle isn\u0027t measured") || d.querySelector("[data-check=Angle]").dataset.mark !== "none" || d.querySelector("[data-glass]") || d.querySelector("button[aria-label^=\"Take photo\"]").disabled) throw new Error("without an angle: " + d.innerText); return "no angle, and it says so"' | tee "$out/angle"
+grep -q "it says so" "$out/angle" || { echo "  WRONG without an angle"; bad=1; }
+
 look() { # NAME ORIENTATION: what's on the screen, and the photo's file
   echo "== $1"
   js 'const P = Capacitor.Plugins.StudioCamera, r = window.photo = await P.capture({}), b = await createImageBitmap(await (await fetch(r.webPath)).blob());
@@ -127,7 +131,7 @@ for _ in range(20): # the server's figure for the edge comes with a later look a
 photos = [r[0] for r in sqlite3.connect(f"file:{next(data.rglob('library.db'))}?mode=ro", uri=True).execute("SELECT id FROM photos")]
 want = {"source": "measured", "distance_cm": 33.4, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
         "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5, "exposure_offset": -0.25,
-        "depth": "stream", "depth_width": 240, "depth_height": 320, "depth_age_ms": 20, "depth_measured": 1, "no_depth": None, "camera_turn": 90, "screen_turn": 0, "turn_fits": True}
+        "depth": "stream", "depth_width": 240, "depth_height": 320, "depth_age_ms": 20, "depth_measured": 1, "no_depth": None, "camera_turn": 90, "screen_turn": 0, "turn_fits": True, "released": None}
 ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items()) and type(kept[0]["soft"]) is bool and kept[0]["sharp_norm"] is not None and kept[0]["profile"] and kept[0]["edge_contact"] == 0
 print("  ok   " if ok else "  WRONG", "the photo's record:", kept, "" if ok else photos)
 # The map at the server, 240 x 320 upright: the drawn box at 33 cm in the middle, the rest 1 m

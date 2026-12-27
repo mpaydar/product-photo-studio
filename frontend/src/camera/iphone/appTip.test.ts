@@ -32,3 +32,10 @@ it("a fault that holds Ready back is marked apart from a hint that doesn't", () 
   expect(marks([...allRight, { id: "angle", ok: true }, { id: "level", ok: false }])).toBe("fix right right right");
   expect(marks([...allRight, ...LEVEL, { id: "shake", ok: false }])).toBe("right right right fix");
 });
+
+it("with the glass the first label is Angle, and stands for both", () => {
+  expect(labelsOf([...allRight, ...LEVEL], true).map((l) => `${l.name} ${l.mark}`).slice(0, 2)).toEqual(["Angle right", "Distance right"]);
+  expect(labelsOf([...allRight, { id: "angle", ok: true }, { id: "level", ok: false }], true)[0]).toEqual({ name: "Angle", mark: "fix" });
+  expect(labelsOf(allRight, true)[0]).toEqual({ name: "Angle", mark: "none" });
+  expect(labelsOf(allRight)[0].name).toBe("Level");
+});

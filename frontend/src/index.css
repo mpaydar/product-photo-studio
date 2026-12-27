@@ -262,6 +262,10 @@ input[type="range"].slider:focus-visible {
   width: max-content; /* centred by its left edge, it would wrap at half the picture; its max-width still holds */
   animation: fade-in 200ms ease-out both;
 }
+/* The glass's word (iphone/Glass.tsx): only once the phone has been off for a moment, so passing through says nothing */
+.cam-word {
+  animation: fade-in 200ms ease-out 400ms both;
+}
 /* A ring that opens out and fades. Only transform and opacity move, so it's cheap over the live picture, and the
    button's own box-shadow stays free for its focus ring */
 .cam-ready {
