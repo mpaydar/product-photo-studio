@@ -48,6 +48,22 @@ describe("the distance line", () => {
     expect((await line({ metres: 0.32 })).buttons).toEqual(["1x", "2x"]);
     expect((await line({ available: false, on: false })).buttons).toEqual(["1x", "2x"]);
   });
+  it("a zoom that didn't work is said in the line's place, with both still to press", async () => {
+    const source = { distance: async () => ({ available: true, on: true, failed: false, zoom: 1 }), setZoom: async () => false } as unknown as CameraSource;
+    const hook = runHook(() => DistanceStrip({ source, running: 1, box: side, onFree: () => {}, onNear: () => {}, className: "c" }) as ReactElement);
+    await vi.advanceTimersByTimeAsync(300);
+    const press = (el: ReactElement<{ label?: string; children?: unknown; onClick?: () => void }>): boolean => {
+      if (el?.props?.label === "Zoom 2x") return el.props.onClick!(), true;
+      return [el?.props?.children].flat(3).some((c) => !!c && typeof c === "object" && press(c as ReactElement<object>));
+    };
+    expect(press(hook.now as ReactElement<object>)).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    const html = renderToStaticMarkup(hook.now);
+    hook.leave();
+    expect(html).toMatch(/role="status"[^>]*>Couldn(&#x27;|')t switch to 2x\. Try again</);
+    expect(html).toMatch(/aria-label="Zoom 1x" aria-pressed="true"/);
+    expect(html).toMatch(/aria-label="Zoom 2x" aria-pressed="false"/);
+  });
   it("a phone without LiDAR and one whose LiDAR isn't sure show the same", async () => {
     expect((await line({ available: false, on: false })).html).toBe((await line({})).html);
   });

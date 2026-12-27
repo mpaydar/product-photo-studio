@@ -9,11 +9,12 @@ const middle = { x: 0.11, y: 0.11, w: 0.78, h: 0.78 }, side = { x: 0, y: 0.1, w:
 let phone: Distance, box: typeof middle | undefined, running: number | undefined;
 let asked: unknown[], freed: number, told: (boolean | undefined)[];
 const measureDistance = vi.fn(async () => true);
-const setZoom = vi.fn(async (zoom: number) => {
+const turns = async (zoom: number) => {
   // A phone without depth at 2x: its camera changes by itself, both ways
   phone = { ...phone, zoom, on: zoom === 1, metres: zoom === 1 ? 0.32 : undefined };
   return true;
-});
+};
+const setZoom = vi.fn(turns);
 const source = { distance: async (b: unknown) => (asked.push(b), phone), measureDistance, setZoom } as unknown as CameraSource;
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const start = async () => {
@@ -29,6 +30,7 @@ beforeEach(() => {
   phone = { available: true, on: true, failed: false, metres: 0.32, zoom: 1, minFocusM: 0.2 };
   [box, running, asked, freed, told] = [middle, 1, [], 0, []];
   measureDistance.mockClear();
+  setZoom.mockReset().mockImplementation(turns);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -85,4 +87,90 @@ it("the camera off: nothing is shown or asked any more", async () => {
   const n = asked.length;
   await wait(1000);
   expect([hook.now.now, asked.length, told.at(-1)]).toEqual([undefined, n, undefined]);
+});
+
+const slowly = (ms: number, works: boolean) => setZoom.mockImplementation(async (zoom: number) => {
+  await new Promise((r) => setTimeout(r, ms));
+  if (works) phone = { ...phone, zoom };
+  return works;
+});
+it("a slow change: the pressed one is marked at once, said after a moment, and both end with it", async () => {
+  slowly(1000, true);
+  const hook = await start();
+  void hook.now.zoomTo(2);
+  await wait(10);
+  expect([hook.now.wish, hook.now.said]).toEqual([2, undefined]);
+  await wait(400);
+  expect([hook.now.wish, hook.now.said]).toEqual([2, "Switching to 2x…"]);
+  await wait(800);
+  expect([hook.now.wish, hook.now.said, hook.now.now?.zoom]).toEqual([undefined, undefined, 2]);
+});
+it("a quick change says nothing", async () => {
+  slowly(50, true);
+  const hook = await start();
+  void hook.now.zoomTo(2);
+  for (let i = 0; i < 20; i++) {
+    await wait(50);
+    expect(hook.now.said).toBeUndefined();
+  }
+});
+it("refused: said for a while, the camera's own zoom stays marked, and it can be tried again", async () => {
+  slowly(50, false);
+  const hook = await start();
+  void hook.now.zoomTo(2);
+  await wait(200);
+  expect([hook.now.wish, hook.now.said, hook.now.failed, hook.now.now?.zoom]).toEqual([undefined, "Couldn't switch to 2x. Try again", true, 1]);
+  slowly(50, true);
+  void hook.now.zoomTo(2);
+  await wait(200);
+  expect([hook.now.said, hook.now.failed, hook.now.now?.zoom]).toEqual([undefined, false, 2]);
+  slowly(50, false);
+  void hook.now.zoomTo(1);
+  await wait(200);
+  expect(hook.now.said).toBe("Couldn't switch to 1x. Try again");
+  await wait(5000);
+  expect(hook.now.said).toBeUndefined();
+});
+it("refused, but the camera gets there after all: nothing is said any more", async () => {
+  slowly(50, false);
+  const hook = await start();
+  void hook.now.zoomTo(2);
+  await wait(200);
+  phone = { ...phone, zoom: 2 };
+  await wait(300);
+  expect(hook.now.said).toBeUndefined();
+});
+it("pressed again meanwhile: the last one counts", async () => {
+  slowly(1000, true);
+  const hook = await start();
+  setZoom.mockClear();
+  void hook.now.zoomTo(2);
+  await wait(300);
+  void hook.now.zoomTo(1);
+  await wait(10);
+  expect(hook.now.wish).toBe(1);
+  void hook.now.zoomTo(1);
+  await wait(2500);
+  expect(setZoom.mock.calls.map(([z]) => z)).toEqual([2, 1]);
+  expect([hook.now.wish, hook.now.now?.zoom]).toEqual([undefined, 1]);
+});
+it("no answer from the phone: said too, not waited for forever", async () => {
+  setZoom.mockImplementation(() => new Promise(() => {}));
+  const hook = await start();
+  void hook.now.zoomTo(2);
+  await wait(6500);
+  expect([hook.now.wish, hook.now.said]).toEqual([undefined, "Couldn't switch to 2x. Try again"]);
+});
+it("the camera closed meanwhile: nothing is said when it opens again", async () => {
+  slowly(1000, false);
+  const hook = await start();
+  void hook.now.zoomTo(2);
+  await wait(500);
+  running = undefined;
+  hook.again();
+  await wait(1000);
+  running = 2;
+  hook.again();
+  await wait(300);
+  expect([hook.now.wish, hook.now.said]).toEqual([undefined, undefined]);
 });
