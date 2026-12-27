@@ -21,7 +21,7 @@ it("keeps the hand-picked and the measured distance apart, and says which one co
     exposure_offset: null, meter_x: null, meter_y: null,
     light_on: null, white_red: null, white_green: null, white_blue: null,
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null, frame_dx: null, frame_dy: null, frame_scale: null, frame_match: null,
-    depth: null, depth_width: null, depth_height: null, depth_age_ms: null, depth_measured: null, no_depth: null, photo_ms: null, level_deg: null, angle_deg: null,
+    depth: null, depth_width: null, depth_height: null, depth_age_ms: null, depth_measured: null, no_depth: null, photo_ms: null, level_deg: null, angle_deg: null, camera_turn: null, screen_turn: null, turn_fits: null,
   });
   expect(shotOf({ meta, width: 1, height: 1 }, undefined, new Date(), { roll: -2.34, pitch: 12.06 })).toMatchObject({ level_deg: -2.3, angle_deg: 12.1 });
   expect(shot({ ...meta, tookMs: 812.4, depth: { from: "stream", width: 240, height: 320, ageMs: 31.6, measured: 0.91234 } })).toMatchObject({ depth: "stream", depth_width: 240, depth_height: 320, depth_age_ms: 32, depth_measured: 0.912, no_depth: null, photo_ms: 812 });
@@ -30,6 +30,15 @@ it("keeps the hand-picked and the measured distance apart, and says which one co
   expect(shot(meta)).toMatchObject({ source: "measured", distance_cm: 33.4, manual_cm: null });
   expect(shot({ ...meta, distanceM: undefined }, 30)).toMatchObject({ source: "manual", distance_cm: 30, manual_cm: 30, measured_cm: null });
   expect(shot({ ...meta, distanceM: undefined })).toMatchObject({ source: "none", distance_cm: null, manual_cm: null, measured_cm: null, lidar_on: true });
+});
+
+it("says when the camera missed a turn of the screen", () => {
+  const turns = (turned: number, screen: number) => shotOf({ meta: { ...meta, turned }, width: 1, height: 1 }, undefined, at, undefined, screen);
+  expect(turns(90, 0)).toMatchObject({ camera_turn: 90, screen_turn: 0, turn_fits: true });
+  expect(turns(0, 90)).toMatchObject({ camera_turn: 0, screen_turn: 90, turn_fits: true });
+  expect(turns(180, -90)).toMatchObject({ camera_turn: 180, screen_turn: 270, turn_fits: true });
+  expect(turns(90, 90)).toMatchObject({ turn_fits: false });
+  expect(turns(180, 90)).toMatchObject({ turn_fits: false });
 });
 
 it("never lets a number look measured when it isn't", () => {

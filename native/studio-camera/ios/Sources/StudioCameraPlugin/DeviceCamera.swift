@@ -362,7 +362,7 @@ final class DeviceCamera: NSObject, CameraEngine {
                 .filter { (mode: AVCaptureDevice.ExposureMode, _: String) in d.isExposureModeSupported(mode) }.map(\.1)
             can.point = d.isFocusPointOfInterestSupported || d.isExposurePointOfInterestSupported
             can.bias = Self.biasRange(d)
-            can.zoom = Self.zoomRange(d)
+            can.zoom = self.plainRange(d)
             can.torch = d.hasTorch && d.isTorchAvailable && d.isTorchModeSupported(.on)
             let most = self.photoOutput.maxPhotoDimensions
             can.maxPhoto = CGSize(width: Int(most.width), height: Int(most.height))
@@ -372,6 +372,11 @@ final class DeviceCamera: NSObject, CameraEngine {
 
     private static func biasRange(_ d: AVCaptureDevice) -> ClosedRange<Double> {
         bias.clamped(to: Double(d.minExposureTargetBias)...Double(d.maxExposureTargetBias))
+    }
+
+    /// What the seller can have: with depth on, the plain main camera's range.
+    private func plainRange(_ d: AVCaptureDevice) -> ClosedRange<Double> {
+        measuring ? Self.device(nil).map(Self.zoomRange) ?? Self.zoomRange(d) : Self.zoomRange(d)
     }
 
     private static func zoomRange(_ d: AVCaptureDevice) -> ClosedRange<Double> {
@@ -394,23 +399,7 @@ final class DeviceCamera: NSObject, CameraEngine {
             case .point, .focusLocked: self.focusAsked += 1
             default: break
             }
-            if case let .zoom(asked) = setting, self.measuring, let plain = Self.device(nil) {
-                let range = Self.zoomRange(device), zoom = CGFloat(min(range.upperBound, max(range.lowerBound, asked)))
-                if !Self.depthAllows(device.activeFormat, zoom) {
-                    return self.swap(mine, to: plain, zoom: zoom) { result in
-                        if case let .failure(problem) = result { done(problem) } else { done(nil) }
-                    }
-                }
-            }
-            // Back at a zoom with depth. While a photo is being taken the zoom goes on without
-            if case let .zoom(asked) = setting, !self.measuring, self.takes.isEmpty {
-                let range = Self.zoomRange(device), zoom = CGFloat(min(range.upperBound, max(range.lowerBound, asked)))
-                if let lidar = self.lidarInstead(of: device, zoom: zoom) {
-                    return self.swap(mine, to: lidar, depth: true, zoom: zoom) { result in
-                        if case let .failure(problem) = result { done(problem) } else { done(nil) }
-                    }
-                }
-            }
+            if case let .zoom(asked) = setting { return self.zoom(to: asked, device, mine, done: done) }
             if case .focusLocked(true) = setting { return self.lockFocus(device, self.focusAsked, tries: 40, done: done) }
             done(self.change(device) {
                 switch setting {
@@ -427,15 +416,46 @@ final class DeviceCamera: NSObject, CameraEngine {
                 case let .bias(ev):
                     let range = Self.biasRange(device)
                     device.setExposureTargetBias(Float(min(range.upperBound, max(range.lowerBound, ev))))
-                case let .zoom(factor):
-                    let range = Self.zoomRange(device)
-                    device.videoZoomFactor = CGFloat(min(range.upperBound, max(range.lowerBound, factor)))
+                case .zoom: return .unsupported // done above
                 case let .torch(on):
                     guard device.hasTorch, device.isTorchModeSupported(on ? .on : .off) else { return .unsupported }
                     guard !on || device.isTorchAvailable else { return .unavailable } // iOS turns it off when it's too hot
                     device.torchMode = on ? .on : .off
                 }
                 return nil
+            })
+        }
+    }
+
+    /// On the queue. Changes to the plain camera where LiDAR's has no depth, and back. Says no when the zoom didn't come.
+    private func zoom(to wish: Double, _ device: AVCaptureDevice, _ mine: Int, done: @escaping (CameraProblem?) -> Void) {
+        // While a photo is being taken a zoom without depth goes on without it
+        let step = ZoomStep.toward(wish, measuring: measuring, plain: plainRange(device), depthAt: { zoom in
+            self.measuring ? Self.depthAllows(device.activeFormat, CGFloat(zoom)) : Self.lidar.map { Self.depthFormat($0, CGFloat(zoom)) != nil } ?? false
+        }, mayMeasure: takes.isEmpty && !guarding.skips && !offByHand && Self.kind(device) == "wide")
+        let came = { (zoom: Double) -> CameraProblem? in
+            guard let now = self.input?.device else { return .stopped }
+            return abs(Double(now.videoZoomFactor) - zoom) < 0.01 ? nil : .unsupported
+        }
+        let changed = { (zoom: Double) in
+            { (result: Result<CameraStart, CameraProblem>) in
+                if case let .failure(problem) = result { return done(problem) }
+                self.queue.async { done(came(zoom)) }
+            }
+        }
+        switch step {
+        case let .toPlain(zoom):
+            guard let plain = Self.device(nil) else { return done(.unsupported) }
+            swap(mine, to: plain, zoom: CGFloat(zoom), done: changed(zoom))
+        case let .toLidar(zoom):
+            guard let lidar = Self.lidar else { return done(.unsupported) }
+            swap(mine, to: lidar, depth: true, zoom: CGFloat(zoom), done: changed(zoom))
+        case let .stay(zoom):
+            done(change(device) {
+                // iOS stops the app for a zoom over the format's own
+                guard zoom <= Double(device.activeFormat.videoMaxZoomFactor) else { return .unsupported }
+                device.videoZoomFactor = CGFloat(zoom)
+                return came(zoom)
             })
         }
     }
@@ -543,7 +563,7 @@ final class DeviceCamera: NSObject, CameraEngine {
             }
             let live = lidar ? self.depthQueue.sync { self.live } : nil, began = CACurrentMediaTime()
             let without = lidar ? nil : self.guarding.skips ? "skipped" : self.offByHand ? "off" : "lens"
-            let torch = device.isTorchActive, white = device.deviceWhiteBalanceGains
+            let turned = Double(connection.videoRotationAngle), torch = device.isTorchActive, white = device.deviceWhiteBalanceGains
             let offset = Double(device.exposureTargetOffset)
             let metered = device.isExposurePointOfInterestSupported ? device.exposurePointOfInterest : nil
             let take = Take { result in
@@ -559,7 +579,7 @@ final class DeviceCamera: NSObject, CameraEngine {
                     exposureBias: (exif[kCGImagePropertyExifExposureBiasValue as String] as? NSNumber)?.doubleValue,
                     zoom: zoom, lensKind: Self.kind(device), focusPosition: focus, minFocusM: Self.minFocusM(device),
                     zoomNative: zoomNative, focusing: focusing, lidar: lidar, distanceM: metres,
-                    depth: depth, noDepth: noDepth, tookMs: took, torch: torch, whiteGains: [white.redGain, white.greenGain, white.blueGain].map(Double.init),
+                    depth: depth, noDepth: noDepth, tookMs: took, turned: turned, torch: torch, whiteGains: [white.redGain, white.greenGain, white.blueGain].map(Double.init),
                     exposureOffset: offset.isFinite ? offset : nil, meterPoint: metered)
                 let pixels = PhotoPrivacy.shownSize(of: jpeg).map { $0.width * $0.height } ?? 0
                 if let smaller {

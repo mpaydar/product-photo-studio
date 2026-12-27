@@ -239,7 +239,7 @@ export class NativeCameraSource implements CameraSource {
         blob, width: r.width, height: r.height, exif: r.exif, depth: map && r.depth && { map, info: r.depth.info },
         meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin, lensKind: r.lensKind, focusPosition: r.focusPosition, minFocusM: r.minFocusM, zoomNative: r.zoomNative, focusing: r.focusing, lidar: r.lidar, distanceM: r.distanceM,
           depth: map && r.depth && { from: r.depth.info.from, width: r.depth.info.width, height: r.depth.info.height, ageMs: r.depth.info.dt_ms, measured: r.depth.measured },
-          noDepth: r.depth && !map ? "none" : r.noDepth, tookMs: r.tookMs, torch: r.torch, whiteGains: r.whiteGains, exposureOffset: r.exposureOffset, meterPoint: r.meterPoint },
+          noDepth: r.depth && !map ? "none" : r.noDepth, tookMs: r.tookMs, turned: r.turned, torch: r.torch, whiteGains: r.whiteGains, exposureOffset: r.exposureOffset, meterPoint: r.meterPoint },
       };
     } catch {
       return undefined;

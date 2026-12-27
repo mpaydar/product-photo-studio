@@ -55,7 +55,7 @@ def for_the_app(app, only=()):
 
 
 NUMBERS = ("distance_cm", "manual_cm", "measured_cm", "zoom", "focus_position", "closest_focus_cm", "width", "height", "sharp_norm", "sharp_dir", "sharp_light", "iso", "exposure_ms",
-           "white_red", "white_green", "white_blue", "edge_contact", "meter_x", "meter_y", "frame_scale", "depth_width", "depth_height", "depth_measured", "depth_age_ms", "photo_ms")
+           "white_red", "white_green", "white_blue", "edge_contact", "meter_x", "meter_y", "frame_scale", "depth_width", "depth_height", "depth_measured", "depth_age_ms", "photo_ms", "camera_turn", "screen_turn")
 
 
 def record(sent):
@@ -69,13 +69,13 @@ def record(sent):
     tilt = {k: sent.get(k) for k in ("level_deg", "angle_deg")}
     if any(v is not None and (type(v) not in (int, float) or not -180 <= v <= 180) for v in tilt.values()):
         raise ValueError
-    named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None), "light_on": (True, False, None),
+    named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None), "light_on": (True, False, None), "turn_fits": (True, False, None),
              "depth": ("photo", "stream", None), "no_depth": ("skipped", "lens", "off", "none", "old", "shape", None)}
     if any(sent.get(k) not in allowed for k, allowed in named.items()):
         raise ValueError
     if not re.fullmatch(r"[\w-]{1,64}", sent["id"], re.A) or not re.fullmatch(r"[\d:.TZ-]{20,24}", sent["taken_at"], re.A):
         raise ValueError
-    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), **ev, **tilt, "light_on": sent.get("light_on"), "depth": sent.get("depth"), "no_depth": sent.get("no_depth"),
+    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), **ev, **tilt, "light_on": sent.get("light_on"), "depth": sent.get("depth"), "no_depth": sent.get("no_depth"), "turn_fits": sent.get("turn_fits"),
             "lidar_on": sent.get("lidar_on") is True, "focusing": sent.get("focusing") is True}
 
 

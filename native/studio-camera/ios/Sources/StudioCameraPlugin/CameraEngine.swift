@@ -39,6 +39,8 @@ struct RawPhoto {
     var noDepth: String?
     /// From asking iOS for the photo to having it.
     var tookMs: Double?
+    /// How the picture was turned from the sensor's, in degrees: 90 upright, 0 and 180 sideways.
+    var turned: Double?
     /// The phone's light was on at the shutter. Photos never ask for a flash.
     var torch = false
     /// The white balance's gains at the shutter: red, green, blue.

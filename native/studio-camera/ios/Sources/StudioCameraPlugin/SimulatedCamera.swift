@@ -140,8 +140,14 @@ final class SimulatedCamera: CameraEngine {
         case let .point(p): point = p
         case let .bias(ev): bias = min(2, max(-2, ev))
         case let .zoom(factor):
-            zoom = min(10, max(1, factor))
-            if lidarAt1xOnly { measuring = zoom == 1 && lidar != nil && !offByHand && lens.kind == "wide" }
+            let step = ZoomStep.toward(factor, measuring: measuring, plain: 1...10, depthAt: { $0 == 1 || !self.lidarAt1xOnly },
+                                       mayMeasure: lidar != nil && !offByHand && lens.kind == "wide")
+            // As strict as a phone: with depth on, no zoom but those with depth
+            switch step {
+            case let .stay(z): zoom = measuring && lidarAt1xOnly ? 1 : z
+            case let .toPlain(z): (measuring, zoom) = (false, z)
+            case let .toLidar(z): (measuring, zoom) = (true, z)
+            }
         case .focusLocked, .exposureLocked, .torch: break
         }
         done(nil)
@@ -229,7 +235,7 @@ final class SimulatedCamera: CameraEngine {
                 done(.success(RawPhoto(jpeg: jpeg, lens: lens.label, iso: 64, durationMs: 8, exposureBias: bias, zoom: zoom,
                                        lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM,
                                        zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres,
-                                       depth: depth, noDepth: depth == nil ? "lens" : nil, tookMs: (CACurrentMediaTime() - time) * 1000,
+                                       depth: depth, noDepth: depth == nil ? "lens" : nil, tookMs: (CACurrentMediaTime() - time) * 1000, turned: upright ? 90 : 0,
                                        whiteGains: [2, 1, 1.5], exposureOffset: -0.25,
                                        meterPoint: point ?? CGPoint(x: 0.5, y: 0.5))))
             }

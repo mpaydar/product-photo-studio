@@ -122,6 +122,19 @@ import ImageIO
         a.note(true, zoom: 1, asked: asked); a.note(false, zoom: 2, asked: asked)
         check("kept per zoom, also in the next run", DepthWithPhoto(kept, system: "27.0").keepsSize(zoom: 1, asked: asked) == true && a.keepsSize(zoom: 2, asked: asked) == false)
         check("asked anew after an iOS update", DepthWithPhoto(kept, system: "27.1").keepsSize(zoom: 1, asked: asked) == nil)
+
+        print("Zoom, with the test phone's numbers: depth at 1x only")
+        let only1 = { (z: Double) in z == 1 }
+        func step(_ wish: Double, _ measuring: Bool, may: Bool = true, at: @escaping (Double) -> Bool) -> ZoomStep {
+            ZoomStep.toward(wish, measuring: measuring, plain: 1...10, depthAt: at, mayMeasure: may)
+        }
+        check("2x with depth on: the plain camera at 2x", step(2, true, at: only1) == .toPlain(2))
+        check("1x with depth on: nothing changes", step(1, true, at: only1) == .stay(1))
+        check("back at 1x: LiDAR's camera again", step(1, false, at: only1) == .toLidar(1))
+        check("back at 1x while a photo is taken, or LiDAR left out: without", step(1, false, may: false, at: only1) == .stay(1))
+        check("from 2x to 3x: stays the plain one", step(3, false, at: only1) == .stay(3))
+        check("too far or too near: the camera's own ends", step(40, true, at: only1) == .toPlain(10) && step(0.2, true, at: only1) == .stay(1))
+        check("a phone with depth at 2x too: keeps it", step(2, true, at: { (1...5).contains($0) }) == .stay(2))
         print(wrong == 0 ? "ALL RIGHT" : "\(wrong) WRONG")
         exit(wrong == 0 ? 0 : 1)
     }

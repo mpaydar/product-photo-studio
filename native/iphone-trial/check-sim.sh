@@ -97,13 +97,18 @@ xcrun simctl io "$id" screenshot "$out/near.png" > /dev/null 2>&1
 lidar 0; strip "distance not measured at 1x v 1x 2x"
 lidar 334
 only1x() { xcrun simctl spawn "$id" notifyutil -s studio-camera.lidar-1x "$1" -p studio-camera.lidar-1x; sleep .5; }
-only1x 1; press "Zoom 2x"; strip "distance not measured at 2x"; press "Zoom 1x"; strip "33 cm measured at 1x"; only1x 0 # it comes back by itself
+only1x 1; press "Zoom 2x"; strip "distance not measured at 2x"
+photo() { js 'const r = await Capacitor.Plugins.StudioCamera.capture({}); await Capacitor.Plugins.StudioCamera.releasePhoto({webPath: r.webPath}).catch(() => 0); return "photo at " + r.zoom + "x, depth " + (r.depth ? "yes" : "no, " + r.noDepth)' | tee "$out/photo"; grep -q "$1" "$out/photo" || { echo "  WRONG not: $1"; bad=1; }; }
+photo "photo at 2x, depth no, lens"
+press "Zoom 1x"; strip "33 cm measured at 1x"; photo "photo at 1x, depth yes"; only1x 0 # it comes back by itself
 press "Zoom 2x"; strip "33 cm measured at 2x"
 press "by hand"; strip "15 20 30 40 60 100 None"
 xcrun simctl io "$id" screenshot "$out/distances.png" > /dev/null 2>&1
 press "30 cm"; strip "33 cm measured at 2x" # LiDAR's own reading counts; the one by hand only without it
 lidar 0; strip "30 cm by hand at 2x"
 xcrun simctl spawn "$id" notifyutil -p studio-camera.turn; sleep 2.5; strip "30 cm by hand at 2x"
+js 'const P = Capacitor.Plugins.StudioCamera, r = await P.capture({}); await P.releasePhoto({webPath: r.webPath}); const s = screen.orientation?.angle ?? window.orientation; if (r.width < r.height || (r.turned + s + 360) % 360 !== 90) throw new Error("camera " + r.turned + ", screen " + s); return "turned alike"' | tee "$out/turned"
+grep -q "turned alike" "$out/turned" || { echo "  WRONG camera and screen are not turned alike"; bad=1; }
 xcrun simctl io "$id" screenshot "$out/distance-sideways.png" > /dev/null 2>&1
 xcrun simctl spawn "$id" notifyutil -p studio-camera.turn; sleep 2.5
 lidar 334; strip "33 cm measured at 2x"
@@ -122,7 +127,7 @@ for _ in range(20): # the server's figure for the edge comes with a later look a
 photos = [r[0] for r in sqlite3.connect(f"file:{next(data.rglob('library.db'))}?mode=ro", uri=True).execute("SELECT id FROM photos")]
 want = {"source": "measured", "distance_cm": 33.4, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
         "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5, "exposure_offset": -0.25,
-        "depth": "stream", "depth_width": 240, "depth_height": 320, "depth_age_ms": 20, "depth_measured": 1, "no_depth": None}
+        "depth": "stream", "depth_width": 240, "depth_height": 320, "depth_age_ms": 20, "depth_measured": 1, "no_depth": None, "camera_turn": 90, "screen_turn": 0, "turn_fits": True}
 ok = len(kept) == 1 and [kept[0]["id"]] == photos and all(kept[0][k] == v for k, v in want.items()) and type(kept[0]["soft"]) is bool and kept[0]["sharp_norm"] is not None and kept[0]["profile"] and kept[0]["edge_contact"] == 0
 print("  ok   " if ok else "  WRONG", "the photo's record:", kept, "" if ok else photos)
 # The map at the server, 240 x 320 upright: the drawn box at 33 cm in the middle, the rest 1 m

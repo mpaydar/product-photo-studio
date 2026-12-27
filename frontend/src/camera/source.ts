@@ -115,6 +115,8 @@ export interface CaptureMeta {
   noDepth?: string;
   /** From asking for the photo to having it. */
   tookMs?: number;
+  /** How the photo was turned from the sensor's picture: 90 upright, 0 and 180 sideways. */
+  turned?: number;
   torch?: boolean;
   whiteGains?: number[];
   exposureOffset?: number;

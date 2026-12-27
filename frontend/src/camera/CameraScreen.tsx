@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
-import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
+import { levelOf, PITCH, screenAngle, VIEW_NAME, type Level, type View } from "./level";
 import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
 import { Overlay } from "./Overlay";
 import { addBlind, blindEntries, blindLines } from "./blindLog";
@@ -651,7 +651,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     const label = blind ? blindLabel(all, ready) : undefined;
     // Motion not allowed is a note in the log, not a fault (it never stops Ready)
     const off = offInOrder(all).filter((id) => id !== "motion");
-    const tilted = level?.tilt;
+    const tilted = level?.tilt, turned = screenAngle();
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
     void source.capture({ box: within }).catch(() => undefined).then(async (got) => {
@@ -667,7 +667,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf(got, byHand.cm, at, tilted));
+      if (trial) noteShot(name, shotOf(got, byHand.cm, at, tilted, turned));
       byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       const file = new File([got.blob], name, { type: got.blob.type || "image/jpeg" });

@@ -60,6 +60,10 @@ export interface Shot {
   angle_deg: number | null;
   /** From the shutter to the photo: whether the map makes it slower. */
   photo_ms: number | null;
+  /** How the camera's picture and the screen were turned at the shutter, in degrees, and whether they fit: if not, the photo lies on its side. */
+  camera_turn: number | null;
+  screen_turn: number | null;
+  turn_fits: boolean | null;
   /** Where the preview was in the saved photo (frameFit.ts), so whether the box on the screen is the box in the photo. */
   frame_dx: number | null;
   frame_dy: number | null;
@@ -73,13 +77,17 @@ export interface Sharpness { soft: boolean; norm: number; dir: number; luma: num
 const round = (n: number | undefined, digits: number) => (n === undefined || !Number.isFinite(n) ? null : Number(n.toFixed(digits)));
 const cm = (m: number | undefined) => round(m === undefined ? undefined : m * 100, 1);
 
+/** Into 0 to 359. */
+const whole = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
+
 /** The distance that counts, and where it's from: LiDAR's where it has one, else the one picked by hand. */
 export const distanceOf = (measured: number | null, manual: number | null): Pick<Shot, "source" | "distance_cm"> => ({
   source: measured !== null ? "measured" : manual !== null ? "manual" : "none", distance_cm: measured ?? manual,
 });
 
-/** `byHand`: what the seller had picked at the shutter, in cm. `tilt`: the level's then; none without the phone's motion. */
-export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" | "height">, byHand: number | undefined, at: Date, tilt?: Tilt): Shot {
+/** `byHand`: what the seller had picked at the shutter, in cm. `tilt`: the level's then; none without the phone's motion. `screen`: its angle then. */
+export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" | "height">, byHand: number | undefined, at: Date, tilt?: Tilt, screen?: number): Shot {
+  const camera = meta.turned === undefined ? null : whole(meta.turned), shown = screen === undefined ? null : whole(screen);
   const measured = cm(meta.distanceM), manual = byHand ?? null;
   return {
     taken_at: at.toISOString(), ...distanceOf(measured, manual), manual_cm: manual, measured_cm: measured, lidar_on: !!meta.lidar,
@@ -91,6 +99,8 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
     depth: meta.depth?.from ?? null, depth_width: meta.depth?.width ?? null, depth_height: meta.depth?.height ?? null, depth_age_ms: round(meta.depth?.ageMs, 0),
     depth_measured: round(meta.depth?.measured, 3), no_depth: meta.noDepth ?? null, photo_ms: round(meta.tookMs, 0),
+    // Upright is 90 and 0; the screen's angle goes the other way round
+    camera_turn: camera, screen_turn: shown, turn_fits: camera === null || shown === null ? null : whole(camera + shown) === 90,
     level_deg: round(tilt?.roll, 1), angle_deg: round(tilt?.pitch, 1),
     frame_dx: null, frame_dy: null, frame_scale: null, frame_match: null,
   };

@@ -85,6 +85,8 @@ export interface NativeCaptureResult {
   noDepth?: string;
   /** From asking iOS for the photo to having it. */
   tookMs?: number;
+  /** How the photo was turned from the sensor's picture, in degrees: 90 upright, 0 and 180 sideways. */
+  turned?: number;
   /** The phone's light was on at the shutter. */
   torch?: boolean;
   /** The white balance's gains at the shutter: red, green, blue. */

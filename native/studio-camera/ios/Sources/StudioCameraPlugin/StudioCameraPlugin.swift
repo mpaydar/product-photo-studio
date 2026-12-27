@@ -291,6 +291,7 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             answer["distanceM"] = raw.distanceM
             answer["noDepth"] = raw.noDepth
             answer["tookMs"] = raw.tookMs
+            answer["turned"] = raw.turned
             // Beside the photo, under its name. Never a reason to lose the photo
             if let depth = raw.depth {
                 let beside = file.deletingPathExtension().appendingPathExtension(Self.depthEnding)
