@@ -13,7 +13,7 @@ export interface Shot {
   source: "manual" | "measured" | "none";
   distance_cm: number | null;
   manual_cm: number | null;
-  /** By LiDAR, to the item in the box. */
+  /** By LiDAR, to what's in the box, when sure; in records before the depth map, to the middle of the picture. */
   measured_cm: number | null;
   lidar_on: boolean;
   zoom: number | null;
@@ -47,6 +47,15 @@ export interface Shot {
   sharp_light: number | null;
   /** The server's, from the first cutout: how much of one side of the photo the item touches, 0 to 1. */
   edge_contact: number | null;
+  /** The depth map sent with the photo: with it or from the live picture, its size, age, how much was measured (0 to 1); or why there's none. */
+  depth: "photo" | "stream" | null;
+  depth_width: number | null;
+  depth_height: number | null;
+  depth_age_ms: number | null;
+  depth_measured: number | null;
+  no_depth: string | null;
+  /** From the shutter to the photo: whether the map makes it slower. */
+  photo_ms: number | null;
   /** Where the preview was in the saved photo (frameFit.ts), so whether the box on the screen is the box in the photo. */
   frame_dx: number | null;
   frame_dy: number | null;
@@ -76,6 +85,8 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     exposure_offset: round(meta.exposureOffset, 2), meter_x: round(meta.meterPoint?.x, 3), meter_y: round(meta.meterPoint?.y, 3),
     light_on: meta.torch ?? null, white_red: round(meta.whiteGains?.[0], 3), white_green: round(meta.whiteGains?.[1], 3), white_blue: round(meta.whiteGains?.[2], 3),
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
+    depth: meta.depth?.from ?? null, depth_width: meta.depth?.width ?? null, depth_height: meta.depth?.height ?? null, depth_age_ms: round(meta.depth?.ageMs, 0),
+    depth_measured: round(meta.depth?.measured, 3), no_depth: meta.noDepth ?? null, photo_ms: round(meta.tookMs, 0),
     frame_dx: null, frame_dy: null, frame_scale: null, frame_match: null,
   };
 }

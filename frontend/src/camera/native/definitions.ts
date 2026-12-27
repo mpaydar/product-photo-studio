@@ -76,9 +76,15 @@ export interface NativeCaptureResult {
   zoomNative?: boolean;
   /** The focus was still on its way at the shutter. */
   focusing?: boolean;
-  /** LiDAR was on, and what it measured at the shutter, to the middle of the picture: absent when it couldn't tell. */
+  /** LiDAR was on, and what it measured at the shutter, to what's in the box: absent when it isn't sure. */
   lidar?: boolean;
   distanceM?: number;
+  /** The depth map: a file like the photo's, deleted with it; `info` is the server's depth_info, `measured` the share that isn't a hole. */
+  depth?: { webPath: string; info: Record<string, unknown> & { from: "photo" | "stream"; width: number; height: number; dt_ms: number }; measured: number };
+  /** Why there is none: "skipped" (LiDAR's last start ended the app), "lens", "off", "none", "old" or "shape". */
+  noDepth?: string;
+  /** From asking iOS for the photo to having it. */
+  tookMs?: number;
   /** The phone's light was on at the shutter. */
   torch?: boolean;
   /** The white balance's gains at the shutter: red, green, blue. */
@@ -90,7 +96,7 @@ export interface NativeCaptureResult {
 }
 
 export interface StudioCameraPlugin {
-  /** Starts the back camera on `lens` (or the main one) behind the web view, in `rect`. */
+  /** Starts the back camera on `lens` (or the main one) behind the web view, in `rect`. The main one with LiDAR on, where there is one. */
   start(opts: { lens?: string; rect: PreviewRect }): Promise<{ width: number; height: number; lens: string }>;
   stop(): Promise<void>;
   /** The picture box moved (a turn, a sheet): the preview follows it. */
@@ -115,15 +121,17 @@ export interface StudioCameraPlugin {
   setTorch(opts: { on: boolean }): Promise<void>;
   /**
    * LiDAR's distance on or off, on the main lens only. It's a camera of its own in iOS: the picture blinks, focus and
-   * exposure are free again, and photos may be smaller. A zoom that iOS doesn't allow with it switches it off.
+   * exposure are free again, and photos may be smaller. A zoom that iOS doesn't allow with it switches it off;
+   * one that it allows brings it back, unless it was switched off here.
    */
   measureDistance(opts: { on: boolean }): Promise<{ width: number; height: number }>;
   /**
-   * `metres` only while LiDAR says so now. `failed`: the app ended last time as LiDAR was being switched on.
+   * `metres` only while LiDAR says so now: to what's in the box (as the server takes it) and only when sure, without a
+   * box to the middle of the picture. `failed`: LiDAR is left out of this run, as the app ended when it was starting.
    * `minFocusM`: the closest the running camera focuses (with LiDAR on, the LiDAR camera's own); absent when iOS doesn't say.
    */
-  distance(): Promise<{ available: boolean; on: boolean; failed: boolean; metres?: number; zoom?: number; minFocusM?: number }>;
-  capture(opts: { maxDimensions?: { width: number; height: number }; quality?: number }): Promise<NativeCaptureResult>;
+  distance(opts?: { box?: { x: number; y: number; w: number; h: number } }): Promise<{ available: boolean; on: boolean; failed: boolean; metres?: number; zoom?: number; minFocusM?: number }>;
+  capture(opts: { maxDimensions?: { width: number; height: number }; quality?: number; box?: { x: number; y: number; w: number; h: number } }): Promise<NativeCaptureResult>;
   /** The page has read the photo: the plugin deletes its file. */
   releasePhoto(opts: { webPath: string }): Promise<void>;
   /** The newest preview frame, `maxSide` on its long side, as a small JPEG (base64), for the live checks. */

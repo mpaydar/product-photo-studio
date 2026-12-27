@@ -1,6 +1,7 @@
 import type { Box } from "./box";
 import { confirm, mainBack, readControls, type CameraControls, type ControlTrack, type Lens } from "./capabilities";
 import type { Frame } from "./checks";
+import type { Depth } from "./depth";
 import { lockConstraints, tapConstraints, unlockConstraints, type Point } from "./controls";
 
 /**
@@ -61,14 +62,14 @@ export interface CameraSource {
   listLenses(): Promise<{ all: Lens[]; main?: Lens; current?: string; zoom?: number; nativeZooms?: number[] }>;
   /** Moves to another lens; the web restarts the camera on it, the plugin switches live. */
   selectLens(id: string): Promise<boolean>;
-  /** The phone's own camera only, for what's in the box; undefined while none runs. */
+  /** The phone's own camera only, undefined while none runs. To what's in the box, only when that's sure; without one, to the middle of the picture. */
   distance?(box?: Box): Promise<Distance | undefined>;
   measureDistance?(on: boolean): Promise<boolean>;
 
   /** A small copy of the picture for the live checks, `maxSide` on its long side; undefined when there's none yet. */
   previewFrame(maxSide: number): Promise<Frame | undefined>;
   /** The photo, as big as the camera can within `maxDimensions`, with what it was taken with; undefined when none. */
-  capture(opts?: { maxDimensions?: { width: number; height: number } }): Promise<Captured | undefined>;
+  capture(opts?: { maxDimensions?: { width: number; height: number }; box?: Box }): Promise<Captured | undefined>;
 }
 
 export type LockKind = "focus" | "exposure" | "whiteBalance";
@@ -93,6 +94,7 @@ export interface Captured {
   meta: CaptureMeta;
   /** The camera's EXIF, where the plugin gives it (the web's video frame has none). Never location: the plugin drops GPS. */
   exif?: Record<string, unknown>;
+  depth?: Depth;
 }
 
 /** What the photo was taken with, as far as the camera says. Nothing about the person or place. */
@@ -108,6 +110,11 @@ export interface CaptureMeta {
   focusing?: boolean;
   lidar?: boolean;
   distanceM?: number;
+  /** The photo's depth map: where it's from, its size and age, how much of it was measured (0 to 1); or why there's none. */
+  depth?: { from: "photo" | "stream"; width: number; height: number; ageMs: number; measured: number };
+  noDepth?: string;
+  /** From asking for the photo to having it. */
+  tookMs?: number;
   torch?: boolean;
   whiteGains?: number[];
   exposureOffset?: number;

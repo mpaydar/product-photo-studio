@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
-import { appendBox, boxFor, CAMERA_BOX, FILL, gripAt, keepBox, LEAST, measuresBox, metaOfBox, pulled, turnedBox } from "./box";
-import { takenWith } from "./iphone/shotResult";
+import { appendBox, boxFor, CAMERA_BOX, FILL, gripAt, keepBox, LEAST, pulled, turnedBox } from "./box";
 import { look, shotChecks } from "./shotChecks";
 
 /** A drawn frame, upright as the phone's: a light table with a dark textured item from x0,y0 to x1,y1 (0 to 1). */
@@ -89,17 +88,4 @@ it("the normal box reads exactly as none; one set around a small thing off the m
   // A small thing in the middle of the normal box: come closer, or make the box smaller
   const small = frame([0.4, 0.4, 0.62, 0.6]), says = (box?: typeof CAMERA_BOX) => shotChecks(() => 0, () => box).find((c) => c.id === "small")!.run(small).ok;
   expect([says(), says(CAMERA_BOX), says({ x: 0.34, y: 0.34, w: 0.34, h: 0.32 })]).toEqual([false, false, true]);
-});
-
-it("LiDAR's distance counts only for a box around the middle, where it measures", () => {
-  expect([undefined, CAMERA_BOX, { x: 0.3, y: 0.3, w: 0.4, h: 0.4 }].map(measuresBox)).toEqual([true, true, true]);
-  // The middle is in this box, but only at its side: what's measured may be the thing next to the item
-  expect([{ x: 0, y: 0.1, w: 0.55, h: 0.78 }, { x: 0.05, y: 0.05, w: 0.3, h: 0.3 }].map(measuresBox)).toEqual([false, false]);
-});
-
-it("a photo with the box at the side is never too close by another thing's distance", () => {
-  const side = { x: 0, y: 0.1, w: 0.4, h: 0.5 }, meta = { distanceM: 0.1, minFocusM: 0.2 };
-  const says = (box?: typeof side) => takenWith([], metaOfBox(box, meta)).fault?.short;
-  expect([says(), says(CAMERA_BOX), says(side)]).toEqual(["Too close", "Too close", undefined]);
-  expect(metaOfBox(side, meta)).toEqual({ distanceM: undefined, minFocusM: 0.2 });
 });

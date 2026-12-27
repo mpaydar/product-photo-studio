@@ -29,9 +29,16 @@ struct RawPhoto {
     var zoomNative: Bool?
     /// The focus was still on its way at the shutter.
     var focusing = false
-    /// LiDAR was running; and what it measured at the shutter, to the middle of the picture. Never an estimate.
+    /// LiDAR was running; and what it measured at the shutter, to what's in the box (without one: the middle of the
+    /// picture). Never an estimate.
     var lidar = false
     var distanceM: Double?
+    /// How far everything in the photo is, or why there is no such map: "skipped" (LiDAR's last start ended the app),
+    /// "lens" (this lens or zoom, or a phone without LiDAR), "off", "none" (iOS gave none), "old", "shape".
+    var depth: PhotoDepth?
+    var noDepth: String?
+    /// From asking iOS for the photo to having it.
+    var tookMs: Double?
     /// The phone's light was on at the shutter. Photos never ask for a flash.
     var torch = false
     /// The white balance's gains at the shutter: red, green, blue.
@@ -46,7 +53,7 @@ struct CameraDistance {
     /// This phone has LiDAR, and the running lens is the one it goes with.
     var available = false
     var on = false
-    /// It was being switched on when the app last ended: not to be switched on without the seller.
+    /// Left out of this run: the app ended as it was starting it (LidarGuard).
     var failed = false
     var metres: Double?
     var zoom: Double?
@@ -107,19 +114,22 @@ protocol CameraEngine: AnyObject {
     /// "ended", "interrupted", "resumed", or "size" with the new size. On the main queue.
     var onEvent: ((String, CGSize?) -> Void)? { get set }
     /// start and stop: on the main queue. The newest one counts: a start overtaken by either answers .stopped.
+    /// The main lens starts as LiDAR's camera where there is one, so nothing changes under the seller afterwards.
     func start(lens: String?, done: @escaping (Result<CameraStart, CameraProblem>) -> Void)
     func stop(done: @escaping () -> Void)
     /// A new lens starts at zoom 1 with focus and exposure free; exposure bias and light stay as they were.
     func select(lens: String, done: @escaping (Result<CameraStart, CameraProblem>) -> Void)
     func lenses(done: @escaping (CameraLenses) -> Void)
     /// LiDAR's distance on or off: another camera of iOS's with the main lens's picture, perhaps with smaller photos.
-    /// Exposure bias, light and zoom stay; focus and exposure are free again. Going off by itself: a zoom without depth.
+    /// Exposure bias, light and zoom stay; focus and exposure are free again. Going off by itself: a zoom without depth;
+    /// it comes back with a zoom that has it.
     func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void)
-    func distance(done: @escaping (CameraDistance) -> Void)
+    /// To what's in the box, 0...1 of the picture as the seller sees it; nil: the middle of the picture.
+    func distance(box: CGRect?, done: @escaping (CameraDistance) -> Void)
     /// Nil while no camera runs.
     func abilities(done: @escaping (CameraAbilities?) -> Void)
     /// On the main queue. Answers nil once the camera has it.
     func set(_ setting: CameraSetting, done: @escaping (CameraProblem?) -> Void)
-    func capture(within: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void)
+    func capture(within: CGSize?, box: CGRect?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void)
     func frame(maxSide: CGFloat, done: @escaping (CameraFrame?) -> Void)
 }

@@ -68,19 +68,6 @@ export const WHOLE_PHOTO: Box = { x: 0.02, y: 0.02, w: 0.96, h: 0.96 };
 
 export const middleOf = (box: Box) => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
 
-/**
- * Whether LiDAR measures what's in the box: it reads the middle tenth of the picture, so that must be in the box's
- * middle half. Else the distance may be another thing's, and none is claimed.
- */
-export function measuresBox(box: Box | undefined): boolean {
-  if (!box) return true;
-  const m = middleOf(box), off = (at: number, side: number) => Math.abs(at - 0.5) + 0.05 > side / 4;
-  return !off(m.x, box.w) && !off(m.y, box.h);
-}
-
-/** What the camera said about a photo, without LiDAR's distance where that may be another thing's: for the record and "too close". */
-export const metaOfBox = <M extends { distanceM?: number }>(box: Box | undefined, meta: M): M => (measuresBox(box) ? meta : { ...meta, distanceM: undefined });
-
 /** The box the seller set, for the next photo of the same item; another item starts with the normal one. */
 export interface Kept { item: string; box: Box; shape: number }
 let kept: Kept | undefined;

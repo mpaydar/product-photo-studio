@@ -1,3 +1,5 @@
+import { depthOf, giveDepth, type Depth } from "../camera/depth";
+
 /** Picked photos kept in this browser until they are uploaded, so a reload doesn't lose them. */
 const STORE = "files";
 let opened: Promise<IDBDatabase> | undefined;
@@ -24,14 +26,26 @@ async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 }
 
 /** Rejects when the browser has no room, or keeps nothing (some private windows). */
-export const putFile = async (key: string, file: File): Promise<void> => void (await run("readwrite", (s) => s.put(file, key)));
+export async function putFile(key: string, file: File): Promise<void> {
+  const depth = depthOf(file);
+  await run("readwrite", (s) => s.put(file, key));
+  // After the photo and on its own: no room for the map is no reason to lose the photo
+  if (depth) await run("readwrite", (s) => s.put(depth, depthKey(key))).catch(() => undefined);
+}
+const depthKey = (key: string) => `${key}.depth`;
 
 /** undefined when it wasn't kept, or can't be read any more. */
 export async function getFile(key: string): Promise<File | undefined> {
   const file = (await run("readonly", (s) => s.get(key))) as File | undefined;
   if (!file) return undefined;
   await file.slice(0, 1).arrayBuffer();
+  const depth = (await run("readonly", (s) => s.get(depthKey(key))).catch(() => undefined)) as Depth | undefined;
+  // A map that can't be read any more would stop the whole upload
+  if (depth && (await depth.map.slice(0, 1).arrayBuffer().catch(() => undefined))) giveDepth(file, depth);
   return file;
 }
 
-export const dropFile = (key: string): Promise<void> => run("readwrite", (s) => s.delete(key));
+export async function dropFile(key: string): Promise<void> {
+  await run("readwrite", (s) => s.delete(depthKey(key)));
+  await run("readwrite", (s) => s.delete(key));
+}

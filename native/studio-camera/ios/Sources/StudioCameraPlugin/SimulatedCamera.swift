@@ -28,6 +28,7 @@ final class SimulatedCamera: CameraEngine {
     /// LiDAR's distance in millimetres: nil is a phone without it, 0 a distance it can't tell.
     private var lidar: Int?
     private var measuring = false
+    private var offByHand = false
     /// A phone that measures at 1x only: LiDAR goes off at any other zoom, as DeviceCamera does it.
     private var lidarAt1xOnly = false
 
@@ -75,7 +76,7 @@ final class SimulatedCamera: CameraEngine {
             guard let chosen = Self.lenses.first(where: { $0.id == lens ?? "sim-wide" }) else { return done(.failure(.lens)) }
             (self.lens, self.zoom, self.bias, self.point) = (chosen, 1, 0, nil)
             self.running = true
-            self.measuring = false
+            (self.offByHand, self.measuring) = (false, self.lidar != nil && chosen.kind == "wide")
             self.shownUpright = self.upright
             self.tick()
             done(.success(CameraStart(size: self.size, lens: chosen.label)))
@@ -86,23 +87,32 @@ final class SimulatedCamera: CameraEngine {
         guard running else { return done(.failure(.stopped)) }
         guard let chosen = Self.lenses.first(where: { $0.id == lens }) else { return done(.failure(.lens)) }
         (self.lens, zoom, point) = (chosen, 1, nil)
-        if chosen.kind != "wide" { measuring = false }
+        measuring = lidar != nil && !offByHand && chosen.kind == "wide"
         done(.success(CameraStart(size: size, lens: chosen.label)))
     }
 
     func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
         guard running else { return done(.failure(.stopped)) }
         guard !on || (lidar != nil && lens.kind == "wide" && (zoom == 1 || !lidarAt1xOnly)) else { return done(.failure(.unsupported)) }
-        measuring = on
+        (measuring, offByHand) = (on, !on)
         done(.success(CameraStart(size: size, lens: lens.label)))
     }
 
-    private var metres: Double? { measuring ? lidar.flatMap { $0 > 0 ? Double($0) / 1000 : nil } : nil }
+    /// The drawn box at LiDAR's distance, all else three times as far; only holes where it can't tell.
+    private var map: DepthMap? {
+        guard measuring, let lidar else { return nil }
+        let (w, h) = shownUpright ? (240, 320) : (320, 240), near = Float(lidar) / 1000
+        return DepthMap(width: w, height: h, metres: (0..<h).flatMap { y in
+            (0..<w).map { x in (w * 3 / 10..<w * 7 / 10).contains(x) && (h * 35 / 100..<h * 65 / 100).contains(y) ? near : near * 3 }
+        })
+    }
 
-    func distance(done: @escaping (CameraDistance) -> Void) {
+    private func metres(in box: CGRect?) -> Double? { map.flatMap { map in box.map(map.distance(in:)) ?? map.middle } }
+
+    func distance(box: CGRect?, done: @escaping (CameraDistance) -> Void) {
         DispatchQueue.main.async {
             guard self.running else { return done(CameraDistance()) }
-            done(CameraDistance(available: self.lidar != nil && self.lens.kind == "wide", on: self.measuring, metres: self.metres, zoom: self.zoom,
+            done(CameraDistance(available: self.lidar != nil && self.lens.kind == "wide", on: self.measuring, metres: self.metres(in: box), zoom: self.zoom,
                                 minFocusM: self.lens.minFocusM))
         }
     }
@@ -130,7 +140,7 @@ final class SimulatedCamera: CameraEngine {
         case let .bias(ev): bias = min(2, max(-2, ev))
         case let .zoom(factor):
             zoom = min(10, max(1, factor))
-            if lidarAt1xOnly, zoom != 1 { measuring = false }
+            if lidarAt1xOnly { measuring = zoom == 1 && lidar != nil && !offByHand && lens.kind == "wide" }
         case .focusLocked, .exposureLocked, .torch: break
         }
         done(nil)
@@ -207,16 +217,18 @@ final class SimulatedCamera: CameraEngine {
 
     // MARK: - Photo
 
-    func capture(within limit: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
+    func capture(within limit: CGSize?, box: CGRect?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
         DispatchQueue.main.async {
             guard self.running else { return done(.failure(.stopped)) }
             let upright = self.shownUpright, time = CACurrentMediaTime(), lens = self.lens, bias = self.bias, zoom = self.zoom, point = self.point
-            let lidar = self.measuring, metres = self.metres
+            let lidar = self.measuring, metres = self.metres(in: box)
+            let depth = self.map.map { PhotoDepth(map: $0, withPhoto: false, ageMs: 20, turn: upright ? .right : .up, zoom: zoom) }
             DispatchQueue.global(qos: .userInitiated).async {
                 guard let jpeg = Self.photo(upright: upright, at: time) else { return done(.failure(.unavailable)) }
                 done(.success(RawPhoto(jpeg: jpeg, lens: lens.label, iso: 64, durationMs: 8, exposureBias: bias, zoom: zoom,
                                        lensKind: lens.kind, focusPosition: 0.5, minFocusM: lens.minFocusM,
                                        zoomNative: zoom == 1 || (zoom == 2 && lens.kind == "wide"), lidar: lidar, distanceM: metres,
+                                       depth: depth, noDepth: depth == nil ? "lens" : nil, tookMs: (CACurrentMediaTime() - time) * 1000,
                                        whiteGains: [2, 1, 1.5], exposureOffset: -0.25,
                                        meterPoint: point ?? CGPoint(x: 0.5, y: 0.5))))
             }

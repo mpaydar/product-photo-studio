@@ -26,3 +26,10 @@ Our own Capacitor plugin for the iPhone camera. iOS draws the camera preview und
 - full-size capture with EXIF, without anything about the place;
 - small preview frames as JPEG for the live checks;
 - events: ended, interrupted, resumed, size.
+
+## Depth with the photo
+The main lens runs as LiDAR's camera where there is one, and each photo comes with a map of how far everything in it is (`DepthMap.swift`),
+upright like the photo, beside it and never in its file. It never costs the photo anything: with the photo only if the photo keeps its full
+size (tried once per zoom, `DepthMemory.swift`), else the newest live map, else none. After a run that ended while LiDAR was starting it's
+left out for 1, 2, 4, at most 8 starts. `checks/depth.sh` tries these rules with made-up maps; the Simulator has only an invented map, so
+real maps, the photo's size and how the map lies on it show on a phone only.

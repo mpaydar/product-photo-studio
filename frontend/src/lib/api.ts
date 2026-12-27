@@ -1,4 +1,5 @@
 import { appendBox, type Box } from "../camera/box";
+import { appendDepth } from "../camera/depth";
 import { ApiError, postFormWithProgress, postJson, request } from "./http";
 import type { ImageEntry } from "./types";
 
@@ -41,6 +42,7 @@ export async function uploadFiles(
   // Joins that item (photos taken back to back, or the one the seller chose)
   if (options.itemId) form.append("item_id", options.itemId);
   appendBox(form, options.box);
+  if (files.length === 1) appendDepth(form, files[0]);
   let images: ImageEntry[] = [];
   if (refused.length < files.length) {
     // With onProgress the real bytes sent are reported, for the seller's progress line

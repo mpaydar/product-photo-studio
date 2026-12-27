@@ -1,3 +1,4 @@
+import type { Box } from "../box";
 import { controlsOf, mainBack, type CameraControls, type Lens } from "../capabilities";
 import type { Frame } from "../checks";
 import type { Point } from "../controls";
@@ -186,9 +187,9 @@ export class NativeCameraSource implements CameraSource {
     }
   }
 
-  async distance() {
+  async distance(box?: Box) {
     if (!this.running) return undefined;
-    return this.plugin.distance().catch(() => undefined);
+    return this.plugin.distance({ box }).catch(() => undefined);
   }
 
   async measureDistance(on: boolean) {
@@ -221,21 +222,24 @@ export class NativeCameraSource implements CameraSource {
     }
   }
 
-  async capture(opts: { maxDimensions?: { width: number; height: number } } = {}): Promise<Captured | undefined> {
+  async capture(opts: { maxDimensions?: { width: number; height: number }; box?: Box } = {}): Promise<Captured | undefined> {
     if (!this.running) return undefined;
     try {
-      const r = await this.plugin.capture({ maxDimensions: opts.maxDimensions, quality: 0.92 });
-      let blob: Blob;
+      const r = await this.plugin.capture({ maxDimensions: opts.maxDimensions, quality: 0.92, box: opts.box });
+      let blob: Blob, map: Blob | undefined;
       try {
         const file = await fetch(r.webPath);
         if (!file.ok) return undefined;
         blob = await file.blob();
+        if (r.depth) map = await fetch(r.depth.webPath).then((d) => (d.ok ? d.blob() : undefined)).catch(() => undefined);
       } finally {
         void this.plugin.releasePhoto({ webPath: r.webPath }).catch(() => undefined);
       }
       return {
-        blob, width: r.width, height: r.height, exif: r.exif,
-        meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin, lensKind: r.lensKind, focusPosition: r.focusPosition, minFocusM: r.minFocusM, zoomNative: r.zoomNative, focusing: r.focusing, lidar: r.lidar, distanceM: r.distanceM, torch: r.torch, whiteGains: r.whiteGains, exposureOffset: r.exposureOffset, meterPoint: r.meterPoint },
+        blob, width: r.width, height: r.height, exif: r.exif, depth: map && r.depth && { map, info: r.depth.info },
+        meta: { source: "native", lens: r.lens, zoom: r.zoom, exposureBias: r.exposureBias, iso: r.iso, exposureTime: r.durationMs, whiteBalance: r.kelvin ? `${r.kelvin}K` : undefined, kelvin: r.kelvin, lensKind: r.lensKind, focusPosition: r.focusPosition, minFocusM: r.minFocusM, zoomNative: r.zoomNative, focusing: r.focusing, lidar: r.lidar, distanceM: r.distanceM,
+          depth: map && r.depth && { from: r.depth.info.from, width: r.depth.info.width, height: r.depth.info.height, ageMs: r.depth.info.dt_ms, measured: r.depth.measured },
+          noDepth: r.depth && !map ? "none" : r.noDepth, tookMs: r.tookMs, torch: r.torch, whiteGains: r.whiteGains, exposureOffset: r.exposureOffset, meterPoint: r.meterPoint },
       };
     } catch {
       return undefined;
