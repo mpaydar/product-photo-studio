@@ -350,7 +350,8 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       st.box0 = box;
       st.set0 = set;
       st.grip = gripAt(e.clientX - r.left, e.clientY - r.top, box, r);
-      st.sun = !!cam.controls?.exposure.compensation && !!point && st.t - point.at < GESTURE.showMs && inside(sunAt(point.p, r, box), e.clientX - r.left, e.clientY - r.top);
+      const at = cam.controls?.exposure.compensation && point && st.t - point.at < GESTURE.showMs ? sunAt(point.p, r, box) : undefined;
+      st.sun = !!at && inside(at, e.clientX - r.left, e.clientY - r.top);
     }
     press.current = st;
     // The sun is only for dragging: a finger that rests on it sets no new point

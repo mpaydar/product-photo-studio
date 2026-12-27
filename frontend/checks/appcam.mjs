@@ -324,6 +324,8 @@ for (const size of sizes) {
   const low = { x: box0.x + box0.w * .3, y: box0.y + box0.h * .75 };
   await finger(low, { x: low.x, y: low.y - 24 }); const box1 = await frame();
   ok("light: a drag in the box right after the tap moves the box, not the brightness", box1 && box0.y - box1.y > 8 && (await evNow()) === 0 && !(await where("[data-camera-ev]")), JSON.stringify([box0, box1, await evNow()]));
+  const out = { x: pic.x + 6, y: pic.y + pic.h * .4 }; await finger(out); const s0 = await where("[data-camera-sun]"); await finger(mid(s0), { x: mid(s0).x, y: mid(s0).y - pic.h * .2 });
+  ok("light: after a tap beside the box the sun works too", fits(s0, box1) && (await evNow()) > .4 && same(await frame(), box1), JSON.stringify([s0, await evNow()]));
   await finger(mid(box1)); const s1 = await where("[data-camera-sun]"); await finger(mid(s1), { x: mid(s1).x + 2, y: mid(s1).y - pic.h * .2 }); const lit = await evNow();
   ok("light: a drag on the sun brightens, and leaves the box", lit > .4 && same(await frame(), box1), JSON.stringify([lit, box1, await frame()]));
   const edge = { x: pic.x + 6, y: pic.y + pic.h * .4 }; await finger(edge, { x: edge.x, y: edge.y - 50 });

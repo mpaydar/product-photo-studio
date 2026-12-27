@@ -29,8 +29,8 @@ const freest = (places: Place[], box: Box | undefined, size: Size): Place | unde
 
 const clamp = (n: number, hi: number) => Math.min(hi, Math.max(0, n));
 
-/** The sun beside the tapped point: right of it, else left, under or over it, else the nearest free place. A drag on it changes the brightness. */
-export function sunAt(point: Point, size: Size, box: Box | undefined): Place {
+/** The sun beside the tapped point: right of it, else left, under or over it, else the nearest free place. A drag on it changes the brightness. None on a picture too small for it. */
+export function sunAt(point: Point, size: Size, box: Box | undefined): Place | undefined {
   const x = point.x * size.width, y = point.y * size.height, { width, height } = SUN, off = HALF + GAP;
   const down = clamp(y - height / 2, size.height - height), across = clamp(x - width / 2, size.width - width);
   const places = [{ x: x + off, y: down }, { x: x - off - width, y: down }, { x: across, y: y + off }, { x: across, y: y - off - height }]
@@ -42,8 +42,9 @@ export function sunAt(point: Point, size: Size, box: Box | undefined): Place {
     const dx = Math.abs(px + width / 2 - x), dy = Math.abs(py + height / 2 - y);
     if (dx >= off + width / 2 || dy >= off + height / 2) near.push({ x: px, y: py, width, height, far: Math.hypot(dx, dy) });
   }
-  const { far: _, ...place } = (freest(near.sort((a, b) => a.far - b.far), box, size) ?? near[0]) as Place & { far: number };
-  return place;
+  near.sort((a, b) => a.far - b.far);
+  const at = freest(near, box, size) ?? near[0];
+  return at && { x: at.x, y: at.y, width, height };
 }
 
 /** The brightness that stays while it isn't 0: from the top left on, or (`low`) from the bottom right. */
@@ -54,8 +55,8 @@ export function chipAt(size: Size, box: Box | undefined, low: boolean): Place {
 }
 
 /**
- * What a drag does. With a box, one in it is always the box's, and only one from the sun changes the brightness: moving
- * the box right after a tap once brightened the photos. Without a box, up or down does while the tapped point `shows`.
+ * What a drag does. With a box, one in it is always the box's, and only one from the sun changes the brightness,
+ * so the box can be moved right after a tap too. Without a box, up or down does while the tapped point `shows`.
  * undefined: it isn't a drag yet.
  */
 export function dragDoes({ dx, dy, box, grip, sun, shows }: { dx: number; dy: number; box: boolean; grip?: Grip; sun: boolean; shows: boolean }): "box" | "light" | "none" | undefined {

@@ -42,18 +42,26 @@ describe("a drag on the camera's picture", () => {
 
 describe("the sun beside the tapped point", () => {
   it("right of the point, left of it near the right edge", () => {
-    const s = SIZES[0], at = (x: number) => sunAt({ x, y: 0.5 }, s, undefined);
+    const s = SIZES[0], at = (x: number) => sunAt({ x, y: 0.5 }, s, undefined)!;
     expect(at(0.3).x).toBeGreaterThan(0.3 * s.width + 36);
     expect(at(0.95).x + at(0.95).width).toBeLessThan(0.95 * s.width - 36 + 1);
   });
   it("44 px or more, all on the picture, and never on a corner of the box, wherever the tap was", () => {
     for (const s of SIZES) for (const box of BOXES) for (let x = 0; x <= 1; x += 0.05) for (let y = 0; y <= 1; y += 0.05) {
-      const sun = sunAt({ x, y }, s, box), what = JSON.stringify([s, box, x, y, sun]);
+      const sun = sunAt({ x, y }, s, box)!, what = JSON.stringify([s, box, x, y, sun]);
       expect(Math.min(sun.width, sun.height), what).toBeGreaterThanOrEqual(44);
       expect(within(sun, s), what).toBe(true);
       expect(corners(sun, box, s), what).toBe(0);
     }
   });
+});
+
+it("no sun on a picture too small for it, as for a moment while the layout changes", () => {
+  for (const [width, height] of [[0, 0], [120, 90], [60, 400], [400, 40]]) for (const box of [undefined, CAMERA_BOX]) for (const x of [0, 0.5, 1]) {
+    const sun = sunAt({ x, y: 0.5 }, { width, height }, box);
+    expect(x === 0.5 ? sun === undefined : !sun || within(sun, { width, height }), JSON.stringify([width, height, x, sun])).toBe(true);
+    expect(() => chipAt({ width, height }, box, false)).not.toThrow();
+  }
 });
 
 describe("the brightness that stays in the corner", () => {
