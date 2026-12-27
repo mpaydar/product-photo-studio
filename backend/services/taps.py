@@ -74,6 +74,8 @@ class Selection:
     masks: np.ndarray  # the chosen areas, small to large, at the prepared size, 0 or 1
     created: float
     points: tuple[tuple[float, float], ...] = ()  # where the seller tapped, as fractions of the photo
+    newest: Optional[int] = None  # the photo's newest cutout then: a box moved after that counts too
+    edit: int = 0  # the revision of the saved edit then
 
 
 def _fraction_box(mask: np.ndarray) -> dict:
@@ -337,6 +339,7 @@ class Taps:
         (their keep taps, or the cutout after "Is this your item? Yes"), or null with neither. UX: over 0.5 the app
         doesn't offer Remove ("That's part of your item")."""
         cutout = self._cutout_file(owner, photo_id, revision, batch_id)
+        newest, edit = self.lib.newest_cutout(photo_id), self.lib.edit(owner, photo_id, batch_id)["revision"]
         prep = self._ready(owner, photo_id, batch_id)
         w, h = prep.size
         model_points = np.array([[x * SIDE, y * SIDE] for x, y in points], np.float32)
@@ -367,7 +370,8 @@ class Taps:
         with self._lock:
             self._selections[selection_id] = Selection(owner, photo_id, batch_id, revision, action,
                                                        np.stack([masks[i] for i in picked["order"]]).astype(np.uint8),
-                                                       time.time(), tuple((float(x), float(y)) for x, y in points))
+                                                       time.time(), tuple((float(x), float(y)) for x, y in points),
+                                                       newest, edit)
             self._forget_old()
         return {"selection_id": selection_id, "areas": areas, "suggested": picked["suggested"], "note": picked["note"]}
 
@@ -445,13 +449,13 @@ class Taps:
     def _apply(self, owner: str, photo_id: str, selection_id: str, area: int, brush: list[dict],
                instead_of: Optional[int], batch_id: Optional[str]) -> tuple[int, Optional[bool]]:
         original = self._original(owner, photo_id, batch_id)  # the photo and its owner first
-        newest = self.lib.newest_cutout(photo_id)
         selection = self._selections.get(selection_id)
         if selection is None or (selection.owner, selection.photo_id, selection.batch_id) != (owner, photo_id, batch_id):
             raise ApiError(404, "selection_expired", "Tap again: that choice is no longer available.")
         if not 0 <= area < len(selection.masks):
             raise ApiError(422, "invalid_area", "That area doesn't exist.")
         base = self._cutout_file(owner, photo_id, selection.revision, batch_id)
+        self.lib.check_box_choice(photo_id, selection.revision, selection.newest, selection.edit)
         untouched = self._untouched(owner, photo_id, selection.revision, batch_id) if selection.action == "keep" else None
         data, thumb, added = self._draw(original, base, selection, area, [Stroke(**s) for s in brush], untouched)
         if data is None:  # nothing saved, so no Undo that does nothing; and nothing dropped, so Redo still works
@@ -460,7 +464,7 @@ class Taps:
         if self.lib.has_box_row(photo_id, selection.revision):
             removed = _removed_area(selection, area, [Stroke(**s) for s in brush], original, load_image(base).size)
         number = self.lib.save_revision(owner, photo_id, "nobg", data, batch_id, thumb, source="tap",
-                                        based_on=selection.revision, removed=removed, newest=newest)
+                                        based_on=selection.revision, removed=removed, newest=selection.newest)
         if instead_of is not None:
             self.lib.drop_cutout(owner, photo_id, instead_of, batch_id)
         return number, added

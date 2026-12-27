@@ -40,6 +40,35 @@ being listed is not. A photo that is queued or running is never deleted.
 }
 ```
 
+## Depth
+
+TRIAL ONLY, and only recorded: no cutout uses it yet. The iPhone app can send a depth map with a photo.
+`POST /api/upload` (one file) and `.../replace` take, both optional:
+
+- `depth` (file) with `depth_info` (JSON text). The map: 16-bit floats, little-endian, row by row from the top left, no
+  padding, so width x height x 2 bytes; a hole is NaN. Sides 32 to 2048, at most 1,048,576 points.
+  ```jsonc
+  {"v": 1, "width": 768, "height": 576, "kind": "depth" | "disparity", // metres or 1/metres
+   "accuracy": "absolute" | "relative", "quality": "high" | "low", "filtered": false,
+   "source": "builtInLiDARDepthCamera", "applied_orientation": 6, // the turn it was given: the photo's EXIF tag (1 to 8)
+   // optional:
+   "zoom": 1.0, "from": "photo" | "stream", "dt_ms": 0, "calibration": {"fx", "fy", "cx", "cy", "width", "height"}}
+  ```
+The map is upright and shows the same part of the scene as the photo, so a fraction is the same place in both. At most
+2 MB, and 8 KB of info; info fields not listed here are thrown away. A bad one never refuses the photo: it is saved
+without it, and its answer has `"depth_error": {"code": "invalid_depth", "message"}`.
+
+It is private: no address gives it out, and it is in no download, ZIP, collage or listing. It is deleted with the photo.
+A retake keeps the old photo's for its Undo (24 hours) and never uses it for the new photo.
+
+Wherever a photo has `cutout_boxes`, except in the answer of `PUT .../box`:
+
+```jsonc
+"has_depth": true,
+"cutout_depth": {"1": "not_used"}  // the photo's own cutout versions: "used" (depth changed the edge; none yet),
+                                   // "not_used" (there is a map), "none"
+```
+
 ## The box
 
 A box says which thing in the photo is the item. It is optional: without one everything is as before. It is always
@@ -70,7 +99,9 @@ Each side is at least 0.05. The photo is always kept whole. What a box does to a
 A box belongs to its cutout version, so Undo brings the old one back. The whole cutout is kept as the version before
 (`cutout_sources`: `model`, then `box`). The seller's own changes are kept beside each version and drawn again when the
 box moves: what a tap removed stays removed, and what it brought back stays, also outside the box. A tap or edge stroke still being worked out when the box moves gets the new box. A new model run
-uses the box of the cutout the seller has now.
+uses the box of the cutout the seller has now. An area chosen before the box moved elsewhere gets the new box when it is
+applied, or 409 `cutout_changed` if an Undo came between: choose again. `cutout_boxes` has only versions of the original
+in use: not those from before a Retake, nor of one that was undone. `newest_revision` may be higher than all of them.
 
 ## Check the edges
 
