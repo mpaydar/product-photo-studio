@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { inApp } from "../../lib/inApp";
+import type { Tilt } from "../level";
 import type { FrameFit } from "../iphone/frameFit";
 import type { Captured } from "../source";
 
@@ -54,6 +55,9 @@ export interface Shot {
   depth_age_ms: number | null;
   depth_measured: number | null;
   no_depth: string | null;
+  /** As the camera's level read it at the shutter, in degrees: how the horizon leans (+ clockwise; 0 looking down), and how far below it the camera points. */
+  level_deg: number | null;
+  angle_deg: number | null;
   /** From the shutter to the photo: whether the map makes it slower. */
   photo_ms: number | null;
   /** Where the preview was in the saved photo (frameFit.ts), so whether the box on the screen is the box in the photo. */
@@ -74,8 +78,8 @@ export const distanceOf = (measured: number | null, manual: number | null): Pick
   source: measured !== null ? "measured" : manual !== null ? "manual" : "none", distance_cm: measured ?? manual,
 });
 
-/** `byHand`: what the seller had picked at the shutter, in cm. */
-export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" | "height">, byHand: number | undefined, at: Date): Shot {
+/** `byHand`: what the seller had picked at the shutter, in cm. `tilt`: the level's then; none without the phone's motion. */
+export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" | "height">, byHand: number | undefined, at: Date, tilt?: Tilt): Shot {
   const measured = cm(meta.distanceM), manual = byHand ?? null;
   return {
     taken_at: at.toISOString(), ...distanceOf(measured, manual), manual_cm: manual, measured_cm: measured, lidar_on: !!meta.lidar,
@@ -87,6 +91,7 @@ export function shotOf({ meta, width, height }: Pick<Captured, "meta" | "width" 
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null,
     depth: meta.depth?.from ?? null, depth_width: meta.depth?.width ?? null, depth_height: meta.depth?.height ?? null, depth_age_ms: round(meta.depth?.ageMs, 0),
     depth_measured: round(meta.depth?.measured, 3), no_depth: meta.noDepth ?? null, photo_ms: round(meta.tookMs, 0),
+    level_deg: round(tilt?.roll, 1), angle_deg: round(tilt?.pitch, 1),
     frame_dx: null, frame_dy: null, frame_scale: null, frame_match: null,
   };
 }

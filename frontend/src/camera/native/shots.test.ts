@@ -21,8 +21,9 @@ it("keeps the hand-picked and the measured distance apart, and says which one co
     exposure_offset: null, meter_x: null, meter_y: null,
     light_on: null, white_red: null, white_green: null, white_blue: null,
     soft: null, sharp_norm: null, sharp_dir: null, sharp_light: null, edge_contact: null, frame_dx: null, frame_dy: null, frame_scale: null, frame_match: null,
-    depth: null, depth_width: null, depth_height: null, depth_age_ms: null, depth_measured: null, no_depth: null, photo_ms: null,
+    depth: null, depth_width: null, depth_height: null, depth_age_ms: null, depth_measured: null, no_depth: null, photo_ms: null, level_deg: null, angle_deg: null,
   });
+  expect(shotOf({ meta, width: 1, height: 1 }, undefined, new Date(), { roll: -2.34, pitch: 12.06 })).toMatchObject({ level_deg: -2.3, angle_deg: 12.1 });
   expect(shot({ ...meta, tookMs: 812.4, depth: { from: "stream", width: 240, height: 320, ageMs: 31.6, measured: 0.91234 } })).toMatchObject({ depth: "stream", depth_width: 240, depth_height: 320, depth_age_ms: 32, depth_measured: 0.912, no_depth: null, photo_ms: 812 });
   expect(shot({ ...meta, noDepth: "skipped" })).toMatchObject({ depth: null, no_depth: "skipped" });
   expect(shot({ ...meta, iso: 64, exposureTime: 8.33333, exposureBias: -0.7, torch: false, whiteGains: [2.01234, 1, 1.5], exposureOffset: -0.254, meterPoint: { x: 0.5, y: 0.25 } })).toMatchObject({ exposure_offset: -0.25, meter_x: 0.5, meter_y: 0.25, iso: 64, exposure_ms: 8.333, exposure_bias: -0.7, light_on: false, white_red: 2.012, white_green: 1, white_blue: 1.5 });

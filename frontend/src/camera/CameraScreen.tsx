@@ -665,7 +665,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf(got, byHand.cm, at));
+      if (trial) noteShot(name, shotOf(got, byHand.cm, at, tilted));
       byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
       const file = new File([got.blob], name, { type: got.blob.type || "image/jpeg" });

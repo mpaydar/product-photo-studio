@@ -66,13 +66,16 @@ def record(sent):
     ev = {k: sent.get(k) for k in ("exposure_bias", "exposure_offset", "frame_dx", "frame_dy", "frame_match")}
     if any(v is not None and (type(v) not in (int, float) or not -20 <= v <= 20) for v in ev.values()):
         raise ValueError
+    tilt = {k: sent.get(k) for k in ("level_deg", "angle_deg")}
+    if any(v is not None and (type(v) not in (int, float) or not -180 <= v <= 180) for v in tilt.values()):
+        raise ValueError
     named = {"source": ("manual", "measured", "none"), "lens": ("wide", "ultraWide", "telephoto", None), "zoom_native": (True, False, None), "soft": (True, False, None), "light_on": (True, False, None),
              "depth": ("photo", "stream", None), "no_depth": ("skipped", "lens", "off", "none", "old", "shape", None)}
     if any(sent.get(k) not in allowed for k, allowed in named.items()):
         raise ValueError
     if not re.fullmatch(r"[\w-]{1,64}", sent["id"], re.A) or not re.fullmatch(r"[\d:.TZ-]{20,24}", sent["taken_at"], re.A):
         raise ValueError
-    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), **ev, "light_on": sent.get("light_on"), "depth": sent.get("depth"), "no_depth": sent.get("no_depth"),
+    return {"id": sent["id"], "taken_at": sent["taken_at"], "source": sent["source"], "lens": sent.get("lens"), **kept, "zoom_native": sent.get("zoom_native"), "soft": sent.get("soft"), **ev, **tilt, "light_on": sent.get("light_on"), "depth": sent.get("depth"), "no_depth": sent.get("no_depth"),
             "lidar_on": sent.get("lidar_on") is True, "focusing": sent.get("focusing") is True}
 
 
