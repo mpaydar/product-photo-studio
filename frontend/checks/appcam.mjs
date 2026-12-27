@@ -431,7 +431,7 @@ for (const size of sizes) {
   ok("level: motion asked for in the tap that opens the camera", (await asks()) === both, await asks());
   ok("level: tilted, the shutter waits, with nothing to take it anyway yet", (await ev(waits)) && !(await ev(has("Take it anyway"))), await ev("document.querySelector('[role=dialog] button[aria-label^=\"Take photo\"]').ariaLabel"));
   await shoot(); await sleep(300); ok("level: pressed while it waits: no photo", (await shots()) === 0); await shotPng("level-waits");
-  await sleep(700); ok("level: no button to switch it on", !(await ev(has("Show the angle"))));
+  await sleep(700); ok("level: no button to switch it on", !(await ev(has("Show angle"))));
   await sleep(4000); ok("level: after 5 s still nothing to take it anyway", !(await ev(has("Take it anyway"))));
   ok("level: after 10 s, Take it anyway", await until(has("Take it anyway"), 7000)); await shotPng("level-anyway");
   await shoot(); await sleep(300); ok("level: the round shutter stays shut even then", (await shots()) === 0);
@@ -450,10 +450,10 @@ for (const size of sizes) {
   await hold(60, 25); await open("camtest=ok&asks=no");
   ok("no motion: asked, and the shutter works at once", (await asks()) === both && !(await ev(waits))); await shoot();
   ok("no motion: the photo is taken", await until("window.appcam.taken.length === 1", 3000));
-  ok("no motion: the button is offered", await until(has("Show the angle"), 4000));
-  ok("no motion: the button moves nothing, and is one line", (await picAt()) === level && (await ev("(()=>{const b=[...document.querySelectorAll('[role=dialog] button')].find((b)=>b.textContent.trim()==='Show the angle'),r=document.createRange();r.selectNodeContents(b);return r.getBoundingClientRect().height<30})()")), JSON.stringify([level, await picAt()])); await shotPng("level-none");
+  ok("no motion: the button is offered", await until(has("Show angle"), 4000));
+  ok("no motion: the button moves nothing, and is one line", (await picAt()) === level && (await ev("(()=>{const b=[...document.querySelectorAll('[role=dialog] button')].find((b)=>b.textContent.trim()==='Show angle'),r=document.createRange();r.selectNodeContents(b);return r.getBoundingClientRect().height<30})()")), JSON.stringify([level, await picAt()])); await shotPng("level-none");
   await hold(60, 26); await ev("window.appcam.motion = true"); await sleep(400); await hold(60, 25); // too quick, and the browser sees no change
-  ok("motion after all: the button goes, and the shutter waits", (await until(`!${has("Show the angle")}`, 4000)) && (await until(waits, 4000)));
+  ok("motion after all: the button goes, and the shutter waits", (await until(`!${has("Show angle")}`, 4000)) && (await until(waits, 4000)));
   // A close-up is taken from any angle
   const wear = await item(); await c("Page.navigate", { url: "about:blank" }); await c("Page.navigate", { url: `${U}/?camtest=ok&asks#/item/${wear}/walk?shot=wear` });
   const close = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Take a close-up')";
