@@ -12,12 +12,12 @@ const end = (code) => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} proce
 process.on("exit", () => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} });
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => end(1));
 for (const s of ["uncaughtException", "unhandledRejection"]) process.on(s, (e) => { console.log("ERROR", e?.stack); end(1); });
-setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 300000));
+setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 420000));
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 
 const APP = `(() => {
   const side = () => innerWidth > innerHeight, size = () => side() ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 };
-  const seen = window.appcam = { rect: null, on: false, released: 0, lidar: true, metres: 0.32, closest: 0.2, zoom: 1 };
+  const seen = window.appcam = { ev: 0, taken: [], rect: null, on: false, released: 0, lidar: true, metres: 0.32, closest: 0.2, zoom: 1 };
   const picture = () => {
     const { width: w, height: h } = size(), c = document.createElement("canvas"); c.width = w / 4; c.height = h / 4;
     const x = c.getContext("2d"); x.scale(c.width / 300, c.width / 300); const H = 300 * h / w, m = H * .55;
@@ -43,13 +43,20 @@ const APP = `(() => {
     start: async ({ rect }) => { seen.on = seen.lidar = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
     stop: async () => { seen.on = false; show(null); },
     setPreviewRect: async (r) => show(r),
-    capture: async ({ box }) => (seen.box = box, { ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
+    capture: async ({ box }) => (seen.box = box, seen.taken.push(seen.ev), { exposureBias: seen.ev, ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
     releasePhoto: async () => { seen.released++; },
     // The main lens says 20 cm whatever the running camera (closest) says: with LiDAR on, iOS runs another camera
     listLenses: async () => ({ lenses: [{ id: "drawn", label: "Drawn Camera", kind: "wide", zoom: 1, minFocusM: .2 }], main: "drawn", current: "drawn", zoom: seen.zoom, nativeZooms: [1, 2] }),
     distance: async ({ box } = {}) => (seen.asked = box, { available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom, minFocusM: seen.closest }),
     measureDistance: async ({ on }) => { seen.lidar = on; return size(); },
     setZoom: async ({ zoom }) => { seen.zoom = zoom; },
+    // With &light: a camera that focuses on a point and can be made brighter
+    capabilities: async () => {
+      if (!location.search.includes("light")) throw Object.assign(new Error("Not in this scene"), { code: "unavailable" });
+      return { supported: { focusMode: true, exposureMode: true, pointsOfInterest: true, exposureCompensation: true }, caps: { focusMode: ["single-shot", "continuous"], exposureMode: ["continuous"], exposureCompensation: { min: -2, max: 2, step: .1 } }, photo: {} };
+    },
+    setFocusExposurePoint: async () => {},
+    setExposureBias: async ({ ev }) => { seen.ev = ev; },
     previewFrame: async () => { throw Object.assign(new Error("No frame yet"), { code: "unavailable" }); },
   };
   // The trial's server keeps how each photo was taken; run.sh's doesn't, so it's answered here (never with &sold)
@@ -298,6 +305,37 @@ for (const size of sizes) {
   ok("cut off: the longest line is said, and fits", (await line("Part of the item may be cut off: step back and take it again")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("cut-off");
   await ev("document.querySelector('[data-shot-preview] button').click()");
   ok("cut off: the large view still names the edges", await until("/Edges may be wrong/.test(document.querySelector('[data-shot-view]')?.innerText)", 4000), await ev("document.querySelector('[data-shot-view]')?.innerText"));
+
+  // Brightness: only the sun beside the tapped point changes it, the box always moves with a drag in it, and what isn't 0 stays to be seen
+  await open("camtest=ok&camtilt=0,0&light");
+  const finger = async (from, to) => {
+    const at = (p) => [{ x: p.x, y: p.y }];
+    await c("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
+    if (to) for (let i = 1; i <= 8; i++) { await c("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at({ x: from.x + (to.x - from.x) * i / 8, y: from.y + (to.y - from.y) * i / 8 }) }); await sleep(16); }
+    await c("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(150);
+  };
+  const where = async (sel) => JSON.parse(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return "null";const r=e.getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,r:r.right,b:r.bottom,w:r.width,h:r.height})})()`));
+  const mid = (b) => ({ x: (b.x + b.r) / 2, y: (b.y + b.b) / 2 }), frame = () => where("[data-camera-box]"), same = (a, b) => a && b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
+  const evNow = () => ev("window.appcam.ev"), pic = await where("[data-camera-picture]");
+  const offBox = (p, b) => [[b.x, b.y], [b.r, b.y], [b.x, b.b], [b.r, b.b]].every(([x, y]) => p.r <= x - 21.5 || p.x >= x + 21.5 || p.b <= y - 21.5 || p.y >= y + 21.5);
+  const fits = (p, b) => p && p.w >= 43.5 && p.h >= 43.5 && p.x >= pic.x - .5 && p.y >= pic.y - .5 && p.r <= pic.r + .5 && p.b <= pic.b + .5 && offBox(p, b);
+  const box0 = await frame(); ok("light: there is a box, and at 0 no brightness shows", !!box0 && !(await where("[data-camera-ev]")));
+  await finger(mid(box0)); const sun = await where("[data-camera-sun]"); ok("light: a tap shows the sun, 44 px, on the picture, off the box's corners", fits(sun, box0), JSON.stringify([sun, box0, pic])); await shotPng("sun");
+  const low = { x: box0.x + box0.w * .3, y: box0.y + box0.h * .75 };
+  await finger(low, { x: low.x, y: low.y - 24 }); const box1 = await frame();
+  ok("light: a drag in the box right after the tap moves the box, not the brightness", box1 && box0.y - box1.y > 8 && (await evNow()) === 0 && !(await where("[data-camera-ev]")), JSON.stringify([box0, box1, await evNow()]));
+  await finger(mid(box1)); const s1 = await where("[data-camera-sun]"); await finger(mid(s1), { x: mid(s1).x + 2, y: mid(s1).y - pic.h * .2 }); const lit = await evNow();
+  ok("light: a drag on the sun brightens, and leaves the box", lit > .4 && same(await frame(), box1), JSON.stringify([lit, box1, await frame()]));
+  const edge = { x: pic.x + 6, y: pic.y + pic.h * .4 }; await finger(edge, { x: edge.x, y: edge.y - 50 });
+  ok("light: a drag beside the box changes neither", (await evNow()) === lit && same(await frame(), box1), JSON.stringify([await evNow(), lit]));
+  await until("!document.querySelector('[data-camera-point]')", 5000); const chip = await where("[data-camera-ev]");
+  ok("light: the point goes, the brightness stays to be seen, 44 px, off the box's corners", fits(chip, box1) && (await ev("document.querySelector('[data-camera-ev]').textContent.trim()")) === `☀ +${lit.toFixed(1)}`, JSON.stringify([chip, box1, pic])); await shotPng("bright");
+  const shutter = await where("[aria-label^='Take photo']"); ok("light: it's clear of the shutter", chip && shutter && (chip.r <= shutter.x || chip.x >= shutter.r || chip.b <= shutter.y || chip.y >= shutter.b), JSON.stringify([chip, shutter]));
+  await ev("window.appcam.says = 'clean'"); await shoot(); await until("window.appcam.released === 1"); await sleep(1200); await shoot(); await until("window.appcam.released === 2"); await sleep(600);
+  ok("light: two photos with it, and it still shows", (await ev("JSON.stringify(window.appcam.taken)")) === JSON.stringify([lit, lit]) && !!(await where("[data-camera-ev]")), await ev("JSON.stringify(window.appcam.taken)"));
+  await finger(mid(s1), { x: mid(s1).x, y: mid(s1).y + 20 }); const box2 = await frame();
+  ok("light: once the sun is gone, its place is the box's again", box2 && box2.y - box1.y > 4 && (await evNow()) === lit, JSON.stringify([box1, box2]));
+  await finger(mid(await where("[data-camera-ev]"))); ok("light: pressed, it's 0 and gone, and no new point is set", (await evNow()) === 0 && !(await where("[data-camera-ev]")) && !(await where("[data-camera-point]")));
 
   // The trial's label: which way the cutout was made, after the shot and on the start screen
   for (const [word, says] of [["not_used", "depth saved, usual edge"], ["none", "no depth"], ["used", "depth edge"]]) {

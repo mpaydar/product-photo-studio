@@ -11,6 +11,7 @@ import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
 import { useLevel } from "./useLevel";
 import { describeControls } from "./capabilities";
 import { canLock, evAfterDrag, gestureOf, GESTURE, landing as fingerLands, pointOf, type Point } from "./controls";
+import { chipAt, dragDoes, HALF, inside, sunAt } from "./sun";
 import { useControls } from "./useControls";
 import { heldReason, HOLD_MS, SHUTTER_MODE, shutterGate, shutterModeFor } from "./shutter";
 import { withTakenAt } from "./exifWrite";
@@ -58,7 +59,7 @@ const TAKEN_MS = 1200;
 const RESULT_MS = 2500;
 const NO_PHOTOS: StudioPhoto[] = [];
 /** One finger on the picture, from down to up. */
-interface Press { id: number; x: number; y: number; t: number; mode: "down" | "press" | "drag" | "box" | "none"; ev0: number; grip?: Grip; box0?: Box; set0?: Kept; timer?: ReturnType<typeof setTimeout> }
+interface Press { id: number; x: number; y: number; t: number; mode: "down" | "press" | "drag" | "box" | "none"; ev0: number; sun?: boolean; grip?: Grip; box0?: Box; set0?: Kept; timer?: ReturnType<typeof setTimeout> }
 /** How long "Couldn't save that photo" stays up. */
 const NOTICE_MS = 4000;
 /** How long a pulled box rests before the focus goes to its middle. */
@@ -349,8 +350,11 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       st.box0 = box;
       st.set0 = set;
       st.grip = gripAt(e.clientX - r.left, e.clientY - r.top, box, r);
+      st.sun = !!cam.controls?.exposure.compensation && !!point && st.t - point.at < GESTURE.showMs && inside(sunAt(point.p, r, box), e.clientX - r.left, e.clientY - r.top);
     }
     press.current = st;
+    // The sun is only for dragging: a finger that rests on it sets no new point
+    if (st.sun) return;
     st.timer = setTimeout(() => {
       if (press.current !== st || st.mode !== "down" || !cam.controls || !canLock(cam.controls)) return;
       st.mode = "press";
@@ -365,28 +369,19 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     const height = e.currentTarget.getBoundingClientRect().height;
     if (st.mode === "drag") return dragTo(st, dy, height);
     if (st.mode === "box") return pull(st, dx, dy, e.currentTarget.getBoundingClientRect());
-    const active = !!point && performance.now() - point.at < GESTURE.showMs;
-    // While the point shows, a drag inside is the exposure's; a corner or a side is always the box's
-    if (st.grip && !(st.grip.move && active) && Math.hypot(dx, dy) > GESTURE.slop) {
-      st.mode = "box";
-      clearTimeout(st.timer);
-      return pull(st, dx, dy, e.currentTarget.getBoundingClientRect());
-    }
-    if (gestureOf(dx, dy, performance.now() - st.t, false, active) === "drag") {
-      st.mode = "drag";
-      clearTimeout(st.timer);
-      dragTo(st, dy, height);
-    } else if (Math.hypot(dx, dy) > GESTURE.slop) {
-      st.mode = "none";
-      clearTimeout(st.timer);
-    }
+    const does = dragDoes({ dx, dy, box: !!st.box0, grip: st.grip, sun: !!st.sun, shows: !!point && performance.now() - point.at < GESTURE.showMs });
+    if (!does) return;
+    clearTimeout(st.timer);
+    st.mode = does === "light" ? "drag" : does;
+    if (does === "box") pull(st, dx, dy, e.currentTarget.getBoundingClientRect());
+    if (does === "light") dragTo(st, dy, height);
   };
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const st = press.current;
     if (!st || st.id !== e.pointerId) return;
     press.current = undefined;
     clearTimeout(st.timer);
-    if (st.mode !== "down") return;
+    if (st.mode !== "down" || st.sun) return;
     // A press too short to lock, or on a camera that can't: a tap
     const g = gestureOf(e.clientX - st.x, e.clientY - st.y, performance.now() - st.t, true, false);
     if (g !== "tap" && g !== "press") return;
@@ -482,6 +477,12 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     return () => ro.disconnect();
   }, []);
   const shown = fitBox(size, room);
+  // Only where the camera can be made brighter
+  const lit = shown && cam.controls?.exposure.compensation ? shown : undefined;
+  const sunPlace = lit && point && pointShown ? sunAt(point.p, lit, box) : undefined;
+  // Placed from the square's inner corner (its border is 2 px)
+  const sun = sunPlace && lit && point && { left: sunPlace.x - point.p.x * lit.width + HALF - 2, top: sunPlace.y - point.p.y * lit.height + HALF - 2, width: sunPlace.width, height: sunPlace.height };
+  const chip = lit && cam.ev !== 0 && !sunPlace ? chipAt(lit, box, lookKept) : undefined;
   // Native: the preview follows the picture box
   const picture = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -764,10 +765,17 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
-              {cam.controls?.exposure.compensation && (
-                <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-sm font-semibold tabular-nums text-accent">☀ {evText(cam.ev)}</span>
+              {sun && (
+                <span data-camera-sun className="absolute grid place-items-center whitespace-nowrap text-sm font-semibold tabular-nums text-accent" style={sun}>☀ {evText(cam.ev)}</span>
               )}
             </div>
+          )}
+          {/* It counts for every photo until it's 0 again, so it stays to be seen; the point's own sun says it while that shows */}
+          {state === "live" && chip && (
+            <button type="button" data-camera-ev onClick={() => cam.setEv(0)} aria-label={`Brightness ${evText(cam.ev)}. Back to normal`}
+              className="absolute grid place-items-center whitespace-nowrap rounded-full bg-toast/85 text-sm font-semibold tabular-nums text-accent outline-none focus-visible:ring-2 ring-accent" style={{ left: chip.x, top: chip.y, width: chip.width, height: chip.height }}>
+              ☀ {evText(cam.ev)}
+            </button>
           )}
           {state === "live" && lookKept && (
             <button type="button" onClick={releaseItemLook}
