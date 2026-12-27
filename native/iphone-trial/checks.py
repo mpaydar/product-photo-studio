@@ -285,7 +285,7 @@ def serve(data):
 
 
 def screen(shot, box):
-    """The test picture has a red top edge and a blue left edge."""
+    """The test picture has a red top edge and a blue left edge, dimmed when they're outside the camera's box."""
     from PIL import Image
 
     im = Image.open(shot).convert("RGB")
@@ -294,7 +294,7 @@ def screen(shot, box):
     top, left, middle = (im.getpixel((int(a * k), int(b * k))) for a, b in ((x + w * .8, y + edge), (x + edge, y + h * .8), (x + w * .87, y + h * .75)))
     # Beside the picture the page is solid: above it, or left of it where it reaches the top of the screen
     beside = im.getpixel((im.width // 2, 3) if y * k > 10 else (3, im.height // 2))
-    ok = top[0] > 200 > 120 > top[2] and left[2] > 200 > 80 > left[0] and min(middle) > 150 and max(beside) < 40
+    ok = top[0] > max(120, 2 * max(top[1:])) and left[2] > max(120, 1.5 * max(left[:2])) and min(middle) > 150 and max(beside) < 40
     print("  ok   " if ok else "  WRONG", f"on the screen: top edge {top}, left edge {left}, picture {middle}")
     sys.exit(not ok)
 

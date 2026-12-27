@@ -112,9 +112,13 @@ echo "== the shutter, up to the server"
 js 'document.querySelector("[role=dialog] button[aria-label^=\"Take photo\"]").click(); setTimeout(() => Capacitor.Plugins.StudioCamera.setZoom({zoom: 1}), 150); await new Promise((r) => setTimeout(r, 6000)); return "taken"'
 if grep -q '"POST /api/upload HTTP/1.1" 200' "$out/server.log"; then echo "  ok    uploaded"; else echo "  WRONG no upload"; bad=1; fi
 "$python" - "$out/data" <<'PY' || bad=1
-import json, pathlib, sqlite3, struct, sys
+import json, pathlib, sqlite3, struct, sys, time
 data = pathlib.Path(sys.argv[1])
-kept = [json.loads(f.read_text()) for f in (data / "trial-shots").glob("*.json")]
+for _ in range(20): # the server's figure for the edge comes with a later look at the photo
+    kept = [json.loads(f.read_text()) for f in (data / "trial-shots").glob("*.json")]
+    if kept and kept[0]["edge_contact"] is not None:
+        break
+    time.sleep(.5)
 photos = [r[0] for r in sqlite3.connect(f"file:{next(data.rglob('library.db'))}?mode=ro", uri=True).execute("SELECT id FROM photos")]
 want = {"source": "measured", "distance_cm": 33.4, "manual_cm": 30, "measured_cm": 33.4, "lidar_on": True, "zoom": 2, "zoom_native": True, "lens": "wide",
         "iso": 64, "exposure_ms": 8, "light_on": False, "white_red": 2, "white_blue": 1.5, "exposure_offset": -0.25,
