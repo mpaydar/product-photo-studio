@@ -11,7 +11,7 @@ from backend.routers.background import BgModel
 from backend.routers.common import (Lib, Owner, RenderEdit, SaveEdit, SetBox, Size, edit_response, render_edit,
                                     send_image)
 from backend.routers.items import items_on
-from backend.services import boxes, guess, worker
+from backend.services import boxes, guess, photo_extras, worker
 from backend.services.batch_work import prepare_upload
 from backend.services.bg_removal import DEFAULT_MODEL
 from backend.services.library import CLIENT_ID, AlreadyUploaded, Library, _iso
@@ -26,23 +26,25 @@ class Cutout(BaseModel):
 
 async def _store(library: Library, owner: str, file: UploadFile, kind: str = "single", item_id: Optional[str] = None,
                  shot: Optional[tuple[str, Optional[int]]] = None, client_id: Optional[str] = None,
-                 box: Optional[boxes.Box] = None) -> tuple[str, int, int]:
-    """Check and save one upload. Returns its id, width and height. With client_id, a photo already sent with it
-    raises AlreadyUploaded instead."""
+                 box: Optional[boxes.Box] = None,
+                 sent: Optional[dict[str, photo_extras.Sent]] = None) -> tuple[str, int, int, dict]:
+    """Check and save one upload. Returns its id, width, height and what was wrong with the depth sent with it.
+    With client_id, a photo already sent with it raises AlreadyUploaded instead."""
     data = await file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise ApiError(413, "file_too_large", f"The file is larger than {MAX_FILE_BYTES >> 20} MB.")
     if client_id and (existing := library.uploaded(owner, client_id, len(data))):
         raise AlreadyUploaded(existing)  # a retry of what arrived: not even read again
 
-    def work() -> tuple[str, int, int]:
+    def work() -> tuple[str, int, int, dict]:
         prepared = prepare_upload(data)
+        extras, wrong = photo_extras.check(sent or {}, data, prepared.width, prepared.height)
         name = (file.filename or "image")[:255]
         image_id = library.add_image(owner, name, len(data), prepared, kind, item_id, shot, client_id,
-                                     held=kind == "single", box=box)
+                                     held=kind == "single", box=box, extras=extras)
         if kind == "single":  # the listing cards' first question, in about a second
             guess.queue(library, image_id, prepared.data)
-        return image_id, prepared.width, prepared.height
+        return image_id, prepared.width, prepared.height, wrong
 
     return await worker.images.run(work)
 
@@ -58,7 +60,7 @@ def _entry(library: Library, owner: str, image_id: str, filename: Optional[str],
 
 
 @router.post("/upload")
-async def upload_images(owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()],
+async def upload_images(request: Request, owner: Owner, library: Lib, files: Annotated[List[UploadFile], File()],
                         remove_bg: Annotated[bool, Form()] = False, item_id: Annotated[Optional[str], Form()] = None,
                         one_item: Annotated[bool, Form()] = False, shot_id: Annotated[Optional[str], Form()] = None,
                         shot_index: Annotated[Optional[int], Form()] = None,
@@ -81,8 +83,12 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
     box (one file only): JSON {"x", "y", "w", "h"}, fractions of the upright photo. Only what is inside it is the
     item: applied when the cutout is made. The photo itself is always kept whole. A bad box doesn't refuse the photo:
     it is saved without one, and its answer has "box_error".
+
+    depth with depth_info (one file only): the iPhone app's depth map, see photo_extras.py. A bad one doesn't refuse
+    the photo either: "depth_error".
     """
     item_box, box_error = boxes.read_box_text(box, len(files))
+    sent = await photo_extras.read_form(request, len(files))
     if client_id is not None:
         if not CLIENT_ID.fullmatch(client_id):
             raise ApiError(422, "invalid_client_id", "client_id: 1 to 64 letters, digits or -.")
@@ -96,8 +102,8 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
     failure = None
     for f in files:
         try:
-            image_id, _, _ = await _store(library, owner, f, item_id=item_id, shot=shot, client_id=client_id,
-                                          box=item_box)
+            image_id, _, _, wrong = await _store(library, owner, f, item_id=item_id, shot=shot, client_id=client_id,
+                                                 box=item_box, sent=sent)
         except AlreadyUploaded as already:
             results.append({**_entry(library, owner, already.photo_id, f.filename), "existing": True})
             continue
@@ -115,7 +121,7 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
             elif remove_bg:  # every photo; the worker does items' main photos first (Library.claim)
                 library.queue_cutout(owner, image_id, DEFAULT_MODEL)
             results.append({**_entry(library, owner, image_id, f.filename),
-                            **({"box_error": box_error} if box_error else {})})
+                            **({"box_error": box_error} if box_error else {}), **wrong})
         finally:
             library.release_hold(f"upload:{image_id}")
     if failure and not results:
@@ -126,7 +132,7 @@ async def upload_images(owner: Owner, library: Lib, files: Annotated[List[Upload
 @router.post("/backgrounds", status_code=201)
 async def upload_background(owner: Owner, library: Lib, file: Annotated[UploadFile, File()]):
     """A picture to place behind products. It is not part of the photo list."""
-    image_id, width, height = await _store(library, owner, file, "background")
+    image_id, width, height, _ = await _store(library, owner, file, "background")
     return {"image_id": image_id, "url": f"/api/images/{image_id}", "width": width, "height": height}
 
 

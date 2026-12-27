@@ -18,10 +18,10 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 from backend.errors import ApiError
-from backend.services import boxes, rules
+from backend.services import boxes, photo_extras, rules
 from backend.services.edit_state import MAX_REVISION, EditState, Picture, read_edit_state
 from backend.services.render import Sources, check_texts
 
@@ -157,6 +157,13 @@ CREATE TABLE IF NOT EXISTS cutout_boxes (
 CREATE TABLE IF NOT EXISTS cutout_work (
     photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, number INTEGER NOT NULL, x INTEGER NOT NULL,
     y INTEGER NOT NULL, pixels BLOB NOT NULL, mask BLOB NOT NULL, PRIMARY KEY (photo_id, number)
+);
+-- What the iPhone app sent with the photo in use (photo_extras.py): kind depth, the file in the photo's folder,
+-- counted in its stored_bytes, and the photo's stamp as in item_boxes
+CREATE TABLE IF NOT EXISTS photo_extras (
+    photo_id TEXT NOT NULL REFERENCES photos ON DELETE CASCADE, kind TEXT NOT NULL, file TEXT NOT NULL,
+    bytes INTEGER NOT NULL, info TEXT NOT NULL, upload_bytes INTEGER NOT NULL, width INTEGER NOT NULL,
+    height INTEGER NOT NULL, PRIMARY KEY (photo_id, kind)
 );
 -- Deleted, with a few seconds to undo: hidden everywhere, deleted for good after `until` or on restart
 -- What the text on a photo says (text_read.py): never the text of a covered line, only boxes, kinds and keyed hashes.
@@ -583,7 +590,8 @@ class Library:
         return {
             **batch, "items": items, "full": full,
             "photos": [{**_photo_json(p, ahead.get(p["id"]), batch["status"] == "active"),
-                        "cutout_sources": sources.get(p["id"], {}), **self._box_info(p)} for p in photos],
+                        "cutout_sources": sources.get(p["id"], {}), **self._box_info(p),
+                        **self._extras_info(p)} for p in photos],
             "removed_ids": [r["photo_id"] for r in removed],
         }
 
@@ -591,7 +599,7 @@ class Library:
         """One batch photo in API responses, with its place in the queue."""
         active = self._one("SELECT mode FROM batches WHERE id = ?", row["batch_id"])["mode"] == "active"
         return {**_photo_json(row, self._batch_queue(row["batch_id"]).get(row["id"]), active),
-                "cutout_sources": self.cutout_sources(row["id"]), **self._box_info(row)}
+                "cutout_sources": self.cutout_sources(row["id"]), **self._box_info(row), **self._extras_info(row)}
 
     def _batch_queue(self, batch_id: str) -> dict[str, int]:
         """How many photos the worker takes before each waiting photo of this batch: those running, single
@@ -1177,7 +1185,8 @@ class Library:
 
     def add_image(self, owner: str, name: str, upload_bytes: int, prepared: Any, kind: str = "single",
                   item_id: Optional[str] = None, shot: Optional[tuple[str, Optional[int]]] = None,
-                  client_id: Optional[str] = None, held: bool = False, box: Optional[boxes.Box] = None) -> str:
+                  client_id: Optional[str] = None, held: bool = False, box: Optional[boxes.Box] = None,
+                  extras: Sequence[photo_extras.Extra] = ()) -> str:
         """kind is "single" for a photo, or "background" for a picture placed behind products.
 
         With item_id, the photo joins that item (a single photo's batch) at the end; otherwise it is a new item.
@@ -1198,6 +1207,7 @@ class Library:
                 photo_id = self._insert_photo(db, item_id, secrets.token_urlsafe(8), upload_bytes, name, None, prepared)
                 self._keep_client_id(db, owner, client_id, photo_id)
                 self._set_waiting_box(db, photo_id, box)
+                self._add_extras(db, item_id, photo_id, extras)
                 db.execute("UPDATE photos SET state = 'idle' WHERE id = ?", (photo_id,))
                 if shot is not None:
                     db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
@@ -1211,11 +1221,57 @@ class Library:
             photo_id = self._insert_photo(db, batch_id, "", upload_bytes, name, None, prepared)
             self._keep_client_id(db, owner, client_id, photo_id)
             self._set_waiting_box(db, photo_id, box)
+            self._add_extras(db, batch_id, photo_id, extras)
             if shot is not None:
                 db.execute("UPDATE photos SET shot_id = ?, shot_index = ? WHERE id = ?", (*shot, photo_id))
             if held:
                 self.hold(photo_id, UPLOAD_HOLD_SECONDS, f"upload:{photo_id}")
             return photo_id
+
+    # --- what came with a photo (photo_extras.py)
+
+    def _add_extras(self, db: sqlite3.Connection, folder: str, photo_id: str,
+                    extras: Sequence[photo_extras.Extra]) -> list[str]:
+        """Returns the new files. Each has a name of its own, never used again, so one never stands for another photo's.
+        One that can't be written is left out: it never costs the photo."""
+        files = []
+        for extra in extras:
+            name = f"{photo_id}-{secrets.token_hex(4)}-{extra.kind}{photo_extras.KINDS[extra.kind]}"
+            try:
+                self._put(folder, name, extra.data)
+            except OSError:
+                logger.exception("Could not save the %s of photo %s", extra.kind, photo_id)
+                continue
+            files.append(name)
+            self._set_extra(db, photo_id, extra.kind, name, len(extra.data), json.dumps(extra.info))
+            db.execute("UPDATE photos SET stored_bytes = stored_bytes + ? WHERE id = ?", (len(extra.data), photo_id))
+        return files
+
+    def _set_extra(self, db: sqlite3.Connection, photo_id: str, kind: str, file: str, size: int, info: str) -> None:
+        db.execute("REPLACE INTO photo_extras SELECT id, ?, ?, ?, ?, upload_bytes, width, height FROM photos WHERE id = ?",
+                   (kind, file, size, info, photo_id))
+
+    def _extras(self, photo_id: str) -> list[sqlite3.Row]:
+        """Those of the photo in use: not of one that an older version of the app retook."""
+        return self._all("SELECT e.kind, e.file, e.bytes, e.info FROM photo_extras e JOIN photos p ON p.id = e.photo_id"
+                         " AND (p.upload_bytes, p.width, p.height) = (e.upload_bytes, e.width, e.height)"
+                         " WHERE e.photo_id = ? ORDER BY e.kind", photo_id)
+
+    def _extras_info(self, photo: sqlite3.Row) -> dict:
+        """In API responses: only that they are there. Per cutout version, whether depth changed its edge; none does yet."""
+        kinds = {r["kind"] for r in self._extras(photo["id"])}
+        word = "not_used" if "depth" in kinds else "none"
+        return {"has_depth": "depth" in kinds,
+                "cutout_depth": {str(n): word for n in self._own_cutouts(photo["id"])}}
+
+    def photo_extra(self, photo_id: str, kind: str) -> Optional[tuple[Path, dict]]:
+        """For the cutout step: the file and its info, for photo_extras.load."""
+        with self._lock:
+            for row in self._extras(photo_id):
+                if row["kind"] == kind:
+                    folder = self._one("SELECT batch_id FROM photos WHERE id = ?", photo_id)["batch_id"]
+                    return self._path(folder, row["file"]), json.loads(row["info"])
+        return None
 
     def _new_batch(self, db: sqlite3.Connection, owner: str, kind: str = "single", title: Optional[str] = None,
                    batch_id: Optional[str] = None) -> str:
@@ -1639,7 +1695,8 @@ class Library:
     # --- Retake: a new photo in place of this one, keeping its look; Undo brings the old one back for 24 h
 
     def replace_photo(self, owner: str, photo_id: str, upload_bytes: int, prepared: Any, base_revision: int,
-                      batch_id: Optional[str] = None, box: Optional[boxes.Box] = None) -> dict:
+                      batch_id: Optional[str] = None, box: Optional[boxes.Box] = None,
+                      extras: Sequence[photo_extras.Extra] = ()) -> dict:
         """The new photo becomes this photo's original. Returns the new edit, the size, whether a cutout was
         queued, how many covers were dropped and until when Undo works."""
         size = len(prepared.data) + len(prepared.thumb)
@@ -1655,6 +1712,11 @@ class Library:
             folder = photo["batch_id"]
             earlier = self._all("SELECT * FROM revisions WHERE photo_id = ? AND name = ?", photo_id, REPLACED)
             kept = {"original": f"{photo_id}-{stamp}-was{photo['ext']}", "thumb": f"{photo_id}-{stamp}-was-thumb.webp"}
+            # What came with the old photo stays with it, under the names it has
+            old_extras = [dict(r) for r in self._extras(photo_id) if self._path(folder, r["file"]).is_file()]
+            kept.update({r["kind"]: r["file"] for r in old_extras})
+            unused = {r["file"]: r["bytes"] for r in self._all("SELECT file, bytes FROM photo_extras WHERE photo_id = ?",
+                                                               photo_id) if r["file"] not in kept.values()}
             moved: list[tuple[Path, Path]] = []
             new_files = [f"{photo_id}{prepared.ext}", f"{photo_id}-thumb.webp"]
             try:
@@ -1674,6 +1736,7 @@ class Library:
                           "needs_review", "doubt", "guess")
                 snapshot = {"until": until, "files": kept, "edit": old_text, "collages": collages,
                             "box": self._waiting_box(photo_id), "other_versions": self._other_versions(photo_id),
+                            "extras": old_extras,
                             **{k: photo[k] for k in fields}}
                 note = json.dumps(snapshot).encode()
                 self._put(folder, f"{photo_id}-{stamp}-was.json", note)
@@ -1689,10 +1752,13 @@ class Library:
                     "UPDATE photos SET ext = ?, width = ?, height = ?, taken_at = ?, upload_bytes = ?, cutout = NULL,"
                     " review = 'unreviewed', needs_review = NULL, doubt = NULL, error = NULL, attempts = 0,"
                     " started = NULL, stored_bytes = stored_bytes + ?, revision = ? WHERE id = ?",
-                    (prepared.ext, prepared.width, prepared.height, prepared.taken_at, upload_bytes, size - old_files
+                    (prepared.ext, prepared.width, prepared.height, prepared.taken_at, upload_bytes,
+                     size - old_files - sum(unused.values())
                      + (len(text) - len(old_text) if revision else 0), self._bump(folder), photo_id))
                 self._set_waiting_box(db, photo_id, box)  # the old one fitted the old photo
                 self._set_other_versions(db, photo_id, [[1, photo["last_number"]]])
+                db.execute("DELETE FROM photo_extras WHERE photo_id = ?", (photo_id,))
+                new_files += self._add_extras(db, folder, photo_id, extras)
                 if queued:
                     if not in_batch:
                         db.execute("UPDATE batches SET mode = 'active', model = COALESCE(NULLIF(model, ''), ?),"
@@ -1702,10 +1768,11 @@ class Library:
             except BaseException:
                 for now, before in reversed(moved):
                     os.replace(now, before)
-                extra = [new_files[0]] if new_files[0] != self._file_name(photo, "original") else []
+                extra = [*new_files[2:], *([new_files[0]] if new_files[0] != self._file_name(photo, "original") else [])]
                 self._discard(folder, f"{photo_id}-{stamp}-was.json", *extra)
                 raise
         self._delete_replaced_files(folder, earlier)
+        self._discard(folder, *unused)
         return {"edit": {"revision": revision + 1 if revision else 0, "state": state},
                 "width": prepared.width, "height": prepared.height, "cutout": "queued" if queued else "none",
                 "covers_dropped": dropped, "undo_until": int(until),
@@ -1727,6 +1794,8 @@ class Library:
                 raise ApiError(409, "edit_conflict", "This photo was changed somewhere else. Load it again.")
             current = [self._path(folder, self._file_name(photo, kind)) for kind in ("original", "thumb")]
             freed = sum(p.stat().st_size for p in current if p.is_file()) + self._path(folder, row["file"]).stat().st_size
+            retaken = self._all("SELECT file, bytes FROM photo_extras WHERE photo_id = ?", photo_id)
+            freed += sum(r["bytes"] for r in retaken)
             for path in current:
                 path.unlink(missing_ok=True)
             drop_previews(current[0])  # the retaken photo's
@@ -1753,7 +1822,10 @@ class Library:
                                                     [row["number"], photo["last_number"]]])
             if "box" in snapshot:  # not after a retake by an older version, which left the box where it was
                 self._set_waiting_box(db, photo_id, boxes.Box(*snapshot["box"]) if snapshot["box"] else None)
-        self._path(folder, row["file"]).unlink(missing_ok=True)
+            db.execute("DELETE FROM photo_extras WHERE photo_id = ?", (photo_id,))
+            for old_extra in snapshot.get("extras") or []:
+                self._set_extra(db, photo_id, *(old_extra[k] for k in ("kind", "file", "bytes", "info")))
+        self._discard(folder, row["file"], *(r["file"] for r in retaken))
         return {"edit": {"revision": revision + 1 if revision else 0, "state": old},
                 "width": snapshot["width"], "height": snapshot["height"], "collages": collages}
 
@@ -1918,7 +1990,8 @@ class Library:
                 **_review_json(image), **self._edges_of(image),
                 "item_id": image["batch_id"] if image["kind"] == "single" else None,
                 "shot_id": image["shot_id"], "shot_index": image["shot_index"],
-                "cutout_sources": self.cutout_sources(image_id), **self._box_info(image, at)}
+                "cutout_sources": self.cutout_sources(image_id), **self._box_info(image, at),
+                **self._extras_info(image)}
 
     def _edges_of(self, photo: sqlite3.Row) -> dict:
         """The edge check of the cutout in version_revisions["nobg"]: a single photo's newest, a batch photo's chosen."""
