@@ -1,9 +1,11 @@
 # CI
 
-CI is `.github/workflows/ci.yml`. Every job runs on one self-hosted runner, **moeserver**, a
+CI is `.github/workflows/ci.yml`. Its jobs run on one self-hosted runner, **moeserver**, a
 computer on our own network, so CI costs no GitHub Actions minutes. The runner takes one job at
 a time, and its job hooks take moeserver's shared lock for the whole job, so CI never overlaps a
 `remote` run. While a CI job waits for that lock, it asks new `remote` runs to let it go first.
+CodeQL runs separately on GitHub-hosted runners and analyzes GitHub Actions, JavaScript/TypeScript,
+and Python on pull requests, pushes to `main`, and weekly.
 
 `ci-ok` is the one check that sums up a run. Pull requests and merges to main run only the jobs
 for the areas they touch; manual runs, the weekly run and any change to `ci.yml` run everything.
