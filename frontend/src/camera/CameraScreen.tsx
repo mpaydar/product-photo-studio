@@ -792,7 +792,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
           <video ref={video} playsInline muted className={`absolute inset-0 size-full object-contain ${behind ? "hidden" : ""}`} />
           {state === "live" && !blind && <Overlay level={glassy ? undefined : level} ready={seen} soft={behind} only={box} whole={boxed && whole} />}
           {state === "live" && glass && shown && <Glass level={glass} box={box} size={shown} ready={seen} low={!!big && !upright} />}
-          {state === "live" && glassy && <p role="status" className="sr-only">{glass?.tip}</p>}
+          {state === "live" && glassy && <p role="status" className="sr-only top-1/2 left-1/2">{glass?.tip}</p>}
           {state === "live" && point && pointShown && (
             <div aria-hidden="true" data-camera-point className="pointer-events-none absolute size-18 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-accent"
               style={{ left: `${point.p.x * 100}%`, top: `${point.p.y * 100}%` }}>
@@ -885,7 +885,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
           className="bg-paper land:col-start-2 land:row-start-2 land:h-[calc(3.25rem+env(safe-area-inset-bottom))] land:pb-[env(safe-area-inset-bottom)]" />
       )}
       <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 pointer-coarse:gap-3 land:row-start-1 land:grid-cols-1 land:grid-rows-[1fr_auto_1fr] land:justify-items-center land:px-3 ${behind ? "bg-paper pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] land:col-start-3 land:row-span-2 land:pr-[max(1rem,env(safe-area-inset-right))] land:py-4" : "pt-4 pb-4 pointer-coarse:pb-8 land:col-start-2 land:row-span-2 land:py-2"}`}>
-        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className={`min-h-11 ${beside}`} onClick={ask}>{glassy ? "Measure the angle" : "Show the level"}</Button>}
+        <div className="justify-self-end land:justify-self-center land:self-end">{ask && !blind && state === "live" && <Button className={`min-h-11 ${beside}`} onClick={ask}>{glassy ? "Show the angle" : "Show the level"}</Button>}
           {gate.held && anyway && state === "live" && <Button className={`min-h-11 whitespace-nowrap ${beside}`} disabled={changing} onClick={() => { if (multiple && !glassy) setWaived(true); take(true); }}>Take it anyway</Button>}</div>
         <div className="relative flex items-center gap-3">
           <button type="button" aria-label={seen ? "Take photo, ready" : changing ? "Take photo, waiting: the zoom is changing" : held && level ? `Take photo, waiting: ${glass?.tip ?? heldReason(level)}` : "Take photo"} disabled={state !== "live" || held || changing} onClick={() => take()}
