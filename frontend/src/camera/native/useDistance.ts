@@ -27,7 +27,7 @@ export function useDistance({ source, running, box, onFree, onNear }: { source: 
   };
 
   // A new start of the camera ends what the last one was changing (`turn`)
-  const turn = useRef(0), wanted = useRef<number>(undefined);
+  const turn = useRef({}), wanted = useRef<number>(undefined);
   const [wish, setWish] = useState<number>(), [slow, setSlow] = useState(false), [refused, setRefused] = useState<number>();
 
   // Told only when it changes: undefined, near or far enough
@@ -53,7 +53,7 @@ export function useDistance({ source, running, box, onFree, onNear }: { source: 
       clearTimeout(timer);
       on.current = undefined;
       setNow(undefined);
-      turn.current++;
+      turn.current = {};
       wanted.current = undefined;
       setWish(undefined);
       setSlow(false);
