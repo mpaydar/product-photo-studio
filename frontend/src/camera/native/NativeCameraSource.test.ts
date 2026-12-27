@@ -195,3 +195,26 @@ it("the distance comes with the running camera's closest focus, and without one 
   expect(await src.distance()).toMatchObject({ metres: 0.12, minFocusM: 0.2 });
   expect((await src.distance())?.minFocusM).toBeUndefined();
 });
+
+it("the box goes along to the distance and the photo; the photo's map comes with it, and never costs the photo", async () => {
+  const info = { v: 1, from: "photo", width: 576, height: 768, dt_ms: 0 };
+  const box = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 }, asked: unknown[] = [];
+  const { plugin } = fakePlugin({
+    distance: async (o: unknown) => { asked.push(o); return { available: true, on: true, failed: false, metres: 0.4 }; },
+    capture: async (o: { box?: unknown }) => { asked.push(o.box); return { webPath: "photo", width: 6048, height: 8064, mimeType: "image/jpeg", exif: {}, lens: "", tookMs: 700, depth: { webPath: "map", info, measured: 0.9 } }; },
+  });
+  let mapThere = true;
+  vi.stubGlobal("fetch", async (u: string) => new Response(u === "map" ? "12345678" : "jpeg", { status: u === "map" && !mapThere ? 404 : 200 }));
+  const src = new NativeCameraSource(plugin);
+  await src.start();
+  await src.distance(box);
+  const got = await src.capture({ box });
+  expect(asked).toEqual([{ box }, box]);
+  expect(got?.depth?.info).toEqual(info);
+  expect(got?.depth?.map.size).toBe(8);
+  expect(got?.meta).toMatchObject({ depth: { from: "photo", width: 576, height: 768, ageMs: 0, measured: 0.9 }, noDepth: undefined, tookMs: 700 });
+  mapThere = false;
+  const without = await src.capture({ box });
+  expect(without?.blob.size).toBe(4);
+  expect([without?.depth, without?.meta.depth, without?.meta.noDepth]).toEqual([undefined, undefined, "none"]);
+});

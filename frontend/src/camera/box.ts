@@ -78,9 +78,6 @@ export function measuresBox(box: Box | undefined): boolean {
   return !off(m.x, box.w) && !off(m.y, box.h);
 }
 
-/** What the camera said about a photo, without LiDAR's distance where that may be another thing's: for the record and "too close". */
-export const metaOfBox = <M extends { distanceM?: number }>(box: Box | undefined, meta: M): M => (measuresBox(box) ? meta : { ...meta, distanceM: undefined });
-
 /** The box the seller set, for the next photo of the same item; another item starts with the normal one. */
 export interface Kept { item: string; box: Box; shape: number }
 let kept: Kept | undefined;

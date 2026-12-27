@@ -17,7 +17,7 @@ for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await
 
 const APP = `(() => {
   const side = () => innerWidth > innerHeight, size = () => side() ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 };
-  const seen = window.appcam = { rect: null, on: false, released: 0, lidar: false, metres: 0.32, closest: 0.2, zoom: 1 };
+  const seen = window.appcam = { rect: null, on: false, released: 0, lidar: true, metres: 0.32, closest: 0.2, zoom: 1 };
   const picture = () => {
     const { width: w, height: h } = size(), c = document.createElement("canvas"); c.width = w / 4; c.height = h / 4;
     const x = c.getContext("2d"); x.scale(c.width / 300, c.width / 300); const H = 300 * h / w, m = H * .55;
@@ -40,14 +40,14 @@ const APP = `(() => {
     document.documentElement.append(c);
   };
   const calls = {
-    start: async ({ rect }) => { seen.on = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
+    start: async ({ rect }) => { seen.on = seen.lidar = true; show(rect); return { ...size(), lens: "Drawn Camera" }; },
     stop: async () => { seen.on = false; show(null); },
     setPreviewRect: async (r) => show(r),
-    capture: async () => ({ ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
+    capture: async ({ box }) => (seen.box = box, { ...size(), webPath: photo().toDataURL("image/jpeg", .9), mimeType: "image/jpeg", exif: {}, distanceM: seen.metres, lidar: seen.lidar, minFocusM: seen.closest, zoom: seen.zoom, lens: "Drawn Camera" }),
     releasePhoto: async () => { seen.released++; },
     // The main lens says 20 cm whatever the running camera (closest) says: with LiDAR on, iOS runs another camera
     listLenses: async () => ({ lenses: [{ id: "drawn", label: "Drawn Camera", kind: "wide", zoom: 1, minFocusM: .2 }], main: "drawn", current: "drawn", zoom: seen.zoom, nativeZooms: [1, 2] }),
-    distance: async () => ({ available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom, minFocusM: seen.closest }),
+    distance: async ({ box } = {}) => (seen.asked = box, { available: true, on: seen.lidar, failed: false, metres: seen.lidar ? seen.metres : undefined, zoom: seen.zoom, minFocusM: seen.closest }),
     measureDistance: async ({ on }) => { seen.lidar = on; return size(); },
     setZoom: async ({ zoom }) => { seen.zoom = zoom; },
     previewFrame: async () => { throw Object.assign(new Error("No frame yet"), { code: "unavailable" }); },
@@ -109,7 +109,7 @@ for (const size of sizes) {
     { name: "no-motion", q: "camtest=ok", tip: "Ready", ready: true, marks: "none right right right" },
     { name: "no-frames", q: "camtilt=0,0", tip: undefined, ready: false, marks: "right none none none" },
     { name: "flat", q: "camtest=ok&camtilt=90,0", tip: undefined },
-    // Any other server than the trial's: no distance row, and LiDAR stays off
+    // Any other server than the trial's: no distance row. LiDAR runs all the same in this trial version; that must change before other sellers get it
     { name: "no-trial", q: "camtest=ok&camtilt=0,0&sold", tip: "Ready", ready: true },
     // Held by the level for 3 s: the shutter works again, with a button that says so
     { name: "anyway", q: "camtest=ok&camtilt=0,8", tip: "Turn the phone left to level it", ready: false, has: "Take it anyway" },
@@ -170,7 +170,7 @@ for (const size of sizes) {
       ok(`${s.name}: ${what}: "${text}", clear of the picture, the edges and the other buttons`, said && !at.onPicture && !at.onOthers && !at.onEachOther && !at.wide && !outside, JSON.stringify([said, at]));
     };
     if (s.name === "ready") await row("measured", "32 cm measured · 1x");
-    if (s.name === "no-trial") ok("no-trial: no distance row, LiDAR never on", await ev("!document.querySelector('[data-distance]') && !window.appcam.lidar"));
+    if (s.name === "no-trial") ok("no-trial: no distance row", await ev("!document.querySelector('[data-distance]')"));
     if (s.name === "hint") {
       await ev("window.appcam.metres = undefined, window.appcam.zoom = 2");
       await row("no reading", "distance not measured · 2x");

@@ -4,7 +4,7 @@ import { Button, IconButton } from "../studio/ui";
 import { forcedAnswers, readCamTest } from "./camtest";
 import { blindLabel, offInOrder, MOTION_TIP, pickTip, SAVE_TIP, SHAKE_TIP, type CheckAnswer, type Frame, type ShotCheck } from "./checks";
 import { levelOf, PITCH, VIEW_NAME, type Level, type View } from "./level";
-import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, measuresBox, metaOfBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
+import { BOX_HINT, boxFor, CAMERA_BOX, gripAt, keepBox, measuresBox, middleOf, pulled, turnedBox, type Box, type Grip, type Kept } from "./box";
 import { Overlay } from "./Overlay";
 import { addBlind, blindEntries, blindLines } from "./blindLog";
 import { CHECK_MS, CHECK_PX, nextPace, shotChecks } from "./shotChecks";
@@ -17,6 +17,7 @@ import { withTakenAt } from "./exifWrite";
 import { applyLook, freeLook, keepLook, lookFor, releaseLook } from "./itemLook";
 import { CameraError, type CameraSource } from "./source";
 import { cameraSource } from "./native/pick";
+import { giveDepth } from "./depth";
 import { BigTip, CheckLabels } from "./iphone/AppGuide";
 import { AppTop } from "./iphone/AppTop";
 import { bigLine, labelsOf, type SaidOfPhoto } from "./iphone/appTip";
@@ -651,7 +652,7 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
     const tilted = level?.tilt;
     // Short of memory, a phone may give no photo at full size: the source tries once more smaller, then we say so.
     // A still from the web's live view has no EXIF: its taken time is written in, as a camera does
-    void source.capture().catch(() => undefined).then(async (got) => {
+    void source.capture({ box: within }).catch(() => undefined).then(async (got) => {
       if (got && got.meta.source === "web") got = { ...got, blob: await withTakenAt(got.blob, at) };
       guard.current.done(performance.now());
       setSaving(false);
@@ -664,13 +665,15 @@ export function CameraScreen({ title, view, free = false, keepsBackground = fals
       setNotice(undefined);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const name = label ? `camera-${stamp}-r${blind}-${label}.jpg` : `camera-${stamp}.jpg`;
-      if (trial) noteShot(name, shotOf({ ...got, meta: metaOfBox(within, got.meta) }, byHand.cm, at));
+      if (trial) noteShot(name, shotOf(got, byHand.cm, at));
       byHand.used();
       if (blind || test.log) addBlind({ at: at.toISOString(), round: blind ?? 0, name, tips: off, ready, noMotion: denied || !level, mean: turning?.mean, peak: turning?.peak, pitch: tilted?.pitch, roll: tilted?.roll });
-      const key = onPhoto(new File([got.blob], name, { type: got.blob.type || "image/jpeg" }), within);
+      const file = new File([got.blob], name, { type: got.blob.type || "image/jpeg" });
+      giveDepth(file, got.depth);
+      const key = onPhoto(file, within);
       setTaken((n) => n + 1);
       if (follow && key) {
-        const { blob, width, height } = got, meta = metaOfBox(within, got.meta);
+        const { blob, width, height, meta } = got;
         const first = takenWith(answered, meta);
         setShots((s) => [...s, { key, taken: first }]);
         if (!blind) setSaid(first.fault ? { text: first.fault.text, tone: "fix", ms: RESULT_MS }

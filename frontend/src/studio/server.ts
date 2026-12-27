@@ -1,4 +1,5 @@
 import type { BoxResult } from "../camera/box";
+import { appendDepth } from "../camera/depth";
 import type { EdgeCheck } from "./edge";
 import type { EditState } from "../editor/editState";
 import type { FileFormat } from "../editor/render";
@@ -122,6 +123,7 @@ export async function replacePhoto(imageId: string, file: File, baseRevision: nu
   const form = new FormData();
   form.append("file", file);
   form.append("base_revision", String(baseRevision));
+  appendDepth(form, file);
   return (await postFormWithProgress(`/api/images/${imageId}/replace`, form, onProgress)) as Replaced;
 }
 

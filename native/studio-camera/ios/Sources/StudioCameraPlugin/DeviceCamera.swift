@@ -30,7 +30,10 @@ final class DeviceCamera: NSObject, CameraEngine {
     private var turned: CGFloat = 90 // queue: the newest angle, for the connections a new camera brings
     private var focusAsked = 0 // queue: counts what was asked of the focus, so a lock still waiting gives way
     private var measuring = false // queue: LiDAR's camera is the input, and its depth comes in
-    private var reading: (metres: Double, at: CFTimeInterval)? // depthQueue
+    private var live: (depth: AVDepthData, at: CMTime, came: CFTimeInterval)? // depthQueue: the newest map
+    private var offByHand = false // queue: the seller switched LiDAR off, so it doesn't come back by itself
+    private let guarding = LidarGuard()
+    private let withPhoto = DepthWithPhoto()
     private var newest: CVPixelBuffer? // frameQueue
     private var asked = 0 // main: counts starts and stops, so only the newest one decides
     private var rotation: AVCaptureDevice.RotationCoordinator? // main
@@ -66,11 +69,19 @@ final class DeviceCamera: NSObject, CameraEngine {
             DispatchQueue.main.async {
                 guard self.asked == mine else { return fail(.stopped) }
                 self.queue.async {
-                    guard let device = Self.device(lens) else { return fail(lens == nil ? .unavailable : .lens) }
-                    do {
-                        try self.configure(device)
-                        try self.prepare(device, bias: 0, torch: false)
-                    } catch { return fail(lens == nil ? .unavailable : .lens) }
+                    guard let plain = Self.device(lens) else { return fail(lens == nil ? .unavailable : .lens) }
+                    self.offByHand = false
+                    var device = plain
+                    if let lidar = self.lidarInstead(of: plain, zoom: 1), (try? self.configure(lidar, depth: true)) != nil,
+                       (try? self.prepare(lidar, bias: 0, torch: false)) != nil {
+                        device = lidar
+                    } else {
+                        self.guarding.gaveUp()
+                        do {
+                            try self.configure(plain)
+                            try self.prepare(plain, bias: 0, torch: false)
+                        } catch { return fail(lens == nil ? .unavailable : .lens) }
+                    }
                     self.session.startRunning()
                     guard self.session.isRunning else { return fail(.unavailable) }
                     let sensor = device.activeFormat.formatDescription.dimensions
@@ -95,8 +106,8 @@ final class DeviceCamera: NSObject, CameraEngine {
                 device.unlockForConfiguration()
             }
             self.session.stopRunning()
-            Self.trying = false
-            self.depthQueue.async { self.reading = nil }
+            self.guarding.gaveUp()
+            self.depthQueue.async { self.live = nil }
             self.frameQueue.async { self.newest = nil }
             done()
         }
@@ -119,6 +130,8 @@ final class DeviceCamera: NSObject, CameraEngine {
         defer { session.commitConfiguration() }
         if session.outputs.contains(depthOutput) { session.removeOutput(depthOutput) }
         measuring = false
+        guarding.gaveUp()
+        depthQueue.async { self.live = nil } // another camera's
         session.sessionPreset = .photo
         let old = input
         if let old { session.removeInput(old) }
@@ -149,6 +162,10 @@ final class DeviceCamera: NSObject, CameraEngine {
         focusAsked += 1
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
+        // Known only after the commit, and before the photo's size: iOS sets up its photo path for it
+        let depth = measuring && photoOutput.isDepthDataDeliverySupported
+            && withPhoto.keepsSize(zoom: Double(zoom), asked: Self.pixels(Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: nil))) != false
+        if photoOutput.isDepthDataDeliveryEnabled != depth { photoOutput.isDepthDataDeliveryEnabled = depth }
         if let largest = Self.photoSize(device.activeFormat.supportedMaxPhotoDimensions, within: nil) { photoOutput.maxPhotoDimensions = largest }
         device.videoZoomFactor = min(device.maxAvailableVideoZoomFactor, max(zoom, device.minAvailableVideoZoomFactor))
         Self.follow(CGPoint(x: 0.5, y: 0.5), device)
@@ -173,8 +190,9 @@ final class DeviceCamera: NSObject, CameraEngine {
         queue.async {
             guard let device = Self.device(lens) else { return DispatchQueue.main.async { done(.failure(.lens)) } }
             // Measuring, the main lens runs as LiDAR's camera
-            let same = self.measuring && device.deviceType == .builtInWideAngleCamera
-            self.swap(mine, to: same ? self.input?.device ?? device : device, done: done)
+            if self.measuring, device.deviceType == .builtInWideAngleCamera { return self.swap(mine, to: self.input?.device ?? device, done: done) }
+            let lidar = self.lidarInstead(of: device, zoom: 1)
+            self.swap(mine, to: lidar ?? device, depth: lidar != nil, done: done)
         }
     }
 
@@ -210,15 +228,16 @@ final class DeviceCamera: NSObject, CameraEngine {
 
     /// Older than this, a distance says nothing about now.
     private static let fresh = 0.5
-    private static let tryingKey = "studio-camera.lidar-trying"
-    /// Kept across runs from switching LiDAR on until its first distance map: still set at a launch, the app ended there.
-    private static var trying: Bool {
-        get { UserDefaults.standard.bool(forKey: tryingKey) }
-        set { UserDefaults.standard.set(newValue, forKey: tryingKey) }
-    }
-    private let failedBefore = DeviceCamera.trying
+    /// The oldest live map that still goes with a photo, in milliseconds.
+    private static let oldest = 1000.0
 
     private static var lidar: AVCaptureDevice? { AVCaptureDevice.default(.builtInLiDARDepthCamera, for: .video, position: .back) }
+
+    /// On the queue. LiDAR's camera in place of the main lens, where it gives depth at this zoom and nothing speaks against it.
+    private func lidarInstead(of device: AVCaptureDevice, zoom: CGFloat) -> AVCaptureDevice? {
+        guard !guarding.skips, !offByHand, Self.kind(device) == "wide", let lidar = Self.lidar, Self.depthFormat(lidar, zoom) != nil else { return nil }
+        return lidar
+    }
 
     func measure(_ on: Bool, done: @escaping (Result<CameraStart, CameraProblem>) -> Void) {
         let mine = asked
@@ -227,28 +246,35 @@ final class DeviceCamera: NSObject, CameraEngine {
             guard let old = self.input?.device else { return fail(.stopped) }
             guard on != self.measuring else { return self.swap(mine, to: old, done: done) }
             guard Self.kind(old) == "wide", let device = on ? Self.lidar : Self.device(nil) else { return fail(.unsupported) }
-            if on { Self.trying = true }
-            self.swap(mine, to: device, depth: on, zoom: old.videoZoomFactor) { result in
-                if !on { Self.trying = false }
-                if case .failure = result { Self.trying = false }
-                done(result)
-            }
+            self.offByHand = !on
+            self.swap(mine, to: device, depth: on, zoom: old.videoZoomFactor, done: done)
         }
     }
 
-    func distance(done: @escaping (CameraDistance) -> Void) {
+    func distance(box: CGRect?, done: @escaping (CameraDistance) -> Void) {
         queue.async {
             guard self.session.isRunning, let device = self.input?.device else { return done(CameraDistance()) }
             done(CameraDistance(available: Self.kind(device) == "wide" && Self.lidar != nil, on: self.measuring,
-                                failed: self.failedBefore, metres: self.measured(), zoom: Double(device.videoZoomFactor),
+                                failed: self.guarding.skips, metres: self.measured(in: box), zoom: Double(device.videoZoomFactor),
                                 minFocusM: Self.minFocusM(device)))
         }
     }
 
     /// On the queue.
-    private func measured() -> Double? {
-        guard measuring else { return nil }
-        return depthQueue.sync { reading.flatMap { CACurrentMediaTime() - $0.at < Self.fresh ? $0.metres : nil } }
+    private func measured(in box: CGRect?) -> Double? {
+        guard measuring, let live = depthQueue.sync(execute: { live }), CACurrentMediaTime() - live.came < Self.fresh,
+              let map = DepthMap(live.depth, turn: Self.turn(turned)) else { return nil }
+        return box.map(map.distance(in:)) ?? map.middle
+    }
+
+    /// The sensor lies sideways: how its picture is turned at this angle, in EXIF's words.
+    private static func turn(_ angle: CGFloat) -> CGImagePropertyOrientation {
+        switch (Int(angle.rounded()) % 360 + 360) % 360 {
+        case 90: .right
+        case 180: .down
+        case 270: .left
+        default: .up
+        }
     }
 
     /// iOS stops the app for a zoom that the format doesn't allow with depth, so it's asked first. Where others are
@@ -260,18 +286,22 @@ final class DeviceCamera: NSObject, CameraEngine {
     }
 
     /// The largest photos that come with depth, then the smallest live picture.
-    private func addDepth(_ device: AVCaptureDevice, _ zoom: CGFloat) throws {
+    private static func depthFormat(_ device: AVCaptureDevice, _ zoom: CGFloat) -> AVCaptureDevice.Format? {
         let score = { (f: AVCaptureDevice.Format) -> (Int, Int, Int) in
             let photo = Self.photoSize(f.supportedMaxPhotoDimensions, within: nil)
             return (photo.map { Int($0.width) * Int($0.height) } ?? 0, f.isHighestPhotoQualitySupported ? 1 : 0, -Int(f.formatDescription.dimensions.width))
         }
-        let format = device.formats.filter { f in
+        return device.formats.filter { f in
             let d = f.formatDescription.dimensions
             return d.width >= 1400 && d.width * 3 == d.height * 4 && f.formatDescription.mediaSubType.rawValue == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
                 && !f.supportedDepthDataFormats.isEmpty && !f.unsupportedCaptureOutputClasses.contains { $0 == AVCaptureDepthDataOutput.self }
                 && zoom <= f.videoMaxZoomFactor && Self.depthAllows(f, zoom)
         }.max { score($0) < score($1) }
-        guard let format, session.canAddOutput(depthOutput) else { throw CameraProblem.unsupported }
+    }
+
+    private func addDepth(_ device: AVCaptureDevice, _ zoom: CGFloat) throws {
+        guard let format = Self.depthFormat(device, zoom), session.canAddOutput(depthOutput) else { throw CameraProblem.unsupported }
+        guarding.starting()
         try device.lockForConfiguration()
         device.activeFormat = format
         device.activeDepthDataFormat = format.supportedDepthDataFormats.max { $0.formatDescription.dimensions.width < $1.formatDescription.dimensions.width }
@@ -372,6 +402,15 @@ final class DeviceCamera: NSObject, CameraEngine {
                     }
                 }
             }
+            // Back at a zoom with depth. While a photo is being taken the zoom goes on without
+            if case let .zoom(asked) = setting, !self.measuring, self.takes.isEmpty {
+                let range = Self.zoomRange(device), zoom = CGFloat(min(range.upperBound, max(range.lowerBound, asked)))
+                if let lidar = self.lidarInstead(of: device, zoom: zoom) {
+                    return self.swap(mine, to: lidar, depth: true, zoom: zoom) { result in
+                        if case let .failure(problem) = result { done(problem) } else { done(nil) }
+                    }
+                }
+            }
             if case .focusLocked(true) = setting { return self.lockFocus(device, self.focusAsked, tries: 40, done: done) }
             done(self.change(device) {
                 switch setting {
@@ -465,8 +504,20 @@ final class DeviceCamera: NSObject, CameraEngine {
         return sorted.last { CGFloat(max($0.width, $0.height)) <= long && CGFloat(min($0.width, $0.height)) <= short } ?? sorted.first
     }
 
-    func capture(within limit: CGSize?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
-        queue.async {
+    private static func pixels(_ d: CMVideoDimensions?) -> Int { d.map { Int($0.width) * Int($0.height) } ?? 0 }
+
+    func capture(within limit: CGSize?, box: CGRect?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
+        queue.async { self.shoot(within: limit, box: box, smaller: nil, done: done) }
+    }
+
+    /// On the queue. `smaller`: the same photo taken with its map, which came out smaller than asked for. This one is
+    /// without: if it isn't larger, the map wasn't the reason. Only once per zoom (DepthWithPhoto).
+    private func shoot(within limit: CGSize?, box: CGRect?, smaller: (photo: RawPhoto, pixels: Int)?, done: @escaping (Result<RawPhoto, CameraProblem>) -> Void) {
+        do {
+            // The earlier photo rather than none
+            let done = { (result: Result<RawPhoto, CameraProblem>) in
+                if case .failure = result, let smaller { done(.success(smaller.photo)) } else { done(result) }
+            }
             // Without a live connection (a call, another app has the camera) iOS stops the app instead of refusing
             guard self.session.isRunning, !self.session.isInterrupted, let device = self.input?.device,
                   let connection = self.photoOutput.connection(with: .video), connection.isEnabled, connection.isActive
@@ -480,27 +531,65 @@ final class DeviceCamera: NSObject, CameraEngine {
             let id = settings.uniqueID
             let zoom = Double(device.videoZoomFactor), focus = Double(device.lensPosition) // at the shutter, not when it's done
             let zoomNative = zoom == 1 || device.activeFormat.secondaryNativeResolutionZoomFactors.contains { abs(Double($0) - zoom) < 0.01 }
-            let focusing = device.isAdjustingFocus, lidar = self.measuring, metres = self.measured()
+            let focusing = device.isAdjustingFocus, lidar = self.measuring, metres = self.measured(in: box)
+            // The map with the photo is finer, but the photo's size comes first; a hot phone is spared the work
+            let asked = Self.pixels(settings.maxPhotoDimensions), known = self.withPhoto.keepsSize(zoom: zoom, asked: asked)
+            let along = lidar && smaller == nil && self.photoOutput.isDepthDataDeliveryEnabled && known != false
+                && ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
+            if along {
+                settings.isDepthDataDeliveryEnabled = true
+                settings.embedsDepthDataInPhoto = false
+                settings.isDepthDataFiltered = false // it would fill holes with guesses
+            }
+            let live = lidar ? self.depthQueue.sync { self.live } : nil, began = CACurrentMediaTime()
+            let without = lidar ? nil : self.guarding.skips ? "skipped" : self.offByHand ? "off" : "lens"
             let torch = device.isTorchActive, white = device.deviceWhiteBalanceGains
             let offset = Double(device.exposureTargetOffset)
             let metered = device.isExposurePointOfInterestSupported ? device.exposurePointOfInterest : nil
             let take = Take { result in
-                self.queue.async { self.takes[id] = nil }
+                let took = (CACurrentMediaTime() - began) * 1000
+                defer { self.queue.async { self.takes[id] = nil } }
                 guard case let .success(photo) = result, let jpeg = photo.fileDataRepresentation() else { return done(.failure(.unavailable)) }
                 let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
-                done(.success(RawPhoto(
+                let (depth, noDepth) = without.map { (nil, $0) } ?? Self.depth(of: photo, jpeg, live: live, zoom: zoom)
+                let raw = RawPhoto(
                     jpeg: jpeg, lens: device.localizedName,
                     iso: (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue,
                     durationMs: (exif[kCGImagePropertyExifExposureTime as String] as? NSNumber).map { $0.doubleValue * 1000 },
                     exposureBias: (exif[kCGImagePropertyExifExposureBiasValue as String] as? NSNumber)?.doubleValue,
                     zoom: zoom, lensKind: Self.kind(device), focusPosition: focus, minFocusM: Self.minFocusM(device),
                     zoomNative: zoomNative, focusing: focusing, lidar: lidar, distanceM: metres,
-                    torch: torch, whiteGains: [white.redGain, white.greenGain, white.blueGain].map(Double.init),
-                    exposureOffset: offset.isFinite ? offset : nil, meterPoint: metered)))
+                    depth: depth, noDepth: noDepth, tookMs: took, torch: torch, whiteGains: [white.redGain, white.greenGain, white.blueGain].map(Double.init),
+                    exposureOffset: offset.isFinite ? offset : nil, meterPoint: metered)
+                let pixels = PhotoPrivacy.shownSize(of: jpeg).map { $0.width * $0.height } ?? 0
+                if let smaller {
+                    self.withPhoto.note(pixels <= smaller.pixels, zoom: zoom, asked: asked)
+                    return done(.success(pixels > smaller.pixels ? raw : smaller.photo))
+                }
+                if along, known == nil {
+                    if pixels < asked { return self.queue.async { self.shoot(within: limit, box: box, smaller: (raw, pixels), done: done) } }
+                    self.withPhoto.note(true, zoom: zoom, asked: asked)
+                }
+                done(.success(raw))
             }
             self.takes[id] = take
             self.photoOutput.capturePhoto(with: settings, delegate: take)
         }
+    }
+
+    /// The map that came with the photo, else the live one from the shutter, turned as the photo is; or why there is none.
+    private static func depth(of photo: AVCapturePhoto, _ jpeg: Data, live: (depth: AVDepthData, at: CMTime, came: CFTimeInterval)?, zoom: Double) -> (PhotoDepth?, String?) {
+        // From the file itself: what the server and the page go by
+        guard let shown = PhotoPrivacy.shownSize(of: jpeg) else { return (nil, "shape") }
+        let turn = (PhotoPrivacy.properties(of: jpeg)[kCGImagePropertyOrientation] as? NSNumber).flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
+        if let own = photo.depthData, let map = DepthMap(own, turn: turn), map.fits(shown) {
+            return (PhotoDepth(map: map, withPhoto: true, ageMs: 0, turn: turn, zoom: zoom), nil)
+        }
+        guard let live, let map = DepthMap(live.depth, turn: turn) else { return (nil, "none") }
+        guard map.fits(shown) else { return (nil, "shape") }
+        let age = (photo.timestamp - live.at).seconds * 1000
+        guard age.isFinite, abs(age) <= oldest else { return (nil, "old") }
+        return (PhotoDepth(map: map, withPhoto: false, ageMs: age, turn: turn, zoom: zoom), nil)
     }
 
     // MARK: - Small frames for the live checks
@@ -527,26 +616,9 @@ extension DeviceCamera: AVCaptureVideoDataOutputSampleBufferDelegate {
 }
 
 extension DeviceCamera: AVCaptureDepthDataOutputDelegate {
-    /// The middle tenth of the picture, each way: the median of what was really measured there, if that's at least half.
     func depthDataOutput(_ output: AVCaptureDepthDataOutput, didOutput depthData: AVDepthData, timestamp: CMTime, connection: AVCaptureConnection) {
-        if Self.trying { Self.trying = false }
-        reading = nil
-        guard depthData.depthDataAccuracy == .absolute else { return }
-        let map = depthData.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32).depthDataMap
-        CVPixelBufferLockBaseAddress(map, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(map) else { return }
-        let width = CVPixelBufferGetWidth(map), height = CVPixelBufferGetHeight(map), row = CVPixelBufferGetBytesPerRow(map)
-        var found: [Float] = [], all = 0
-        for y in (height * 9 / 20)...(height * 11 / 20) {
-            let line = (base + y * row).assumingMemoryBound(to: Float.self)
-            for x in (width * 9 / 20)...(width * 11 / 20) {
-                all += 1
-                if line[x].isFinite, line[x] > 0 { found.append(line[x]) }
-            }
-        }
-        guard found.count * 2 >= all else { return }
-        reading = (Double(found.sorted()[found.count / 2]), CACurrentMediaTime())
+        guarding.works()
+        live = (depthData, timestamp, CACurrentMediaTime())
     }
 }
 

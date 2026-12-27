@@ -228,13 +228,21 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func distance(_ call: CAPPluginCall) {
-        camera.distance { d in
+        camera.distance(box: Self.box(call)) { d in
             var answer: [String: Any] = ["available": d.available, "on": d.on, "failed": d.failed]
             answer["metres"] = d.metres
             answer["zoom"] = d.zoom
             answer["minFocusM"] = d.minFocusM
             call.resolve(answer)
         }
+    }
+
+    /// The page's box, 0...1 of the upright picture, as the server takes it.
+    private static func box(_ call: CAPPluginCall) -> CGRect? {
+        guard let b = call.getObject("box") else { return nil }
+        let n = ["x", "y", "w", "h"].compactMap { (b[$0] as? NSNumber)?.doubleValue }
+        guard n.count == 4, n.allSatisfy(\.isFinite) else { return nil }
+        return CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
     }
 
     // MARK: - Photo
@@ -244,7 +252,7 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
         if let m = call.getObject("maxDimensions"), let w = m["width"] as? NSNumber, let h = m["height"] as? NSNumber {
             limit = CGSize(width: w.doubleValue, height: h.doubleValue)
         }
-        camera.capture(within: limit) { result in
+        camera.capture(within: limit, box: Self.box(call)) { result in
             // Off the camera's own queue: a full-size photo takes a moment
             DispatchQueue.global(qos: .userInitiated).async {
                 switch result {
@@ -281,6 +289,18 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
             answer["focusing"] = raw.focusing
             answer["lidar"] = raw.lidar
             answer["distanceM"] = raw.distanceM
+            answer["noDepth"] = raw.noDepth
+            answer["tookMs"] = raw.tookMs
+            // Beside the photo, under its name. Never a reason to lose the photo
+            if let depth = raw.depth {
+                let beside = file.deletingPathExtension().appendingPathExtension(Self.depthEnding)
+                let measured = Double(depth.map.metres.lazy.filter { !$0.isNaN }.count) / Double(depth.map.metres.count)
+                if measured > 0, let data = depth.map.data, (try? data.write(to: beside, options: .atomic)) != nil, let path = bridge?.portablePath(fromLocalURL: beside)?.absoluteString {
+                    answer["depth"] = ["webPath": path, "info": depth.info, "measured": measured]
+                } else {
+                    answer["noDepth"] = "none"
+                }
+            }
             answer["torch"] = raw.torch
             answer["whiteGains"] = raw.whiteGains
             answer["exposureOffset"] = raw.exposureOffset
@@ -292,13 +312,17 @@ public class StudioCameraPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// The page has read the photo: its file goes. Only the name counts, so nothing outside our folder can be reached.
+    private static let depthEnding = "depth"
+
+    /// The page has read the photo: its file goes, and its depth map's. Only the name counts, so nothing outside our folder can be reached.
     @objc func releasePhoto(_ call: CAPPluginCall) {
         let name = call.getString("webPath").flatMap(URL.init(string:))?.lastPathComponent ?? ""
         guard name.hasSuffix(".jpg"), UUID(uuidString: String(name.dropLast(4))) != nil else {
             return call.reject("Not a photo of ours", CameraProblem.unavailable.rawValue)
         }
-        try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name))
+        let file = Self.folder.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: file.deletingPathExtension().appendingPathExtension(Self.depthEnding))
         call.resolve()
     }
 
