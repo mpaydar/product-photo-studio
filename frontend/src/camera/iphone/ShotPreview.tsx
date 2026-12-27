@@ -137,7 +137,7 @@ export function ShotView({ shots, at, onAt, onRetry, onEdit, onClose }: {
         <p role="status" className={`flex items-center justify-center gap-2 text-[18px] leading-6 font-semibold ${sign === "good" ? "text-accent" : sign === "look" || sign === "failed" ? "text-warn" : "text-ink"}`}><Badge sign={sign} className="shrink-0" /><span>{text}</span></p>
         {more && <p className="text-sm text-balance text-muted">{more}</p>}
         {notes.map((n) => <p key={n} className="text-sm text-muted">{n}</p>)}
-        <ShotLabel id={shot.photo.imageId} />
+        <ShotLabel photo={shot.photo} />
       </div>
       {shots.length > 1 && (
         <ul aria-label="Photos just taken" className="flex shrink-0 gap-2 overflow-x-auto p-1 land:max-w-72">

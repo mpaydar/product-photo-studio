@@ -415,7 +415,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
                       <span className={`block truncate ${photo.status === "failed" ? "text-warn" : "text-muted"}`}>
                         {tileStatus(photo)}
                       </span>
-                      <ShotLabel id={photo.imageId} />
+                      <ShotLabel photo={photo} />
                     </span>
                   </a>
                   <IconButton icon="trash" label={`Delete ${photo.name}`} className="absolute bottom-1.5 right-0.5 text-muted" onClick={() => {

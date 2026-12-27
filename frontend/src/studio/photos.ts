@@ -17,6 +17,7 @@ export const UNDO_MARGIN_MS = 1000;
 const SERVER_UNDO_MS = 8000;
 import { queueCutout, setOriginalStamp, stopCutout, type ServerPhoto } from "./server";
 import { onWake, pause, waitUntil } from "./wake";
+import { readDepth, type CutoutDepth } from "../camera/native/depth";
 import { noteContact, shotArrived } from "../camera/native/shots";
 import { itemIdFor, planGroups } from "../items/grouper";
 import type { Item } from "../items/shots";
@@ -79,6 +80,8 @@ export interface StudioPhoto {
   boxRefused?: boolean;
   /** The box around the item, by cutout version. Undefined on servers without boxes. */
   boxes?: CutoutBoxes;
+  /** Whether depth helped make it, by cutout version. The iPhone trial's server only. */
+  depth?: CutoutDepth;
   /** When the server keeps the photo until, in ms. */
   expiresAt?: number;
   /** When the photo was last retaken or brought back, in ms: its original's URL carries it. */
@@ -102,6 +105,8 @@ const extras = (image: ServerPhoto): Partial<StudioPhoto> => {
   noteContact(image.image_id, image.edge_contact);
   const boxes = readBoxes(image.cutout_boxes);
   if (boxes) out.boxes = boxes;
+  const depth = readDepth(image.cutout_depth);
+  if (depth) out.depth = depth;
   return out;
 };
 

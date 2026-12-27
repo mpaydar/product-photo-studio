@@ -36,6 +36,8 @@ export interface ServerPhoto extends ImageEntry {
   expires_at?: string | null;
   /** The box around the item, by cutout version. Servers with boxes only. */
   cutout_boxes?: unknown;
+  /** "used", "not_used" or "none", by cutout version. The iPhone trial's server only. */
+  cutout_depth?: unknown;
 }
 
 /** The original, or one exact revision of it. Previews are at most 1600 px and save a phone's memory. */
