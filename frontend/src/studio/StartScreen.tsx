@@ -1,7 +1,7 @@
 import { flagOn } from "../lib/flags";
 import { CameraScreen } from "../camera/CameraScreen";
 import { canUseCamera, useHasCamera } from "../camera/views";
-import { askMotionForBlind } from "../camera/useLevel";
+import { askMotion } from "../camera/useLevel";
 import { readCamTest } from "../camera/camtest";
 import { useEffect, useRef, useState } from "react";
 import { itemOf, useItems } from "../items/useItems";
@@ -194,7 +194,7 @@ export function StartScreen({ missing }: { missing: boolean }) {
   const shot = useRef<string[]>([]);
   const openCamera = () => {
     if (!canUseCamera()) return camera.current?.click();
-    askMotionForBlind(!!readCamTest().blind);
+    askMotion(!!readCamTest().blind);
     shot.current = [];
     setInCamera(true);
   };

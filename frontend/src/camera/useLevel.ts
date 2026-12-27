@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { inApp } from "../lib/inApp";
 import type { CamTest } from "./camtest";
 import { downOf, screenAngle, tiltFrom, toward, type Down, type Tilt } from "./level";
 
@@ -66,12 +67,13 @@ export function useLevel(test: CamTest): { tilt?: Tilt; ask?: () => void; denied
 }
 
 /**
- * A blind round (?camblind=N): asks for motion in the tap that opens the camera, before the camera's own request, so
- * an iPhone's log gets the tilt and turning from the first photo with no level shown. iOS asks only from a tap, so
- * this runs at once, never after an await; neither answer is waited for, and a no just leaves the log without them.
+ * Asks for motion in the tap that opens the camera, before the camera's own request: in the iPhone app, so the level is
+ * there without a button (the app allows its own page motion, so no question shows), and for a blind round (?camblind=N),
+ * so its log gets the tilt and turning from the first photo with no level shown. iOS gives it only to a tap, so this runs
+ * at once, never after an await; neither answer is waited for. Without one there's no level, and the button is offered.
  */
-export function askMotionForBlind(blind: boolean | undefined) {
-  if (!blind) return;
+export function askMotion(blind: boolean | undefined) {
+  if (!blind && !inApp()) return;
   for (const E of [globalThis.DeviceMotionEvent, globalThis.DeviceOrientationEvent] as unknown as (Asking | undefined)[]) {
     try {
       void E?.requestPermission?.().catch(() => undefined);

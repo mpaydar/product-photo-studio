@@ -9,7 +9,7 @@ import { HowToSheet } from "./HowToSheet";
 import type { Box } from "../camera/box";
 import { CameraScreen } from "../camera/CameraScreen";
 import { canUseCamera, viewOf } from "../camera/views";
-import { askMotionForBlind } from "../camera/useLevel";
+import { askMotion } from "../camera/useLevel";
 import { readCamTest } from "../camera/camtest";
 import { request } from "../lib/http";
 import { canSendAgain, whyNot } from "./problems";
@@ -157,7 +157,7 @@ export function ShotWalk({ item, start, onItem, onClose }: {
   const library = useRef<HTMLInputElement>(null);
   const shoot = () => {
     if (!canUseCamera()) return input.current?.click();
-    askMotionForBlind(!!readCamTest().blind);
+    askMotion(!!readCamTest().blind);
     setCamera(true);
   };
   const onFile = (file: File, asScreenshot = false, box?: Box) => {
