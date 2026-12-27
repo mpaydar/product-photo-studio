@@ -12,7 +12,7 @@ const end = (code) => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} proce
 process.on("exit", () => { try { process.kill(-ch.pid, "SIGKILL"); } catch {} });
 for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => end(1));
 for (const s of ["uncaughtException", "unhandledRejection"]) process.on(s, (e) => { console.log("ERROR", e?.stack); end(1); });
-setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 240000));
+setTimeout(() => { console.log("TIMEOUT"); end(1); }, +(process.env.LIMIT || 300000));
 for (let i = 0, v; i < 60 && !v; i++) { await sleep(250); try { v = await (await fetch(`http://127.0.0.1:${CDP}/json/version`)).json(); } catch {} }
 
 const APP = `(() => {
@@ -63,6 +63,8 @@ const APP = `(() => {
     if (!seen.says || !(path === "/api/images" || (path.startsWith("/api/images/") && path.endsWith("/cutout"))) || !r.ok) return r;
     const body = await r.json(), list = body.images ?? [body];
     for (const i of list) {
+      // The trial's server: whether depth helped make each cutout version. Unset, it's a server that knows no depth
+      if (seen.depth && i.version_revisions?.nobg) i.cutout_depth = { [i.version_revisions.nobg]: seen.depth };
       if (seen.says === "removing") Object.assign(i, { processing: true, waiting_reason: null, version_revisions: {}, progress: { stage: "finding" } });
       if (seen.says === "edges" && i.version_revisions?.nobg) i.edge_check = { revision: i.version_revisions.nobg, share: .2, check: true, stretches: [] };
       if (seen.says === "clean" && i.edge_check) i.edge_check.check = false;
@@ -238,6 +240,7 @@ for (const size of sizes) {
   ok("large: every button is 44 px or more and on the screen", small.length === 0, JSON.stringify(small));
   await ev("document.activeElement.blur(), document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))"); await sleep(600);
   ok("large: the shutter is off", (await ev("window.appcam.released")) === 3);
+  ok("large: a server that knows no depth: not a word about it", await ev("!document.querySelector('[data-depth-label]')"));
   await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))");
   ok("large: closing it gives the camera back", await until("!document.querySelector('[data-shot-view]') && window.appcam.on && !!document.querySelector('[role=dialog]')"));
 
@@ -291,6 +294,17 @@ for (const size of sizes) {
   ok("cut off: the longest line is said, and fits", (await line("Part of the item may be cut off: step back and take it again")) && (await ev("(()=>{const t=document.querySelector('[data-camera-tip]');return t.scrollHeight<=t.clientHeight+1&&t.getBoundingClientRect().height<=(innerWidth>innerHeight?64:48)})()")), await ev("JSON.stringify(document.querySelector('[data-camera-tip]').getBoundingClientRect())")); await shotPng("cut-off");
   await ev("document.querySelector('[data-shot-preview] button').click()");
   ok("cut off: the large view still names the edges", await until("/Edges may be wrong/.test(document.querySelector('[data-shot-view]')?.innerText)", 4000), await ev("document.querySelector('[data-shot-view]')?.innerText"));
+
+  // The trial's label: which way the cutout was made, after the shot and on the start screen
+  for (const [word, says] of [["not_used", "depth saved, usual edge"], ["none", "no depth"], ["used", "depth edge"]]) {
+    await open("camtest=ok&camtilt=0,0"); await ev(`window.appcam.says = 'clean', window.appcam.depth = '${word}'`); await shoot(); await sign("good", 15000);
+    await ev("document.querySelector('[data-shot-preview] button').click()");
+    const label = (where) => `(()=>{const e=document.querySelector('${where}[data-depth-label]');if(!e)return false;const r=e.getBoundingClientRect();return e.textContent==='${says}'&&r.height<20&&e.scrollWidth<=e.clientWidth+1&&r.left>=0&&r.right<=innerWidth})()`;
+    ok(`depth ${word}: "${says}" after the shot, on one line`, await until(label("[data-shot-view] "), 4000)); if (word === "not_used") await shotPng("depth-large");
+    await ev("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))"); await until("!document.querySelector('[data-shot-view]')");
+    await ev("document.querySelector('[aria-label=\"Close camera\"]').click()"); await until("!window.appcam.on");
+    ok(`depth ${word}: the same on the start screen`, await until(label("li "), 4000)); if (word === "not_used") { await ev("document.querySelector('[data-depth-label]')?.scrollIntoView({ block: 'center' })"); await sleep(300); await shotPng("depth-start"); }
+  }
 
   // Lowered after the photo: "Take it anyway" comes up beside the preview, with the phone's real sensor events
   const hold = (beta, gamma) => c("DeviceOrientation.setDeviceOrientationOverride", { alpha: 0, beta, gamma });
